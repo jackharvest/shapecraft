@@ -18,6 +18,52 @@ mod setup;
 pub(crate) use setup::{first_scale_handle, picked_faces};
 use setup::{selected_items_bounds, v3, with_items};
 
+/// What a [`Tool::ByPoints`] draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointShape {
+    /// The two ends of a diameter.
+    Circle2,
+    /// Three points on the rim.
+    Circle3,
+    /// Two opposite corners of its box.
+    EllipseBox,
+}
+
+impl PointShape {
+    pub fn clicks(self) -> usize {
+        if self == PointShape::Circle3 { 3 } else { 2 }
+    }
+
+    /// The shape through these points (the last may be the cursor): a circle's center and radius, or an
+    /// ellipse's center and half-sizes. None while too few or they're in a line.
+    pub fn solve(self, pts: &[DVec2]) -> Option<(DVec2, f64, f64)> {
+        match (self, pts) {
+            (PointShape::Circle2, [a, b, ..]) => {
+                let r = a.distance(*b) / 2.0;
+                (r > 1e-9).then(|| ((*a + *b) / 2.0, r, r))
+            }
+            (PointShape::Circle3, [a, b, c, ..]) => {
+                let (ab, ac) = (*b - *a, *c - *a);
+                let d = 2.0 * ab.perp_dot(ac);
+                if d.abs() < 1e-9 * ab.length().max(ac.length()).powi(2).max(1e-12) {
+                    return None;
+                }
+                let o = DVec2::new(
+                    ac.y * ab.length_squared() - ab.y * ac.length_squared(),
+                    ab.x * ac.length_squared() - ac.x * ab.length_squared(),
+                ) / d;
+                let r = o.length();
+                Some((*a + o, r, r))
+            }
+            (PointShape::EllipseBox, [a, b, ..]) => {
+                let h = (*b - *a).abs() / 2.0;
+                (h.x > 1e-9 && h.y > 1e-9).then(|| ((*a + *b) / 2.0, h.x, h.y))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Tool {
     Idle,
@@ -61,6 +107,11 @@ pub enum Tool {
         kind: ToolKind,
         title: &'static str,
         hint: &'static str,
+    },
+    /// A shape drawn by clicking its points: a circle through two or three, an ellipse in a box (#128, #129).
+    ByPoints {
+        shape: PointShape,
+        pts: Vec<DVec2>,
     },
     /// Rectangle, 3 Points: one side's two ends, then the cursor sets the width.
     Rect3 {
@@ -149,6 +200,8 @@ pub enum Tool {
         all: Vec<DVec2>,
         corners: Vec<DVec2>,
         radius: f64,
+        /// Chamfer (#127): the corners cut straight, `radius` being the distance back along each side.
+        chamfer: bool,
     },
     /// Plane - Through Edge / On Curve at Point (345–346): the plane is made at once; a handle turns it about the
     /// edge or slides it along.
@@ -1605,6 +1658,7 @@ impl Tool {
             Tool::Line { .. }
                 | Tool::Rectangle { .. }
                 | Tool::Rect3 { .. }
+                | Tool::ByPoints { .. }
                 | Tool::Circle { .. }
                 | Tool::Polygon { .. }
                 | Tool::Slot { .. }
@@ -1629,6 +1683,7 @@ impl Tool {
                 Tool::Slot { middle: *middle, a: None, b: None, length: None, radius: None }
             }
             Tool::Rect3 { a, b } if a.is_some() || b.is_some() => Tool::Rect3 { a: None, b: None },
+            Tool::ByPoints { shape, pts } if !pts.is_empty() => Tool::ByPoints { shape: *shape, pts: Vec::new() },
             Tool::Spline { points, control } if !points.is_empty() => Tool::Spline { points: Vec::new(), control: *control },
             _ => return None,
         })
@@ -1643,7 +1698,7 @@ impl Tool {
             Tool::Slot { a, .. } => a.is_some(),
             Tool::Circle { center } | Tool::Polygon { center } => center.is_some(),
             Tool::Ellipse { center, .. } => center.is_some(),
-            Tool::Arc { .. } | Tool::Spline { .. } => false,
+            Tool::Arc { .. } | Tool::Spline { .. } | Tool::ByPoints { .. } => false,
             Tool::Extrude(_) | Tool::Fillet(_) | Tool::Shell(_) | Tool::Revolve(_) | Tool::Move(_) | Tool::Pattern(_) => true,
             Tool::RotateAxis(_) | Tool::CircularPattern(_) => true,
             Tool::EdgePlane(t) => t.through,
@@ -1687,6 +1742,9 @@ impl Tool {
             Tool::Await { title, hint, .. } => (title, hint),
             Tool::Rect3 { .. } => ("Rectangle (R)", "Click both ends of one side, then pull out the width. Type to set it"),
             Tool::Circle { .. } => ("Circle (C)", "Click the center, then the rim. Type to set the radius"),
+            Tool::ByPoints { shape: PointShape::Circle2, .. } => ("2-Point Circle (C)", "Click the two ends of a diameter"),
+            Tool::ByPoints { shape: PointShape::Circle3, .. } => ("3-Point Circle (C)", "Click three points on the circle"),
+            Tool::ByPoints { shape: PointShape::EllipseBox, .. } => ("Ellipse", "Click two opposite corners of the box it fits in"),
             Tool::Polygon { .. } => ("Polygon (G)", "Click the center, then a corner. Type to set the size"),
             Tool::Slot { middle: false, .. } => {
                 ("Slot", "Click the two end centers, then pull out the radius. Type to set the length and the radius")
@@ -1755,6 +1813,9 @@ impl Tool {
                 ("Fill (Beta)", "Pick the profiles and curves around what to fill, then choose how the faces meet at each edge.")
             }
             Tool::Sweep(_) => ("Sweep (W)", "Pick a profile, then the curves or edges to sweep it along."),
+            Tool::SketchFillet { chamfer: true, .. } => {
+                ("Chamfer", "Drag the arrow to set the distance; click corners to add or take them away.")
+            }
             Tool::SketchFillet { .. } => ("Fillet", "Drag the arrow to set the radius; click corners to add or take them away."),
             Tool::Trim { .. } => ("Trim (T)", "Click any piece of a curve between crossings to cut it away."),
             Tool::Project => ("Project (P)", "Click body edges or faces to copy them into the sketch"),
@@ -2094,5 +2155,19 @@ impl ThreadTool {
     /// Where the thread's start end is along the face's axis, and which way it runs from there.
     pub fn start(&self) -> (f64, f64) {
         if self.custom && self.flip { (self.face.hi, -1.0) } else { (self.face.lo, 1.0) }
+    }
+}
+
+/// The sketch's curves with these corners rounded (or cut, for a chamfer) by `r`.
+pub(crate) fn corners_done(
+    entities: &[shapecraft_doc::SketchEntity],
+    corners: &[DVec2],
+    r: f64,
+    chamfer: bool,
+) -> Result<Vec<shapecraft_doc::SketchEntity>, &'static str> {
+    if chamfer {
+        shapecraft_doc::sketch_ops::chamfer_corners(entities, corners, r, r)
+    } else {
+        shapecraft_doc::sketch_ops::fillet_corners(entities, corners, r)
     }
 }

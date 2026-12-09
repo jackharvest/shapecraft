@@ -314,8 +314,23 @@ pub fn tree() -> Vec<(&'static str, Vec<Entry>)> {
                         item("3 Points", None, MenuAction::Variant(ToolKind::Rectangle, "Rectangle", 2), InProject),
                     ],
                 },
-                item("Circle", Some("C"), Tool(ToolKind::Circle), InProject),
-                item("Ellipse", None, Tool(ToolKind::Ellipse), InProject),
+                Entry::Sub {
+                    label: "Circle",
+                    items: vec![
+                        item("Recent", Some("C"), Tool(ToolKind::Circle), InProject),
+                        sep(),
+                        item("Center", None, MenuAction::Variant(ToolKind::Circle, "Circle", 0), InProject),
+                        item("2 Points", None, MenuAction::Variant(ToolKind::Circle, "Circle", 1), InProject),
+                        item("3 Points", None, MenuAction::Variant(ToolKind::Circle, "Circle", 2), InProject),
+                    ],
+                },
+                Entry::Sub {
+                    label: "Ellipse",
+                    items: vec![
+                        item("3 Points", None, MenuAction::Variant(ToolKind::Ellipse, "Ellipse", 0), InProject),
+                        item("Bounding Box", None, MenuAction::Variant(ToolKind::Ellipse, "Ellipse", 1), InProject),
+                    ],
+                },
                 Entry::Sub {
                     label: "Polygon",
                     items: vec![
@@ -342,6 +357,7 @@ pub fn tree() -> Vec<(&'static str, Vec<Entry>)> {
                 item("Offset Edge", None, Tool(ToolKind::OffsetEdge), InProject),
                 item("Extend", None, Tool(ToolKind::Extend), InProject),
                 item("Fillet Sketch", None, Tool(ToolKind::SketchFillet), Sketching),
+                item("Chamfer Sketch", None, Tool(ToolKind::SketchChamfer), Sketching),
                 item("Text…", None, Tool(ToolKind::Text), InProject),
                 sep(),
                 item("Scale Sketch", None, Tool(ToolKind::Scale), Selection),

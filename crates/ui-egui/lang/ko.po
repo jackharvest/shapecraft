@@ -9103,3 +9103,51 @@ msgstr "출력용으로 회전됨"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "As modelled"
 msgstr "모델링한 그대로"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Interface Size"
+msgstr "인터페이스 크기"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "이 화면에 맞춘 크기 대비 버튼과 패널의 크기입니다."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Same Size Upright and Sideways"
+msgstr "세로와 가로에서 같은 크기"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2 Points"
+msgstr "2점"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bounding Box"
+msgstr "경계 상자"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2-Point Circle (C)"
+msgstr "2점 원 (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click the two ends of a diameter"
+msgstr "지름의 양 끝을 클릭하세요"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "3-Point Circle (C)"
+msgstr "3점 원 (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "들어갈 상자의 마주 보는 두 모서리를 클릭하세요"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer Sketch"
+msgstr "스케치 모따기"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "화살표를 끌어 거리를 정하고, 모서리를 클릭해 추가하거나 뺍니다."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "모따기는 스케치 안의 모서리를 자릅니다. 먼저 스케치를 시작하세요"

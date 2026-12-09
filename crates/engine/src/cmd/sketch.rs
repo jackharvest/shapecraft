@@ -313,6 +313,17 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             run: sketch_fillet,
         },
         CommandSpec {
+            id: "sketch_chamfer",
+            label: "Chamfer",
+            menu: "Sketch/Chamfer",
+            shortcut: None,
+            help: "Cut corners where two sketch lines meet with a straight line",
+            params: r#"{"corners": [[u,v]...]?, "distance": mm, "distance2": mm?, "entities": [n]?, "sketch": id?}  (distance2: along the second side; default corners: those of the picked lines, else every corner)"#,
+            modifies: true,
+            enabled: in_sketch,
+            run: sketch_chamfer,
+        },
+        CommandSpec {
             id: "fillet_radius",
             label: "Fillet Radius",
             menu: "",
@@ -1251,6 +1262,70 @@ fn sketch_fillet(s: &mut Session, p: &Params) -> Result<Value> {
     }
     sketch.constraints.extend(held);
     Ok(json!({ "sketch": id.0, "arcs": added }))
+}
+
+/// Corners cut straight (#127): the sides keep their lines, each cut's ends held on them.
+fn sketch_chamfer(s: &mut Session, p: &Params) -> Result<Value> {
+    use shapecraft_doc::constraints::{Element, residuals};
+    let id = target_sketch(s, p)?;
+    let d1 = p.f64("distance")?;
+    let d2 = if p.has("distance2") { p.f64("distance2")? } else { d1 };
+    if !(d1.is_finite() && d1 > 1e-6 && d1 < 1e6 && d2.is_finite() && d2 > 1e-6 && d2 < 1e6) {
+        return Err(EngineError::BadParams("the chamfer distance must be a positive number".into()));
+    }
+    let picked: Vec<usize> = if p.has("entities") {
+        p.parse::<Vec<f64>>("entities")?.into_iter().filter(|e| e.is_finite() && *e >= 0.0).map(|e| e as usize).collect()
+    } else {
+        s.selection
+            .iter()
+            .filter_map(|pk| match *pk {
+                Pick::SketchEntity { sketch, entity } if sketch == id => Some(entity as usize),
+                _ => None,
+            })
+            .collect()
+    };
+    let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
+    let corners: Vec<glam::DVec2> = if p.has("corners") {
+        let raw: Vec<[f64; 2]> = p.parse("corners")?;
+        if raw.len() > 10_000 || !raw.iter().flatten().all(|v| v.is_finite()) {
+            return Err(EngineError::BadParams("corners must be finite points".into()));
+        }
+        raw.into_iter().map(glam::DVec2::from_array).collect()
+    } else {
+        shapecraft_doc::sketch_ops::line_corners(&sketch.entities, (!picked.is_empty()).then_some(picked.as_slice()))
+    };
+    let list =
+        shapecraft_doc::sketch_ops::chamfer_corners(&sketch.entities, &corners, d1, d2).map_err(|m| EngineError::NotAvailable(m.into()))?;
+    let first = sketch.entities.len();
+    let added = list.len() - first;
+    // Corners cut off no longer hold two ends together (as with Fillet, #125).
+    let broke = |c: &Constraint| {
+        matches!(c, Constraint::Coincident { a: Element::Point { .. }, b: Element::Point { .. } })
+            && residuals(&sketch.entities, c).is_some_and(|r| r.iter().all(|v| v.abs() < 1e-9))
+            && residuals(&list, c).is_some_and(|r| r.iter().any(|v| v.abs() > 1e-9))
+    };
+    sketch.constraints.retain(|c| !broke(c));
+    sketch.entities = list;
+    let mut held = Vec::new();
+    for cut in first..sketch.entities.len() {
+        let ends = shapecraft_doc::constraints::points(&sketch.entities[cut]);
+        for line in 0..first {
+            if !matches!(sketch.entities[line], SketchEntity::Line { .. }) {
+                continue;
+            }
+            let line_pts = shapecraft_doc::constraints::points(&sketch.entities[line]);
+            for (k, q) in ends.iter().take(2).enumerate() {
+                if let Some(j) = line_pts.iter().take(2).position(|p| p.distance(*q) < 1e-9) {
+                    held.push(Constraint::Coincident {
+                        a: Element::Point { entity: line as u32, index: j as u32 },
+                        b: Element::Point { entity: cut as u32, index: k as u32 },
+                    });
+                }
+            }
+        }
+    }
+    sketch.constraints.extend(held);
+    Ok(json!({ "sketch": id.0, "cuts": added }))
 }
 
 /// A new radius for a sketch fillet: the arc, and every arc held equal to it, rounds the same corner with it.

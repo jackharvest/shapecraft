@@ -2,6 +2,18 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.14.1-alpha
+**More ways to draw circles and ellipses, a sketch Chamfer, and an Interface Size for touch screens.**
+### New
+- **Circle by 2 or 3 points:** click Circle again while it runs (or Sketch ▸ Circle) for 2 Points (the ends of a
+  diameter) or 3 Points (anywhere on the rim), next to Center. Thanks @Fura123 (#129).
+- **Ellipse by its box:** Ellipse ▸ Bounding Box draws it from two opposite corners. Thanks @Fura123 (#128).
+- **Chamfer in a sketch:** next to Fillet in the sketch toolbar (and Sketch ▸ Chamfer Sketch). It cuts the picked
+  corners (or all of them) with a straight line at the distance you drag or type, the sides staying on their lines.
+  Thanks @Fura123 (#127).
+- **Interface Size on touch screens:** Preferences ▸ User Interface has Interface Size (70 % to 125 %) and Same Size
+  Upright and Sideways, so a tablet held sideways can show as much as it does upright. Thanks @richcourt (#130).
+
 ## 0.14.0-alpha
 **A Print workspace: your parts on the printer's plate, checked before you slice.**
 ### New

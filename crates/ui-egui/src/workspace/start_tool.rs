@@ -53,8 +53,17 @@ impl Workspace {
         }
         self.variants.insert(key.to_string(), i);
         // An armed drawing tool of the same kind restarts as the new type (its key would cycle it instead).
-        if matches!(self.tool, Tool::Rectangle { .. } | Tool::Rect3 { .. } | Tool::Polygon { .. } | Tool::Slot { .. } | Tool::Spline { .. })
-        {
+        if matches!(
+            self.tool,
+            Tool::Rectangle { .. }
+                | Tool::Rect3 { .. }
+                | Tool::Circle { .. }
+                | Tool::Ellipse { .. }
+                | Tool::ByPoints { .. }
+                | Tool::Polygon { .. }
+                | Tool::Slot { .. }
+                | Tool::Spline { .. }
+        ) {
             self.tool = Tool::Idle;
         }
         self.start_tool(kind);
@@ -533,9 +542,14 @@ impl Workspace {
                 self.session.selection.clear();
                 self.tool = Tool::Axis2 { points: Vec::new() };
             }
-            ToolKind::SketchFillet => {
+            ToolKind::SketchFillet | ToolKind::SketchChamfer => {
+                let chamfer = kind == ToolKind::SketchChamfer;
                 let Some(sk) = self.session.active_sketch() else {
-                    self.toast("Fillet rounds corners inside a sketch: start one first");
+                    self.toast(if chamfer {
+                        "Chamfer cuts corners inside a sketch: start one first"
+                    } else {
+                        "Fillet rounds corners inside a sketch: start one first"
+                    });
                     return;
                 };
                 let picked: Vec<usize> = self
@@ -562,8 +576,8 @@ impl Workspace {
                     })
                     .fold(f64::INFINITY, f64::min);
                 let radius = if shortest.is_finite() { (shortest * 0.1 * 10.0).round().max(1.0) / 10.0 } else { 1.0 };
-                self.remember("sketch_fillet");
-                self.tool = Tool::SketchFillet { all, corners, radius };
+                self.remember(if chamfer { "sketch_chamfer" } else { "sketch_fillet" });
+                self.tool = Tool::SketchFillet { all, corners, radius, chamfer };
             }
             ToolKind::Thread => {
                 // Live at once on the picked cylindrical faces (no extra click); the standard and the print

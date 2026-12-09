@@ -58,6 +58,11 @@ pub struct Settings {
     /// Off by default.
     #[serde(default)]
     pub thick_lines: bool,
+    /// Preferences ▸ User Interface on touch screens (#130): the interface's size against the size picked for the
+    /// screen, as "70%"…"125%".
+    pub interface_size: String,
+    /// The same size held upright and sideways: the smaller of the two (#130).
+    pub same_size_both_ways: bool,
     /// Preferences ▸ History (#118): ⌘⌫ (Ctrl+Backspace) deletes the step whose card is open. Off by default.
     pub delete_step_key: bool,
     /// Preferences ▸ Move/Rotate (#51): arrow keys nudge what Move holds, 1 mm or 1° (⇧ 10). Off by default.
@@ -206,6 +211,8 @@ impl Default for Settings {
             field_of_view: 45.0,
             fancy_animations: true,
             thick_lines: false,
+            interface_size: "100%".into(),
+            same_size_both_ways: false,
             delete_step_key: false,
             arrow_nudge: false,
             tutorial_full_column: false,

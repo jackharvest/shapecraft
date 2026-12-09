@@ -1,6 +1,7 @@
 //! Sketching: entering and editing sketches, the sketch tools as their picked variants draw, and the geometry
 //! helpers they share.
 
+use crate::workspace::tools::PointShape;
 use glam::DVec2;
 use serde_json::{Value, json};
 use shapecraft_doc::{ItemId, Pick};
@@ -119,6 +120,9 @@ impl Workspace {
     pub(crate) fn sketch_tool(&self, kind: ToolKind) -> Tool {
         match kind {
             ToolKind::Rectangle if self.variant("Rectangle") == 2 => Tool::Rect3 { a: None, b: None },
+            ToolKind::Circle if self.variant("Circle") == 1 => Tool::ByPoints { shape: PointShape::Circle2, pts: Vec::new() },
+            ToolKind::Circle if self.variant("Circle") == 2 => Tool::ByPoints { shape: PointShape::Circle3, pts: Vec::new() },
+            ToolKind::Ellipse if self.variant("Ellipse") == 1 => Tool::ByPoints { shape: PointShape::EllipseBox, pts: Vec::new() },
             ToolKind::Slot => Tool::Slot { middle: self.variant("Slot") == 1, a: None, b: None, length: None, radius: None },
             ToolKind::Spline => Tool::Spline { points: Vec::new(), control: self.variant("Spline") == 0 },
             _ => Tool::for_sketch_kind(kind),
@@ -372,6 +376,27 @@ mod edge_chain_tests {
 mod sketch_fillet_tests {
     use super::*;
     use std::sync::Arc;
+
+    /// #127: Chamfer in a sketch cuts the picked corners at a typed distance.
+    #[test]
+    fn a_sketch_chamfer_cuts_corners_at_a_typed_distance() {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Chamfer");
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"center": [0, 0], "size": [40, 30]})).unwrap();
+        let sketch = s.active_sketch.unwrap();
+        s.selection = (0..4).map(|entity| Pick::SketchEntity { sketch, entity }).collect();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.start_tool(ToolKind::SketchChamfer);
+        assert!(matches!(ws.tool, Tool::SketchFillet { chamfer: true, ref corners, .. } if corners.len() == 4));
+        ws.numeric = Some("4".into());
+        ws.commit_tool();
+        let ents = &ws.session.active_sketch().unwrap().entities;
+        assert_eq!(ents.len(), 8);
+        for e in &ents[4..] {
+            let shapecraft_doc::SketchEntity::Line { a, b } = *e else { panic!("{e:?}") };
+            assert!(((b - a).abs() - glam::DVec2::splat(4.0)).length() < 1e-9, "{e:?}");
+        }
+    }
 
     /// #125: Fillet in a sketch takes a typed radius once it has corners, and Return rounds them with it; a typed
     /// radius on one of the arcs afterwards changes them all, keeping the sides straight.

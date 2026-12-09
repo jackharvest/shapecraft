@@ -299,8 +299,15 @@ pub(in crate::workspace) fn is_active(ws: &Workspace, def: &ToolDef) -> bool {
         | (Action::Tool(K::Extend), Tool::Extend { .. })
         | (Action::Tool(K::Spline), Tool::Spline { .. })
         | (Action::Tool(K::Arc), Tool::Arc { .. })
-        | (Action::Tool(K::Ellipse), Tool::Ellipse { .. })
-        | (Action::Tool(K::Circle), Tool::Circle { .. })
+        | (
+            Action::Tool(K::Ellipse),
+            Tool::Ellipse { .. } | Tool::ByPoints { shape: crate::workspace::tools::PointShape::EllipseBox, .. },
+        )
+        | (
+            Action::Tool(K::Circle),
+            Tool::Circle { .. }
+            | Tool::ByPoints { shape: crate::workspace::tools::PointShape::Circle2 | crate::workspace::tools::PointShape::Circle3, .. },
+        )
         | (Action::Tool(K::Extrude), Tool::Extrude(_))
         | (Action::Tool(K::Shell), Tool::Shell(_))
         | (Action::Tool(K::Fillet), Tool::Fillet(crate::workspace::tools::FilletTool { chamfer: false, .. }))
@@ -321,7 +328,8 @@ pub(in crate::workspace) fn is_active(ws: &Workspace, def: &ToolDef) -> bool {
         | (Action::Tool(K::CircularPattern), Tool::CircularPattern(_))
         | (Action::Tool(K::Project), Tool::Project)
         | (Action::Tool(K::Text), Tool::Text { .. })
-        | (Action::Tool(K::SketchFillet), Tool::SketchFillet { .. })
+        | (Action::Tool(K::SketchFillet), Tool::SketchFillet { chamfer: false, .. })
+        | (Action::Tool(K::SketchChamfer), Tool::SketchFillet { chamfer: true, .. })
         | (Action::Tool(K::Axis2), Tool::Axis2 { .. })
         | (Action::Tool(K::PlanePerpEdge), Tool::PointPlane { perp: true, .. })
         | (Action::Tool(K::PlaneParFace), Tool::PointPlane { perp: false, .. })

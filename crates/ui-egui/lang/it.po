@@ -9103,3 +9103,51 @@ msgstr "Ruotato per la stampa"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "As modelled"
 msgstr "Come modellato"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Interface Size"
+msgstr "Dimensione interfaccia"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "Quanto sono grandi pulsanti e pannelli rispetto alla dimensione scelta per questo schermo."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Same Size Upright and Sideways"
+msgstr "Stessa dimensione in verticale e orizzontale"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2 Points"
+msgstr "2 punti"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bounding Box"
+msgstr "Riquadro di delimitazione"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2-Point Circle (C)"
+msgstr "Cerchio per 2 punti (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click the two ends of a diameter"
+msgstr "Fai clic sui due estremi di un diametro"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "3-Point Circle (C)"
+msgstr "Cerchio per 3 punti (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "Fai clic su due angoli opposti del riquadro che la contiene"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer Sketch"
+msgstr "Smussa schizzo"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "Trascina la freccia per impostare la distanza; fai clic sugli angoli per aggiungerli o toglierli."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "Lo smusso taglia gli angoli in uno schizzo: iniziane prima uno"

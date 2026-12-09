@@ -9103,3 +9103,51 @@ msgstr "Повёрнуто для печати"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "As modelled"
 msgstr "Как в модели"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Interface Size"
+msgstr "Размер интерфейса"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "Размер кнопок и панелей относительно размера, подобранного для этого экрана."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Same Size Upright and Sideways"
+msgstr "Одинаковый размер вертикально и горизонтально"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2 Points"
+msgstr "2 точки"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bounding Box"
+msgstr "Ограничивающий прямоугольник"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2-Point Circle (C)"
+msgstr "Окружность по 2 точкам (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click the two ends of a diameter"
+msgstr "Щёлкните по двум концам диаметра"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "3-Point Circle (C)"
+msgstr "Окружность по 3 точкам (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "Щёлкните по двум противоположным углам рамки, в которую он вписан"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer Sketch"
+msgstr "Фаска в эскизе"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "Перетащите стрелку, чтобы задать расстояние; щёлкайте углы, чтобы добавить или убрать их."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "Фаска срезает углы в эскизе: сначала начните эскиз"

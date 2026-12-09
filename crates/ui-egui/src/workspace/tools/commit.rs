@@ -1,6 +1,7 @@
 //! Committing tools: applying a tool's result to the document, and adding the sketch entities the drawing tools
 //! make.
 
+use crate::workspace::tools::PointShape;
 use glam::DVec2;
 use serde_json::json;
 use shapecraft_doc::{ItemId, Pick, SketchEntity};
@@ -371,10 +372,15 @@ impl Workspace {
                 self.tool = Tool::Line { first: None, last: None };
             }
             Tool::Text { at: Some(at), text, size, align, angle } => self.place_text(at, &text, size, align, angle),
-            Tool::SketchFillet { corners, radius, .. } => {
+            Tool::SketchFillet { corners, radius, chamfer, .. } => {
                 let r = typed.map(f64::abs).unwrap_or(radius);
                 let pts: Vec<[f64; 2]> = corners.iter().map(|c| [c.x, c.y]).collect();
-                if !pts.is_empty() && self.run("sketch_fillet", json!({ "corners": pts, "radius": r })).is_some() {
+                let done = if chamfer {
+                    self.run("sketch_chamfer", json!({ "corners": pts, "distance": r }))
+                } else {
+                    self.run("sketch_fillet", json!({ "corners": pts, "radius": r }))
+                };
+                if !pts.is_empty() && done.is_some() {
                     self.tool = Tool::Idle;
                 }
             }
@@ -681,6 +687,24 @@ impl Workspace {
             self.select_new_entity(&v);
             self.tool = Tool::Rectangle { first: None };
         }
+    }
+
+    /// A circle through two or three clicked points, or an ellipse in a clicked box (#128, #129). Points in a line
+    /// make nothing and the tool waits for another.
+    pub(in crate::workspace) fn add_by_points(&mut self, shape: PointShape, pts: &[DVec2]) {
+        let Some((c, rx, ry)) = shape.solve(pts) else {
+            self.tool = Tool::ByPoints { shape, pts: pts[..pts.len() - 1].to_vec() };
+            return;
+        };
+        let v = if shape == PointShape::EllipseBox {
+            self.run("ellipse", json!({ "center": [c.x, c.y], "rx": rx, "ry": ry, "angle": 0.0 }))
+        } else {
+            self.run("circle", json!({ "center": [c.x, c.y], "radius": rx }))
+        };
+        if let Some(v) = v {
+            self.select_new_entity(&v);
+        }
+        self.tool = Tool::ByPoints { shape, pts: Vec::new() };
     }
 
     /// Rectangle, 3 Points: side a→b, width out to c.

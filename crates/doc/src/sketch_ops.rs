@@ -1062,6 +1062,46 @@ pub fn fillet_corners(entities: &[SketchEntity], corners: &[DVec2], r: f64) -> R
     Ok(list)
 }
 
+/// Each corner where two lines meet cut by a straight line `d1` back along one side and `d2` along the other
+/// (#127). The lines keep their numbers; the cuts are added at the end, each running from its first line's new end
+/// to its second's.
+pub fn chamfer_corners(entities: &[SketchEntity], corners: &[DVec2], d1: f64, d2: f64) -> Result<Vec<SketchEntity>, &'static str> {
+    const TOL: f64 = 1e-7;
+    if !(d1.is_finite() && d1 > 1e-9 && d2.is_finite() && d2 > 1e-9) {
+        return Err("the chamfer distance must be positive");
+    }
+    let mut list = entities.to_vec();
+    let mut done = 0;
+    for &p in corners {
+        let at: Vec<(usize, DVec2)> = list
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match *e {
+                SketchEntity::Line { a, b } if a.distance(p) < TOL => Some((i, b)),
+                SketchEntity::Line { a, b } if b.distance(p) < TOL => Some((i, a)),
+                _ => None,
+            })
+            .collect();
+        let [(i, fa), (j, fb)] = at[..] else { continue };
+        let (Some(u), Some(v)) = ((fa - p).try_normalize(), (fb - p).try_normalize()) else { continue };
+        if u.perp_dot(v).abs() < 1e-6 {
+            continue;
+        }
+        if d1 >= p.distance(fa) - TOL || d2 >= p.distance(fb) - TOL {
+            continue;
+        }
+        let (pa, pb) = (p + u * d1, p + v * d2);
+        list[i] = moved_end(&list[i], p, pa);
+        list[j] = moved_end(&list[j], p, pb);
+        list.push(SketchEntity::Line { a: pa, b: pb });
+        done += 1;
+    }
+    if done == 0 {
+        return Err("no corner could be cut with that distance");
+    }
+    Ok(list)
+}
+
 /// A line with its end at `from` moved to `to` (the other end and the order of the ends kept).
 fn moved_end(line: &SketchEntity, from: DVec2, to: DVec2) -> SketchEntity {
     match *line {

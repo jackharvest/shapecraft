@@ -341,11 +341,11 @@ impl Workspace {
             return std::borrow::Cow::Borrowed(d.as_ref());
         }
         // Sketch Fillet shows the rounded sketch in place of the original (s11-095).
-        if let (Tool::SketchFillet { corners, radius, .. }, Some(id)) = (&self.tool, self.session.active_sketch) {
+        if let (Tool::SketchFillet { corners, radius, chamfer, .. }, Some(id)) = (&self.tool, self.session.active_sketch) {
             let r = self.numeric.as_deref().and_then(|t| self.eval_typed(t)).map(f64::abs).unwrap_or(*radius);
             let mut d = self.session.doc.clone();
             if let Some(sk) = d.sketch_mut(id)
-                && let Ok(list) = shapecraft_doc::sketch_ops::fillet_corners(&sk.entities, corners, r)
+                && let Ok(list) = crate::workspace::tools::corners_done(&sk.entities, corners, r, *chamfer)
             {
                 sk.entities = list;
             }

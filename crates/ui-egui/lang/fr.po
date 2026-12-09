@@ -9103,3 +9103,51 @@ msgstr "Tourné pour l’impression"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "As modelled"
 msgstr "Tel que modélisé"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Interface Size"
+msgstr "Taille de l’interface"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "La taille des boutons et des panneaux par rapport à celle choisie pour cet écran."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Same Size Upright and Sideways"
+msgstr "Même taille en portrait et en paysage"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2 Points"
+msgstr "2 points"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bounding Box"
+msgstr "Cadre englobant"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2-Point Circle (C)"
+msgstr "Cercle par 2 points (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click the two ends of a diameter"
+msgstr "Cliquez sur les deux extrémités d’un diamètre"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "3-Point Circle (C)"
+msgstr "Cercle par 3 points (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "Cliquez sur deux coins opposés du cadre qui la contient"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer Sketch"
+msgstr "Chanfreiner l’esquisse"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "Faites glisser la flèche pour régler la distance ; cliquez sur les coins pour les ajouter ou les retirer."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "Le chanfrein coupe les coins dans une esquisse : commencez-en une d’abord"

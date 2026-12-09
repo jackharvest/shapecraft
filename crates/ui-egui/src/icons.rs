@@ -45,6 +45,10 @@ pub enum Icon {
     RectCenter,
     SlotCenter,
     Rect3,
+    /// Circle by the two ends of a diameter, by three points on it, and an ellipse by its box (#128, #129).
+    Circle2,
+    Circle3,
+    EllipseBox,
     Triangle,
     Hexagon,
     Octagon,
@@ -135,6 +139,7 @@ pub enum Icon {
     /// Rotate Around Axis (a shape and its turned copy with a curved arrow).
     SketchProject,
     SketchFillet,
+    SketchChamfer,
     SketchScale,
     SketchPatternCircular,
     SketchRotateAxis,
@@ -790,6 +795,15 @@ fn paint_dark(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.circle_filled(pen.at(x, y), 1.6 * pen.s, light);
             }
         }
+        SketchChamfer => {
+            let (light, grey) = two_tone(color);
+            let t = pen.thin();
+            t.with(grey).line(&[(12.0, 5.0), (5.0, 5.0), (5.0, 19.0), (19.0, 19.0), (19.0, 12.0)]);
+            t.with(light).line(&[(12.0, 5.0), (19.0, 12.0)]);
+            for (x, y) in [(12.0, 5.0), (19.0, 12.0)] {
+                painter.circle_filled(pen.at(x, y), 1.6 * pen.s, light);
+            }
+        }
         SketchScale => {
             let (light, grey) = two_tone(color);
             let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pen.at(x0, y0), pen.at(x1, y1));
@@ -828,6 +842,9 @@ fn paint_dark(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         RectCenter => pen.solid(&[(4.0, 7.0), (20.0, 7.0), (20.0, 17.0), (4.0, 17.0)], &[(12.0, 12.0), (20.0, 17.0)]),
         Rect3 => pen.solid(&[(4.0, 9.5), (16.5, 5.5), (20.0, 14.5), (7.5, 18.5)], &[(4.0, 9.5), (16.5, 5.5), (20.0, 14.5)]),
+        Circle2 => pen.solid(&ring(12.0, 12.0, 8.0, 8.0, 32, 0.0), &[(4.0, 12.0), (20.0, 12.0)]),
+        Circle3 => pen.solid(&ring(12.0, 12.0, 8.0, 8.0, 32, 0.0), &[(4.7, 8.6), (17.7, 6.3), (14.1, 19.7)]),
+        EllipseBox => pen.solid(&ring(12.0, 12.0, 9.0, 5.5, 32, 0.0), &[(3.0, 6.5), (21.0, 17.5)]),
         Triangle | Hexagon | Octagon => {
             let n = match icon {
                 Triangle => 3,

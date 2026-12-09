@@ -9103,3 +9103,51 @@ msgstr "Otočené na tlač"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "As modelled"
 msgstr "Ako bolo modelované"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Interface Size"
+msgstr "Veľkosť rozhrania"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "Veľkosť tlačidiel a panelov oproti veľkosti zvolenej pre túto obrazovku."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Same Size Upright and Sideways"
+msgstr "Rovnaká veľkosť na výšku aj na šírku"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2 Points"
+msgstr "2 body"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bounding Box"
+msgstr "Ohraničujúci rámec"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2-Point Circle (C)"
+msgstr "Kružnica cez 2 body (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click the two ends of a diameter"
+msgstr "Kliknite na oba konce priemeru"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "3-Point Circle (C)"
+msgstr "Kružnica cez 3 body (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "Kliknite na dva protiľahlé rohy rámca, do ktorého sa zmestí"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer Sketch"
+msgstr "Skosiť náčrt"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "Potiahnutím šípky nastavte vzdialenosť; kliknutím na rohy ich pridáte alebo odoberiete."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "Skosenie odreže rohy v náčrte: najprv nejaký začnite"

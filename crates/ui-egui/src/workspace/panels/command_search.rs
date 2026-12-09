@@ -282,6 +282,7 @@ fn tool_for(id: &str) -> Option<crate::workspace::toolbar::ToolKind> {
         "offset_edge" => K::OffsetEdge,
         "project" | "project_sketch" => K::Project,
         "sketch_fillet" => K::SketchFillet,
+        "sketch_chamfer" => K::SketchChamfer,
         "extrude" => K::Extrude,
         "fillet" => K::Fillet,
         "chamfer" => K::Chamfer,

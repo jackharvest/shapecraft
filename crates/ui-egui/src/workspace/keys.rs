@@ -550,7 +550,7 @@ impl Workspace {
             | Tool::Ellipse { center: None, major: None }
             | Tool::Slot { a: None, .. }
             | Tool::Rect3 { a: None, b: None } => true,
-            Tool::Spline { points, .. } => points.is_empty(),
+            Tool::Spline { points, .. } | Tool::ByPoints { pts: points, .. } => points.is_empty(),
             _ => false,
         }
     }
@@ -1007,6 +1007,34 @@ mod undo_in_visualization {
         let d3 = ws.camera.distance;
         frame(&ctx, &mut ws, key(egui::Key::Minus).to_vec());
         assert_eq!(ws.camera.distance, d3, "a circle waiting for its size keeps the view");
+    }
+
+    /// #128, #129: a circle by two or three points, an ellipse by its box; points in a line wait for another.
+    #[test]
+    fn circles_by_points_and_an_ellipse_by_its_box() {
+        use crate::workspace::tools::{PointShape, Tool};
+        use glam::DVec2;
+        use shapecraft_doc::SketchEntity;
+        let mut s = shapecraft_engine::Session::new(std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Points");
+        s.execute("sketch", &serde_json::json!({"plane": "xy"})).unwrap();
+        let mut ws = crate::workspace::Workspace::new(s, crate::settings::Settings::default());
+        let last = |ws: &crate::workspace::Workspace| ws.session.active_sketch().unwrap().entities.last().cloned();
+        ws.add_by_points(PointShape::Circle2, &[DVec2::new(0.0, 0.0), DVec2::new(10.0, 0.0)]);
+        assert!(
+            matches!(last(&ws), Some(SketchEntity::Circle { center, radius }) if center.distance(DVec2::new(5.0, 0.0)) < 1e-9 && (radius - 5.0).abs() < 1e-9)
+        );
+        assert!(matches!(&ws.tool, Tool::ByPoints { shape: PointShape::Circle2, pts } if pts.is_empty()));
+        ws.add_by_points(PointShape::Circle3, &[DVec2::new(20.0, 0.0), DVec2::new(30.0, 0.0), DVec2::new(25.0, 5.0)]);
+        assert!(
+            matches!(last(&ws), Some(SketchEntity::Circle { center, radius }) if center.distance(DVec2::new(25.0, 0.0)) < 1e-9 && (radius - 5.0).abs() < 1e-9)
+        );
+        ws.add_by_points(PointShape::EllipseBox, &[DVec2::new(0.0, 20.0), DVec2::new(8.0, 26.0)]);
+        assert!(matches!(last(&ws), Some(SketchEntity::Ellipse { center, rx, ry, .. })
+            if center.distance(DVec2::new(4.0, 23.0)) < 1e-9 && (rx - 4.0).abs() < 1e-9 && (ry - 3.0).abs() < 1e-9));
+        let n = ws.session.active_sketch().unwrap().entities.len();
+        ws.add_by_points(PointShape::Circle3, &[DVec2::new(0.0, 50.0), DVec2::new(5.0, 50.0), DVec2::new(10.0, 50.0)]);
+        assert_eq!(ws.session.active_sketch().unwrap().entities.len(), n, "three points in a line make no circle");
+        assert!(matches!(&ws.tool, Tool::ByPoints { pts, .. } if pts.len() == 2));
     }
 
     /// Slot: the typed length and radius stay as dimensions and nothing is left picked; Escape in Extend takes back all it

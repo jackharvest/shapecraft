@@ -193,7 +193,7 @@ impl Workspace {
             Tool::Slot { a, b, .. } => keys.extend(a.into_iter().chain(b)),
             Tool::Arc { a, b } => keys.extend(a.into_iter().chain(b)),
             Tool::Ellipse { center: Some(c), major } => keys.extend(std::iter::once(c).chain(major)),
-            Tool::Spline { ref points, .. } => keys.extend(points.iter().copied()),
+            Tool::Spline { ref points, .. } | Tool::ByPoints { pts: ref points, .. } => keys.extend(points.iter().copied()),
             _ => {}
         }
         let screen_dist = |p: DVec2| self.to_screen(plane.to_world(p)).map(|s| to_d(s).distance(to_d(cursor)));

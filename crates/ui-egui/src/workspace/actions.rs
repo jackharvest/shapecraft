@@ -575,6 +575,7 @@ impl Workspace {
             | Tool::Polygon { .. }
             | Tool::Slot { .. }
             | Tool::Ellipse { .. }
+            | Tool::ByPoints { .. }
             | Tool::Spline { .. }
                 if sketch_empty == Some(true) =>
             {

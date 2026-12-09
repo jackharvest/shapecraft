@@ -9103,3 +9103,51 @@ msgstr "Zum Drucken gedreht"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "As modelled"
 msgstr "Wie modelliert"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Interface Size"
+msgstr "Oberflächengröße"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "Wie groß Tasten und Bereiche sind, verglichen mit der für diesen Bildschirm gewählten Größe."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Same Size Upright and Sideways"
+msgstr "Hoch- und Querformat gleich groß"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2 Points"
+msgstr "2 Punkte"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bounding Box"
+msgstr "Begrenzungsrahmen"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2-Point Circle (C)"
+msgstr "Kreis durch 2 Punkte (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click the two ends of a diameter"
+msgstr "Klicke auf die beiden Enden eines Durchmessers"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "3-Point Circle (C)"
+msgstr "Kreis durch 3 Punkte (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "Klicke auf zwei gegenüberliegende Ecken des Rahmens, in den sie passt"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer Sketch"
+msgstr "Skizze abfasen"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "Ziehe den Pfeil, um den Abstand festzulegen; klicke auf Ecken, um sie hinzuzufügen oder zu entfernen."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "Fase schneidet Ecken in einer Skizze ab: Starte zuerst eine"

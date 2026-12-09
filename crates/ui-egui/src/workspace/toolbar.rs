@@ -72,6 +72,8 @@ pub enum ToolKind {
     Intersect,
     /// Rounds corners where sketch lines meet.
     SketchFillet,
+    /// Cuts corners where sketch lines meet (#127).
+    SketchChamfer,
     /// Chamfer/Fillet started as a bevel (26.200 has Fillet and Chamfer as separate buttons, s11-103).
     Chamfer,
     ReplaceFace,
@@ -232,6 +234,8 @@ pub struct ToolDef {
 pub fn variant_icon(label: &str, i: usize) -> Option<Icon> {
     let icons: &[Icon] = match label {
         "Rectangle" => &[Icon::RectCenter, Icon::Rectangle, Icon::Rect3],
+        "Circle" => &[Icon::Circle, Icon::Circle2, Icon::Circle3],
+        "Ellipse" => &[Icon::Ellipse, Icon::EllipseBox],
         "Polygon" => &[Icon::Triangle, Icon::Polygon, Icon::Hexagon, Icon::Octagon],
         "Slot" => &[Icon::Slot, Icon::SlotCenter],
         "Spline" => &[Icon::SplineControl, Icon::Spline],
@@ -248,6 +252,8 @@ pub fn variant_icon(label: &str, i: usize) -> Option<Icon> {
 pub fn variants(label: &str) -> (&'static [&'static str], usize) {
     match label {
         "Rectangle" => (&["Center", "Diagonal", "3 Points"], 1),
+        "Circle" => (&["Center", "2 Points", "3 Points"], 0),
+        "Ellipse" => (&["3 Points", "Bounding Box"], 0),
         "Polygon" => (&["Triangle", "Pentagon", "Hexagon", "Octagon"], 1),
         "Slot" => (&["Center to Center", "Center Point"], 0),
         "Spline" => (&["Control", "Fit"], 1),
@@ -303,14 +309,15 @@ pub const SKETCHING: &[ToolDef] = &[
     t(Icon::Arc, "Arc", "A", Tool(ToolKind::Arc)),
     tv(Icon::Spline, "Spline", "Fit", "I", Tool(ToolKind::Spline)),
     tv(Icon::Rectangle, "Rectangle", "Diagonal", "R", Tool(ToolKind::Rectangle)),
-    t(Icon::Circle, "Circle", "C", Tool(ToolKind::Circle)),
-    t(Icon::Ellipse, "Ellipse", "", Tool(ToolKind::Ellipse)),
+    tv(Icon::Circle, "Circle", "Center", "C", Tool(ToolKind::Circle)),
+    tv(Icon::Ellipse, "Ellipse", "3 Points", "", Tool(ToolKind::Ellipse)),
     tv(Icon::Polygon, "Polygon", "Pentagon", "G", Tool(ToolKind::Polygon)),
     tv(Icon::Slot, "Slot", "Center to Center", "", Tool(ToolKind::Slot)),
     t(Icon::SketchProject, "Project", "P", Tool(ToolKind::Project)),
     t(Icon::OffsetEdge, "Offset Edge", "O", Tool(ToolKind::OffsetEdge)),
     t(Icon::Extend, "Extend", "", Tool(ToolKind::Extend)),
     t(Icon::SketchFillet, "Fillet", "", Tool(ToolKind::SketchFillet)),
+    t(Icon::SketchChamfer, "Chamfer", "", Tool(ToolKind::SketchChamfer)),
     t(Icon::Text, "Text", "", Tool(ToolKind::Text)),
     t(Icon::SketchMove, "Move/Rotate", "M", Tool(ToolKind::Move)),
     t(Icon::SketchScale, "Scale", "S", Tool(ToolKind::Scale)),
@@ -362,6 +369,7 @@ pub const CURVES_OUT: &[ToolDef] = &[
     t(Icon::SketchPatternCircular, "Pattern - Circular", "", Tool(ToolKind::CircularPattern)),
     t(Icon::OffsetEdge, "Offset Edge", "O", Tool(ToolKind::OffsetEdge)),
     t(Icon::SketchFillet, "Fillet", "", Tool(ToolKind::SketchFillet)),
+    t(Icon::SketchChamfer, "Chamfer", "", Tool(ToolKind::SketchChamfer)),
     t(Icon::PlaneCurve, "Plane - On Curve at Point", "", Tool(ToolKind::PlaneCurve)),
     t(Icon::SketchRotateAxis, "Rotate Around Axis", "", Tool(ToolKind::RotateAxis)),
     t(Icon::Mirror, "Mirror", "", Tool(ToolKind::Mirror)),
@@ -380,6 +388,7 @@ pub const CURVE_LINE_OUT: &[ToolDef] = &[
     t(Icon::SketchPatternCircular, "Pattern - Circular", "", Tool(ToolKind::CircularPattern)),
     t(Icon::OffsetEdge, "Offset Edge", "O", Tool(ToolKind::OffsetEdge)),
     t(Icon::SketchFillet, "Fillet", "", Tool(ToolKind::SketchFillet)),
+    t(Icon::SketchChamfer, "Chamfer", "", Tool(ToolKind::SketchChamfer)),
     t(Icon::AxisEdge, "Axis - Along Edge", "", Command("axis_along_edge")),
     t(Icon::PlaneCurve, "Plane - On Curve at Point", "", Tool(ToolKind::PlaneCurve)),
     t(Icon::PlaneEdge, "Plane - Through Edge", "", Tool(ToolKind::PlaneEdge)),

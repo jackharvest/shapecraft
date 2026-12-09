@@ -1,5 +1,6 @@
 //! What the renderer draws besides the model: tool and selection overlays, and the bodies a tool tints.
 
+use crate::workspace::tools::PointShape;
 use std::sync::Arc;
 
 use crate::theme;
@@ -358,6 +359,27 @@ impl Workspace {
                     out.push(Overlay::Dot { p: pl.to_world(*p), color: Rgba::hex(0x2e68ff), size: 5.0 });
                 }
             }
+            (Tool::ByPoints { shape, pts }, Some(pl), Some((c, _))) if !pts.is_empty() => {
+                let mut all = pts.clone();
+                all.push(c);
+                let outline = match shape.solve(&all) {
+                    Some((ctr, rx, ry)) => {
+                        let e = if *shape == PointShape::EllipseBox {
+                            SketchEntity::Ellipse { center: ctr, rx, ry, angle: 0.0 }
+                        } else {
+                            SketchEntity::Circle { center: ctr, radius: rx }
+                        };
+                        e.outline()
+                    }
+                    None => all.clone(),
+                };
+                for w in outline.windows(2) {
+                    out.push(Overlay::Line { a: pl.to_world(w[0]), b: pl.to_world(w[1]), color: preview, width: 2.0 });
+                }
+                for p in &all {
+                    out.push(Overlay::Dot { p: pl.to_world(*p), color: Rgba::hex(0x2e68ff), size: 5.0 });
+                }
+            }
             (Tool::Rect3 { a: Some(a), b }, Some(pl), Some((c, _))) => {
                 let pts: Vec<DVec2> = match b {
                     None => vec![*a, c],
@@ -593,9 +615,9 @@ impl Workspace {
         }
         // Sketch Fillet: the rounded result (changed lines green, new arcs blue) and the corners as rings, orange
         // when picked (s11-095).
-        if let (Tool::SketchFillet { all, corners, radius }, Some(sk)) = (&self.tool, self.session.active_sketch()) {
+        if let (Tool::SketchFillet { all, corners, radius, chamfer }, Some(sk)) = (&self.tool, self.session.active_sketch()) {
             let r = self.numeric.as_deref().and_then(|t| self.eval_typed(t)).map(f64::abs).unwrap_or(*radius);
-            if let Ok(list) = shapecraft_doc::sketch_ops::fillet_corners(&sk.entities, corners, r) {
+            if let Ok(list) = crate::workspace::tools::corners_done(&sk.entities, corners, r, *chamfer) {
                 for (i, e) in list.iter().enumerate() {
                     if sk.entities.get(i) == Some(e) {
                         continue;

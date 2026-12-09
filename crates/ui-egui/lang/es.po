@@ -9103,3 +9103,51 @@ msgstr "Girado para imprimir"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "As modelled"
 msgstr "Como se modeló"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Interface Size"
+msgstr "Tamaño de la interfaz"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "El tamaño de botones y paneles respecto al elegido para esta pantalla."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Same Size Upright and Sideways"
+msgstr "Mismo tamaño en vertical y horizontal"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2 Points"
+msgstr "2 puntos"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bounding Box"
+msgstr "Cuadro delimitador"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "2-Point Circle (C)"
+msgstr "Círculo por 2 puntos (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click the two ends of a diameter"
+msgstr "Haz clic en los dos extremos de un diámetro"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "3-Point Circle (C)"
+msgstr "Círculo por 3 puntos (C)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "Haz clic en dos esquinas opuestas del cuadro que la contiene"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer Sketch"
+msgstr "Chaflán en boceto"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "Arrastra la flecha para fijar la distancia; haz clic en las esquinas para añadirlas o quitarlas."
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "El chaflán corta esquinas dentro de un boceto: empieza uno primero"

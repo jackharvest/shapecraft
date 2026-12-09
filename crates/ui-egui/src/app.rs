@@ -1690,6 +1690,7 @@ impl ShapeCraftApp {
                     "project" => K::Project,
                     "text" => K::Text,
                     "sketch_fillet" => K::SketchFillet,
+                    "sketch_chamfer" => K::SketchChamfer,
                     "axis_2points" => K::Axis2,
                     "align" => K::Align,
                     "replace_face" => K::ReplaceFace,
@@ -2972,6 +2973,7 @@ impl eframe::App for ShapeCraftApp {
     /// What must go on with the window hidden too, where `ui` doesn't run: a minimized window, or one the compositor has
     /// stopped giving frames to, still answers the control channel and still saves.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        crate::tablet::NativeTouch::set_interface_size(self.settings_now());
         self.sync_tablet();
         self.handle_control(ctx);
         self.autosave(ctx);

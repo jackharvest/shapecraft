@@ -1098,6 +1098,18 @@ impl Workspace {
                     }
                 }
             }
+            Tool::ByPoints { shape, mut pts } => {
+                if let Some(p) = self.sketch_cursor()
+                    && pts.iter().all(|q| q.distance(p) > 1e-6)
+                {
+                    pts.push(p);
+                    if pts.len() >= shape.clicks() {
+                        self.add_by_points(shape, &pts);
+                    } else {
+                        self.tool = Tool::ByPoints { shape, pts };
+                    }
+                }
+            }
             Tool::Rect3 { a, b } => {
                 if let Some(p) = self.sketch_cursor() {
                     match (a, b) {

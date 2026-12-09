@@ -1837,6 +1837,15 @@ fn card_pages(ui: &mut Ui, body: Rect, s: &mut Settings, shortcuts: bool, sectio
             let y = c.row(&p, "Draw Lines and Points Thicker", None, 38.0);
             toggle(ui, x, y, "pref-thick-lines", &mut s.thick_lines);
             c.end(&p);
+            // Touch screens size the interface to fit; these change that size (#130).
+            if crate::tablet::touch_ui() || cfg!(any(target_os = "android", target_os = "ios")) {
+                let y =
+                    c.row(&p, "Interface Size", Some("How big buttons and panels are, against the size picked for this screen."), 120.0);
+                pick(ui, x, y, 120.0, "pref-ui-size", &mut s.interface_size, &["70%", "80%", "90%", "100%", "110%", "125%"]);
+                let y = c.row(&p, "Same Size Upright and Sideways", None, 38.0);
+                toggle(ui, x, y, "pref-same-size", &mut s.same_size_both_ways);
+                c.end(&p);
+            }
         }
         2 => {
             c.heading(&p, "Preferences");

@@ -1072,3 +1072,25 @@ fn a_rectangles_fillets_take_a_new_radius_together() {
     assert!(s.execute("fillet_radius", &json!({"entity": 4, "radius": 16})).is_err());
     assert!(s.execute("fillet_radius", &json!({"entity": 0, "radius": 1})).is_err(), "a line isn't a fillet");
 }
+
+/// #127: Chamfer cuts a rectangle's corners straight, the sides staying on their lines, and the region still closes.
+#[test]
+fn a_rectangles_corners_chamfer_straight() {
+    use shapecraft_doc::SketchEntity;
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"center": [0, 0], "size": [40, 30]})).unwrap();
+    let out = s.execute("sketch_chamfer", &json!({"entities": [0, 1, 2, 3], "distance": 3, "distance2": 5})).unwrap();
+    assert_eq!(out.value["cuts"], 4);
+    let sk = s.active_sketch().unwrap();
+    assert!(shapecraft_doc::constraints::error(&sk.entities, &sk.constraints) < 1e-9, "{:?}", sk.constraints);
+    for e in &sk.entities[4..] {
+        let SketchEntity::Line { a, b } = *e else { panic!("{e:?}") };
+        let d = (b - a).abs();
+        assert!(((d.x - 3.0).abs() < 1e-9 && (d.y - 5.0).abs() < 1e-9) || ((d.x - 5.0).abs() < 1e-9 && (d.y - 3.0).abs() < 1e-9), "{e:?}");
+    }
+    // The outline is still one closed region: 40×30 less four 3×5 corners.
+    s.execute("sketch_finish", &json!({})).ok();
+    let area: f64 = s.doc.sketches[0].regions().iter().map(|r| r.area).sum();
+    assert!((area - (1200.0 - 4.0 * 7.5)).abs() < 1e-6, "{area}");
+}

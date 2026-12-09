@@ -199,15 +199,35 @@ impl NativeTouch {
         if !(natural.x > 1.0 && natural.y > 1.0) {
             return None;
         }
-        Some(fit(natural.x, natural.y))
+        Some(chosen(natural.x, natural.y))
     }
 
     /// The same zoom for a safe area of this many system points, for platforms whose window sizes reach egui
     /// already divided by the zoom while the safe-area insets don't (iOS): measured that way, the zoom can't feed
     /// back into itself.
     pub fn fit_zoom_for(w: f32, h: f32) -> Option<f32> {
-        (w > 1.0 && h > 1.0).then(|| fit(w, h))
+        (w > 1.0 && h > 1.0).then(|| chosen(w, h))
     }
+
+    /// Preferences' Interface Size and Same Size Upright and Sideways (#130), read by the zoom above.
+    pub fn set_interface_size(s: &crate::settings::Settings) {
+        let pct = s.interface_size.trim_end_matches('%').parse::<f32>().unwrap_or(100.0).clamp(50.0, 200.0);
+        SIZE.store((pct / 100.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        SAME.store(s.same_size_both_ways, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+static SIZE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+static SAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The zoom with the user's size on it: optionally the smaller of upright and sideways, then scaled.
+fn chosen(w: f32, h: f32) -> f32 {
+    sized(w, h, f32::from_bits(SIZE.load(std::sync::atomic::Ordering::Relaxed)), SAME.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn sized(w: f32, h: f32, size: f32, same: bool) -> f32 {
+    let z = if same { fit(w, h).min(fit(h, w)) } else { fit(w, h) };
+    z * size
 }
 
 /// The zoom for a screen of this many natural points.
@@ -229,6 +249,15 @@ mod tests {
         assert!((411.0 / fit(914.0, 411.0) - 640.0).abs() < 1e-3);
         // Upright: 1000 points wide.
         assert!((411.0 / fit(411.0, 914.0) - 1000.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_interface_size_scales_and_can_match_upright() {
+        // #130: a 1280 × 800 dp tablet is bigger sideways (1.21) than upright (0.8).
+        assert!((sized(1280.0, 800.0, 1.0, false) - TOUCH_ZOOM).abs() < 1e-6);
+        assert!((sized(1280.0, 800.0, 1.0, true) - sized(800.0, 1280.0, 1.0, false)).abs() < 1e-6);
+        assert!((sized(800.0, 1280.0, 1.0, true) - sized(800.0, 1280.0, 1.0, false)).abs() < 1e-6);
+        assert!((sized(1280.0, 800.0, 0.8, false) - TOUCH_ZOOM * 0.8).abs() < 1e-6);
     }
 
     #[test]

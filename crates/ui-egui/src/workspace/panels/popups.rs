@@ -1,6 +1,7 @@
 //! What floats over the viewport each frame: hint banner, tool options, flyouts, the Items row menu,
 //! toasts, and the Replace Face card.
 
+use crate::workspace::tools::PointShape;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
 use shapecraft_engine::SelectionKind;
@@ -181,6 +182,9 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
             let icon = match &ws.tool {
                 Tool::Rectangle { .. } => Icon::Rectangle,
                 Tool::Circle { .. } => Icon::Circle,
+                Tool::ByPoints { shape: PointShape::Circle2, .. } => Icon::Circle2,
+                Tool::ByPoints { shape: PointShape::Circle3, .. } => Icon::Circle3,
+                Tool::ByPoints { shape: PointShape::EllipseBox, .. } => Icon::EllipseBox,
                 Tool::Polygon { .. } => Icon::Polygon,
                 Tool::Slot { middle: true, .. } => Icon::SlotCenter,
                 Tool::Slot { .. } => Icon::Slot,

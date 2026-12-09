@@ -251,7 +251,8 @@ impl Workspace {
     /// The first picked corner's arc: its corner, the bisector into the arc's middle (unit, plane coordinates), and
     /// how far the middle sits from the corner per unit of radius.
     fn fillet_frame(&self) -> Option<(DVec2, DVec2, f64)> {
-        let (Tool::SketchFillet { corners, .. }, Some(sk)) = (&self.tool, self.session.active_sketch()) else { return None };
+        let (Tool::SketchFillet { corners, chamfer, .. }, Some(sk)) = (&self.tool, self.session.active_sketch()) else { return None };
+        let chamfer = *chamfer;
         let p = *corners.first()?;
         let far: Vec<DVec2> = sk
             .entities
@@ -266,14 +267,15 @@ impl Workspace {
         let (u, v) = ((fa - p).try_normalize()?, (fb - p).try_normalize()?);
         let half = u.dot(v).clamp(-1.0, 1.0).acos() / 2.0;
         let bis = (u + v).try_normalize()?;
-        (half.sin() > 1e-6).then(|| (p, bis, 1.0 / half.sin() - 1.0))
+        // A chamfer's cut has its middle half-way between the two points `d` along each side.
+        (half.sin() > 1e-6).then(|| (p, bis, if chamfer { half.cos() } else { 1.0 / half.sin() - 1.0 }))
     }
 
     /// Sketch Fillet's ↖↘ handle on the first corner's arc with "R …" on a leader; dragging it along the bisector
     /// sets the radius. Cancel / Done at the bottom.
     pub(super) fn sketch_fillet_handle(&mut self, ui: &mut Ui) {
-        let Tool::SketchFillet { radius, corners, .. } = &self.tool else { return };
-        let (radius, any) = (*radius, !corners.is_empty());
+        let Tool::SketchFillet { radius, corners, chamfer, .. } = &self.tool else { return };
+        let (radius, any, chamfer) = (*radius, !corners.is_empty(), *chamfer);
         if let (Some((p, bis, k)), Some(pl)) = (self.fillet_frame(), self.sketch_plane()) {
             let r = self.numeric.as_deref().and_then(|t| self.eval_typed(t)).map(f64::abs).unwrap_or(radius);
             let mid = p + bis * r * k;
@@ -288,7 +290,11 @@ impl Workspace {
                     painter.line_segment([sm, tip], Stroke::new(2.5, col));
                     painter.add(egui::Shape::convex_polygon(vec![tip + d * 3.0 * s, tip + n * 4.0, tip - n * 4.0], col, Stroke::NONE));
                 }
-                let text = format!("R {}", format_length(r, self.session.doc.units));
+                let text = if chamfer {
+                    format_length(r, self.session.doc.units)
+                } else {
+                    format!("R {}", format_length(r, self.session.doc.units))
+                };
                 leader_dim(&painter, sm + n * 40.0, sm + n * 14.0, &text, self.numeric.as_deref(), true);
                 // Where leader_dim puts the label: past the leader's tail, along it.
                 let label = sm + n * 14.0 - n * 48.0 - n * (text.chars().count() as f32 * 3.6 + 5.0);
