@@ -9151,3 +9151,109 @@ msgstr "Trascina la freccia per impostare la distanza; fai clic sugli angoli per
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Chamfer cuts corners inside a sketch: start one first"
 msgstr "Lo smusso taglia gli angoli in uno schizzo: iniziane prima uno"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "Piatti"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "Nuovo piatto"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "Piatto {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "Dove ci sta"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "Lascia che i suoi oggetti vadano ovunque"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "Rimuovi piatto"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "Ancora niente su questo piatto"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "non ci sta"
+
+msgid "{#} parts"
+msgstr "{#} parti"
+
+msgid "{} + {#} parts"
+msgstr "{} + {#} parti"
+
+msgid "{#} colors, {#} slots"
+msgstr "{#} colori, {#} slot"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "Non resta spazio per la torre di spurgo"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "Stampa come un solo oggetto"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "Stampa le sue parti separatamente"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "Orientamento migliore per tutto"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "Ridisponi tutti i piatti"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "Base piccola (aggiungi un brim)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "Colori per piatto"
+
+msgid "{#} over {#}"
+msgstr "{#} oltre {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "Spazio per la torre di spurgo"
+
+msgid "{#} plates full"
+msgstr "{#} piatti pieni"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "Slot filamento"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "Seleziona un oggetto per appoggiarlo in un altro modo"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "Fai clic su una faccia piana su cui appoggiare l’oggetto"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "Usa la disposizione di stampa"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "Disposto sui piatti come nell’area Stampa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "fino a {#} mm"

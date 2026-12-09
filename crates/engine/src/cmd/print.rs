@@ -1,11 +1,12 @@
-//! The Print workspace's commands: check bodies for printing, find the best way down, set a body's print pose, cut
+//! The Print workspace's commands: check print objects for printing, find the best way down, set an object's print
+//! pose (or every object's at once), lay objects out on plates, join bodies into one object or part them, cut
 //! teardrop holes, chamfer the base, make a fit-test coupon, snap colours to real spools, list printers and spools.
 
 use glam::{DQuat, DVec3};
 use serde_json::{Value, json};
 
 use super::{CommandSpec, model};
-use crate::print::{self, analysis, mesh::PMesh, orient, printers, spools};
+use crate::print::{self, analysis, mesh::PMesh, objects, orient, printers, spools};
 use crate::{EngineError, Params, Result, Session};
 use shapecraft_doc::{ItemId, Pick};
 
@@ -25,7 +26,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Print/Check for Printing",
             shortcut: None,
             help: "How bodies will print in their print pose: overhangs, bridges, islands, thin walls, narrow gaps, clearances between parts, the plate, filament",
-            params: r#"{"items": [ids]? (default: the selected bodies, else every visible one), "printer": id? (print_printers; default bambu-h2s), "size": [x, y, z]? (a custom printer), "overhang": 45 (degrees from vertical), "bridge": 15 (mm), "wall": 0.8, "gap": 0.2, "layer": 0.2, "density": 1.24 (g/cm³), "price": 20 (per kg), "infill": 0.15, "walls": 2}"#,
+            params: r#"{"items": [ids]? (default: the selected bodies, else every visible one), "printer": id? (print_printers; default bambu-h2s), "size": [x, y, z]? (a custom printer), "slots": 4 (filament slots per plate, 0 any), "overhang": 45 (degrees from vertical), "bridge": 15 (mm), "wall": 0.8, "gap": 0.2, "layer": 0.2, "density": 1.24 (g/cm³), "price": 20 (per kg), "infill": 0.15, "walls": 2}"#,
             modifies: false,
             enabled: has_bodies,
             run: check,
@@ -51,6 +52,50 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             modifies: true,
             enabled: has_bodies,
             run: pose_cmd,
+        },
+        CommandSpec {
+            id: "print_orient_all",
+            label: "Best Orientation for Everything",
+            menu: "Print/Best Orientation for Everything",
+            shortcut: None,
+            help: "Lay every print object down its best way (least support, low, steady); the model itself doesn't turn",
+            params: r#"{"items": [ids]? (default: every shown body), "overhang": 45, "printer": id?}"#,
+            modifies: true,
+            enabled: has_bodies,
+            run: orient_all,
+        },
+        CommandSpec {
+            id: "print_plates",
+            label: "Plates",
+            menu: "",
+            shortcut: None,
+            help: "The print objects laid out on the printer's plates: each plate's name, objects and colours",
+            params: r#"{"items": [ids]? (default: every shown body), "printer": id?, "size": [x, y, z]?, "slots": 4 (filament slots per plate, 0 any)}"#,
+            modifies: false,
+            enabled: |_| true,
+            run: plates_cmd,
+        },
+        CommandSpec {
+            id: "print_plate",
+            label: "Arrange All Plates Again",
+            menu: "",
+            shortcut: None,
+            help: "Add, rename or remove a plate, move objects onto one, or let them go wherever they fit",
+            params: r#"{"action": "add" | "rename" | "remove" | "move" | "auto" (default: move with a plate, else auto), "plate": n (from 0), "name": text (rename), "items": [ids] (move, auto; a part moves its whole object; auto without items: every object), "layout": [[main body ids] per plate]? (move: keep these where they are), "count": n? (add: the plates there are now)}"#,
+            modifies: true,
+            enabled: |_| true,
+            run: plate_cmd,
+        },
+        CommandSpec {
+            id: "print_join",
+            label: "Print Together",
+            menu: "",
+            shortcut: None,
+            help: "Print bodies as one object (the first one's, or \"with\"'s), or each on its own (\"apart\")",
+            params: r#"{"items": [ids]? (default: the selected bodies), "with": id?, "apart": false}"#,
+            modifies: true,
+            enabled: has_bodies,
+            run: join_cmd,
         },
         CommandSpec {
             id: "print_teardrop",
@@ -190,6 +235,40 @@ fn v3(v: DVec3) -> [f64; 3] {
     [r(v.x), r(v.y), r(v.z)]
 }
 
+/// Every shown body (or "items"), for the commands that work on the whole job.
+fn all_or_items(s: &Session, p: &Params) -> Result<Vec<ItemId>> {
+    let ids = if p.has("items") { p.ids("items")? } else { s.doc.bodies.iter().filter(|b| s.doc.item_shown(b.id)).map(|b| b.id).collect() };
+    for id in &ids {
+        s.doc.body(*id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
+    }
+    Ok(ids)
+}
+
+/// The object a body prints in (worked out among the bodies near it).
+fn object_of(s: &Session, body: ItemId) -> objects::ObjectSpec {
+    let near: Vec<ItemId> = match s.doc.body(body).and_then(|b| b.mesh.bounds()) {
+        Some((lo, hi)) => {
+            let grow = |v: [f32; 3], d: f32| v.map(|x| x + d);
+            let (lo, hi) = (grow(lo, -1.0), grow(hi, 1.0));
+            s.doc
+                .bodies
+                .iter()
+                .filter(|o| o.mesh.bounds().is_some_and(|(a, b)| (0..3).all(|k| a[k] <= hi[k] && b[k] >= lo[k])))
+                .map(|o| o.id)
+                .collect()
+        }
+        None => vec![body],
+    };
+    print::print_objects(s, &near)
+        .into_iter()
+        .find(|o| o.parts.contains(&body))
+        .unwrap_or(objects::ObjectSpec { root: body, parts: vec![body] })
+}
+
+fn part_meshes<'a>(s: &'a Session, o: &objects::ObjectSpec) -> Vec<&'a shapecraft_kernel::Mesh> {
+    o.parts.iter().filter_map(|id| s.doc.body(*id)).map(|b| b.mesh.as_ref()).collect()
+}
+
 fn check(s: &mut Session, p: &Params) -> Result<Value> {
     let ids = chosen(s, p)?;
     let lim = limits(p)?;
@@ -198,55 +277,79 @@ fn check(s: &mut Session, p: &Params) -> Result<Value> {
     if ![density, price, infill, walls].iter().all(|v| v.is_finite() && *v >= 0.0) {
         return Err(EngineError::BadParams("density, price, infill and walls must be zero or more".into()));
     }
-    let mut bodies = Vec::new();
-    let mut models = Vec::new();
-    for id in &ids {
-        let Some(b) = s.doc.body(*id) else { continue };
-        let pm = PMesh::new(&b.mesh, s.doc.print.pose(*id));
-        let f = analysis::analyze(&pm, &lim);
+    let slots = slots(p)?;
+    let layout = print::print_layout(s, &ids, lim.bed, slots as usize);
+    let mut objs = Vec::new();
+    for o in &layout.objects {
+        let root = o.object.root;
+        let Some(b) = s.doc.body(root) else { continue };
+        let f = objects::analyze(&part_meshes(s, &o.object), s.doc.print.pose(root), &lim);
         let e = analysis::estimate(&f, &lim, density, price, infill, walls);
-        let holes = print::side_holes(s, *id, 1.5)?;
-        bodies.push(json!({
-            "body": id.0,
+        let holes: usize = o.object.parts.iter().map(|id| print::side_holes(s, *id, 1.5).map_or(0, |h| h.len())).sum();
+        objs.push(json!({
+            "body": root.0,
             "name": b.name,
-            "posed": s.doc.print.has_pose(*id),
-            "size": v3(f.hi - f.lo),
+            "parts": o.object.parts.iter().map(|id| id.0).collect::<Vec<_>>(),
+            "plate": o.plate,
+            "on_plate": o.on_plate,
+            "posed": s.doc.print.has_pose(root),
+            "size": v3(o.size),
             "fits": f.fits,
             "turn_to_fit": f.turn_to_fit,
             "support_area": f.support_area.round(),
             "support_volume": f.support_volume.round(),
             "steep_triangles": f.steep.len(),
             "contact_area": f.contact_area.round(),
+            "small_footprint": analysis::small_footprint(&f),
             "bridges": f.spans.iter().filter(|x| x.kind == analysis::SpanKind::Bridge).map(|x| json!({"length": (x.length * 10.0).round() / 10.0, "at": v3(x.center), "too_long": x.length > lim.bridge})).collect::<Vec<_>>(),
             "ledges": f.spans.iter().filter(|x| x.kind == analysis::SpanKind::Ledge).map(|x| json!({"length": (x.length * 10.0).round() / 10.0, "at": v3(x.center)})).collect::<Vec<_>>(),
             "islands": f.islands.iter().map(|q| v3(*q)).collect::<Vec<_>>(),
             "thin_walls": f.thin.len(),
             "thinnest": f.thin.iter().map(|x| x.1).fold(f64::INFINITY, f64::min).min(1e9),
             "narrow_gaps": f.narrow.len(),
-            "side_holes": holes.iter().map(|h| json!({"face": h.face, "radius": (h.radius * 100.0).round() / 100.0})).collect::<Vec<_>>(),
+            "side_holes": holes,
             "volume": f.volume.round(),
             "grams": (e.grams * 10.0).round() / 10.0,
             "meters": (e.meters * 100.0).round() / 100.0,
             "cost": (e.cost * 100.0).round() / 100.0,
             "minutes": e.minutes.round(),
         }));
-        models.push(PMesh::new(&b.mesh, DQuat::IDENTITY));
     }
+    // Tight fits between different objects (a part sits against its own object on purpose).
+    let models: Vec<PMesh> = ids.iter().filter_map(|id| s.doc.body(*id)).map(|b| PMesh::new(&b.mesh, DQuat::IDENTITY)).collect();
+    let same = |a: ItemId, b: ItemId| layout.placed(a).is_some_and(|o| o.object.parts.contains(&b));
     let clear: Vec<Value> = analysis::clearances(&models, lim.gap.max(0.05), 1.0)
         .into_iter()
-        .filter(|c| c.overlap || c.min < lim.gap)
+        .filter(|c| (c.overlap || c.min < lim.gap) && !same(ids[c.a], ids[c.b]))
         .map(|c| json!({ "a": ids[c.a].0, "b": ids[c.b].0, "min_gap": (c.min * 1000.0).round() / 1000.0, "overlap": c.overlap }))
         .collect();
-    Ok(json!({ "bodies": bodies, "clearances": clear, "limits": lim }))
+    let plates: Vec<Value> = layout
+        .plates
+        .iter()
+        .enumerate()
+        .map(|(i, pl)| {
+            json!({
+                "name": pl.name,
+                "objects": layout.objects.iter().filter(|o| o.plate == i).map(|o| o.object.root.0).collect::<Vec<_>>(),
+                "colors": pl.colours.len(),
+                "too_many_colors": slots > 0 && pl.colours.len() > slots,
+                "prime_tower": pl.tower,
+                "no_tower_room": pl.no_tower_room,
+            })
+        })
+        .collect();
+    Ok(json!({ "objects": objs, "bodies": objs, "plates": plates, "clearances": clear, "limits": lim }))
 }
 
 fn orient_cmd(s: &mut Session, p: &Params) -> Result<Value> {
     let id = one_body(s, p)?;
     let lim = limits(p)?;
     let keep = p.f64_or("keep", 5.0)?.clamp(1.0, 20.0) as usize;
-    let b = s.doc.body(id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
-    let pm = PMesh::new(&b.mesh, DQuat::IDENTITY);
-    let poses = orient::best_poses(&pm, &lim, keep);
+    let o = object_of(s, id);
+    let meshes = part_meshes(s, &o);
+    let poses = objects::best_poses(&meshes, &lim, keep);
+    let (merged, _) = objects::merged(&meshes);
+    let pm = PMesh::new(&merged, DQuat::IDENTITY);
     let as_modelled = orient::score(
         &pm,
         DVec3::NEG_Z,
@@ -256,7 +359,184 @@ fn orient_cmd(s: &mut Session, p: &Params) -> Result<Value> {
         (pm.hi - pm.lo).length().max(1e-9),
         1,
     );
-    Ok(json!({ "body": id.0, "poses": poses, "as_modelled": as_modelled }))
+    Ok(json!({ "body": o.root.0, "parts": o.parts.iter().map(|i| i.0).collect::<Vec<_>>(), "poses": poses, "as_modelled": as_modelled }))
+}
+
+fn orient_all(s: &mut Session, p: &Params) -> Result<Value> {
+    let ids = all_or_items(s, p)?;
+    let lim = limits(p)?;
+    let objs = print::print_objects(s, &ids);
+    let mut turned = Vec::new();
+    for o in &objs {
+        let best = objects::best_poses(&part_meshes(s, o), &lim, 1);
+        if let Some(b) = best.first() {
+            let q = orient::quat(b);
+            if q.angle_between(s.doc.print.pose(o.root)) > 1e-6 {
+                turned.push(o.root.0);
+            }
+            s.doc.print.set_pose(o.root, q);
+        }
+    }
+    Ok(json!({ "objects": objs.len(), "turned": turned }))
+}
+
+/// The filament slots a plate may use ("slots", default 4: one AMS; 0 for any number).
+pub fn slots(p: &Params) -> Result<usize> {
+    let n = p.f64_or("slots", 4.0)?;
+    if !(n.is_finite() && (0.0..=64.0).contains(&n)) {
+        return Err(EngineError::BadParams("slots must be 0 to 64".into()));
+    }
+    Ok(n as usize)
+}
+
+fn plates_cmd(s: &mut Session, p: &Params) -> Result<Value> {
+    let ids = all_or_items(s, p)?;
+    let lim = limits(p)?;
+    let layout = print::print_layout(s, &ids, lim.bed, slots(p)?);
+    let plates: Vec<Value> = layout
+        .plates
+        .iter()
+        .enumerate()
+        .map(|(i, pl)| {
+            let objs: Vec<Value> = layout
+                .objects
+                .iter()
+                .filter(|o| o.plate == i)
+                .map(|o| {
+                    json!({
+                        "body": o.object.root.0,
+                        "name": s.doc.body(o.object.root).map(|b| b.name.clone()),
+                        "parts": o.object.parts.iter().map(|x| x.0).collect::<Vec<_>>(),
+                        "on_plate": o.on_plate,
+                        "kept": s.doc.print.pin(o.object.root).is_some(),
+                        "size": v3(o.size),
+                    })
+                })
+                .collect();
+            json!({ "name": pl.name, "origin": [pl.origin.x, pl.origin.y], "objects": objs, "colors": pl.colours.len(), "prime_tower": pl.tower, "no_tower_room": pl.no_tower_room })
+        })
+        .collect();
+    Ok(json!({ "plates": plates, "bed": lim.bed }))
+}
+
+fn plate_index(p: &Params) -> Result<usize> {
+    let n = p.f64("plate")?;
+    if !(n.is_finite() && n >= 0.0 && (n as usize) < shapecraft_doc::print::MAX_PLATES) {
+        return Err(EngineError::BadParams(format!("plate must be 0 to {}", shapecraft_doc::print::MAX_PLATES - 1)));
+    }
+    Ok(n as usize)
+}
+
+fn plate_cmd(s: &mut Session, p: &Params) -> Result<Value> {
+    let action = p.opt_str("action").unwrap_or(if p.has("plate") { "move" } else { "auto" }).to_string();
+    let roots = |s: &Session, p: &Params| -> Result<Vec<ItemId>> {
+        let mut out: Vec<ItemId> = Vec::new();
+        for id in p.ids("items")? {
+            s.doc.body(id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
+            let r = object_of(s, id).root;
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        Ok(out)
+    };
+    match action.as_str() {
+        "add" => {
+            let count = if p.has("count") { p.f64("count")?.clamp(0.0, 1000.0) as usize } else { s.doc.print.plates.len() };
+            let at = count.max(s.doc.print.plates.len());
+            if at >= shapecraft_doc::print::MAX_PLATES {
+                return Err(EngineError::NotAvailable(format!("a project holds at most {} plates", shapecraft_doc::print::MAX_PLATES)));
+            }
+            while s.doc.print.plates.len() <= at {
+                s.doc.print.plates.push(Default::default());
+            }
+            Ok(json!({ "plate": at }))
+        }
+        "rename" => {
+            let i = plate_index(p)?;
+            let name = p.opt_str("name").unwrap_or("").to_string();
+            s.doc.print.rename_plate(i, &name);
+            Ok(json!({ "plate": i, "name": s.doc.print.plate_name(i) }))
+        }
+        "remove" => {
+            let i = plate_index(p)?;
+            s.doc.print.remove_plate(i);
+            Ok(json!({ "removed": i }))
+        }
+        "move" => {
+            let i = plate_index(p)?;
+            let list = roots(s, p)?;
+            // Everything else stays on the plate it's on now (as laid out before this move), so moving one object
+            // doesn't send the rest elsewhere.
+            if p.has("layout") {
+                let plates: Vec<Vec<u64>> = p.parse("layout")?;
+                for (k, ids) in plates.iter().enumerate().take(shapecraft_doc::print::MAX_PLATES) {
+                    for id in ids {
+                        let id = ItemId(*id);
+                        if s.doc.body(id).is_some() && s.doc.print.pin(id).is_none() && !list.contains(&id) {
+                            s.doc.print.set_pin(id, Some(k));
+                        }
+                    }
+                }
+            }
+            for r in &list {
+                s.doc.print.set_pin(*r, Some(i));
+            }
+            Ok(json!({ "plate": i, "objects": list.iter().map(|r| r.0).collect::<Vec<_>>() }))
+        }
+        "auto" => {
+            if p.has("items") {
+                for r in roots(s, p)? {
+                    s.doc.print.set_pin(r, None);
+                }
+            } else {
+                s.doc.print.pins.clear();
+            }
+            Ok(json!({ "pins": s.doc.print.pins.len() }))
+        }
+        other => Err(EngineError::BadParams(format!("unknown action '{other}' (add, rename, remove, move, auto)"))),
+    }
+}
+
+fn join_cmd(s: &mut Session, p: &Params) -> Result<Value> {
+    // Without items: the selected bodies (never every body, which would weld the whole model into one object).
+    let ids = if p.has("items") {
+        p.ids("items")?
+    } else {
+        let mut v: Vec<ItemId> = Vec::new();
+        for b in s.selection.iter().filter_map(Pick::body) {
+            if !v.contains(&b) {
+                v.push(b);
+            }
+        }
+        v
+    };
+    for id in &ids {
+        s.doc.body(*id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
+    }
+    let apart = p.bool_or("apart", false);
+    if ids.is_empty() || !apart && ids.len() < 2 && !p.has("with") {
+        return Err(EngineError::BadParams(
+            if apart { "Select the bodies to print on their own" } else { "Select two or more bodies to print as one object" }.into(),
+        ));
+    }
+    if apart {
+        for id in &ids {
+            s.doc.print.join(*id, None);
+        }
+        return Ok(json!({ "apart": ids.len() }));
+    }
+    let with =
+        if p.has("with") { p.id("with")? } else { *ids.first().ok_or_else(|| EngineError::BadParams("give the bodies to join".into()))? };
+    s.doc.body(with).ok_or_else(|| EngineError::BadParams(format!("no body {}", with.0)))?;
+    let mut n = 0;
+    for id in ids.iter().filter(|id| **id != with) {
+        s.doc.print.join(*id, Some(with));
+        n += 1;
+    }
+    // The one they join prints with them, whatever it was set to before.
+    s.doc.print.apart.retain(|a| *a != with);
+    Ok(json!({ "joined": n, "with": with.0 }))
 }
 
 fn pose_cmd(s: &mut Session, p: &Params) -> Result<Value> {
@@ -277,11 +557,19 @@ fn pose_cmd(s: &mut Session, p: &Params) -> Result<Value> {
         }
         print::pose_for(d)
     };
+    let mut roots: Vec<ItemId> = Vec::new();
     for id in &ids {
         s.doc.body(*id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
-        s.doc.print.set_pose(*id, q);
+        // A part turns with its whole object: the pose is the object's.
+        let r = if p.bool_or("as_object", true) { object_of(s, *id).root } else { *id };
+        if !roots.contains(&r) {
+            roots.push(r);
+        }
     }
-    Ok(json!({ "posed": ids.len(), "quat": [q.x, q.y, q.z, q.w] }))
+    for r in &roots {
+        s.doc.print.set_pose(*r, q);
+    }
+    Ok(json!({ "posed": roots.len(), "objects": roots.iter().map(|r| r.0).collect::<Vec<_>>(), "quat": [q.x, q.y, q.z, q.w] }))
 }
 
 fn teardrop_cmd(s: &mut Session, p: &Params) -> Result<Value> {

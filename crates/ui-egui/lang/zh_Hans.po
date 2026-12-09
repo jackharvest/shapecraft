@@ -9151,3 +9151,109 @@ msgstr "拖动箭头设置距离；点击角来添加或移除。"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Chamfer cuts corners inside a sketch: start one first"
 msgstr "倒角会切掉草图中的角：请先开始一个草图"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "打印板"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "新建打印板"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "打印板 {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "放得下的地方"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "让其中对象随意放置"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "移除打印板"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "此打印板上还没有对象"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "放不下"
+
+msgid "{#} parts"
+msgstr "{#} 个零件"
+
+msgid "{} + {#} parts"
+msgstr "{} + {#} 个零件"
+
+msgid "{#} colors, {#} slots"
+msgstr "{#} 种颜色，{#} 个槽位"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "没有空间放置擦拭塔"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "作为一个对象打印"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "分别打印其零件"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "全部使用最佳朝向"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "重新排列所有打印板"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "底面太小（添加裙边）"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "每个打印板的颜色"
+
+msgid "{#} over {#}"
+msgstr "{#} 个超过 {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "擦拭塔空间"
+
+msgid "{#} plates full"
+msgstr "{#} 个打印板已满"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "耗材槽位"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "选择一个对象以换一种方式放置"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "点击一个平面作为对象的底面"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "使用打印布局"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "按打印工作区的样子放在打印板上"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "最长 {#} mm"

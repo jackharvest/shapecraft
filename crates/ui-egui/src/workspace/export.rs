@@ -193,6 +193,8 @@ pub struct ExportDialog {
     /// Some body has a print orientation (Print workspace): mesh files for printing can be written in it.
     pub has_poses: bool,
     pub print_pose: bool,
+    /// Filament slots per plate (the Print workspace's), for laying objects out on plates.
+    pub slots: usize,
     /// The printer the Print workspace uses (its plate lays the bodies out), and a custom one's size.
     pub printer: String,
     pub printer_size: [f64; 3],
@@ -236,6 +238,7 @@ impl ExportDialog {
             selection_only: false,
             has_poses: false,
             print_pose: true,
+            slots: 4,
             printer: String::new(),
             printer_size: [256.0; 3],
             go: false,
@@ -311,6 +314,7 @@ impl ExportDialog {
             p["print_pose"] = serde_json::json!(true);
             p["printer"] = serde_json::json!(self.printer);
             p["size"] = serde_json::json!(self.printer_size);
+            p["slots"] = serde_json::json!(self.slots);
         }
         if matches!(
             f,
@@ -529,7 +533,7 @@ fn settings(d: &mut ExportDialog, ui: &mut Ui, p: &egui::Painter, f: Format, k: 
             let r = row(&mut y, CARD_H);
             if paint {
                 card(p, r);
-                label(p, r.left() + 10.0, r.center().y, "Use Print Orientation", Some("Laid on the plate as in the Print workspace"));
+                label(p, r.left() + 10.0, r.center().y, "Use Print Layout", Some("Laid on the plates as in the Print workspace"));
                 switch(ui, p, r.right() - 10.0, r.center().y, ("exp-pose", k), &mut d.print_pose);
             }
         }

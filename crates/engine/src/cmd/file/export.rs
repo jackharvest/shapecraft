@@ -466,6 +466,11 @@ fn export_iges(s: &mut Session, p: &Params) -> Result<Value> {
 /// The bodies a mesh export writes, at the asked resolution ("low" re-meshes coarser; "high" is the view's mesh) or
 /// tolerance, with their appearance colors unless "colors" is false.
 fn export_bodies<'a>(s: &'a Session, p: &Params) -> Result<Vec<formats::ExportBody<'a>>> {
+    Ok(export_bodies_laid_out(s, p)?.0)
+}
+
+/// [`export_bodies`], and with "print_pose" the plates they're laid out on.
+fn export_bodies_laid_out<'a>(s: &'a Session, p: &Params) -> Result<(Vec<formats::ExportBody<'a>>, Option<crate::print::plates::Layout>)> {
     let tolerance = match p.opt_str("resolution") {
         _ if p.has("tolerance") => {
             let t = p.f64("tolerance")?;
@@ -481,17 +486,17 @@ fn export_bodies<'a>(s: &'a Session, p: &Params) -> Result<Vec<formats::ExportBo
     let angle = |t: f64| (0.35 * (t / project::deflection()).sqrt()).clamp(0.1, 0.8);
     let colors = p.bool_or("colors", true);
     let chosen = chosen_bodies(s, p)?;
-    // In each body's print pose, laid out on the plate as the Print workspace shows it.
-    let posed: Option<std::collections::HashMap<shapecraft_doc::ItemId, Arc<shapecraft_kernel::Mesh>>> = if p.bool_or("print_pose", false) {
+    // In each object's print pose, laid out on the plates as the Print workspace shows them.
+    let layout = if p.bool_or("print_pose", false) {
         let lim = crate::cmd::print::limits(p)?;
         let ids: Vec<_> = chosen.iter().map(|b| b.id).collect();
-        Some(crate::print::slicer_meshes(s, &ids, [lim.bed[0], lim.bed[1]]).into_iter().collect())
+        Some(crate::print::print_layout(s, &ids, lim.bed, crate::cmd::print::slots(p)?))
     } else {
         None
     };
     // 3MF carries face colours by default (per triangle); the other formats only when asked.
     let paint_default = p.opt_str("path").is_some_and(|f| f.to_ascii_lowercase().ends_with(".3mf"));
-    chosen
+    let bodies = chosen
         .into_iter()
         .map(|b| {
             let plain = shapecraft_doc::Appearance { color: [0.7, 0.7, 0.72], gloss: 0.3, ..Default::default() };
@@ -500,21 +505,9 @@ fn export_bodies<'a>(s: &'a Session, p: &Params) -> Result<Vec<formats::ExportBo
                 Some(t) if !b.is_mesh() => Arc::new(s.kernel.mesh_within(&b.shape, t, angle(t))?),
                 _ => b.mesh.clone(),
             };
-            let mesh = match posed.as_ref().and_then(|m| m.get(&b.id)) {
-                // The posed mesh has the view's triangles; a re-meshed export is turned the same way.
-                Some(placed) if Arc::ptr_eq(&mesh, &b.mesh) => placed.clone(),
-                Some(placed) => {
-                    let q = s.doc.print.pose(b.id);
-                    let turned = crate::print::posed_mesh(&mesh, q, None);
-                    let shift = match (placed.bounds(), turned.bounds()) {
-                        (Some((a, c)), Some((lo, hi))) => [(a[0] + c[0] - lo[0] - hi[0]) * 0.5, (a[1] + c[1] - lo[1] - hi[1]) * 0.5],
-                        _ => [0.0, 0.0],
-                    };
-                    Arc::new(shapecraft_kernel::Mesh {
-                        positions: turned.positions.iter().map(|v| [v[0] + shift[0], v[1] + shift[1], v[2]]).collect(),
-                        ..turned
-                    })
-                }
+            let placed = layout.as_ref().and_then(|l| l.placed(b.id));
+            let mesh = match placed {
+                Some(o) => Arc::new(crate::print::plates::place_mesh(&mesh, o.turn, o.shift)),
                 None => mesh,
             };
             let paint = if p.bool_or("vertex_colors", paint_default) && colors && !b.face_colors.is_empty() {
@@ -532,7 +525,9 @@ fn export_bodies<'a>(s: &'a Session, p: &Params) -> Result<Vec<formats::ExportBo
             } else {
                 Vec::new()
             };
+            let group = layout.as_ref().and_then(|l| l.objects.iter().position(|o| o.object.parts.contains(&b.id)));
             Ok(formats::ExportBody {
+                group,
                 paint,
                 name: &b.name,
                 mesh,
@@ -545,7 +540,8 @@ fn export_bodies<'a>(s: &'a Session, p: &Params) -> Result<Vec<formats::ExportBo
                 emission: look.emission,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok((bodies, layout))
 }
 
 pub(super) fn write_file(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
@@ -565,8 +561,14 @@ fn export_obj(s: &mut Session, p: &Params) -> Result<Value> {
 
 fn export_3mf(s: &mut Session, p: &Params) -> Result<Value> {
     let path = path_param(p, "path")?;
-    let bodies = export_bodies(s, p)?;
-    let bytes = formats::write_3mf(&bodies).ok_or_else(|| EngineError::BadParams("the model is too large for a 3MF file".into()))?;
+    let (bodies, layout) = export_bodies_laid_out(s, p)?;
+    // Laid out for printing: each print object one object of the file (its bodies its parts), on its plate.
+    let print = layout.map(|l| formats::PrintGroups {
+        objects: l.objects.iter().map(|o| (s.doc.body(o.object.root).map(|b| b.name.clone()).unwrap_or_default(), o.plate)).collect(),
+        plates: l.plates.iter().map(|pl| pl.name.clone()).collect(),
+    });
+    let bytes = formats::write_3mf_print(&bodies, print.as_ref())
+        .ok_or_else(|| EngineError::BadParams("the model is too large for a 3MF file".into()))?;
     write_file(&path, &bytes)?;
     Ok(json!({ "path": path, "bodies": bodies.len() }))
 }

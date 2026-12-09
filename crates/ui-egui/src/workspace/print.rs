@@ -1,7 +1,8 @@
-//! The Print workspace: the bodies laid on a printer's plate in their print poses, painted where they'll need
-//! support, bridge too far, start in mid-air, have walls too thin or gaps too narrow, or sit too close to each other;
-//! a panel to pick the printer, find the best way down, fix holes and the base, match colours to real spools,
-//! estimate filament and send it all to the slicer.
+//! The Print workspace: the bodies gathered into print objects (an inlay prints with the body it sits in), each
+//! laid down in its print pose on as many of the printer's plates as they need, painted where they'll need support,
+//! bridge too far, start in mid-air, have walls too thin or gaps too narrow, or sit too close to each other; a panel
+//! to pick the printer, sort objects onto plates, find the best way down, fix holes and the base, match colours to
+//! real spools, estimate filament and send it all to the slicer. The model itself never moves.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -13,7 +14,9 @@ use serde_json::json;
 use shapecraft_doc::{Appearance, Body, Decal, DecalImage, Document, ItemId, Pick};
 use shapecraft_engine::print::analysis::{self, Clearance, Findings, Limits, SpanKind};
 use shapecraft_engine::print::mesh::PMesh;
+use shapecraft_engine::print::objects;
 use shapecraft_engine::print::orient::{self, Pose};
+use shapecraft_engine::print::plates::{self as layout_mod, Layout, Placed};
 use shapecraft_engine::print::printers::{self, Plate, Printer};
 use shapecraft_engine::print::spools;
 use shapecraft_kernel::Mesh;
@@ -23,11 +26,20 @@ use super::Workspace;
 use crate::settings::PrintPrefs;
 use crate::theme::{self, Tokens, radius};
 
-/// Ids the plate uses in the Print workspace's own scene (far from any real item, under bit 48: the renderer keys
-/// bodies by id × 4).
+/// Ids the plates use in the Print workspace's own scene (far from any real item, under bit 48: the renderer keys
+/// bodies by id × 4): plate `i` is PLATE_BODY + 3i, its picture and decal the two after.
 pub const PLATE_BODY: ItemId = ItemId((1 << 46) + 101);
-const PLATE_IMAGE: ItemId = ItemId((1 << 46) + 102);
-const PLATE_DECAL: ItemId = ItemId((1 << 46) + 103);
+const PLATE_IDS: u64 = 3 * shapecraft_doc::print::MAX_PLATES as u64;
+
+/// Whether an id in the Print scene is a plate's.
+pub fn is_plate(id: ItemId) -> bool {
+    (PLATE_BODY.0..PLATE_BODY.0 + PLATE_IDS).contains(&id.0)
+}
+
+fn plate_ids(i: usize) -> (ItemId, ItemId, ItemId) {
+    let b = PLATE_BODY.0 + 3 * i as u64;
+    (ItemId(b), ItemId(b + 1), ItemId(b + 2))
+}
 /// Pixels per millimetre of the plate's picture.
 const PLATE_PX: f64 = 3.0;
 
@@ -46,14 +58,22 @@ pub enum PrintMenu {
     Printer,
     Slicer,
     Material,
+    /// Which plate the selected object goes on.
+    MoveTo,
+    /// A plate's own menu (rename, take away, let its objects go anywhere).
+    Plate(usize),
 }
+
+/// An object's checks, worked out in its print pose (turned, not yet moved onto its plate): the parts as one mesh,
+/// and what was found on it.
+type ObjectFindings = Arc<(PMesh, Findings)>;
 
 #[derive(Default)]
 pub struct PrintWs {
-    /// Picking a face to lay the selected body on.
+    /// Picking a face to lay the selected object on.
     pub lay_on_face: bool,
-    /// The best poses found for a body (its id and mesh), best first.
-    pub poses: Option<(ItemId, usize, Vec<Pose>)>,
+    /// The best poses found for an object (its main body and parts' meshes), best first.
+    pub poses: Option<(ItemId, u64, Vec<Pose>)>,
     /// A pose under the pointer in the list: shown on the plate until the pointer leaves.
     pub hover_pose: Option<(ItemId, DQuat)>,
     /// The pop-down open in the panel and the row it hangs from.
@@ -61,13 +81,18 @@ pub struct PrintWs {
     pub limits_open: bool,
     /// Sections folded shut (by their title).
     pub closed: Vec<&'static str>,
-    /// The camera was fitted to the plate since the workspace opened.
+    /// The camera was fitted to the plates since the workspace opened.
     pub framed: bool,
+    /// The plate looked at (framed from the list, or clicked).
+    pub plate: usize,
+    /// A plate's name being typed.
+    pub renaming: Option<(usize, String)>,
     pub(super) scene: Option<(u64, Arc<Document>)>,
-    findings: HashMap<u64, Arc<Findings>>,
+    layout: Option<(u64, Arc<Layout>)>,
+    findings: HashMap<u64, ObjectFindings>,
     clearances: Option<(u64, Gaps)>,
     holes: HashMap<(ItemId, u64), usize>,
-    plate: Option<(u64, Picture)>,
+    pictures: HashMap<u64, Picture>,
     /// Where each body sits in the scene (its turn, then the shift onto the plate).
     placed: HashMap<ItemId, (DQuat, DVec3)>,
 }
@@ -75,8 +100,8 @@ pub struct PrintWs {
 impl PrintWs {
     /// Drops everything worked out (the workspace was left).
     pub fn reset(&mut self) {
-        let plate = self.plate.take();
-        *self = PrintWs { plate, ..Default::default() };
+        let pictures = std::mem::take(&mut self.pictures);
+        *self = PrintWs { pictures, ..Default::default() };
     }
 }
 
@@ -89,6 +114,11 @@ pub fn printer(p: &PrintPrefs) -> Printer {
 pub fn limits(p: &PrintPrefs) -> Limits {
     let pr = printer(p);
     Limits { overhang: p.overhang, bridge: p.bridge, wall: p.wall, gap: p.gap, layer: p.layer, nozzle: pr.nozzle, bed: pr.size }.sanitized()
+}
+
+/// The filament slots a plate may use (0: any number).
+pub fn slots(p: &PrintPrefs) -> usize {
+    p.slots.min(64)
 }
 
 fn quat_key(q: DQuat) -> [u64; 4] {
@@ -143,8 +173,9 @@ fn plate_mesh(w: f64, d: f64) -> Mesh {
     m
 }
 
-/// The plate's picture: the sheet's texture, a 10 mm grid (50 mm bolder) and the printer's name at the front.
-fn plate_picture(pr: &Printer, brand: bool) -> (u32, u32, Vec<u8>) {
+/// The plate's picture: the sheet's texture, a 10 mm grid (50 mm bolder), the printer's name at the front and, when
+/// there's more than one plate, its number at the front left.
+fn plate_picture(pr: &Printer, brand: bool, number: Option<usize>) -> (u32, u32, Vec<u8>) {
     let (w, h) = ((pr.size[0] * PLATE_PX).round().clamp(16.0, 2400.0) as u32, (pr.size[1] * PLATE_PX).round().clamp(16.0, 2400.0) as u32);
     let px_mm = w as f64 / pr.size[0];
     let (base, speck, line, ink): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) = match pr.plate {
@@ -221,6 +252,25 @@ fn plate_picture(pr: &Printer, brand: bool) -> (u32, u32, Vec<u8>) {
             fill_even_odd(&mut px, w, h, &polys, ink, 0.85);
         }
     }
+    if let Some(n) = number {
+        let size_mm = (pr.size[0] / 11.0).clamp(10.0, 30.0);
+        let outlines = shapecraft_doc::text::outlines(&format!("{}", n + 1), glam::DVec2::ZERO, size_mm, 0.0);
+        let (mut lo, mut hi) = (glam::DVec2::splat(f64::INFINITY), glam::DVec2::splat(f64::NEG_INFINITY));
+        for p in outlines.iter().flatten() {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        if lo.is_finite() {
+            let at = glam::DVec2::new(10.0 - lo.x, 9.0 - lo.y);
+            let to_px = |p: glam::DVec2| ((p.x + at.x) * px_mm, (h as f64) - (p.y + at.y) * px_mm);
+            let polys: Vec<Vec<(f64, f64)>> = outlines.iter().map(|o| o.iter().map(|p| to_px(*p)).collect()).collect();
+            let ink = match pr.plate {
+                Plate::TexturedGold => [40.0, 28.0, 14.0],
+                _ => [170.0, 170.0, 178.0],
+            };
+            fill_even_odd(&mut px, w, h, &polys, ink, 0.9);
+        }
+    }
     (w, h, px)
 }
 
@@ -289,31 +339,74 @@ impl Workspace {
         }
     }
 
-    /// The pose a body shows with: one being previewed from the list, else its own.
-    fn shown_pose(&self, id: ItemId) -> DQuat {
-        match self.print.hover_pose {
-            Some((b, q)) if b == id => q,
-            _ => self.session.doc.print.pose(id),
-        }
-    }
-
-    /// The plate is drawn: asked for, and the view looks down on it (from below it would hide the undersides, where
-    /// the support goes).
+    /// The plates are drawn: asked for, and the view looks down on them (from below they'd hide the undersides,
+    /// where the support goes).
     fn plate_shown(&self) -> bool {
         self.settings.print.plate && self.camera.eye().z >= 0.0
     }
 
-    /// What the Print workspace shows: each shown body turned to its pose and laid on the plate, and the plate.
+    /// The bodies shown, as print objects on the plates (worked out again when the model, a pose, a plate or the
+    /// printer changes).
+    pub(crate) fn print_layout(&mut self) -> Arc<Layout> {
+        let prefs = self.settings.print.clone();
+        let pr = printer(&prefs);
+        let clear = self.print_clearances();
+        let doc = &self.session.doc;
+        let key = hash_of((
+            self.session.revision,
+            doc.bodies.iter().filter(|b| doc.item_shown(b.id)).map(|b| (b.id.0, Arc::as_ptr(&b.mesh) as usize)).collect::<Vec<_>>(),
+            pr.size.map(f64::to_bits),
+            slots(&prefs),
+            Arc::as_ptr(&clear) as usize,
+        ));
+        if let Some((k, l)) = &self.print.layout
+            && *k == key
+        {
+            return l.clone();
+        }
+        let ids: Vec<ItemId> = doc.bodies.iter().filter(|b| doc.item_shown(b.id)).map(|b| b.id).collect();
+        let touch: Vec<(ItemId, ItemId)> = objects::touching(&clear);
+        let objs = objects::group(doc, &ids, &touch);
+        let l = Arc::new(layout_mod::layout(doc, &objs, &|id| doc.print.pose(id), pr.size, slots(&prefs)));
+        if self.print.plate >= l.plates.len() {
+            self.print.plate = 0;
+        }
+        self.print.layout = Some((key, l.clone()));
+        l
+    }
+
+    /// An object's turn and shift as shown: its own, or a previewed pose kept on the same spot of its plate.
+    fn shown_place(&self, o: &Placed) -> (DQuat, DVec3) {
+        let Some((_, q)) = self.print.hover_pose.filter(|(r, _)| *r == o.object.root) else { return (o.turn, o.shift) };
+        let doc = &self.session.doc;
+        let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+        let (mut lo0, mut hi0) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+        for m in o.object.parts.iter().filter_map(|id| doc.body(*id)).map(|b| b.mesh.as_ref()) {
+            for p in &m.positions {
+                let v = DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+                let (a, b) = (q * v, o.place(v));
+                lo = lo.min(a);
+                hi = hi.max(a);
+                lo0 = lo0.min(b);
+                hi0 = hi0.max(b);
+            }
+        }
+        if !lo.is_finite() {
+            return (o.turn, o.shift);
+        }
+        // Its footprint's middle stays where it is.
+        let (target, mid) = ((lo0 + hi0) * 0.5, (lo + hi) * 0.5);
+        (q, DVec3::new(target.x - mid.x, target.y - mid.y, -lo.z))
+    }
+
+    /// What the Print workspace shows: each print object turned to its pose and laid on its plate, and the plates.
     pub(crate) fn print_scene(&mut self) -> Arc<Document> {
         let prefs = self.settings.print.clone();
         let pr = printer(&prefs);
-        let doc = &self.session.doc;
-        let shown: Vec<&Body> = doc.bodies.iter().filter(|b| doc.item_shown(b.id)).collect();
+        let layout = self.print_layout();
         let key = hash_of((
-            self.session.revision,
-            shown.iter().map(|b| (b.id.0, Arc::as_ptr(&b.mesh) as usize, quat_key(self.shown_pose(b.id)))).collect::<Vec<_>>(),
-            &prefs.printer,
-            prefs.custom_size.map(f64::to_bits),
+            Arc::as_ptr(&layout) as usize,
+            self.print.hover_pose.map(|(b, q)| (b.0, quat_key(q))),
             self.plate_shown(),
             prefs.brand,
         ));
@@ -322,71 +415,45 @@ impl Workspace {
         {
             return d.clone();
         }
-        let posed: Vec<(&Body, DQuat, Mesh)> = shown
-            .iter()
-            .map(|b| {
-                let q = self.shown_pose(b.id);
-                (*b, q, shapecraft_engine::print::posed_mesh(&b.mesh, q, None))
-            })
-            .collect();
-        let sizes: Vec<(f64, f64)> = posed
-            .iter()
-            .map(|(_, _, m)| m.bounds().map_or((0.0, 0.0), |(lo, hi)| (f64::from(hi[0] - lo[0]), f64::from(hi[1] - lo[1]))))
-            .collect();
-        let mut at = shapecraft_engine::print::arrange(&sizes, [pr.size[0], pr.size[1]], 8.0);
-        // The group sits in the middle of the plate, as a slicer puts it.
-        let (mut lo, mut hi) = (glam::DVec2::splat(f64::INFINITY), glam::DVec2::splat(f64::NEG_INFINITY));
-        for ((x, y), (w, d)) in at.iter().zip(&sizes) {
-            lo = lo.min(glam::DVec2::new(x - w * 0.5, y - d * 0.5));
-            hi = hi.max(glam::DVec2::new(x + w * 0.5, y + d * 0.5));
-        }
-        if lo.is_finite() && hi.x <= pr.size[0] && hi.y <= pr.size[1] {
-            let d = glam::DVec2::new(pr.size[0], pr.size[1]) * 0.5 - (lo + hi) * 0.5;
-            for p in &mut at {
-                p.0 += d.x;
-                p.1 += d.y;
-            }
-        }
+        let doc = &self.session.doc;
         let mut out = Document::new(doc.name.clone());
         out.visual = doc.visual.clone();
-        self.print.placed.clear();
-        for ((b, q, m), (x, y)) in posed.into_iter().zip(at) {
-            let shift = m
-                .bounds()
-                .map_or(DVec3::ZERO, |(lo, hi)| DVec3::new(x - f64::from(lo[0] + hi[0]) * 0.5, y - f64::from(lo[1] + hi[1]) * 0.5, 0.0));
-            // Turned about the origin and dropped onto the plate by posed_mesh, then moved: one shift in all.
-            let drop = {
-                let lowest = b
-                    .mesh
-                    .positions
-                    .iter()
-                    .map(|p| (q * DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))).z)
-                    .fold(f64::INFINITY, f64::min);
-                if lowest.is_finite() { -lowest } else { 0.0 }
-            };
-            self.print.placed.insert(b.id, (q, shift + DVec3::Z * drop));
-            let mut body = (*b).clone();
-            body.mesh = Arc::new(shifted(&m, shift));
-            out.bodies.push(body);
+        let mut placed = HashMap::new();
+        for o in &layout.objects {
+            let (turn, shift) = self.shown_place(o);
+            for id in &o.object.parts {
+                let Some(b) = doc.body(*id) else { continue };
+                placed.insert(*id, (turn, shift));
+                let mut body = b.clone();
+                body.mesh = Arc::new(layout_mod::place_mesh(&b.mesh, turn, shift));
+                out.bodies.push(body);
+            }
         }
         if self.plate_shown() {
-            let img_key = hash_of((&prefs.printer, prefs.custom_size.map(f64::to_bits), prefs.brand));
-            let pixels = match &self.print.plate {
-                Some((k, p)) if *k == img_key => p.clone(),
-                _ => {
-                    let p = Arc::new(plate_picture(&pr, prefs.brand));
-                    self.print.plate = Some((img_key, p.clone()));
-                    p
-                }
-            };
-            if let Ok(shape) = self.session.kernel.empty() {
-                let mesh = plate_mesh(pr.size[0], pr.size[1]);
+            let many = layout.plates.len() > 1;
+            for (i, pl) in layout.plates.iter().enumerate() {
+                let img_key = hash_of((&prefs.printer, prefs.custom_size.map(f64::to_bits), prefs.brand, many.then_some(i)));
+                let pixels = match self.print.pictures.get(&img_key) {
+                    Some(p) => p.clone(),
+                    None => {
+                        let p = Arc::new(plate_picture(&pr, prefs.brand, many.then_some(i)));
+                        if self.print.pictures.len() > 40 {
+                            self.print.pictures.clear();
+                        }
+                        self.print.pictures.insert(img_key, p.clone());
+                        p
+                    }
+                };
+                let Ok(shape) = self.session.kernel.empty() else { continue };
+                let (body_id, image_id, decal_id) = plate_ids(i);
+                let at = DVec3::new(pl.origin.x, pl.origin.y, 0.0);
+                let mesh = shifted(&plate_mesh(pr.size[0], pr.size[1]), at);
                 let points: Vec<DVec3> =
                     mesh.positions.iter().map(|p| DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))).collect();
                 let facets = shapecraft_doc::Facets::new(points, &mesh.indices).map(Arc::new);
                 out.bodies.push(Body {
-                    id: PLATE_BODY,
-                    name: pr.name(),
+                    id: body_id,
+                    name: pl.name.clone(),
                     shape,
                     mesh: Arc::new(mesh),
                     visible: true,
@@ -401,7 +468,7 @@ impl Workspace {
                     facets,
                 });
                 out.decal_images.push(DecalImage {
-                    id: PLATE_IMAGE,
+                    id: image_id,
                     name: "Plate".into(),
                     ext: "png".into(),
                     material: false,
@@ -411,11 +478,11 @@ impl Workspace {
                     pixels,
                 });
                 out.decals.push(Decal {
-                    id: PLATE_DECAL,
-                    image: PLATE_IMAGE,
-                    body: PLATE_BODY,
+                    id: decal_id,
+                    image: image_id,
+                    body: body_id,
                     face: 0,
-                    center: DVec3::new(pr.size[0] * 0.5, pr.size[1] * 0.5, 0.0),
+                    center: at + DVec3::new(pr.size[0] * 0.5, pr.size[1] * 0.5, 0.0),
                     normal: DVec3::Z,
                     up: DVec3::Y,
                     size: pr.size[0],
@@ -428,35 +495,48 @@ impl Workspace {
                 });
             }
         }
+        self.print.placed = placed;
         let d = Arc::new(out);
         self.print.scene = Some((key, d.clone()));
         d
     }
 
-    /// The checks for every body on the plate (worked out once per body, pose and limits).
-    fn print_findings(&mut self, scene: &Document) -> Vec<(ItemId, Arc<Findings>)> {
+    /// The checks for every object (worked out once per object, pose and limits), with each object's shift onto its
+    /// plate.
+    fn print_findings(&mut self) -> Vec<(Placed, DVec3, ObjectFindings)> {
+        let layout = self.print_layout();
         let lim = limits(&self.settings.print);
         let lk = limits_key(&lim);
         let mut out = Vec::new();
         let mut keep = std::collections::HashSet::new();
-        for b in scene.bodies.iter().filter(|b| b.id != PLATE_BODY) {
-            let key = hash_of((Arc::as_ptr(&b.mesh) as usize, lk));
+        for o in &layout.objects {
+            let (turn, shift) = self.shown_place(o);
+            let doc = &self.session.doc;
+            let meshes: Vec<&Mesh> = o.object.parts.iter().filter_map(|id| doc.body(*id)).map(|b| b.mesh.as_ref()).collect();
+            let key = hash_of((meshes.iter().map(|m| std::ptr::from_ref::<Mesh>(m) as usize).collect::<Vec<_>>(), quat_key(turn), lk));
             keep.insert(key);
-            let f = self
-                .print
-                .findings
-                .entry(key)
-                .or_insert_with(|| Arc::new(analysis::analyze(&PMesh::new(&b.mesh, DQuat::IDENTITY), &lim)))
-                .clone();
-            out.push((b.id, f));
+            let f = match self.print.findings.get(&key) {
+                Some(f) => f.clone(),
+                None => {
+                    let (merged, volume) = objects::merged(&meshes);
+                    let pm = PMesh::new(&merged, turn);
+                    let mut f = analysis::analyze(&pm, &lim);
+                    f.volume = volume;
+                    // The checks' own frame drops the object onto z = 0 the same way the plate does.
+                    let f = Arc::new((pm, f));
+                    self.print.findings.insert(key, f.clone());
+                    f
+                }
+            };
+            out.push((o.clone(), shift, f));
         }
         self.print.findings.retain(|k, _| keep.contains(k));
         out
     }
 
-    /// Gaps between bodies, in the model as designed.
+    /// Gaps between bodies, in the model as designed (touching pairs included: they tell which bodies print as one).
     fn print_clearances(&mut self) -> Gaps {
-        let gap = limits(&self.settings.print).gap;
+        let gap = limits(&self.settings.print).gap.max(objects::TOUCH * 2.0);
         let key = hash_of((self.session.revision, gap.to_bits()));
         if let Some((k, c)) = &self.print.clearances
             && *k == key
@@ -466,14 +546,24 @@ impl Workspace {
         let doc = &self.session.doc;
         let shown: Vec<&Body> = doc.bodies.iter().filter(|b| doc.item_shown(b.id)).take(200).collect();
         let meshes: Vec<PMesh> = shown.iter().map(|b| PMesh::new(&b.mesh, DQuat::IDENTITY)).collect();
-        let list: Vec<(ItemId, ItemId, Clearance)> = analysis::clearances(&meshes, gap.max(0.05), 1.0)
-            .into_iter()
-            .filter(|c| c.overlap || c.min < gap)
-            .map(|c| (shown[c.a].id, shown[c.b].id, c))
-            .collect();
+        let list: Vec<(ItemId, ItemId, Clearance)> =
+            analysis::clearances(&meshes, gap, 1.0).into_iter().map(|c| (shown[c.a].id, shown[c.b].id, c)).collect();
         let c = Arc::new(list);
         self.print.clearances = Some((key, c.clone()));
         c
+    }
+
+    /// Tight fits worth a look: between different objects, under the limit (a part sits against its own object on
+    /// purpose).
+    fn tight_fits(&mut self) -> Vec<(ItemId, ItemId, Clearance)> {
+        let gap = limits(&self.settings.print).gap;
+        let clear = self.print_clearances();
+        let layout = self.print_layout();
+        clear
+            .iter()
+            .filter(|(a, b, c)| (c.overlap || c.min < gap) && !layout.placed(*a).is_some_and(|o| o.object.parts.contains(b)))
+            .cloned()
+            .collect()
     }
 
     fn side_hole_count(&mut self, id: ItemId) -> usize {
@@ -487,17 +577,19 @@ impl Workspace {
         n
     }
 
-    /// The checks painted on the bodies, the islands as dots, the build volume as lines.
+    /// The checks painted on the objects, the islands as dots, the prime towers' corners, the build volume as lines.
     pub(crate) fn print_overlays(&mut self) -> Vec<Overlay> {
-        let scene = self.print_scene();
+        let _ = self.print_scene();
         let prefs = self.settings.print.clone();
         let lim = limits(&prefs);
         let mut out = Vec::new();
-        let found = self.print_findings(&scene);
-        for (id, f) in &found {
-            let Some(b) = scene.body(*id) else { continue };
-            let pm = PMesh::new(&b.mesh, DQuat::IDENTITY);
-            let tris = |list: &mut dyn Iterator<Item = u32>| -> Vec<[DVec3; 3]> { list.map(|t| pm.corners(t as usize)).collect() };
+        let found = self.print_findings();
+        for (_, shift, pf) in &found {
+            let (pm, f) = (&pf.0, &pf.1);
+            // The checks ran on the object turned but not dropped: drop it the same way, then onto its plate.
+            let d = *shift;
+            let tris =
+                |list: &mut dyn Iterator<Item = u32>| -> Vec<[DVec3; 3]> { list.map(|t| pm.corners(t as usize).map(|p| p + d)).collect() };
             let mut paint = |tris: Vec<[DVec3; 3]>, c: Rgba| {
                 if !tris.is_empty() {
                     out.push(Overlay::Paint { tris, color: c });
@@ -527,14 +619,13 @@ impl Workspace {
             }
             if prefs.islands {
                 for p in &f.islands {
-                    out.push(Overlay::Dot { p: *p, color: Rgba(255, 70, 60, 255), size: 9.0 });
+                    out.push(Overlay::Dot { p: *p + d, color: Rgba(255, 70, 60, 255), size: 9.0 });
                 }
             }
         }
         if prefs.clearances {
-            let clear = self.print_clearances();
-            for (a, b, c) in clear.iter() {
-                for (id, list) in [(*a, &c.tris_a), (*b, &c.tris_b)] {
+            for (a, b, c) in self.tight_fits() {
+                for (id, list) in [(a, &c.tris_a), (b, &c.tris_b)] {
                     let (Some(src), Some((q, shift))) = (self.session.doc.body(id), self.print.placed.get(&id).copied()) else { continue };
                     let pm = PMesh::new(&src.mesh, DQuat::IDENTITY);
                     let tris: Vec<[DVec3; 3]> = list.iter().map(|(t, _)| pm.corners(*t as usize).map(|p| q * p + shift)).collect();
@@ -545,36 +636,109 @@ impl Workspace {
                 }
             }
         }
-        // The build volume.
-        let [x, y, z] = printer(&prefs).size;
-        let c = Rgba(120, 132, 156, 70);
-        let corners = [DVec3::new(0.0, 0.0, 0.0), DVec3::new(x, 0.0, 0.0), DVec3::new(x, y, 0.0), DVec3::new(0.0, y, 0.0)];
-        for i in 0..4 {
-            let (a, b) = (corners[i], corners[(i + 1) % 4]);
-            out.push(Overlay::Edge { a: a + DVec3::Z * z, b: b + DVec3::Z * z, color: c, width: 1.0 });
-            out.push(Overlay::Edge { a, b: a + DVec3::Z * z, color: c, width: 1.0 });
-            if !self.plate_shown() {
-                out.push(Overlay::Edge { a, b, color: c, width: 1.2 });
+        let layout = self.print_layout();
+        let [x, y, z] = layout.bed;
+        for (i, pl) in layout.plates.iter().enumerate() {
+            let o = DVec3::new(pl.origin.x, pl.origin.y, 0.0);
+            // The prime tower's corner, kept free on a plate of several colours.
+            if let Some([tx, ty, tw, td]) = pl.tower {
+                let q = [
+                    DVec3::new(tx, ty, 0.05),
+                    DVec3::new(tx + tw, ty, 0.05),
+                    DVec3::new(tx + tw, ty + td, 0.05),
+                    DVec3::new(tx, ty + td, 0.05),
+                ];
+                out.push(Overlay::Paint { tris: vec![[q[0], q[1], q[2]], [q[0], q[2], q[3]]], color: Rgba(150, 160, 180, 46) });
+                for k in 0..4 {
+                    out.push(Overlay::Edge { a: q[k], b: q[(k + 1) % 4], color: Rgba(170, 180, 200, 120), width: 1.0 });
+                }
+            }
+            // The build volume; the plate looked at a little brighter when there are several.
+            let c = if layout.plates.len() > 1 && i == self.print.plate { Rgba(140, 160, 200, 120) } else { Rgba(120, 132, 156, 70) };
+            let corners = [o, o + DVec3::new(x, 0.0, 0.0), o + DVec3::new(x, y, 0.0), o + DVec3::new(0.0, y, 0.0)];
+            for k in 0..4 {
+                let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                out.push(Overlay::Edge { a: a + DVec3::Z * z, b: b + DVec3::Z * z, color: c, width: 1.0 });
+                out.push(Overlay::Edge { a, b: a + DVec3::Z * z, color: c, width: 1.0 });
+                if !self.plate_shown() {
+                    out.push(Overlay::Edge { a, b, color: c, width: 1.2 });
+                }
             }
         }
         out
     }
 
-    /// Fits the view to the plate, the first frame in the workspace.
+    /// Fits the view to the plates, the first frame in the workspace.
     pub(crate) fn print_frame(&mut self) {
         if self.print.framed {
             return;
         }
         self.print.framed = true;
-        let [x, y, z] = printer(&self.settings.print).size;
+        let layout = self.print_layout();
+        let [x, y, z] = layout.bed;
+        let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+        for pl in &layout.plates {
+            lo = lo.min(DVec3::new(pl.origin.x, pl.origin.y, 0.0));
+            hi = hi.max(DVec3::new(pl.origin.x + x, pl.origin.y + y, z * 0.35));
+        }
+        if !lo.is_finite() {
+            (lo, hi) = (DVec3::ZERO, DVec3::new(x, y, z * 0.35));
+        }
         let mut c = self.camera;
-        c.fit(DVec3::new(0.0, 0.0, 0.0), DVec3::new(x, y, z * 0.35));
+        c.fit(lo, hi);
         self.animate_to(c);
     }
 
-    /// A click in the Print workspace: lays the body on the face when asked, else picks the whole body.
+    /// Turns the view to one plate.
+    pub(crate) fn print_frame_plate(&mut self, i: usize) {
+        let layout = self.print_layout();
+        let Some(pl) = layout.plates.get(i) else { return };
+        self.print.plate = i;
+        self.print.framed = true;
+        let [x, y, z] = layout.bed;
+        let mut c = self.camera;
+        c.fit(DVec3::new(pl.origin.x, pl.origin.y, 0.0), DVec3::new(pl.origin.x + x, pl.origin.y + y, z * 0.35));
+        self.animate_to(c);
+    }
+
+    /// Selects a whole print object (every part of it).
+    fn select_object(&mut self, body: ItemId, add: bool) {
+        let layout = self.print_layout();
+        let parts: Vec<ItemId> = layout.placed(body).map_or(vec![body], |o| o.object.parts.clone());
+        if let Some(o) = layout.placed(body) {
+            self.print.plate = o.plate;
+        }
+        let picks: Vec<Pick> = parts.iter().map(|b| Pick::Body { body: *b }).collect();
+        if add {
+            if picks.iter().all(|p| self.session.selection.contains(p)) {
+                self.session.selection.retain(|p| !picks.contains(p));
+            } else {
+                for p in picks {
+                    if !self.session.selection.contains(&p) {
+                        self.session.selection.push(p);
+                    }
+                }
+            }
+        } else {
+            self.session.selection = picks;
+        }
+    }
+
+    /// A click in the Print workspace: lays the object on the face when asked, else picks the whole object (or the
+    /// plate, to look at it).
     pub(crate) fn print_click(&mut self, at: egui::Pos2, shift: bool) {
-        let pick = self.pick_at(at).map(|(p, _)| p).filter(|p| p.body() != Some(PLATE_BODY));
+        let hit = self.pick_at(at).map(|(p, _)| p);
+        if let Some(b) = hit.and_then(|p| p.body()).filter(|b| is_plate(*b)) {
+            let i = ((b.0 - PLATE_BODY.0) / 3) as usize;
+            if !self.print.lay_on_face {
+                self.print.plate = i;
+                if !shift {
+                    self.session.selection.clear();
+                }
+                return;
+            }
+        }
+        let pick = hit.filter(|p| !p.body().is_some_and(is_plate));
         if self.print.lay_on_face {
             self.print.lay_on_face = false;
             if let Some(Pick::Face { body, face }) = pick
@@ -585,30 +749,39 @@ impl Workspace {
                 let n: DVec3 = (0..pm.tris.len()).filter(|t| pm.faces[*t] == face).map(|t| pm.n[t] * pm.area[t]).sum();
                 if n.length() > 1e-12 {
                     let d = n.normalize();
-                    let _ = self.run("print_pose", json!({ "items": [body.0], "down": [d.x, d.y, d.z] }));
-                    self.session.selection = vec![Pick::Body { body }];
+                    let root = self.print_layout().placed(body).map_or(body, |o| o.object.root);
+                    let _ = self.run("print_pose", json!({ "items": [root.0], "down": [d.x, d.y, d.z], "as_object": false }));
+                    self.select_object(root, false);
                     return;
                 }
             }
-            self.toast("Click a flat face to lay the body on");
+            self.toast("Click a flat face to lay the object on");
             return;
         }
         match pick.and_then(|p| p.body()) {
-            Some(body) if shift => {
-                if let Some(i) = self.session.selection.iter().position(|p| *p == Pick::Body { body }) {
-                    self.session.selection.remove(i);
-                } else {
-                    self.session.selection.push(Pick::Body { body });
-                }
-            }
-            Some(body) => self.session.selection = vec![Pick::Body { body }],
+            Some(body) => self.select_object(body, shift),
             None if !shift => self.session.selection.clear(),
             None => {}
         }
     }
 
-    fn print_selected(&self) -> Option<ItemId> {
-        self.session.selection.iter().find_map(Pick::body).filter(|b| *b != PLATE_BODY)
+    /// The object selected (its main body), if any.
+    fn print_selected(&mut self) -> Option<ItemId> {
+        let first = self.session.selection.iter().find_map(Pick::body).filter(|b| !is_plate(*b))?;
+        Some(self.print_layout().placed(first).map_or(first, |o| o.object.root))
+    }
+
+    /// The objects selected (their main bodies), in order.
+    fn print_selected_all(&mut self) -> Vec<ItemId> {
+        let layout = self.print_layout();
+        let mut out: Vec<ItemId> = Vec::new();
+        for b in self.session.selection.iter().filter_map(Pick::body).filter(|b| !is_plate(*b)) {
+            let r = layout.placed(b).map_or(b, |o| o.object.root);
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out
     }
 }
 
@@ -785,7 +958,13 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
         if printer_card(ws, ui) {
             printer_section(ws, ui);
         }
-        checks_section(ws, ui);
+        let sum = summary(ws);
+        if sum.objects > 0 {
+            ui.add_space(8.0);
+            status_banner(ui, sum.issues());
+        }
+        plates_section(ws, ui, &sum);
+        checks_section(ws, ui, &sum);
         orient_section(ws, ui);
         fixes_section(ws, ui);
         colours_section(ws, ui);
@@ -922,6 +1101,36 @@ fn menus(ws: &mut Workspace, ui: &mut Ui, panel: Rect) {
                 .collect();
             (e, MATERIALS.iter().map(|(n, _)| (*n).to_string()).collect())
         }
+        PrintMenu::MoveTo => {
+            let layout = ws.print_layout();
+            let sel = ws.print_selected();
+            let at = sel.and_then(|r| layout.placed(r)).map(|o| o.plate);
+            let kept = sel.is_some_and(|r| ws.session.doc.print.pin(r).is_some());
+            let mut e = Vec::new();
+            let mut ids = Vec::new();
+            for (i, pl) in layout.plates.iter().enumerate() {
+                e.push(Entry::Item {
+                    label: format!("{}  {}", i + 1, plate_title(i, &pl.name)),
+                    detail: String::new(),
+                    current: kept && at == Some(i),
+                });
+                ids.push(format!("plate:{i}"));
+            }
+            e.push(Entry::Item { label: crate::i18n::tr_s("New Plate"), detail: String::new(), current: false });
+            ids.push("new".into());
+            e.push(Entry::Item { label: crate::i18n::tr_s("Wherever It Fits"), detail: String::new(), current: !kept });
+            ids.push("auto".into());
+            (e, ids)
+        }
+        PrintMenu::Plate(i) => {
+            let e = vec![
+                Entry::Item { label: crate::i18n::tr_s("Rename"), detail: String::new(), current: false },
+                Entry::Item { label: crate::i18n::tr_s("Let Its Objects Go Anywhere"), detail: String::new(), current: false },
+                Entry::Item { label: crate::i18n::tr_s("Remove Plate"), detail: String::new(), current: false },
+            ];
+            let _ = i;
+            (e, vec!["rename".into(), "free".into(), "remove".into()])
+        }
     };
     let width = at.width().max(panel.width() - 24.0).max(220.0);
     let bounds = ui.ctx().content_rect().shrink(8.0);
@@ -943,6 +1152,38 @@ fn menus(ws: &mut Workspace, ui: &mut Ui, panel: Rect) {
                     ws.settings.print.density = *d;
                 }
             }
+            PrintMenu::MoveTo => {
+                let roots: Vec<u64> = ws.print_selected_all().iter().map(|r| r.0).collect();
+                let layout = ws.print_layout();
+                let count = layout.plates.len();
+                // The rest stays where it is now.
+                let now: Vec<Vec<u64>> = (0..count)
+                    .map(|i| layout.objects.iter().filter(|o| o.plate == i && o.on_plate).map(|o| o.object.root.0).collect())
+                    .collect();
+                if let Some(n) = id.strip_prefix("plate:").and_then(|n| n.parse::<usize>().ok()) {
+                    let _ = ws.run("print_plate", json!({ "action": "move", "plate": n, "items": roots, "layout": now }));
+                } else if id == "new" {
+                    let _ = ws.run("print_plate", json!({ "action": "move", "plate": count, "items": roots, "layout": now }));
+                } else {
+                    let _ = ws.run("print_plate", json!({ "action": "auto", "items": roots }));
+                }
+            }
+            PrintMenu::Plate(i) => match id.as_str() {
+                "rename" => {
+                    let name = ws.print_layout().plates.get(i).map(|p| p.name.clone()).unwrap_or_default();
+                    ws.print.renaming = Some((i, name));
+                }
+                "free" => {
+                    let layout = ws.print_layout();
+                    let roots: Vec<u64> = layout.objects.iter().filter(|o| o.plate == i).map(|o| o.object.root.0).collect();
+                    if !roots.is_empty() {
+                        let _ = ws.run("print_plate", json!({ "action": "auto", "items": roots }));
+                    }
+                }
+                _ => {
+                    let _ = ws.run("print_plate", json!({ "action": "remove", "plate": i }));
+                }
+            },
         }
     } else if close {
         ws.print.menu = None;
@@ -1109,75 +1350,370 @@ fn printer_section(ws: &mut Workspace, ui: &mut Ui) {
     });
 }
 
-fn checks_section(ws: &mut Workspace, ui: &mut Ui) {
-    let scene = ws.print_scene();
-    let found = ws.print_findings(&scene);
+/// A plate's name as shown: "Plate 2" in the person's language unless they named it.
+fn plate_title(i: usize, name: &str) -> String {
+    if name == format!("Plate {}", i + 1) { crate::i18n::tr_s(name) } else { name.to_owned() }
+}
+
+/// Less support than this (mm²) isn't worth a warning: a few stray triangles of a curve.
+const SOME_SUPPORT: f64 = 25.0;
+
+/// What the checks found over every object and plate.
+#[derive(Default)]
+struct Summary {
+    objects: usize,
+    support: f64,
+    long: usize,
+    longest: f64,
+    islands: usize,
+    thin: usize,
+    thinnest: f64,
+    narrow: usize,
+    /// Objects too big for a plate, or for the plate they're kept on.
+    misfits: usize,
+    small_base: usize,
+    tight: usize,
+    overlaps: usize,
+    /// Plates printing more colours than the filament slots, and plates with no room for a prime tower.
+    over_slots: usize,
+    no_tower: usize,
+    /// Per object (main body): something on it needs a look.
+    flagged: Vec<ItemId>,
+    /// Per object (main body): filament grams and minutes.
+    est: HashMap<ItemId, analysis::Estimate>,
+}
+
+impl Summary {
+    fn issues(&self) -> usize {
+        [
+            self.support >= SOME_SUPPORT,
+            self.long > 0,
+            self.islands > 0,
+            self.thin > 0,
+            self.narrow > 0,
+            self.tight > 0,
+            self.misfits > 0,
+            self.small_base > 0,
+            self.over_slots > 0,
+            self.no_tower > 0,
+        ]
+        .iter()
+        .filter(|b| **b)
+        .count()
+    }
+}
+
+fn summary(ws: &mut Workspace) -> Summary {
+    let found = ws.print_findings();
     let lim = limits(&ws.settings.print);
-    let clear = ws.print_clearances();
-    let (mut support, mut long, mut longest, mut islands, mut thin, mut thinnest, mut narrow, mut misfits) =
-        (0.0, 0usize, 0.0f64, 0usize, 0usize, f64::INFINITY, 0usize, 0usize);
-    for (_, f) in &found {
-        support += f.support_area;
-        long += f.long_bridges(&lim);
-        longest = f.spans.iter().filter(|s| s.kind == SpanKind::Bridge).map(|s| s.length).fold(longest, f64::max);
-        islands += f.islands.len();
-        thin += usize::from(!f.thin.is_empty());
-        thinnest = f.thin.iter().map(|x| x.1).fold(thinnest, f64::min);
-        narrow += usize::from(!f.narrow.is_empty());
-        misfits += usize::from(!f.fits);
+    let pp = ws.settings.print.clone();
+    let layout = ws.print_layout();
+    let tight = ws.tight_fits();
+    let mut s = Summary { objects: found.len(), thinnest: f64::INFINITY, ..Default::default() };
+    for (o, _, pf) in &found {
+        let f = &pf.1;
+        s.support += f.support_area;
+        s.long += f.long_bridges(&lim);
+        s.longest = f.spans.iter().filter(|x| x.kind == SpanKind::Bridge).map(|x| x.length).fold(s.longest, f64::max);
+        s.islands += f.islands.len();
+        s.thin += usize::from(!f.thin.is_empty());
+        s.thinnest = f.thin.iter().map(|x| x.1).fold(s.thinnest, f64::min);
+        s.narrow += usize::from(!f.narrow.is_empty());
+        let misfit = !f.fits || !o.on_plate;
+        s.misfits += usize::from(misfit);
+        let small = analysis::small_footprint(f);
+        s.small_base += usize::from(small);
+        if f.support_area >= SOME_SUPPORT || f.long_bridges(&lim) > 0 || !f.islands.is_empty() || misfit || small {
+            s.flagged.push(o.object.root);
+        }
+        s.est.insert(o.object.root, analysis::estimate(f, &lim, pp.density, pp.price, pp.infill, 2.0));
     }
-    let overlaps = clear.iter().filter(|c| c.2.overlap).count();
-    let issues = usize::from(support >= 1.0)
-        + usize::from(long > 0)
-        + usize::from(islands > 0)
-        + usize::from(thin > 0)
-        + usize::from(narrow > 0)
-        + usize::from(!clear.is_empty())
-        + usize::from(misfits > 0);
-    if !found.is_empty() {
-        ui.add_space(8.0);
-        status_banner(ui, issues);
+    s.tight = tight.len();
+    s.overlaps = tight.iter().filter(|c| c.2.overlap).count();
+    let n = slots(&pp);
+    s.over_slots = layout.plates.iter().filter(|p| n > 0 && p.colours.len() > n).count();
+    s.no_tower = layout.plates.iter().filter(|p| p.no_tower_room).count();
+    s
+}
+
+fn duration(min: f64) -> String {
+    if min >= 60.0 { format!("{}h {:02}m", (min / 60.0).floor(), (min % 60.0).round()) } else { format!("{:.0}m", min.max(1.0)) }
+}
+
+/// The plates, each on its own card: its number and name, its colours, the objects on it (click one to select it),
+/// and what it takes; then the tools that lay everything out.
+fn plates_section(ws: &mut Workspace, ui: &mut Ui, sum: &Summary) {
+    if sum.objects == 0 || !section(ws, ui, "Plates") {
+        return;
     }
+    let layout = ws.print_layout();
+    let n_slots = slots(&ws.settings.print);
+    let selected: Vec<ItemId> = ws.print_selected_all();
+    let mut frame_plate = None;
+    let mut pick_object: Option<(ItemId, bool)> = None;
+    let mut open_menu: Option<(usize, Rect)> = None;
+    let mut rename_done: Option<(usize, String)> = None;
+    for (i, pl) in layout.plates.iter().enumerate() {
+        let on: Vec<&Placed> = layout.objects.iter().filter(|o| o.plate == i).collect();
+        let current = i == ws.print.plate && layout.plates.len() > 1;
+        egui::Frame::NONE
+            .fill(theme::c(0x2e2e30))
+            .stroke(Stroke::new(1.0, if current { theme::c(0x4b5d8a) } else { theme::c(0x39393b) }))
+            .corner_radius(radius(8))
+            .inner_margin(egui::Margin::symmetric(4, 4))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 0.0;
+                // The plate's own row.
+                let w = ui.available_width();
+                let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+                let more = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), vec2(22.0, 22.0));
+                let more_resp = ui.interact(more, ui.scope_id().with(("plate-more", i)), Sense::click());
+                let p = ui.painter();
+                if resp.hovered() && !more_resp.hovered() {
+                    p.rect_filled(r, radius(5), Tokens::row_hover());
+                }
+                let badge = pos2(r.left() + 14.0, r.center().y);
+                p.circle_filled(badge, 9.5, if current { Tokens::accent() } else { theme::c(0x4a4a4c) });
+                p.text(badge, Align2::CENTER_CENTER, format!("{}", i + 1), theme::strong(11.5), Color32::WHITE);
+                // Colours as dots (amber when there are more than the slots).
+                let mut x = more.left() - 6.0;
+                let over = n_slots > 0 && pl.colours.len() > n_slots;
+                for c in pl.colours.iter().rev().take(8) {
+                    p.circle_filled(pos2(x - 5.0, r.center().y), 5.0, swatch_of(*c));
+                    p.circle_stroke(pos2(x - 5.0, r.center().y), 5.0, Stroke::new(1.0, theme::c(0x1e1e20)));
+                    x -= 12.0;
+                }
+                if over {
+                    p.text(pos2(x - 2.0, r.center().y), Align2::RIGHT_CENTER, "!", theme::strong(13.0), theme::c(0xffb340));
+                    x -= 12.0;
+                }
+                crate::icons::paint(
+                    p,
+                    Rect::from_center_size(more.center(), vec2(12.0, 12.0)),
+                    crate::icons::Icon::More,
+                    if more_resp.hovered() { Tokens::text() } else { Tokens::text_dim() },
+                );
+                let name_rect = Rect::from_min_max(pos2(r.left() + 30.0, r.top() + 3.0), pos2(x - 6.0, r.bottom() - 3.0));
+                let renaming = ws.print.renaming.as_ref().filter(|(k, _)| *k == i).map(|(_, t)| t.clone());
+                if let Some(mut text) = renaming {
+                    let edit = ui.put(
+                        name_rect,
+                        egui::TextEdit::singleline(&mut text).font(theme::strong(12.5)).frame(egui::Frame::NONE.fill(theme::c(0x2a2a2c))),
+                    );
+                    if !edit.has_focus() && !edit.lost_focus() {
+                        edit.request_focus();
+                    }
+                    if edit.lost_focus() {
+                        rename_done =
+                            Some((i, if ui.input(|k| k.key_pressed(egui::Key::Escape)) { pl.name.clone() } else { text.clone() }));
+                    } else if let Some(t) = ws.print.renaming.as_mut() {
+                        t.1 = text;
+                    }
+                } else {
+                    let p = ui.painter();
+                    p.text(
+                        name_rect.left_center(),
+                        Align2::LEFT_CENTER,
+                        theme::elide(p, &plate_title(i, &pl.name), theme::strong(12.5), name_rect.width()),
+                        theme::strong(12.5),
+                        Tokens::text_strong(),
+                    );
+                }
+                if more_resp.clicked() {
+                    open_menu = Some((i, more));
+                } else if resp.double_clicked() && !more_resp.hovered() {
+                    ws.print.renaming = Some((i, pl.name.clone()));
+                } else if resp.clicked() && !more_resp.hovered() {
+                    frame_plate = Some(i);
+                }
+                // Its objects.
+                if on.is_empty() {
+                    hint(ui, "Nothing on this plate yet");
+                }
+                for o in &on {
+                    let root = o.object.root;
+                    let Some(b) = ws.session.doc.body(root) else { continue };
+                    let w = ui.available_width();
+                    let (r, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
+                    let p = ui.painter();
+                    let picked = selected.contains(&root);
+                    if picked {
+                        p.rect_filled(r, radius(5), theme::c(0x213cb0));
+                    } else if resp.hovered() {
+                        p.rect_filled(r, radius(5), Tokens::row_hover());
+                    }
+                    crate::icons::paint(
+                        p,
+                        Rect::from_center_size(pos2(r.left() + 14.0, r.center().y), vec2(13.0, 13.0)),
+                        crate::icons::Icon::Body,
+                        Tokens::text_dim(),
+                    );
+                    let flagged = sum.flagged.contains(&root);
+                    let right = if !o.on_plate {
+                        crate::i18n::tr_s("doesn't fit")
+                    } else if o.object.parts.len() > 1 {
+                        crate::i18n::tr_s(format!("{} parts", o.object.parts.len()))
+                    } else {
+                        String::new()
+                    };
+                    let rx = r.right() - 8.0 - if flagged { 14.0 } else { 0.0 };
+                    let g = p.layout_no_wrap(right.clone(), theme::body(11.0), Tokens::text_faint());
+                    let room = (rx - g.size().x - 8.0) - (r.left() + 28.0);
+                    p.text(
+                        pos2(r.left() + 28.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        theme::elide(p, &b.name, theme::body(12.5), room.max(20.0)),
+                        theme::body(12.5),
+                        if picked { Color32::WHITE } else { Tokens::text() },
+                    );
+                    let ink = if !o.on_plate { theme::c(0xff8a65) } else { Tokens::text_faint() };
+                    p.text(pos2(rx, r.center().y), Align2::RIGHT_CENTER, right, theme::body(11.0), ink);
+                    if flagged {
+                        p.circle_filled(pos2(r.right() - 12.0, r.center().y), 4.0, theme::c(0xffb340));
+                    }
+                    if resp.clicked() {
+                        pick_object = Some((root, ui.input(|k| k.modifiers.shift || k.modifiers.command)));
+                    }
+                }
+                // What it takes, and what to look out for.
+                let (mut g, mut min) = (0.0, 0.0);
+                for o in &on {
+                    if let Some(e) = sum.est.get(&o.object.root) {
+                        g += e.grams;
+                        min += e.minutes;
+                    }
+                }
+                let mut notes: Vec<(String, bool)> = Vec::new();
+                if !on.is_empty() {
+                    notes.push((format!("{g:.0} g · ≈ {}", duration(min)), false));
+                }
+                if over {
+                    notes.push((crate::i18n::tr_s(format!("{} colors, {} slots", pl.colours.len(), n_slots)), true));
+                }
+                if pl.no_tower_room {
+                    notes.push((crate::i18n::tr_s("No room left for the prime tower"), true));
+                }
+                for (t, warn) in notes {
+                    let w = ui.available_width();
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+                    let col = if warn { theme::c(0xffb340) } else { Tokens::text_dim() };
+                    ui.painter().text(pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, t, theme::body(11.0), col);
+                }
+            });
+        ui.add_space(6.0);
+    }
+    if let Some((i, at)) = open_menu {
+        toggle_menu(ws, PrintMenu::Plate(i), at);
+    }
+    if let Some((i, name)) = rename_done {
+        ws.print.renaming = None;
+        let _ = ws.run("print_plate", json!({ "action": "rename", "plate": i, "name": name }));
+    }
+    if let Some(i) = frame_plate {
+        ws.print_frame_plate(i);
+    }
+    if let Some((root, add)) = pick_object {
+        ws.select_object(root, add);
+    }
+    // The selected object: which plate it goes on, and whether its bodies print as one.
+    let sel = ws.print_selected_all();
+    if let Some(first) = sel.first().copied() {
+        let layout = ws.print_layout();
+        let at = layout.placed(first).map(|o| o.plate);
+        let kept = ws.session.doc.print.pin(first).is_some();
+        let choice = match at {
+            Some(p) if kept => format!("{}  {}", p + 1, layout.plates.get(p).map_or(String::new(), |x| plate_title(p, &x.name))),
+            _ => crate::i18n::tr_s("Wherever It Fits"),
+        };
+        let open = ws.print.menu.is_some_and(|m| m.0 == PrintMenu::MoveTo);
+        if let Some(r) = picker_row(ui, "Plate", &choice, "", open) {
+            toggle_menu(ws, PrintMenu::MoveTo, r);
+        }
+        ui.add_space(4.0);
+        let parts = layout.placed(first).map_or(1, |o| o.object.parts.len());
+        if sel.len() > 1 && button(ui, "Print as One Object", false, true) {
+            let items: Vec<u64> = sel.iter().map(|r| r.0).collect();
+            let _ = ws.run("print_join", json!({ "items": items }));
+        } else if sel.len() == 1 && parts > 1 && button(ui, "Print Its Parts Separately", false, true) {
+            let items: Vec<u64> = layout.placed(first).map_or(Vec::new(), |o| o.object.parts.iter().skip(1).map(|b| b.0).collect());
+            let _ = ws.run("print_join", json!({ "items": items, "apart": true }));
+        }
+    }
+    let as_modelled = layout_any_as_modelled(ws);
+    if button(ui, "Best Orientation for Everything", as_modelled, true) {
+        let _ = ws.run("print_orient_all", json!({ "printer": ws.settings.print.printer.clone(), "overhang": ws.settings.print.overhang }));
+        ws.print.framed = false;
+    }
+    let pinned = !ws.session.doc.print.pins.is_empty();
+    if pinned && button(ui, "Arrange All Plates Again", false, true) {
+        let _ = ws.run("print_plate", json!({ "action": "auto" }));
+    }
+    if button(ui, "New Plate", false, true) {
+        let count = ws.print_layout().plates.len();
+        let _ = ws.run("print_plate", json!({ "action": "add", "count": count }));
+    }
+}
+
+/// Some object still prints as modelled (never laid down another way).
+fn layout_any_as_modelled(ws: &mut Workspace) -> bool {
+    let layout = ws.print_layout();
+    layout.objects.iter().any(|o| !ws.session.doc.print.has_pose(o.object.root))
+}
+
+fn checks_section(ws: &mut Workspace, ui: &mut Ui, sum: &Summary) {
     if !section(ws, ui, "Checks") {
         return;
     }
+    let lim = limits(&ws.settings.print);
+    let n_slots = slots(&ws.settings.print);
     let p = &mut ws.settings.print;
     let limits_open = ws.print.limits_open;
     let toggled = card(ui, |ui| {
-        let support_text = if support < 1.0 { crate::i18n::tr_s("None") } else { format!("{:.1} cm²", support / 100.0) };
-        if check_row(ui, Some(theme::c(0xe23a30)), "Needs Support", &support_text, support >= 1.0, Some(p.overhangs)) {
+        let support_text = if sum.support < 1.0 { crate::i18n::tr_s("None") } else { format!("{:.1} cm²", sum.support / 100.0) };
+        if check_row(ui, Some(theme::c(0xe23a30)), "Needs Support", &support_text, sum.support >= SOME_SUPPORT, Some(p.overhangs)) {
             p.overhangs = !p.overhangs;
         }
-        let bridge_text = match long {
-            0 if longest > 0.0 => crate::i18n::tr_s(format!("OK, longest {:.0} mm", longest)),
+        let bridge_text = match sum.long {
+            0 if sum.longest > 0.0 => crate::i18n::tr_s(format!("up to {:.0} mm", sum.longest)),
             0 => crate::i18n::tr_s("None"),
             n => crate::i18n::tr_s(format!("{n} over {:.0} mm", lim.bridge)),
         };
-        if check_row(ui, Some(theme::c(0xdc3cd2)), "Long Bridges", &bridge_text, long > 0, Some(p.bridges)) {
+        if check_row(ui, Some(theme::c(0xdc3cd2)), "Long Bridges", &bridge_text, sum.long > 0, Some(p.bridges)) {
             p.bridges = !p.bridges;
         }
-        let islands_text = if islands == 0 { crate::i18n::tr_s("None") } else { format!("{islands}") };
-        if check_row(ui, Some(theme::c(0xff463c)), "Starts in Mid-Air", &islands_text, islands > 0, Some(p.islands)) {
+        let islands_text = if sum.islands == 0 { crate::i18n::tr_s("None") } else { format!("{}", sum.islands) };
+        if check_row(ui, Some(theme::c(0xff463c)), "Starts in Mid-Air", &islands_text, sum.islands > 0, Some(p.islands)) {
             p.islands = !p.islands;
         }
-        let thin_text = if thin == 0 { crate::i18n::tr_s("None") } else { format!("{:.2} mm", thinnest) };
-        if check_row(ui, Some(theme::c(0x965aff)), "Thin Walls", &thin_text, thin > 0, Some(p.thin)) {
+        let thin_text = if sum.thin == 0 { crate::i18n::tr_s("None") } else { format!("{:.2} mm", sum.thinnest) };
+        if check_row(ui, Some(theme::c(0x965aff)), "Thin Walls", &thin_text, sum.thin > 0, Some(p.thin)) {
             p.thin = !p.thin;
         }
-        let narrow_text = if narrow == 0 { crate::i18n::tr_s("None") } else { format!("{narrow}") };
-        if check_row(ui, Some(theme::c(0x28d2e6)), "Gaps That Close", &narrow_text, narrow > 0, Some(p.gaps)) {
+        let narrow_text = if sum.narrow == 0 { crate::i18n::tr_s("None") } else { format!("{}", sum.narrow) };
+        if check_row(ui, Some(theme::c(0x28d2e6)), "Gaps That Close", &narrow_text, sum.narrow > 0, Some(p.gaps)) {
             p.gaps = !p.gaps;
         }
-        let clear_text = match (clear.len(), overlaps) {
+        let clear_text = match (sum.tight, sum.overlaps) {
             (0, _) => crate::i18n::tr_s("None"),
             (n, 0) => crate::i18n::tr_s(format!("{n} under {} mm", trim(lim.gap))),
             (n, o) => crate::i18n::tr_s(format!("{n} ({o} overlap)")),
         };
-        if check_row(ui, Some(theme::c(0xff8000)), "Tight Fits", &clear_text, !clear.is_empty(), Some(p.clearances)) {
+        if check_row(ui, Some(theme::c(0xff8000)), "Tight Fits", &clear_text, sum.tight > 0, Some(p.clearances)) {
             p.clearances = !p.clearances;
         }
-        let fit_text = if misfits == 0 { crate::i18n::tr_s("Fits") } else { crate::i18n::tr_s(format!("{misfits} too big")) };
-        check_row(ui, None, "Plate", &fit_text, misfits > 0, None);
+        let fit_text = if sum.misfits == 0 { crate::i18n::tr_s("Fits") } else { crate::i18n::tr_s(format!("{} too big", sum.misfits)) };
+        check_row(ui, None, "Plate", &fit_text, sum.misfits > 0, None);
+        if sum.small_base > 0 {
+            check_row(ui, None, "Small Footprint (Add a Brim)", &format!("{}", sum.small_base), true, None);
+        }
+        if sum.over_slots > 0 {
+            let t = crate::i18n::tr_s(format!("{} over {}", sum.over_slots, n_slots));
+            check_row(ui, None, "Colors per Plate", &t, true, None);
+        }
+        if sum.no_tower > 0 {
+            check_row(ui, None, "Prime Tower Room", &crate::i18n::tr_s(format!("{} plates full", sum.no_tower)), true, None);
+        }
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(r, radius(5), Tokens::row_hover());
@@ -1198,6 +1734,10 @@ fn checks_section(ws: &mut Workspace, ui: &mut Ui) {
             number(ui, "Thinnest Wall", "mm", &mut p.wall, 0.0, 20.0, "wall");
             number(ui, "Narrowest Gap", "mm", &mut p.gap, 0.0, 5.0, "gap");
             number(ui, "Layer Height", "mm", &mut p.layer, 0.04, 1.0, "layer");
+            let mut sl = p.slots as f64;
+            if number(ui, "Filament Slots", "", &mut sl, 0.0, 64.0, "slots") {
+                p.slots = sl.round() as usize;
+            }
             ui.add_space(3.0);
         }
         resp.clicked()
@@ -1238,13 +1778,16 @@ fn orient_section(ws: &mut Workspace, ui: &mut Ui) {
         return;
     }
     let Some(id) = ws.print_selected() else {
-        card(ui, |ui| hint(ui, "Select a body to lay it down another way"));
+        card(ui, |ui| hint(ui, "Select an object to lay it down another way"));
         return;
     };
+    let layout = ws.print_layout();
+    let parts: Vec<ItemId> = layout.placed(id).map_or(vec![id], |o| o.object.parts.clone());
     let Some(b) = ws.session.doc.body(id) else { return };
-    let mesh_key = Arc::as_ptr(&b.mesh) as usize;
+    let meshes: Vec<Arc<Mesh>> = parts.iter().filter_map(|p| ws.session.doc.body(*p)).map(|b| b.mesh.clone()).collect();
+    let mesh_key = hash_of(meshes.iter().map(|m| Arc::as_ptr(m) as usize).collect::<Vec<_>>());
     let posed = ws.session.doc.print.has_pose(id);
-    let name = b.name.clone();
+    let name = if parts.len() > 1 { crate::i18n::tr_s(format!("{} + {} parts", b.name, parts.len() - 1)) } else { b.name.clone() };
     card(ui, |ui| {
         let w = ui.available_width();
         let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
@@ -1263,17 +1806,9 @@ fn orient_section(ws: &mut Workspace, ui: &mut Ui) {
     let have = matches!(&ws.print.poses, Some((p, k, _)) if *p == id && *k == mesh_key);
     if !have && button(ui, "Find Best Orientation", true, true) {
         let lim = limits(&ws.settings.print);
-        let pm = PMesh::new(&b.mesh, DQuat::IDENTITY);
-        // Mirror images of one pose (a symmetric part) read the same in the list: one of each.
-        let mut list: Vec<Pose> = Vec::new();
-        for p in orient::best_poses(&pm, &lim, 16) {
-            let same = |q: &Pose| {
-                (q.support_area - p.support_area).abs() < 0.5 && (q.height - p.height).abs() < 0.05 && (q.contact - p.contact).abs() < 0.5
-            };
-            if !list.iter().any(same) && list.len() < 5 {
-                list.push(p);
-            }
-        }
+        // The parts as one (an inlay's floor resting in its pocket needs no support); mirror images dropped.
+        let refs: Vec<&Mesh> = meshes.iter().map(|m| m.as_ref()).collect();
+        let list = objects::best_poses(&refs, &lim, 5);
         ws.print.poses = Some((id, mesh_key, list));
     }
     let mut hovered = None;
@@ -1334,13 +1869,13 @@ fn orient_section(ws: &mut Workspace, ui: &mut Ui) {
     }
     ws.print.hover_pose = hovered;
     if let Some(d) = apply {
-        let _ = ws.run("print_pose", json!({ "items": [id.0], "down": [d.x, d.y, d.z] }));
+        let _ = ws.run("print_pose", json!({ "items": [id.0], "down": [d.x, d.y, d.z], "as_object": false }));
     }
     if button(ui, if ws.print.lay_on_face { "Click a Face…" } else { "Lay on Face" }, false, true) {
         ws.print.lay_on_face = !ws.print.lay_on_face;
     }
     if posed && button(ui, "As Modelled", false, true) {
-        let _ = ws.run("print_pose", json!({ "items": [id.0], "reset": true }));
+        let _ = ws.run("print_pose", json!({ "items": [id.0], "reset": true, "as_object": false }));
     }
 }
 
@@ -1429,26 +1964,22 @@ fn colours_section(ws: &mut Workspace, ui: &mut Ui) {
 }
 
 fn estimate_section(ws: &mut Workspace, ui: &mut Ui) {
-    let scene = ws.print_scene();
-    let found = ws.print_findings(&scene);
-    if found.is_empty() {
+    let sum = summary(ws);
+    if sum.objects == 0 {
         return;
     }
     if !section(ws, ui, "Estimate") {
         return;
     }
-    let lim = limits(&ws.settings.print);
     let pp = &ws.settings.print;
     let (mut g, mut m, mut cost, mut min) = (0.0, 0.0, 0.0, 0.0);
-    for (_, f) in &found {
-        let e = analysis::estimate(f, &lim, pp.density, pp.price, pp.infill, 2.0);
+    for e in sum.est.values() {
         g += e.grams;
         m += e.meters;
         cost += e.cost;
         min += e.minutes;
     }
-    let time =
-        if min >= 60.0 { format!("{}h {:02}m", (min / 60.0).floor(), (min % 60.0).round()) } else { format!("{:.0}m", min.max(1.0)) };
+    let time = duration(min);
     // Three figures side by side, then what they're worked out from.
     let w = ui.available_width();
     let (row, _) = ui.allocate_exact_size(vec2(w, 62.0), Sense::hover());
@@ -1496,7 +2027,7 @@ mod tests {
     #[test]
     fn the_plate_picture_has_its_grid_and_name() {
         let pr = *printers::find("bambu-a1-mini").unwrap();
-        let (w, h, px) = plate_picture(&pr, true);
+        let (w, h, px) = plate_picture(&pr, true, Some(1));
         assert_eq!((w, h), (540, 540));
         assert_eq!(px.len(), (w * h * 4) as usize);
         // Lettering near the front, lighter than the sheet around it (when the font is there).

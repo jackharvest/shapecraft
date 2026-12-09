@@ -19,7 +19,7 @@ impl Workspace {
         if self.printing {
             let Some(c) = self.cursor else { return };
             if resp.secondary_clicked() {
-                let under = self.pick_at(c).and_then(|(p, _)| p.body()).filter(|b| *b != crate::workspace::print::PLATE_BODY);
+                let under = self.pick_at(c).and_then(|(p, _)| p.body()).filter(|b| !crate::workspace::print::is_plate(*b));
                 self.context_menu = Some((c, under.map(|body| Pick::Body { body }), self.now));
             } else if resp.clicked() {
                 let shift = ui.input(|i| i.modifiers.shift || i.modifiers.command);

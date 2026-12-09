@@ -2,6 +2,25 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.14.2-alpha
+**Print projects with many parts: objects made of colour parts, several plates, best orientation for everything.**
+### New
+- **Print objects:** an inlay or a colour part sitting in a bigger body prints as a part of it, as one object (one
+  pose, one place on the plate), with each part keeping its own colour. Print as One Object and Print Its Parts
+  Separately change that by hand.
+- **Plates:** what one plate can't hold goes on the next, laid out side by side like a slicer does, each with its
+  number. The Plates section lists every plate with its objects, colours, grams and time; plates can be added,
+  renamed (double-click) and removed, and an object moved to any plate. A plate keeps to your printer's filament
+  slots (Filament Slots in Limits) and leaves the back corner free for the prime tower when it prints in colours.
+- **Best Orientation for Everything** lays every object down its best way at once. The model itself still doesn't
+  turn.
+- **More checks:** objects with a small footprint for their height (add a brim), plates with more colours than
+  slots, and plates with no room left for the prime tower.
+- **Export with Use Print Layout:** the 3MF keeps each object with its named, coloured parts and lists the plates.
+### Changed
+- Checks on an object made of parts see it as one piece: a part resting in its pocket isn't counted as needing
+  support, starting in mid-air or overlapping.
+
 ## 0.14.1-alpha
 **More ways to draw circles and ellipses, a sketch Chamfer, and an Interface Size for touch screens.**
 ### New

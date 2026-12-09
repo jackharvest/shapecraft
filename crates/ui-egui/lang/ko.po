@@ -9151,3 +9151,109 @@ msgstr "화살표를 끌어 거리를 정하고, 모서리를 클릭해 추가�
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Chamfer cuts corners inside a sketch: start one first"
 msgstr "모따기는 스케치 안의 모서리를 자릅니다. 먼저 스케치를 시작하세요"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "플레이트"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "새 플레이트"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "플레이트 {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "들어가는 곳에"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "객체 고정 해제"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "플레이트 제거"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "이 플레이트에는 아직 아무것도 없습니다"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "들어가지 않음"
+
+msgid "{#} parts"
+msgstr "파트 {#}개"
+
+msgid "{} + {#} parts"
+msgstr "{} + 파트 {#}개"
+
+msgid "{#} colors, {#} slots"
+msgstr "{#}색, 슬롯 {#}개"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "프라임 타워를 놓을 자리가 없습니다"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "하나의 객체로 인쇄"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "파트를 따로 인쇄"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "전체 최적 방향"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "모든 플레이트 다시 배치"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "바닥 면적이 작음 (브림 추가)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "플레이트당 색상"
+
+msgid "{#} over {#}"
+msgstr "{#}개가 {#} 초과"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "프라임 타워 자리"
+
+msgid "{#} plates full"
+msgstr "꽉 찬 플레이트 {#}개"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "필라멘트 슬롯"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "다른 방향으로 눕힐 객체를 선택하세요"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "객체를 눕힐 평평한 면을 클릭하세요"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "인쇄 배치 사용"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "인쇄 작업 공간과 같이 플레이트에 배치"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "최대 {#} mm"

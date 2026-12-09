@@ -9151,3 +9151,109 @@ msgstr "Potiahnutím šípky nastavte vzdialenosť; kliknutím na rohy ich prid�
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Chamfer cuts corners inside a sketch: start one first"
 msgstr "Skosenie odreže rohy v náčrte: najprv nejaký začnite"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "Podložky"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "Nová podložka"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "Podložka {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "Kam sa zmestí"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "Uvoľniť jej objekty"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "Odstrániť podložku"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "Na tejto podložke zatiaľ nič nie je"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "nezmestí sa"
+
+msgid "{#} parts"
+msgstr "Diely: {#}"
+
+msgid "{} + {#} parts"
+msgstr "{} + diely: {#}"
+
+msgid "{#} colors, {#} slots"
+msgstr "Farby: {#}, sloty: {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "Nezostalo miesto na čistiacu vežu"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "Tlačiť ako jeden objekt"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "Tlačiť jeho diely samostatne"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "Najlepšia orientácia pre všetko"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "Znova rozložiť všetky podložky"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "Malá základňa (pridajte okraj)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "Farby na podložku"
+
+msgid "{#} over {#}"
+msgstr "{#} nad {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "Miesto na čistiacu vežu"
+
+msgid "{#} plates full"
+msgstr "Plné podložky: {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "Sloty filamentu"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "Vyberte objekt a položte ho inak"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "Kliknite na rovnú plochu, na ktorú sa objekt položí"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "Použiť rozloženie tlače"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "Položené na podložkách ako v pracovnom priestore Tlač"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "do {#} mm"

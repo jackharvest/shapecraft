@@ -9151,3 +9151,109 @@ msgstr "矢印をドラッグして距離を設定。角をクリックして追
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Chamfer cuts corners inside a sketch: start one first"
 msgstr "面取りはスケッチ内の角を切ります。先にスケッチを開始してください"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "プレート"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "新しいプレート"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "プレート {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "入る場所に"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "オブジェクトの固定を解除"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "プレートを削除"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "このプレートにはまだ何もありません"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "入りません"
+
+msgid "{#} parts"
+msgstr "{#} パーツ"
+
+msgid "{} + {#} parts"
+msgstr "{} + {#} パーツ"
+
+msgid "{#} colors, {#} slots"
+msgstr "{#} 色、スロット {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "プライムタワーの場所がありません"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "1つのオブジェクトとして印刷"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "パーツを別々に印刷"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "すべてを最適な向きに"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "すべてのプレートを再配置"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "接地面が小さい（ブリムを追加）"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "プレートごとの色数"
+
+msgid "{#} over {#}"
+msgstr "{#} 枚が {#} 超え"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "プライムタワーの場所"
+
+msgid "{#} plates full"
+msgstr "{#} 枚が満杯"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "フィラメントスロット"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "別の向きに置くオブジェクトを選択"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "オブジェクトを置く平らな面をクリック"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "印刷レイアウトを使用"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "印刷ワークスペースと同じくプレートに配置"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "最大 {#} mm"

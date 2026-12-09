@@ -560,6 +560,8 @@ pub struct PrintPrefs {
     pub wall: f64,
     pub gap: f64,
     pub layer: f64,
+    /// Filament slots a plate may use (one AMS holds 4; 0: any number): more colours than this go on more plates.
+    pub slots: usize,
     /// Filament for the estimates: its name, density (g/cm³) and price per kg; infill 0..1.
     pub material: String,
     pub density: f64,
@@ -588,6 +590,7 @@ impl Default for PrintPrefs {
             wall: 0.8,
             gap: 0.2,
             layer: 0.2,
+            slots: 4,
             material: "PLA".into(),
             density: 1.24,
             price: 20.0,

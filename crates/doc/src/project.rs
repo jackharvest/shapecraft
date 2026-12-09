@@ -116,7 +116,7 @@ struct ProjectFile {
 }
 
 fn no_poses(p: &crate::PrintSettings) -> bool {
-    p.poses.is_empty()
+    *p == crate::PrintSettings::default()
 }
 
 /// The Shapr3D file a project came from.

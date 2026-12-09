@@ -23,6 +23,15 @@ pub struct ExportBody<'a> {
     pub emission: f32,
     /// Each vertex's color (sRGB), when some faces are painted; else empty.
     pub paint: Vec<[f32; 3]>,
+    /// The print object it's a part of (an index into [`PrintGroups::objects`]), when laid out for printing.
+    pub group: Option<usize>,
+}
+
+/// Bodies laid out for printing: the objects they make up (name, plate) and the plates' names.
+#[derive(Clone, Debug, Default)]
+pub struct PrintGroups {
+    pub objects: Vec<(String, usize)>,
+    pub plates: Vec<String>,
 }
 
 fn clean(name: &str) -> String {
@@ -99,7 +108,23 @@ pub fn write_obj(bodies: &[ExportBody], mtl_name: &str) -> (String, String) {
 /// slicers offer to match to filaments when the file opens. The core `basematerials` list stays for readers without
 /// the extension. No project settings are written: a partial one makes OrcaSlicer crash.
 pub fn write_3mf(bodies: &[ExportBody]) -> Option<Vec<u8>> {
+    write_3mf_print(bodies, None)
+}
+
+/// [`write_3mf`], laid out for printing when `print` is given: the bodies of one print object become the parts of
+/// one object (a component object, as Bambu Studio and OrcaSlicer write their multi-part objects; each part keeps its
+/// own colour, so its own filament), and the slicer settings name the objects, their parts and the plates.
+pub fn write_3mf_print(bodies: &[ExportBody], print: Option<&PrintGroups>) -> Option<Vec<u8>> {
     let group = bodies.len() + 2;
+    // The print objects that hold more than one body (one body prints as itself), with their object ids.
+    let objects: Vec<(usize, Vec<usize>)> = match print {
+        Some(pg) => (0..pg.objects.len())
+            .map(|g| (g, (0..bodies.len()).filter(|i| bodies[*i].group == Some(g)).collect::<Vec<_>>()))
+            .filter(|(_, parts)| !parts.is_empty())
+            .collect(),
+        None => Vec::new(),
+    };
+    let component_id = |k: usize| group + 1 + k;
     let mut model = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:m=\"http://schemas.microsoft.com/3dmanufacturing/material/2015/02\">\n <metadata name=\"Application\">ShapeCraft</metadata>\n <resources>\n  <basematerials id=\"1\">\n",
     );
@@ -167,8 +192,25 @@ pub fn write_3mf(bodies: &[ExportBody]) -> Option<Vec<u8>> {
         }
         model.push_str("    </triangles>\n   </mesh>\n  </object>\n");
     }
+    for (k, (_, parts)) in objects.iter().enumerate() {
+        if parts.len() < 2 {
+            continue;
+        }
+        let name = print.and_then(|pg| pg.objects.get(objects[k].0)).map_or("", |o| o.0.as_str());
+        let _ = writeln!(model, "  <object id=\"{}\" name=\"{}\" type=\"model\">\n   <components>", component_id(k), xml_escape(name));
+        for i in parts {
+            let _ = writeln!(model, "    <component objectid=\"{}\" />", i + 2);
+        }
+        model.push_str("   </components>\n  </object>\n");
+    }
     model.push_str(" </resources>\n <build>\n");
-    for i in 0..bodies.len() {
+    let in_group = |i: usize| objects.iter().any(|(_, parts)| parts.len() > 1 && parts.contains(&i));
+    for (k, (_, parts)) in objects.iter().enumerate() {
+        if parts.len() > 1 {
+            let _ = writeln!(model, "  <item objectid=\"{}\" />", component_id(k));
+        }
+    }
+    for i in (0..bodies.len()).filter(|i| !in_group(*i)) {
         let _ = writeln!(model, "  <item objectid=\"{}\" />", i + 2);
     }
     model.push_str(" </build>\n</model>\n");
@@ -178,29 +220,88 @@ pub fn write_3mf(bodies: &[ExportBody]) -> Option<Vec<u8>> {
         ("[Content_Types].xml", types.as_bytes().to_vec()),
         ("_rels/.rels", rels.as_bytes().to_vec()),
         ("3D/3dmodel.model", model.into_bytes()),
-        ("Metadata/model_settings.config", filament_slots(bodies).into_bytes()),
+        ("Metadata/model_settings.config", filament_slots(bodies, print, &objects, &|k| component_id(k)).into_bytes()),
     ])
 }
 
-/// The slicer's per-object filament (1-based): one per distinct body colour, in the order they first appear.
-fn filament_slots(bodies: &[ExportBody]) -> String {
+/// The slicer's settings per object: its name and filament (1-based, one per distinct body colour in the order they
+/// first appear); a multi-part object's parts each with theirs; the plates with their names and objects.
+fn filament_slots(
+    bodies: &[ExportBody],
+    print: Option<&PrintGroups>,
+    objects: &[(usize, Vec<usize>)],
+    component_id: &dyn Fn(usize) -> usize,
+) -> String {
     let mut colours: Vec<String> = Vec::new();
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
-    for (i, b) in bodies.iter().enumerate() {
-        let c = hex(b.color);
-        let slot = match colours.iter().position(|x| *x == c) {
+    let mut slot_of = |c: [f32; 3]| {
+        let c = hex(c);
+        match colours.iter().position(|x| *x == c) {
             Some(k) => k + 1,
             None => {
                 colours.push(c);
                 colours.len()
             }
-        };
+        }
+    };
+    let slots: Vec<usize> = bodies.iter().map(|b| slot_of(b.color)).collect();
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
+    let in_group = |i: usize| objects.iter().any(|(_, parts)| parts.len() > 1 && parts.contains(&i));
+    // The file object each print object went out as, for the plates below.
+    let mut file_object: Vec<(usize, usize)> = Vec::new();
+    for (k, (g, parts)) in objects.iter().enumerate() {
+        if parts.len() < 2 {
+            if let Some(i) = parts.first() {
+                file_object.push((*g, i + 2));
+            }
+            continue;
+        }
+        let name = print.and_then(|pg| pg.objects.get(*g)).map_or("", |o| o.0.as_str());
         let _ = write!(
             out,
-            "  <object id=\"{}\">\n    <metadata key=\"name\" value=\"{}\"/>\n    <metadata key=\"extruder\" value=\"{slot}\"/>\n  </object>\n",
-            i + 2,
-            xml_escape(b.name)
+            "  <object id=\"{}\">\n    <metadata key=\"name\" value=\"{}\"/>\n    <metadata key=\"extruder\" value=\"{}\"/>\n",
+            component_id(k),
+            xml_escape(name),
+            slots[parts[0]]
         );
+        for i in parts {
+            let _ = write!(
+                out,
+                "    <part id=\"{}\" subtype=\"normal_part\">\n      <metadata key=\"name\" value=\"{}\"/>\n      <metadata key=\"extruder\" value=\"{}\"/>\n    </part>\n",
+                i + 2,
+                xml_escape(bodies[*i].name),
+                slots[*i]
+            );
+        }
+        out.push_str("  </object>\n");
+        file_object.push((*g, component_id(k)));
+    }
+    for (i, b) in bodies.iter().enumerate().filter(|(i, _)| !in_group(*i)) {
+        let _ = write!(
+            out,
+            "  <object id=\"{}\">\n    <metadata key=\"name\" value=\"{}\"/>\n    <metadata key=\"extruder\" value=\"{}\"/>\n  </object>\n",
+            i + 2,
+            xml_escape(b.name),
+            slots[i]
+        );
+    }
+    if let Some(pg) = print {
+        for (p, name) in pg.plates.iter().enumerate() {
+            let _ = write!(
+                out,
+                "  <plate>\n    <metadata key=\"plater_id\" value=\"{}\"/>\n    <metadata key=\"plater_name\" value=\"{}\"/>\n    <metadata key=\"locked\" value=\"false\"/>\n",
+                p + 1,
+                xml_escape(name)
+            );
+            for (g, id) in &file_object {
+                if pg.objects.get(*g).is_some_and(|o| o.1 == p) {
+                    let _ = write!(
+                        out,
+                        "    <model_instance>\n      <metadata key=\"object_id\" value=\"{id}\"/>\n      <metadata key=\"instance_id\" value=\"0\"/>\n    </model_instance>\n"
+                    );
+                }
+            }
+            out.push_str("  </plate>\n");
+        }
     }
     out.push_str("</config>\n");
     out
@@ -415,6 +516,7 @@ mod tests {
             ior: 1.5,
             emission: 0.0,
             paint: Vec::new(),
+            group: None,
         }
     }
 
@@ -423,7 +525,7 @@ mod tests {
         let red = [0.9, 0.1, 0.1];
         let blue = [0.1, 0.2, 0.9];
         let bodies = [body("A", red), body("B", blue), body("C & D", red)];
-        let cfg = filament_slots(&bodies);
+        let cfg = filament_slots(&bodies, None, &[], &|k| k);
         assert!(cfg.contains("<object id=\"2\">\n    <metadata key=\"name\" value=\"A\"/>\n    <metadata key=\"extruder\" value=\"1\"/>"));
         assert!(cfg.contains("<object id=\"3\">\n    <metadata key=\"name\" value=\"B\"/>\n    <metadata key=\"extruder\" value=\"2\"/>"));
         assert!(cfg.contains("value=\"C &amp; D\"/>\n    <metadata key=\"extruder\" value=\"1\"/>"));

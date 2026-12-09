@@ -3144,9 +3144,12 @@ fn fill_export(d: &mut ExportDialog, ws: &crate::workspace::Workspace) {
         }
     }
     d.selection = picked;
-    d.has_poses = doc.bodies.iter().any(|b| doc.print.has_pose(b.id));
+    // Laid out for printing when sent from the Print workspace, or when anything was set there (a pose, a plate, a
+    // join); a model never opened there goes out as modelled.
+    d.has_poses = ws.printing || doc.print != shapecraft_doc::PrintSettings::default();
     d.printer = ws.settings.print.printer.clone();
     d.printer_size = ws.settings.print.custom_size;
+    d.slots = crate::workspace::print::slots(&ws.settings.print);
 }
 
 fn svg_from_settings(d: &mut ExportDialog, s: &crate::settings::Settings, session: &shapecraft_engine::Session) {

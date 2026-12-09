@@ -292,6 +292,13 @@ pub fn analyze(m: &PMesh, lim: &Limits) -> Findings {
     f
 }
 
+/// Stands on little for its height: it may wobble, tip over or come loose part way up (a brim helps).
+pub fn small_footprint(f: &Findings) -> bool {
+    let h = f.height();
+    let base = f.contact_area.max(0.0).sqrt();
+    h > 15.0 && (base < 1e-6 || h / base > 4.0)
+}
+
 /// Where two bodies (in the model's own frame) come closer than `gap`, or run into each other.
 #[derive(Clone, Debug, Serialize)]
 pub struct Clearance {
@@ -363,7 +370,7 @@ fn one_way(from: &PMesh, to: &PMesh, bvh: &Bvh, gap: f64, reach: f64) -> (Vec<(u
 }
 
 /// Whether a point is inside a closed mesh (odd crossings straight up).
-fn inside(m: &PMesh, bvh: &Bvh, p: DVec3) -> bool {
+pub fn inside(m: &PMesh, bvh: &Bvh, p: DVec3) -> bool {
     let d = DVec3::new(0.000_123, 0.000_217, 1.0).normalize();
     let mut o = p;
     let mut crossings = 0;

@@ -1,5 +1,6 @@
-//! The Print workspace's per-project settings: each body's print orientation. The model itself is never turned;
-//! a pose only changes how the body is laid on the plate in the Print workspace and in files sent to a slicer.
+//! The Print workspace's per-project settings: each print object's orientation, which bodies print together as one
+//! object, and the plates. The model itself is never turned or moved: these only change how things are laid on the
+//! plates in the Print workspace and in files sent to a slicer.
 
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,18 @@ use crate::ItemId;
 
 /// Most poses a project keeps (one per body).
 pub const MAX_POSES: usize = 100_000;
+/// Most plates a project has (Bambu Studio's own limit is 36).
+pub const MAX_PLATES: usize = 36;
+/// Longest plate name kept.
+const MAX_NAME: usize = 120;
+
+/// A plate the person named or added.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlateSpec {
+    /// Empty: "Plate N".
+    pub name: String,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +28,14 @@ pub struct PrintSettings {
     /// Each body's turn from the model onto the plate, as a quaternion (x, y, z, w). Bodies not listed print as
     /// modelled.
     pub poses: Vec<(ItemId, [f64; 4])>,
+    /// Plates added or named by hand, in order; more follow when what's left doesn't fit.
+    pub plates: Vec<PlateSpec>,
+    /// Objects kept on a plate: (the object's main body, plate index from 0).
+    pub pins: Vec<(ItemId, u32)>,
+    /// Bodies printed as parts of another body's object, set by hand: (part, a body of the object it joins).
+    pub joined: Vec<(ItemId, ItemId)>,
+    /// Bodies that print as their own object even though they'd join another on their own (an inlay printed apart).
+    pub apart: Vec<ItemId>,
 }
 
 impl PrintSettings {
@@ -36,10 +57,78 @@ impl PrintSettings {
         }
     }
 
-    /// Drops broken poses and those of bodies that no longer exist.
+    /// The plate an object is kept on, if it's kept on one.
+    pub fn pin(&self, root: ItemId) -> Option<usize> {
+        self.pins.iter().find(|(id, _)| *id == root).map(|(_, p)| *p as usize)
+    }
+
+    /// Keeps an object on a plate (`None`: wherever it fits).
+    pub fn set_pin(&mut self, root: ItemId, plate: Option<usize>) {
+        self.pins.retain(|(id, _)| *id != root);
+        if let Some(p) = plate.filter(|p| *p < MAX_PLATES) {
+            self.pins.push((root, p as u32));
+            while self.plates.len() <= p {
+                self.plates.push(PlateSpec::default());
+            }
+        }
+    }
+
+    /// A plate's name as shown: its own, else "Plate N".
+    pub fn plate_name(&self, i: usize) -> String {
+        match self.plates.get(i) {
+            Some(p) if !p.name.trim().is_empty() => p.name.clone(),
+            _ => format!("Plate {}", i + 1),
+        }
+    }
+
+    pub fn rename_plate(&mut self, i: usize, name: &str) {
+        if i >= MAX_PLATES {
+            return;
+        }
+        while self.plates.len() <= i {
+            self.plates.push(PlateSpec::default());
+        }
+        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+        self.plates[i].name = if name == format!("Plate {}", i + 1) { String::new() } else { name };
+    }
+
+    /// Takes a plate away: what was kept on it goes back to wherever it fits, later plates move up one.
+    pub fn remove_plate(&mut self, i: usize) {
+        if i < self.plates.len() {
+            self.plates.remove(i);
+        }
+        self.pins.retain(|(_, p)| *p as usize != i);
+        for (_, p) in &mut self.pins {
+            if *p as usize > i {
+                *p -= 1;
+            }
+        }
+    }
+
+    /// Prints `part` as a part of `with`'s object (or, with `None`, as its own object).
+    pub fn join(&mut self, part: ItemId, with: Option<ItemId>) {
+        self.joined.retain(|(p, _)| *p != part);
+        self.apart.retain(|p| *p != part);
+        match with {
+            Some(w) if w != part => self.joined.push((part, w)),
+            _ => self.apart.push(part),
+        }
+    }
+
+    /// Drops broken poses and those of bodies that no longer exist; the same for pins and joins.
     pub fn sanitized(mut self, alive: impl Fn(ItemId) -> bool) -> Self {
         self.poses.retain(|(id, q)| alive(*id) && q.iter().all(|v| v.is_finite()) && q.iter().map(|v| v * v).sum::<f64>() > 1e-12);
         self.poses.truncate(MAX_POSES);
+        self.plates.truncate(MAX_PLATES);
+        for p in &mut self.plates {
+            p.name = p.name.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+        }
+        self.pins.retain(|(id, p)| alive(*id) && (*p as usize) < MAX_PLATES);
+        self.pins.truncate(MAX_POSES);
+        self.joined.retain(|(a, b)| alive(*a) && alive(*b) && a != b);
+        self.joined.truncate(MAX_POSES);
+        self.apart.retain(|a| alive(*a));
+        self.apart.truncate(MAX_POSES);
         self
     }
 }
@@ -73,5 +162,26 @@ mod tests {
         p.poses.push((ItemId(5), [0.0, 0.0, 0.0, 1.0]));
         let p = p.sanitized(|id| id != ItemId(5));
         assert!(p.poses.is_empty());
+    }
+
+    #[test]
+    fn plates_keep_their_pins_and_names_in_step() {
+        let mut p = PrintSettings::default();
+        p.set_pin(ItemId(1), Some(2));
+        assert_eq!(p.plates.len(), 3);
+        assert_eq!(p.pin(ItemId(1)), Some(2));
+        p.rename_plate(0, "  Wheel and feet ");
+        assert_eq!(p.plate_name(0), "Wheel and feet");
+        assert_eq!(p.plate_name(1), "Plate 2");
+        p.remove_plate(1);
+        assert_eq!(p.pin(ItemId(1)), Some(1));
+        p.remove_plate(1);
+        assert_eq!(p.pin(ItemId(1)), None);
+        p.join(ItemId(7), Some(ItemId(1)));
+        assert_eq!(p.joined, vec![(ItemId(7), ItemId(1))]);
+        p.join(ItemId(7), None);
+        assert!(p.joined.is_empty() && p.apart == vec![ItemId(7)]);
+        let p = p.sanitized(|id| id != ItemId(7));
+        assert!(p.apart.is_empty());
     }
 }

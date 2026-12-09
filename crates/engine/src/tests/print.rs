@@ -270,3 +270,87 @@ fn a_3mf_carries_painted_faces_per_triangle_and_bodies_go_in_their_print_pose() 
     assert!((model_hi[2] - 50.0).abs() < 1e-3);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn colour(s: &mut Session, id: ItemId, c: [f32; 3]) {
+    s.execute("set_appearance", &json!({"items": [id.0], "appearance": {"name": "C", "color": c, "metal": 0, "gloss": 0.3}})).unwrap();
+}
+
+#[test]
+fn an_inlay_prints_as_a_part_of_the_body_it_sits_in() {
+    let mut s = session();
+    // A grey slab standing up (as designed) with a red tile sunk into its front, and a grey foot beside it.
+    let slab = cube(&s, [0.0, 0.0, 0.0], [60.0, 4.0, 40.0]);
+    let pocket = cube(&s, [20.0, -1.0, 10.0], [20.0, 2.0, 20.0]);
+    let slab = s.kernel.boolean(BoolOp::Subtract, &slab, &pocket).unwrap();
+    let tile = cube(&s, [20.0, 0.0, 10.0], [20.0, 1.0, 20.0]);
+    let foot = cube(&s, [80.0, 0.0, 0.0], [20.0, 20.0, 10.0]);
+    let (a, b, c) = (add(&mut s, slab), add(&mut s, tile), add(&mut s, foot));
+    colour(&mut s, b, [0.8, 0.1, 0.1]);
+    let v = s.execute("print_plates", &json!({})).unwrap().value;
+    let objs = v["plates"][0]["objects"].as_array().unwrap();
+    assert_eq!(objs.len(), 2, "{v}");
+    let slab_obj = objs.iter().find(|o| o["body"] == a.0).unwrap();
+    assert_eq!(slab_obj["parts"], json!([a.0, b.0]));
+    // Laid on its back, the tile face down: one turn for both, nothing scattered, no support for the tile.
+    s.execute("print_pose", &json!({"items": [b.0], "down": [0, -1, 0]})).unwrap();
+    assert!(s.doc.print.has_pose(a) && !s.doc.print.has_pose(b));
+    let v = s.execute("print_check", &json!({})).unwrap().value;
+    let o = v["objects"].as_array().unwrap().iter().find(|o| o["body"] == a.0).unwrap().clone();
+    assert!(o["support_area"].as_f64().unwrap() < 1.0, "{o}");
+    assert!(o["islands"].as_array().unwrap().is_empty(), "{o}");
+    assert!(v["clearances"].as_array().unwrap().is_empty(), "a part against its own object is no tight fit: {v}");
+    // Two colours: the prime tower's corner is kept.
+    assert!(v["plates"][0]["prime_tower"].is_array());
+    // Printed apart by hand, it's its own object.
+    s.execute("print_join", &json!({"items": [b.0], "apart": true})).unwrap();
+    let v = s.execute("print_plates", &json!({})).unwrap().value;
+    assert_eq!(v["plates"][0]["objects"].as_array().unwrap().len(), 3);
+    s.execute("print_join", &json!({"items": [a.0, b.0, c.0]})).unwrap();
+    let v = s.execute("print_plates", &json!({})).unwrap().value;
+    assert_eq!(v["plates"][0]["objects"].as_array().unwrap().len(), 1, "{v}");
+    // Every turn and join was print setting only: the model stands as designed.
+    let (_, hi) = s.doc.body(a).unwrap().mesh.bounds().unwrap();
+    assert!((hi[2] - 40.0).abs() < 1e-3);
+}
+
+#[test]
+fn what_one_plate_cant_hold_goes_on_more_and_the_3mf_keeps_them() {
+    let mut s = session();
+    let mut ids = Vec::new();
+    for k in 0..3 {
+        let shape = cube(&s, [k as f64 * 300.0, 0.0, 0.0], [150.0, 150.0, 10.0]);
+        ids.push(add(&mut s, shape));
+    }
+    // A red inlay on the first: a two-part object.
+    let tile = cube(&s, [10.0, 10.0, 10.0], [30.0, 30.0, 1.0]);
+    let t = add(&mut s, tile);
+    colour(&mut s, t, [0.8, 0.1, 0.1]);
+    let v = s.execute("print_plates", &json!({"printer": "bambu-a1-mini"})).unwrap().value;
+    let plates = v["plates"].as_array().unwrap();
+    assert_eq!(plates.len(), 3, "{v}");
+    assert_eq!(plates[1]["origin"], json!([180.0 * 1.2, 0.0]));
+    s.execute("print_plate", &json!({"action": "rename", "plate": 0, "name": "Base & tile"})).unwrap();
+    s.execute("print_plate", &json!({"action": "move", "plate": 2, "items": [t.0]})).unwrap();
+    let v = s.execute("print_plates", &json!({"printer": "bambu-a1-mini"})).unwrap().value;
+    assert_eq!(v["plates"][2]["objects"].as_array().unwrap().iter().filter(|o| o["body"] == ids[0].0).count(), 1, "{v}");
+    let dir = std::env::temp_dir().join(format!("shapecraft-plates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("p.3mf");
+    s.execute("export_3mf", &json!({"path": path, "print_pose": true, "printer": "bambu-a1-mini"})).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(text.contains("<components>") && text.matches("<component ").count() == 2, "the tile is a part of its slab");
+    assert_eq!(text.matches("<plate>").count(), 3);
+    assert!(text.contains("value=\"Base &amp; tile\""));
+    // Each object on its plate's spot of the grid.
+    let parts = crate::formats::read_3mf(&bytes).unwrap();
+    let mut xs: Vec<f64> = Vec::new();
+    for p in &parts {
+        let lo = p.points.iter().map(|v| v.x).fold(f64::INFINITY, f64::min);
+        xs.push(lo);
+    }
+    xs.sort_by(f64::total_cmp);
+    assert!(xs[0] >= 0.0 && xs[0] < 180.0, "{xs:?}");
+    assert!(xs.iter().any(|x| *x > 216.0 && *x < 396.0), "plate 2 is 216 mm along: {xs:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

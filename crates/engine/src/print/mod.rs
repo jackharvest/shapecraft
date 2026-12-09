@@ -4,12 +4,13 @@
 
 pub mod analysis;
 pub mod mesh;
+pub mod objects;
 pub mod orient;
+pub mod plates;
 pub mod printers;
 pub mod spools;
 
 use glam::{DQuat, DVec3};
-use std::sync::Arc;
 
 use shapecraft_doc::ItemId;
 use shapecraft_kernel::{Axis, BoolOp, Mesh, SubShape};
@@ -51,33 +52,6 @@ pub fn posed_mesh(mesh: &Mesh, q: DQuat, at: Option<(f64, f64)>) -> Mesh {
         edge_faces: mesh.edge_faces.clone(),
         bounds_cache: Default::default(),
     }
-}
-
-/// Bodies laid out on a plate of `bed` (x, y), each turned by its pose: where each one's centre goes. Rows from the
-/// front left, biggest first, `gap` apart; what doesn't fit is put past the plate's right side.
-pub fn arrange(sizes: &[(f64, f64)], bed: [f64; 2], gap: f64) -> Vec<(f64, f64)> {
-    let mut order: Vec<usize> = (0..sizes.len()).collect();
-    order.sort_by(|a, b| (sizes[*b].0 * sizes[*b].1).total_cmp(&(sizes[*a].0 * sizes[*a].1)));
-    let mut out = vec![(0.0, 0.0); sizes.len()];
-    let (mut x, mut y, mut row) = (gap, gap, 0.0f64);
-    let mut over = bed[0] + gap * 2.0;
-    for i in order {
-        let (w, d) = sizes[i];
-        if x + w > bed[0] - gap + 1e-9 && x > gap {
-            x = gap;
-            y += row + gap;
-            row = 0.0;
-        }
-        if y + d > bed[1] - gap + 1e-9 || w > bed[0] {
-            out[i] = (over + w * 0.5, d * 0.5 + gap);
-            over += w + gap;
-            continue;
-        }
-        out[i] = (x + w * 0.5, y + d * 0.5);
-        x += w + gap;
-        row = row.max(d);
-    }
-    out
 }
 
 /// A hole that would print better as a teardrop: a round hole lying on its side.
@@ -253,32 +227,21 @@ pub fn fit_test(s: &Session, diameter: f64, clearances: &[f64]) -> Result<(shape
     Ok((bar, peg))
 }
 
-/// The mesh of each body as it goes to the slicer: turned to its pose and laid on the plate where the Print
-/// workspace shows it.
-pub fn slicer_meshes(s: &Session, ids: &[ItemId], bed: [f64; 2]) -> Vec<(ItemId, Arc<Mesh>)> {
-    let posed: Vec<(ItemId, Mesh)> =
-        ids.iter().filter_map(|id| s.doc.body(*id).map(|b| (*id, posed_mesh(&b.mesh, s.doc.print.pose(*id), None)))).collect();
-    let sizes: Vec<(f64, f64)> =
-        posed.iter().map(|(_, m)| m.bounds().map_or((0.0, 0.0), |(lo, hi)| (f64::from(hi[0] - lo[0]), f64::from(hi[1] - lo[1])))).collect();
-    let at = arrange(&sizes, bed, 8.0);
-    posed
-        .into_iter()
-        .zip(at)
-        .map(|((id, m), (x, y))| {
-            let lo_hi = m.bounds();
-            let shift = lo_hi
-                .map_or(DVec3::ZERO, |(lo, hi)| DVec3::new(x - f64::from(lo[0] + hi[0]) * 0.5, y - f64::from(lo[1] + hi[1]) * 0.5, 0.0));
-            let moved = Mesh {
-                positions: m.positions.iter().map(|p| [p[0] + shift.x as f32, p[1] + shift.y as f32, p[2]]).collect(),
-                edges: Vec::new(),
-                edge_ids: Vec::new(),
-                edge_faces: Vec::new(),
-                bounds_cache: Default::default(),
-                ..m
-            };
-            (id, Arc::new(moved))
-        })
-        .collect()
+/// The bodies `ids` gathered into print objects (inlays with the body they sit in, and as joined or parted by hand).
+pub fn print_objects(s: &Session, ids: &[ItemId]) -> Vec<objects::ObjectSpec> {
+    let found: Vec<ItemId> = ids.iter().copied().filter(|id| s.doc.body(*id).is_some()).collect();
+    let meshes: Vec<mesh::PMesh> =
+        found.iter().filter_map(|id| s.doc.body(*id)).map(|b| mesh::PMesh::new(&b.mesh, DQuat::IDENTITY)).collect();
+    let list: Vec<(ItemId, ItemId, analysis::Clearance)> =
+        analysis::clearances(&meshes, objects::TOUCH, 0.1).into_iter().map(|c| (found[c.a], found[c.b], c)).collect();
+    objects::group(&s.doc, &found, &objects::touching(&list))
+}
+
+/// The bodies `ids` as print objects on the printer's plates, each in its print pose: as the Print workspace shows
+/// them and as they go to the slicer.
+pub fn print_layout(s: &Session, ids: &[ItemId], bed: [f64; 3], slots: usize) -> plates::Layout {
+    let objs = print_objects(s, ids);
+    plates::layout(&s.doc, &objs, &|id| s.doc.print.pose(id), bed, slots)
 }
 
 /// An axis through a hole, for callers that want one.
@@ -289,17 +252,6 @@ pub fn hole_axis(h: &SideHole) -> Axis {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn arrange_keeps_things_apart_and_on_the_plate() {
-        let at = arrange(&[(100.0, 50.0), (100.0, 50.0), (100.0, 50.0), (400.0, 10.0)], [256.0, 256.0], 8.0);
-        for (i, (x, y)) in at.iter().take(3).enumerate() {
-            assert!(*x - 50.0 >= 0.0 && *x + 50.0 <= 256.0 && *y - 25.0 >= 0.0 && *y + 25.0 <= 256.0, "{i}: {x} {y}");
-        }
-        assert!((at[0].0 - at[1].0).abs() >= 100.0 || (at[0].1 - at[1].1).abs() >= 50.0);
-        // Too wide for the plate: off to the side.
-        assert!(at[3].0 > 256.0);
-    }
 
     #[test]
     fn a_posed_mesh_sits_on_the_plate() {

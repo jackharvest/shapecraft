@@ -9151,3 +9151,109 @@ msgstr "Faites glisser la flèche pour régler la distance ; cliquez sur les coi
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Chamfer cuts corners inside a sketch: start one first"
 msgstr "Le chanfrein coupe les coins dans une esquisse : commencez-en une d’abord"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "Plateaux"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "Nouveau plateau"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "Plateau {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "Là où ça tient"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "Laisser ses objets aller n’importe où"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "Supprimer le plateau"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "Rien sur ce plateau pour l’instant"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "ne tient pas"
+
+msgid "{#} parts"
+msgstr "{#} pièces"
+
+msgid "{} + {#} parts"
+msgstr "{} + {#} pièces"
+
+msgid "{#} colors, {#} slots"
+msgstr "{#} couleurs, {#} emplacements"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "Plus de place pour la tour de purge"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "Imprimer comme un seul objet"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "Imprimer ses pièces séparément"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "Meilleure orientation pour tout"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "Réorganiser tous les plateaux"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "Petite base (ajoutez une bordure)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "Couleurs par plateau"
+
+msgid "{#} over {#}"
+msgstr "{#} au-delà de {#}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "Place pour la tour de purge"
+
+msgid "{#} plates full"
+msgstr "{#} plateaux pleins"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "Emplacements de filament"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "Sélectionnez un objet pour le poser autrement"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "Cliquez sur une face plane pour y poser l’objet"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "Utiliser la disposition d’impression"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "Posé sur les plateaux comme dans l’espace Impression"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "jusqu’à {#} mm"

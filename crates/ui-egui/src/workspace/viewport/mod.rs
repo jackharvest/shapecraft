@@ -244,7 +244,7 @@ impl Workspace {
             {
                 None
             } else {
-                self.menu_hover.or(self.hover).or(self.items_hover).filter(|p| p.body() != Some(super::print::PLATE_BODY))
+                self.menu_hover.or(self.hover).or(self.items_hover).filter(|p| !p.body().is_some_and(super::print::is_plate))
             },
             active_sketch: self.session.active_sketch,
             plane_tiles: &tiles,
