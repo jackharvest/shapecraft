@@ -69,7 +69,8 @@ pub(in crate::workspace) fn titlebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
     // A tablet has no menu bar of its own: there the menus join ours, as elsewhere.
     let system_menu_bar = cfg!(target_os = "macos") && !crate::tablet::on_tablet();
     let fullscreen = ui.input(|i| i.viewport().fullscreen).unwrap_or(false);
-    let shift = if fullscreen || !system_menu_bar { 77.0 } else { 0.0 };
+    // The workspace switcher coming in pushes the home button and the name right (142 pt in all, measured).
+    let shift = if fullscreen || !system_menu_bar { 77.0 } else { 0.0 } - 142.0 * ws.switcher_in();
     // The whole bar drags the window (the name too: it only takes clicks); the buttons and
     // menus are registered after this, so they keep their clicks. Where the menus join the bar, they start at
     // menus_at and keep their row.

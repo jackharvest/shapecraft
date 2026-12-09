@@ -9078,3 +9078,7 @@ msgstr ""
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Other"
 msgstr ""
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr ""

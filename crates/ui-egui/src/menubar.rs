@@ -30,6 +30,8 @@ pub enum AppAction {
     QuickExportSelection,
     /// The selected bodies, straight into the slicer last used.
     SlicerSelection,
+    /// The Print panel's Send: the picked bodies, or all of them, into the slicer chosen there, no dialog.
+    SendToSlicer,
     Quit,
     GoHome,
     /// Help ▸ Check for Updates…

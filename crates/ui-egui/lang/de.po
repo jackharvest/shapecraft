@@ -9079,3 +9079,7 @@ msgstr "Passungstest"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Other"
 msgstr "Andere"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "An {} senden"

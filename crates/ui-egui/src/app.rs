@@ -1213,16 +1213,17 @@ impl ShapeCraftApp {
         ws.export = Some(d);
     }
 
-    /// The selected bodies into the slicer last used, without the dialog.
-    fn slicer_selection(&mut self) {
+    /// The selected bodies into the slicer last used, without the dialog; with `or_all`, every body when none is
+    /// selected.
+    fn slicer_selection(&mut self, or_all: bool) {
         let Some(ws) = self.ws.as_deref_mut() else { return };
         let mut d = ExportDialog::new(&ws.session.doc.name, Some(Format::Slicer));
         fill_export(&mut d, ws);
-        if d.selection.is_empty() {
+        if d.selection.is_empty() && !or_all {
             ws.toast("Select bodies to send to the slicer".to_string());
             return;
         }
-        d.selection_only = true;
+        d.selection_only = !d.selection.is_empty();
         if let [one] = d.selection.as_slice()
             && let Some(b) = ws.session.doc.body(shapecraft_doc::ItemId(*one))
         {
@@ -2431,7 +2432,8 @@ impl ShapeCraftApp {
             AppAction::QuickExport => self.quick_export(),
             AppAction::ExportSelection => self.export_dialog_for(None, true),
             AppAction::QuickExportSelection => self.quick_export_for(true),
-            AppAction::SlicerSelection => self.slicer_selection(),
+            AppAction::SlicerSelection => self.slicer_selection(false),
+            AppAction::SendToSlicer => self.slicer_selection(true),
             AppAction::Quit => self.leave(After::Quit),
             AppAction::CheckUpdates => shapecraft_update::Updater::global().check_now(),
             AppAction::GetStarted | AppAction::Tutorials => {

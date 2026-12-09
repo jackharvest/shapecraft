@@ -675,3 +675,37 @@ fn shell_corner_type_sharp_or_round() {
     let mut s = l_block();
     assert!(s.execute("shell", &json!({"thickness": 2, "corners": "bevel"})).is_err());
 }
+
+/// A 10 mm block, its front-right upright edge rounded (3 mm) and a bar joined flush along its top and back
+/// (10 → 19.2 by 3 → 10, 7.5 → 10 high): the bar's end face moved down 0.7 mm. As observed, the end goes down as it
+/// is, the bar's underside tilts (hinged where it meets the block), the one top face bends into a smooth patch
+/// (still 10 high along the block's far edge and its rounding, 9.3 at the end) and nothing else moves.
+#[test]
+fn an_end_face_moved_across_itself_bends_the_faces_around_it() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [5, 5, 0], "length": 10, "width": 10, "height": 10})).unwrap();
+    let body = s.doc.bodies[0].id;
+    let edge = edges_where(&s, 0, |p| (p[0] - 10.0).abs() < 1e-4 && p[1].abs() < 1e-4);
+    assert_eq!(edge.len(), 1);
+    s.execute("fillet", &json!({"body": body.0, "edges": edge, "radius": 3})).unwrap();
+    s.execute(
+        "primitive",
+        &json!({"kind": "box", "at": [14.6, 6.5, 7.5], "length": 9.2, "width": 7, "height": 2.5, "result": "union", "from": [body.0]}),
+    )
+    .unwrap();
+    assert_eq!(s.doc.bodies.len(), 1);
+    let faces = s.execute("inspect", &json!({})).unwrap().value["bodies"][0]["faces"].clone();
+    let at = |f: &serde_json::Value, k: usize| f["center"][k].as_f64().unwrap_or(f64::NAN);
+    let tops = faces.as_array().unwrap().iter().filter(|f| (at(f, 2) - 10.0).abs() < 1e-6).count();
+    assert_eq!(tops, 1, "one top face, no seam where the bar joins");
+    let end = faces.as_array().unwrap().iter().find(|f| (at(f, 0) - 19.2).abs() < 1e-6).unwrap()["face"].as_u64().unwrap();
+    let before = volume(&mut s);
+    s.execute("move_faces", &json!({"body": body.0, "faces": [end], "by": [0, 0, -0.7]})).unwrap();
+    let b = &s.doc.bodies[0];
+    let bb = s.kernel.bounds(&b.shape).unwrap();
+    // The smooth top rises a hair over 10 near the rounding, as observed.
+    assert!(bb.max.z > 9.99 && bb.max.z < 10.2 && bb.min.z.abs() < 1e-6 && (bb.max.x - 19.2).abs() < 1e-6, "{bb:?}");
+    // As observed: 1135.82 mm³ afterwards (from 1141.69).
+    let after = volume(&mut s);
+    assert!(before > after && (after - 1135.82).abs() < 1.0, "{before} → {after}");
+}

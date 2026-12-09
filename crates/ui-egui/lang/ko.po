@@ -9079,3 +9079,7 @@ msgstr "맞춤 테스트"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Other"
 msgstr "기타"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "{}(으)로 보내기"

@@ -25,12 +25,26 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
 - **Export Selection:** right-click a body (double-click selects the whole body) for Export Selection…, Quick
   Export Selection or Send Selection to Slicer, and the Export dialog has a Selection Only switch. No more hiding
   everything else to export one part. Also in the Items list's menu.
+- **Pick your slicer in the Print panel:** the printer and the slicer sit together at the foot of the panel, right
+  above Send to (your slicer). Bambu Studio, OrcaSlicer, PrusaSlicer, Cura and others show when installed, or
+  your system's default app for 3MF files.
+- **Move any face in any direction.** Drag a face along itself (an end face up or down, say) and the faces around it
+  tilt or bend smoothly to stay attached, instead of "these faces can't be moved on their own".
 ### Changed
 - **3MF keeps painted faces.** Faces coloured on their own go to the slicer with their colour, so Bambu Studio offers
   to match them to your filaments when the file opens.
 - **STL, 3MF and Send to Slicer use the print orientation** once a body has one (Use Print Orientation in the Export
   dialog turns it off).
 - Parasolid export can take just the selected bodies.
+- The printer is shown big at the top of the Print panel, and its list (like the slicer's and the filament's) pops
+  over the panel instead of pushing everything down.
+- **Space sketches on the picked face** even with the pointer moved away from it, and the camera glides there
+  (when Animate Camera is on in the view menu).
+- **The workspace switcher slides in** with the title moving over and the rest dimming, instead of appearing at once.
+- **Window corners on macOS 26** round like the sidebars inside them, with the classic window buttons.
+### Fixed
+- A shape joined flush with a body's top (its outline snapped to the body's edges) no longer leaves a line across
+  the top, so the whole top face picks and moves as one.
 
 ## 0.13.34-alpha
 **Sketch fillets take a typed radius and change together; offsets go inward; older sketches open on the model as it is.**

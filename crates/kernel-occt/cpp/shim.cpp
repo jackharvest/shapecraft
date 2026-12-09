@@ -116,6 +116,7 @@
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopTools_MapOfShape.hxx>
+#include <TopTools_DataMapOfShapeShape.hxx>
 #include <gp_Ax1.hxx>
 #include <BRepGProp.hxx>
 #include <BRepGProp_Face.hxx>
@@ -223,15 +224,56 @@ int put_checked(SkShape** out, const TopoDS_Shape& result, const TopoDS_Shape& b
 
 // The result of a boolean with the faces that ended up on the same surface merged, so no seams show where parts met.
 // Merging can throw on a result that is fine (threads of some sizes, #94): it then stays as cut.
+// Whether two planar faces meet along some edge while their planes are a hair apart (parallel, under `tol` off each
+// other) but not the same to OCCT's own precision: a seam the boolean's own merge leaves where a profile's edge was
+// put on a body's edge by way of single-precision display points (4e-7 mm off).
+bool near_coplanar_seam(const TopoDS_Shape& shape, double tol) {
+  TopTools_IndexedDataMapOfShapeListOfShape edge_faces;
+  TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+  for (int i = 1; i <= edge_faces.Extent(); ++i) {
+    const TopTools_ListOfShape& faces = edge_faces(i);
+    if (faces.Extent() != 2) continue;
+    BRepAdaptor_Surface a(TopoDS::Face(faces.First())), b(TopoDS::Face(faces.Last()));
+    if (a.GetType() != GeomAbs_Plane || b.GetType() != GeomAbs_Plane) continue;
+    const gp_Pln pa = a.Plane(), pb = b.Plane();
+    if (!pa.Axis().Direction().IsParallel(pb.Axis().Direction(), 1e-9)) continue;
+    const double gap = pa.Distance(pb.Location());
+    if (gap > Precision::Confusion() && gap < tol) return true;
+  }
+  return false;
+}
+
+// `shape` with faces whose planes lie within `tol` of each other merged, when there are such and the merge stays valid.
+TopoDS_Shape merge_near_coplanar(const TopoDS_Shape& shape, double tol) {
+  try {
+    if (!near_coplanar_seam(shape, tol)) return shape;
+    ShapeUpgrade_UnifySameDomain unify(shape, Standard_True, Standard_True, Standard_False);
+    unify.SetLinearTolerance(tol);
+    unify.Build();
+    TopoDS_Shape merged = unify.Shape();
+    if (merged.IsNull()) return shape;
+    // The merged face's edges lie up to `tol` off its plane: their tolerances grow to cover that.
+    ShapeFix_Shape fix(merged);
+    fix.SetPrecision(tol);
+    fix.SetMaxTolerance(tol * 10.0);
+    fix.Perform();
+    merged = fix.Shape();
+    BRepCheck_Analyzer check(merged);
+    return check.IsValid() ? merged : shape;
+  } catch (const Standard_Failure&) {
+    return shape;
+  }
+}
+
 template <class Op>
 TopoDS_Shape merged_result(Op& op) {
   const TopoDS_Shape plain = op.Shape();
   try {
     op.SimplifyResult();
-    return op.Shape();
   } catch (const Standard_Failure&) {
     return plain;
   }
+  return merge_near_coplanar(op.Shape(), 1e-5);
 }
 
 // Two straight-walled free-form faces that run on into each other over a straight edge, as a thread's walls do once a
@@ -2609,6 +2651,161 @@ int sk_remove_faces(const SkShape* s, const uint32_t* ids, size_t n, SkShape** o
     BRepCheck_Analyzer check(mk.Shape());
     if (!check.IsValid()) return fail("the hole the face leaves can't be filled");
     return put(out, mk.Shape());
+  });
+}
+
+namespace {
+
+// Whether every edge of `wire` lies on `surface` (sampled), so a face can keep that surface.
+bool wire_on_surface(const TopoDS_Wire& wire, const Handle(Geom_Surface)& surface, double tol) {
+  ShapeAnalysis_Surface on(surface);
+  for (TopExp_Explorer ex(wire, TopAbs_EDGE); ex.More(); ex.Next()) {
+    BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+    for (int k = 0; k <= 6; ++k) {
+      const gp_Pnt p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k / 6.0);
+      on.ValueOfUV(p, tol);
+      if (on.Gap() > tol) return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+// Moves faces by `d` and reshapes the faces around them to meet them, as a face dragged in any direction does: the
+// moved faces go as they are; a face that touches them keeps its own surface when its new outline still lies on it,
+// else becomes the plane through that outline, else a smooth patch spanned by it. Edges running from a moved corner
+// to one that stays must be straight.
+int sk_reshape_faces(const SkShape* s, const uint32_t* ids, size_t n, double dx, double dy, double dz, SkShape** out) {
+  return guard([&] {
+    if (n == 0) return fail("no faces to move");
+    const gp_Vec by(dx, dy, dz);
+    if (by.Magnitude() < 1e-12) return fail("no move");
+    gp_Trsf move;
+    move.SetTranslation(by);
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(s->shape, TopAbs_FACE, faces);
+    TopTools_MapOfShape picked, corners;
+    for (size_t i = 0; i < n; ++i) {
+      if (ids[i] >= uint32_t(faces.Extent())) return fail("no such face");
+      const TopoDS_Shape& f = faces(int(ids[i]) + 1);
+      picked.Add(f);
+      for (TopExp_Explorer ex(f, TopAbs_VERTEX); ex.More(); ex.Next()) corners.Add(ex.Current());
+    }
+    const double tol = 1e-6;
+    // Each edge as it ends up: moved along, kept, or a straight edge stretched from a kept corner to a moved one.
+    TopTools_DataMapOfShapeShape edges;
+    TopTools_IndexedDataMapOfShapeListOfShape edge_faces;
+    TopExp::MapShapesAndAncestors(s->shape, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+    for (int i = 1; i <= edge_faces.Extent(); ++i) {
+      const TopoDS_Edge e = TopoDS::Edge(edge_faces.FindKey(i));
+      TopoDS_Vertex a, b;
+      TopExp::Vertices(e, a, b);
+      const bool ma = !a.IsNull() && corners.Contains(a), mb = !b.IsNull() && corners.Contains(b);
+      bool on_picked = false;
+      for (TopTools_ListIteratorOfListOfShape it(edge_faces(i)); it.More(); it.Next()) on_picked |= picked.Contains(it.Value());
+      TopoDS_Shape now;
+      if (!ma && !mb) {
+        now = e;
+      } else if (on_picked || (ma && mb)) {
+        now = BRepBuilderAPI_Transform(e, move, Standard_True).Shape();
+      } else {
+        BRepAdaptor_Curve c(e);
+        if (c.GetType() != GeomAbs_Line) return fail("a curved edge runs from the moved faces to ones that stay");
+        gp_Pnt pa = BRep_Tool::Pnt(a), pb = BRep_Tool::Pnt(b);
+        if (ma) pa.Translate(by);
+        if (mb) pb.Translate(by);
+        if (pa.Distance(pb) < tol) return fail("an edge would shrink to nothing");
+        BRepBuilderAPI_MakeEdge mk(pa, pb);
+        if (!mk.IsDone()) return fail("an edge can't be made");
+        // Same direction as the edge it replaces, so wires keep their sense.
+        now = mk.Edge();
+      }
+      edges.Bind(e, now);
+    }
+    BRepBuilderAPI_Sewing sew(1e-5);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+      const TopoDS_Face f = TopoDS::Face(faces(i));
+      if (picked.Contains(f)) {
+        sew.Add(BRepBuilderAPI_Transform(f, move, Standard_True).Shape());
+        continue;
+      }
+      bool touched = false;
+      for (TopExp_Explorer ex(f, TopAbs_VERTEX); ex.More() && !touched; ex.Next()) touched = corners.Contains(ex.Current());
+      if (!touched) {
+        sew.Add(f);
+        continue;
+      }
+      // Its outlines again, from the edges as they now are.
+      std::vector<TopoDS_Wire> wires;
+      const TopoDS_Wire outer = BRepTools::OuterWire(f);
+      bool outer_first = true;
+      for (TopoDS_Iterator wi(f); wi.More(); wi.Next()) {
+        if (wi.Value().ShapeType() != TopAbs_WIRE) continue;
+        const TopoDS_Wire w = TopoDS::Wire(wi.Value());
+        BRepBuilderAPI_MakeWire mk;
+        for (BRepTools_WireExplorer ex(w, f); ex.More(); ex.Next()) {
+          TopoDS_Edge ne = TopoDS::Edge(edges.Find(ex.Current()));
+          if (ex.Current().Orientation() == TopAbs_REVERSED) ne.Reverse();
+          mk.Add(ne);
+          if (!mk.IsDone()) return fail("a face's outline doesn't close after the move");
+        }
+        if (w.IsSame(outer)) {
+          wires.insert(wires.begin(), mk.Wire());
+          outer_first = true;
+        } else {
+          wires.push_back(mk.Wire());
+        }
+      }
+      (void)outer_first;
+      if (wires.empty()) return fail("a face has no outline");
+      TopoDS_Face made;
+      Handle(Geom_Surface) own = BRep_Tool::Surface(f);
+      bool fits = true;
+      for (const TopoDS_Wire& w : wires) fits = fits && wire_on_surface(w, own, tol * 10.0);
+      if (fits) {
+        BRepBuilderAPI_MakeFace mk(own, wires[0], Standard_True);
+        for (size_t k = 1; k < wires.size() && mk.IsDone(); ++k) mk.Add(wires[k]);
+        if (mk.IsDone()) made = mk.Face();
+      }
+      if (made.IsNull()) {
+        TopoDS_Compound all;
+        BRep_Builder bb;
+        bb.MakeCompound(all);
+        for (const TopoDS_Wire& w : wires) bb.Add(all, w);
+        BRepLib_FindSurface plane(all, tol * 10.0, Standard_True);
+        if (plane.Found()) {
+          BRepBuilderAPI_MakeFace mk(plane.Surface(), wires[0], Standard_True);
+          for (size_t k = 1; k < wires.size() && mk.IsDone(); ++k) mk.Add(wires[k]);
+          if (mk.IsDone()) made = mk.Face();
+        }
+      }
+      if (made.IsNull()) {
+        if (wires.size() > 1) return fail("a face with holes would have to bend");
+        BRepOffsetAPI_MakeFilling fill;
+        for (TopExp_Explorer ex(wires[0], TopAbs_EDGE); ex.More(); ex.Next()) fill.Add(TopoDS::Edge(ex.Current()), GeomAbs_C0);
+        fill.Build();
+        if (!fill.IsDone()) return fail("a face can't bend to meet the moved faces");
+        made = TopoDS::Face(fill.Shape());
+      }
+      ShapeFix_Face fix(made);
+      fix.Perform();
+      sew.Add(fix.Face());
+    }
+    sew.Perform();
+    const TopoDS_Shape sewn = sew.SewedShape();
+    TopoDS_Shell shell;
+    int shells = 0;
+    for (TopExp_Explorer ex(sewn, TopAbs_SHELL); ex.More(); ex.Next(), ++shells) shell = TopoDS::Shell(ex.Current());
+    if (shells != 1 || sew.NbFreeEdges() > 0) return fail("the moved faces and the rest don't close into a body");
+    BRepBuilderAPI_MakeSolid mk(shell);
+    if (!mk.IsDone()) return fail("the moved faces and the rest don't close into a body");
+    ShapeFix_Solid fix(mk.Solid());
+    fix.Perform();
+    const TopoDS_Shape solid = fix.Shape();
+    BRepCheck_Analyzer check(solid);
+    if (!check.IsValid() || !(volume_of(solid) > 1e-9)) return fail("the moved faces and the rest don't close into a body");
+    return put(out, merge_near_coplanar(solid, 1e-6));
   });
 }
 

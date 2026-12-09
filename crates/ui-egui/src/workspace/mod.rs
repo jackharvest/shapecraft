@@ -202,6 +202,8 @@ pub struct Workspace {
     pub drawings: Option<drawings::DrawingWs>,
     /// The workspace switcher (Modeling / Visualization / Drawings) sliding in from the left.
     pub switcher: bool,
+    /// How far the switcher is in, 0–1 along its own time (it eases out of that: see [`Workspace::switcher_in`]).
+    pub switcher_t: f32,
     /// How long the last frame's 3D view took (`ui.frames`).
     pub view_ms: f32,
     /// Create Drawing's first step: pick the bodies (banner + Next / Cancel).
@@ -807,6 +809,7 @@ impl Workspace {
             flyout_sub: None,
             drawings: None,
             switcher: false,
+            switcher_t: 0.0,
             view_ms: 0.0,
             creating_drawing: false,
             drawing_prefs: None,
@@ -1392,6 +1395,7 @@ impl Workspace {
         } else {
             self.floating_controls(ui);
         }
+        self.step_switcher(ui.ctx());
         if touch {
             panels::touch_title(self, ui, title);
         } else {
@@ -1464,7 +1468,7 @@ impl Workspace {
         crate::motion::column_end(ui, leaving, none);
         step_card::show(self, ui);
         panels::popups(self, ui);
-        if self.switcher {
+        if self.switcher_in() > 0.0 {
             drawings::switcher(self, ui, full);
         }
         if self.drawing_prefs.is_some()
@@ -1537,5 +1541,24 @@ mod pull_limit {
         }
         assert!((2.88..=2.97).contains(&size), "{size}");
         assert_eq!(l.reach(2.0), 2.0, "back under the limit it follows the pointer");
+    }
+}
+
+impl Workspace {
+    /// Moves the switcher along: in over 0.5 s, out over 0.3 s (measured frame by frame).
+    fn step_switcher(&mut self, ctx: &egui::Context) {
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.1);
+        let before = self.switcher_t;
+        self.switcher_t = if self.switcher { (before + dt / 0.5).min(1.0) } else { (before - dt / 0.3).max(0.0) };
+        if self.switcher_t != before || (self.switcher && self.switcher_t < 1.0) || (!self.switcher && self.switcher_t > 0.0) {
+            ctx.request_repaint();
+        }
+    }
+
+    /// How far in the switcher is shown, 0–1: it eases out on the way in (fast, then a long settle) and on the way
+    /// out, as observed.
+    pub(crate) fn switcher_in(&self) -> f32 {
+        let t = self.switcher_t.clamp(0.0, 1.0);
+        if self.switcher { 1.0 - (1.0 - t).powi(4) } else { t * t }
     }
 }

@@ -598,6 +598,13 @@ pub trait Kernel: Send + Sync {
         Err(KernelError::InvalidInput("this kernel can't remove faces".into()))
     }
 
+    /// Moves faces by `by` and reshapes the faces around them to meet them (tilting, or bending into a smooth patch
+    /// when their new outline isn't flat); faces that don't touch them stay. An error when they can't meet.
+    fn reshape_faces(&self, shape: &Shape, faces: &[u32], by: DVec3) -> Result<Shape> {
+        let _ = (shape, faces, by);
+        Err(KernelError::InvalidInput("this kernel can't move a face on its own".into()))
+    }
+
     /// Cuts a solid in two (or more) with the plane through `origin` with `normal`.
     fn split_by_plane(&self, shape: &Shape, origin: DVec3, normal: DVec3) -> Result<Vec<Shape>>;
 

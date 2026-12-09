@@ -140,6 +140,7 @@ unsafe extern "C" {
     #[cfg(test)]
     pub fn sk_fault_test(at: u64) -> i32;
     pub fn sk_remove_faces(s: *const SkShape, ids: *const u32, n: usize, out: *mut *mut SkShape) -> i32;
+    pub fn sk_reshape_faces(s: *const SkShape, ids: *const u32, n: usize, dx: f64, dy: f64, dz: f64, out: *mut *mut SkShape) -> i32;
     pub fn sk_split_plane(
         s: *const SkShape,
         ox: f64,

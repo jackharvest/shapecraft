@@ -9079,3 +9079,7 @@ msgstr "Teste de encaixe"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Other"
 msgstr "Outras"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "Enviar para {}"

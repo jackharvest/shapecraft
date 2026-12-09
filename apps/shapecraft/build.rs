@@ -1,6 +1,10 @@
 //! On Windows (MSVC) the app icon goes into shapecraft.exe itself, so Explorer, the taskbar, pinned and Start menu
 //! entries and the file's Properties show it, not the blank program icon (#106). The .ico is turned into a compiled
 //! resource file (.res) that the linker takes as an input: no resource compiler and no extra crate.
+//!
+//! On macOS the binary carries a small Info.plist of its own (the bundle's has the same key), so a run straight from
+//! the build folder looks like the app: macOS 26's compatibility design, whose window corners (16 pt) and window
+//! buttons (12 pt) match the sidebars' rounding, where the new design's toolbar windows round at 26 pt.
 
 use std::path::PathBuf;
 
@@ -12,6 +16,12 @@ fn main() {
     let ico = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/icon/shapecraft.ico");
     println!("cargo:rerun-if-changed={}", ico.display());
     let target = |key: &str| std::env::var(key).unwrap_or_default();
+    if target("CARGO_CFG_TARGET_OS") == "macos" {
+        let plist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("macos-info.plist");
+        println!("cargo:rerun-if-changed={}", plist.display());
+        println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", plist.display());
+        return;
+    }
     if target("CARGO_CFG_TARGET_OS") != "windows" || target("CARGO_CFG_TARGET_ENV") != "msvc" {
         return;
     }

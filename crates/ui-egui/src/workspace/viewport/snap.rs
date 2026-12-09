@@ -87,7 +87,9 @@ impl Workspace {
                 continue;
             }
             for line in &m.edges {
-                let pts: Vec<DVec3> = line.iter().map(|p| DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)).collect();
+                // Each coordinate as the decimal its single-precision value stands for (10.3, not 10.3000004): a
+                // profile snapped to a body's edge then lies exactly on the body's face, so a Union leaves no seam.
+                let pts: Vec<DVec3> = line.iter().map(|p| DVec3::new(exact(p[0]), exact(p[1]), exact(p[2]))).collect();
                 let (Some(&a), Some(&b)) = (pts.first(), pts.last()) else { continue };
                 if !pts.iter().all(|p| on(*p)) || a.distance(b) < 1e-9 {
                     continue;
@@ -591,4 +593,24 @@ mod plane_point_tests {
         let other = SketchPlane { origin: DVec3::new(0.0, 0.0, 7.0), x: DVec3::X, y: DVec3::Y };
         assert!(ws.body_points_on(&other).is_empty(), "nothing lies on a plane above the block");
     }
+
+    /// A block 20.6 high: the corners of its side face are 20.6 exactly, not the 20.6000004 its display mesh
+    /// carries, so a profile snapped to them sits flush with the top (a Union then leaves no seam there).
+    #[test]
+    fn points_on_a_face_are_the_exact_decimals() {
+        let mut s = Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Exact points");
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 20]})).unwrap();
+        s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": 20.6})).unwrap();
+        let ws = Workspace::new(s, crate::settings::Settings::default());
+        let side = SketchPlane { origin: DVec3::new(20.0, 0.0, 0.0), x: DVec3::Y, y: DVec3::Z };
+        let tops: Vec<f64> = ws.body_points_on(&side).iter().filter(|p| p.2).map(|p| p.0.y).filter(|y| *y > 1.0).collect();
+        assert_eq!(tops.len(), 2, "{tops:?}");
+        assert!(tops.iter().all(|y| *y == 20.6), "{tops:?}");
+    }
+}
+
+/// The shortest decimal that rounds to `v` in single precision, as a double: 10.3_f32 gives 10.3, not 10.3000004.
+fn exact(v: f32) -> f64 {
+    v.to_string().parse().unwrap_or(v as f64)
 }

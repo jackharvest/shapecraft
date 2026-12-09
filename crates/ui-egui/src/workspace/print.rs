@@ -40,6 +40,14 @@ type Gaps = Arc<Vec<(ItemId, ItemId, Clearance)>>;
 /// A picture: width, height, RGBA.
 type Picture = Arc<(u32, u32, Vec<u8>)>;
 
+/// The Print panel's pop-down lists.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PrintMenu {
+    Printer,
+    Slicer,
+    Material,
+}
+
 #[derive(Default)]
 pub struct PrintWs {
     /// Picking a face to lay the selected body on.
@@ -48,8 +56,8 @@ pub struct PrintWs {
     pub poses: Option<(ItemId, usize, Vec<Pose>)>,
     /// A pose under the pointer in the list: shown on the plate until the pointer leaves.
     pub hover_pose: Option<(ItemId, DQuat)>,
-    pub printer_menu: bool,
-    pub material_menu: bool,
+    /// The pop-down open in the panel and the row it hangs from.
+    pub menu: Option<(PrintMenu, Rect)>,
     pub limits_open: bool,
     /// The camera was fitted to the plate since the workspace opened.
     pub framed: bool,
@@ -692,15 +700,21 @@ fn swatch_of(rgb: [f32; 3]) -> Color32 {
     Color32::from_rgb((rgb[0] * 255.0).round() as u8, (rgb[1] * 255.0).round() as u8, (rgb[2] * 255.0).round() as u8)
 }
 
-/// The Print panel (in the right-hand column).
+/// Height of the panel's foot: Printer and Slicer rows, Send, Exit.
+const FOOT_H: f32 = 136.0;
+
+/// The Print panel (in the right-hand column): the checks and tools scroll; the printer, the slicer and Send stay at
+/// the foot.
 pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
     let _ = super::panels::panel(ui, r, ws.glass());
     let title = Rect::from_min_size(r.min + vec2(14.0, 10.0), vec2(r.width() - 28.0, 22.0));
     ui.painter().text(title.left_center(), Align2::LEFT_CENTER, crate::i18n::tr_s("Print"), theme::strong(15.0), Tokens::text_strong());
-    let body = Rect::from_min_max(pos2(r.left() + 12.0, title.bottom() + 6.0), pos2(r.right() - 6.0, r.bottom() - 8.0));
+    let foot = Rect::from_min_max(pos2(r.left() + 12.0, r.bottom() - 8.0 - FOOT_H), pos2(r.right() - 14.0, r.bottom() - 8.0));
+    let body = Rect::from_min_max(pos2(r.left() + 12.0, title.bottom() + 6.0), pos2(r.right() - 6.0, foot.top() - 6.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
-    egui::ScrollArea::vertical().id_salt("print-scroll").show(&mut child, |ui| {
+    let scrolled = egui::ScrollArea::vertical().id_salt("print-scroll").show(&mut child, |ui| {
         ui.set_width(body.width() - 8.0);
+        printer_card(ws, ui);
         printer_section(ws, ui);
         checks_section(ws, ui);
         orient_section(ws, ui);
@@ -708,75 +722,299 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
         colours_section(ws, ui);
         estimate_section(ws, ui);
         ui.add_space(10.0);
-        if button(ui, "Send to Slicer", true, !ws.session.doc.bodies.is_empty()) {
-            ws.app_request = Some(if ws.session.selection.iter().any(|p| p.body().is_some()) {
-                crate::menubar::AppAction::SlicerSelection
-            } else {
-                crate::menubar::AppAction::ExportAs(crate::workspace::export::Format::Slicer)
-            });
-        }
-        if button(ui, "Exit Print", false, true) {
-            ws.toggle_print();
-        }
-        ui.add_space(8.0);
     });
+    // A list hanging from a row that scrolled away closes.
+    if let Some((_, at)) = ws.print.menu
+        && body.contains(at.center())
+        && !scrolled.inner_rect.intersects(at)
+    {
+        ws.print.menu = None;
+    }
+    ui.painter()
+        .line_segment([pos2(foot.left(), foot.top() - 3.0), pos2(foot.right(), foot.top() - 3.0)], Stroke::new(1.0, Tokens::divider()));
+    let mut f = ui.new_child(egui::UiBuilder::new().max_rect(foot.shrink2(vec2(0.0, 4.0))));
+    foot_rows(ws, &mut f);
+    menus(ws, ui, r);
 }
 
-fn printer_section(ws: &mut Workspace, ui: &mut Ui) {
+/// The foot: where it prints, which slicer opens it, and Send.
+fn foot_rows(ws: &mut Workspace, ui: &mut Ui) {
+    let pr = printer(&ws.settings.print);
+    let slicer = super::slicers::pick(&ws.settings.slicer);
+    if let Some(at) = picker_row(ui, "Printer", &pr.name(), "", ws.print.menu.is_some_and(|m| m.0 == PrintMenu::Printer)) {
+        toggle_menu(ws, PrintMenu::Printer, at);
+    }
+    if let Some(at) = picker_row(ui, "Slicer", &crate::i18n::tr_s(&slicer), "", ws.print.menu.is_some_and(|m| m.0 == PrintMenu::Slicer)) {
+        toggle_menu(ws, PrintMenu::Slicer, at);
+    }
+    ui.add_space(4.0);
+    let label = crate::i18n::tr_s(format!("Send to {}", crate::i18n::tr_s(&slicer)));
+    if button(ui, &label, true, !ws.session.doc.bodies.is_empty()) {
+        ws.settings.slicer = slicer;
+        ws.app_request = Some(crate::menubar::AppAction::SendToSlicer);
+    }
+    if button(ui, "Exit Print", false, true) {
+        ws.toggle_print();
+    }
+}
+
+fn toggle_menu(ws: &mut Workspace, which: PrintMenu, at: Rect) {
+    ws.print.menu = if ws.print.menu.is_some_and(|m| m.0 == which && m.1 == at) { None } else { Some((which, at)) };
+}
+
+/// A row with a label at the left and a pop-down button holding the choice (and a quieter detail). Returns the
+/// button's rect when it was clicked.
+fn picker_row(ui: &mut Ui, label: &str, choice: &str, detail: &str, open: bool) -> Option<Rect> {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+    ui.painter().text(
+        pos2(r.left() + 2.0, r.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tr_s(label),
+        theme::body(12.5),
+        Tokens::text_dim(),
+    );
+    let field = Rect::from_min_max(pos2(r.left() + 62.0, r.top() + 2.0), pos2(r.right(), r.bottom() - 2.0));
+    let resp = ui.interact(field, ui.scope_id().with(("print-pick", label)), Sense::click());
+    let fill = if open {
+        theme::c(0x2f55d4)
+    } else if resp.hovered() {
+        Tokens::button_hover()
+    } else {
+        theme::c(0x343335)
+    };
+    let p = ui.painter();
+    p.rect_filled(field, radius(6), fill);
+    p.text(pos2(field.right() - 10.0, field.center().y), Align2::RIGHT_CENTER, "▾", theme::body(11.0), Tokens::text());
+    let mut right = field.right() - 24.0;
+    if !detail.is_empty() {
+        let g = p.layout_no_wrap(detail.to_string(), theme::body(11.0), if open { Tokens::text() } else { Tokens::text_dim() });
+        right -= g.size().x;
+        p.galley(pos2(right, field.center().y - g.size().y / 2.0), g, Tokens::text_dim());
+        right -= 8.0;
+    }
+    let room = (right - field.left() - 10.0).max(20.0);
+    let g = p.layout(choice.to_string(), theme::strong(12.5), Tokens::text_strong(), f32::INFINITY);
+    let g =
+        if g.size().x > room { p.layout(elide(choice, room, ui), theme::strong(12.5), Tokens::text_strong(), f32::INFINITY) } else { g };
+    p.galley(pos2(field.left() + 10.0, field.center().y - g.size().y / 2.0), g, Tokens::text_strong());
+    resp.clicked().then_some(field)
+}
+
+/// `text` cut to fit `room` points, ending in "…".
+fn elide(text: &str, room: f32, ui: &Ui) -> String {
+    let fits = |t: &str| ui.painter().layout_no_wrap(t.to_string(), theme::strong(12.5), Color32::WHITE).size().x <= room;
+    let chars: Vec<char> = text.chars().collect();
+    (1..chars.len()).rev().map(|n| format!("{}…", chars[..n].iter().collect::<String>())).find(|t| fits(t)).unwrap_or_else(|| "…".into())
+}
+
+/// One line of a pop-down: a group heading, or a choice with a quieter detail at the right.
+enum Entry {
+    Head(String),
+    Item { label: String, detail: String, current: bool },
+}
+
+/// The open pop-down, floating over the panel (nothing under it moves): below its row when it fits, else above,
+/// else on the roomier side with a scroll; always inside the window.
+fn menus(ws: &mut Workspace, ui: &mut Ui, panel: Rect) {
+    let Some((which, at)) = ws.print.menu else { return };
+    let (entries, ids): (Vec<Entry>, Vec<String>) = match which {
+        PrintMenu::Printer => {
+            let mut e = Vec::new();
+            let mut ids = Vec::new();
+            let mut brand = "";
+            for p in printers::PRINTERS.iter().map(Some).chain([None]) {
+                let (b, label, id, detail) = match p {
+                    Some(p) => (p.brand, p.model.to_string(), p.id, format!("{}×{}×{}", p.size[0], p.size[1], p.size[2])),
+                    None => ("Other", crate::i18n::tr_s("Custom size"), "custom", String::new()),
+                };
+                if b != brand {
+                    brand = b;
+                    e.push(Entry::Head(crate::i18n::tr_s(b)));
+                    ids.push(String::new());
+                }
+                let current = ws.settings.print.printer == id || (id == "custom" && printers::find(&ws.settings.print.printer).is_none());
+                e.push(Entry::Item { label, detail, current });
+                ids.push(id.to_string());
+            }
+            (e, ids)
+        }
+        PrintMenu::Slicer => {
+            let now = super::slicers::pick(&ws.settings.slicer);
+            let names = super::slicers::choices();
+            let e = names.iter().map(|n| Entry::Item { label: crate::i18n::tr_s(n), detail: String::new(), current: *n == now }).collect();
+            (e, names.iter().map(|n| (*n).to_string()).collect())
+        }
+        PrintMenu::Material => {
+            let now = &ws.settings.print.material;
+            let e = MATERIALS
+                .iter()
+                .map(|(n, d)| Entry::Item { label: (*n).to_string(), detail: format!("{d:.2} g/cm³"), current: n == now })
+                .collect();
+            (e, MATERIALS.iter().map(|(n, _)| (*n).to_string()).collect())
+        }
+    };
+    let width = at.width().max(panel.width() - 24.0).max(220.0);
+    let bounds = ui.ctx().content_rect().shrink(8.0);
+    let (picked, close) = dropdown(ui, which, at, width, bounds, &entries);
+    if let Some(i) = picked
+        && let Some(id) = ids.get(i).cloned()
+    {
+        ws.print.menu = None;
+        match which {
+            PrintMenu::Printer => {
+                ws.settings.print.printer = id;
+                ws.print.framed = false;
+                ws.print_frame();
+            }
+            PrintMenu::Slicer => ws.settings.slicer = id,
+            PrintMenu::Material => {
+                if let Some((n, d)) = MATERIALS.iter().find(|(n, _)| *n == id) {
+                    ws.settings.print.material = (*n).to_string();
+                    ws.settings.print.density = *d;
+                }
+            }
+        }
+    } else if close {
+        ws.print.menu = None;
+    }
+}
+
+/// Where a pop-down of `height` goes for a row at `at`: its rect, inside `bounds`.
+fn drop_rect(at: Rect, width: f32, height: f32, bounds: Rect) -> Rect {
+    let below = bounds.bottom() - at.bottom() - 4.0;
+    let above = at.top() - bounds.top() - 4.0;
+    let (top, h) = if height <= below {
+        (at.bottom() + 4.0, height)
+    } else if height <= above {
+        (at.top() - 4.0 - height, height)
+    } else if below >= above {
+        (at.bottom() + 4.0, below)
+    } else {
+        (bounds.top(), above)
+    };
+    let left = at.left().min(bounds.right() - width).max(bounds.left());
+    Rect::from_min_size(pos2(left, top), vec2(width.min(bounds.width()), h.max(40.0)))
+}
+
+/// Draws the pop-down; returns the clicked entry and whether it should close (a click outside, Escape).
+fn dropdown(ui: &mut Ui, which: PrintMenu, at: Rect, width: f32, bounds: Rect, entries: &[Entry]) -> (Option<usize>, bool) {
+    const ROW: f32 = 24.0;
+    const HEAD: f32 = 22.0;
+    let height: f32 = entries.iter().map(|e| if matches!(e, Entry::Head(_)) { HEAD } else { ROW }).sum::<f32>() + 10.0;
+    let rect = drop_rect(at, width, height, bounds);
+    let id = ui.scope_id().with(("print-menu", format!("{which:?}")));
+    let first = ui.ctx().data_mut(|d| {
+        let seen = d.get_temp::<Rect>(id) == Some(at);
+        d.insert_temp(id, at);
+        !seen
+    });
+    let mut picked = None;
+    let shown = egui::Area::new(id).fixed_pos(rect.min).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
+        let (frame, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
+        ui.painter().rect_filled(frame, radius(8), Tokens::banner());
+        ui.painter().rect_stroke(frame, radius(8), Stroke::new(1.0, Tokens::chip_border()), StrokeKind::Inside);
+        let inner = frame.shrink(5.0);
+        let mut list = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+        egui::ScrollArea::vertical().id_salt(("print-menu-scroll", format!("{which:?}"))).max_height(inner.height()).show(
+            &mut list,
+            |ui| {
+                ui.set_width(inner.width());
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (i, e) in entries.iter().enumerate() {
+                    match e {
+                        Entry::Head(t) => {
+                            let (r, _) = ui.allocate_exact_size(vec2(inner.width(), HEAD), Sense::hover());
+                            ui.painter().text(
+                                pos2(r.left() + 8.0, r.bottom() - 6.0),
+                                Align2::LEFT_BOTTOM,
+                                t,
+                                theme::strong(11.0),
+                                Tokens::text_faint(),
+                            );
+                        }
+                        Entry::Item { label, detail, current } => {
+                            let (r, resp) = ui.allocate_exact_size(vec2(inner.width(), ROW), Sense::click());
+                            let p = ui.painter();
+                            if resp.hovered() {
+                                p.rect_filled(r, radius(5), theme::c(0x2453c9));
+                            }
+                            if *current {
+                                p.text(
+                                    pos2(r.left() + 8.0, r.center().y),
+                                    Align2::LEFT_CENTER,
+                                    "✓",
+                                    theme::body(12.5),
+                                    Tokens::text_strong(),
+                                );
+                                if first {
+                                    resp.scroll_to_me(Some(egui::Align::Center));
+                                }
+                            }
+                            p.text(
+                                pos2(r.left() + 26.0, r.center().y),
+                                Align2::LEFT_CENTER,
+                                label,
+                                theme::body(12.5),
+                                Tokens::text_strong(),
+                            );
+                            if !detail.is_empty() {
+                                let ink = if resp.hovered() { Tokens::text() } else { Tokens::text_faint() };
+                                p.text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, detail, theme::body(11.0), ink);
+                            }
+                            if resp.clicked() {
+                                picked = Some(i);
+                            }
+                        }
+                    }
+                }
+            },
+        );
+    });
+    crate::motion::include(ui.ctx(), shown.response.layer_id);
+    let menu = shown.response.rect;
+    let outside =
+        !first && ui.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|q| !menu.contains(q) && !at.contains(q)));
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if picked.is_some() || outside || escape {
+        ui.ctx().data_mut(|d| d.remove::<Rect>(id));
+    }
+    (picked, outside || escape)
+}
+
+/// The printer, up top where the panel starts: big enough to see what the checks are measured against, and a
+/// click away from changing it.
+fn printer_card(ws: &mut Workspace, ui: &mut Ui) {
     let pr = printer(&ws.settings.print);
     heading(ui, "Printer");
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-    ui.painter().rect_filled(r, radius(6), if resp.hovered() { Tokens::button_hover() } else { theme::c(0x343335) });
-    ui.painter().text(pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, pr.name(), theme::body(13.0), Tokens::text_strong());
-    ui.painter().text(
-        pos2(r.right() - 10.0, r.center().y),
-        Align2::RIGHT_CENTER,
-        format!("{}×{}×{}  ▾", pr.size[0], pr.size[1], pr.size[2]),
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 46.0), Sense::click());
+    let open = ws.print.menu.is_some_and(|m| m.0 == PrintMenu::Printer && m.1 == r);
+    let p = ui.painter();
+    p.rect_filled(r, radius(8), if resp.hovered() || open { Tokens::button_hover() } else { theme::c(0x343335) });
+    p.rect_stroke(r, radius(8), Stroke::new(1.0, if open { Tokens::accent() } else { theme::c(0x4a4a4c) }), StrokeKind::Inside);
+    p.text(pos2(r.left() + 12.0, r.top() + 15.0), Align2::LEFT_CENTER, pr.name(), theme::strong(14.0), Tokens::text_strong());
+    p.text(
+        pos2(r.left() + 12.0, r.bottom() - 12.0),
+        Align2::LEFT_CENTER,
+        format!("{} × {} × {} mm", pr.size[0], pr.size[1], pr.size[2]),
         theme::body(11.5),
         Tokens::text_dim(),
     );
+    p.text(
+        pos2(r.right() - 12.0, r.center().y),
+        Align2::RIGHT_CENTER,
+        format!("{} ▾", crate::i18n::tr_s("Change")),
+        theme::body(12.0),
+        Tokens::accent(),
+    );
     if resp.clicked() {
-        ws.print.printer_menu = !ws.print.printer_menu;
+        toggle_menu(ws, PrintMenu::Printer, r);
     }
-    if ws.print.printer_menu {
-        let mut brand = "";
-        let mut picked = None;
-        for p in printers::PRINTERS.iter().map(Some).chain([None]) {
-            let (b, label, id) = match p {
-                Some(p) => (p.brand, p.model.to_string(), p.id),
-                None => ("Other", crate::i18n::tr_s("Custom size"), "custom"),
-            };
-            if b != brand {
-                brand = b;
-                ui.label(egui::RichText::new(crate::i18n::tr_s(b)).font(theme::strong(11.0)).color(Tokens::text_faint()));
-            }
-            let current = ws.settings.print.printer == id || (id == "custom" && printers::find(&ws.settings.print.printer).is_none());
-            let (row, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
-            if current || resp.hovered() {
-                ui.painter().rect_filled(row, radius(4), if current { theme::c(0x213cb0) } else { Tokens::row_hover() });
-            }
-            ui.painter().text(pos2(row.left() + 14.0, row.center().y), Align2::LEFT_CENTER, label, theme::body(12.5), Tokens::text());
-            if let Some(p) = p {
-                ui.painter().text(
-                    pos2(row.right() - 8.0, row.center().y),
-                    Align2::RIGHT_CENTER,
-                    format!("{}×{}×{}", p.size[0], p.size[1], p.size[2]),
-                    theme::body(11.0),
-                    Tokens::text_faint(),
-                );
-            }
-            if resp.clicked() {
-                picked = Some(id.to_string());
-            }
-        }
-        if let Some(id) = picked {
-            ws.settings.print.printer = id;
-            ws.print.printer_menu = false;
-            ws.print.framed = false;
-            ws.print_frame();
-        }
-    }
+    ui.add_space(4.0);
+}
+
+fn printer_section(ws: &mut Workspace, ui: &mut Ui) {
     if printers::find(&ws.settings.print.printer).is_none() {
         let mut s = ws.settings.print.custom_size;
         let mut changed = false;
@@ -1069,21 +1307,7 @@ fn estimate_section(ws: &mut Workspace, ui: &mut Ui) {
         Tokens::text_strong(),
     );
     if resp.clicked() {
-        ws.print.material_menu = !ws.print.material_menu;
-    }
-    if ws.print.material_menu {
-        for (name, density) in MATERIALS {
-            let (row, resp) = ui.allocate_exact_size(vec2(w, 20.0), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(row, radius(4), Tokens::row_hover());
-            }
-            ui.painter().text(pos2(row.left() + 14.0, row.center().y), Align2::LEFT_CENTER, *name, theme::body(12.0), Tokens::text());
-            if resp.clicked() {
-                ws.settings.print.material = (*name).to_string();
-                ws.settings.print.density = *density;
-                ws.print.material_menu = false;
-            }
-        }
+        toggle_menu(ws, PrintMenu::Material, r);
     }
     let pp = &mut ws.settings.print;
     number(ui, "Price", "/kg", &mut pp.price, 0.0, 10_000.0, "price");

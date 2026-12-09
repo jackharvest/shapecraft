@@ -1482,3 +1482,18 @@ fn shell_thicker_than_the_fillets() {
         assert!((v - (outer - 34.0 * 24.0 * 14.0)).abs() < 1e-2, "body {i} closed: {v}");
     }
 }
+
+#[test]
+fn a_union_a_hair_off_the_top_leaves_no_seam() {
+    // A block put on a box's side with its top snapped to the box's top through single-precision points: 4e-7 high.
+    let body = k().make_box(DVec3::ZERO, DVec3::new(20.0, 20.0, 20.6)).unwrap();
+    let top = 10.3_f32 as f64 + 10.3;
+    let block = k().make_box(DVec3::new(20.0, 5.0, 15.8), DVec3::new(13.0, 10.0, top - 15.8)).unwrap();
+    let joined = k().boolean(BoolOp::Union, &body, &block).unwrap();
+    // One top instead of two with a line between them: top, bottom, the box's four sides, the block's two sides,
+    // end and underside.
+    assert_eq!(k().face_count(&joined).unwrap(), 10);
+    let exact = k().make_box(DVec3::new(20.0, 5.0, 15.8), DVec3::new(13.0, 10.0, 4.8)).unwrap();
+    let flush = k().boolean(BoolOp::Union, &body, &exact).unwrap();
+    assert_eq!(k().face_count(&joined).unwrap(), k().face_count(&flush).unwrap());
+}

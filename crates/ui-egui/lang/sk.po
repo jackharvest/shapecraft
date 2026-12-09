@@ -9079,3 +9079,7 @@ msgstr "Test uloženia"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Other"
 msgstr "Iné"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "Odoslať do {}"

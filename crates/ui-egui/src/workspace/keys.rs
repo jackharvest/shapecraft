@@ -24,6 +24,7 @@ impl Workspace {
             || self.nav_presets.is_some()
             || self.help_open
             || self.badge_menu.is_some()
+            || self.print.menu.is_some()
     }
 
     pub(super) fn keyboard(&mut self, ui: &mut egui::Ui) {
@@ -430,7 +431,13 @@ impl Workspace {
                     }
                     return;
                 }
-                let (params, on) = match self.hover {
+                // Over nothing, a face or plane picked alone is sketched on (pick it, move the pointer out of the
+                // way, Space), as the Sketch button does with it.
+                let picked = match self.session.selection.as_slice() {
+                    [p @ (Pick::Face { .. } | Pick::Plane { .. })] => Some(*p),
+                    _ => None,
+                };
+                let (params, on) = match self.hover.or(picked) {
                     Some(Pick::Face { body, face }) => self.sketch_on_face_params(body, face),
                     Some(Pick::Plane { plane }) => {
                         let pl = self.session.doc.plane(plane).map(|p| (p.plane.origin, p.plane.normal()));
@@ -582,6 +589,26 @@ mod tests {
         ws.key(egui::Key::Space, egui::Modifiers::NONE);
         assert_eq!(format!("{:?}", ws.tool), tool, "L and Space went into the value, not to Line or Sketch");
         assert!((ws.eval_typed(ws.numeric.as_deref().unwrap()).unwrap() - (100.0 + 457.2)).abs() < 1e-9);
+    }
+
+    /// A face picked, the pointer moved off the model, Space: the sketch starts on that face, not the ground.
+    #[test]
+    fn space_sketches_on_the_picked_face_with_the_pointer_elsewhere() {
+        let mut ws = workspace();
+        ws.session.execute("sketch", &serde_json::json!({"plane": "xy"})).unwrap();
+        ws.session.execute("rectangle", &serde_json::json!({"corner": [0, 0], "opposite": [20, 20]})).unwrap();
+        let sk = ws.session.active_sketch.unwrap().0;
+        ws.session.execute("extrude", &serde_json::json!({"sketch": sk, "region": 0, "distance": 10})).unwrap();
+        ws.session.execute("exit_sketching", &serde_json::json!({})).ok();
+        let b = &ws.session.doc.bodies[0];
+        let top = (0..6).find(|&f| ws.session.kernel.face_plane(&b.shape, f).unwrap().is_some_and(|p| p.origin.z > 9.9)).unwrap();
+        ws.session.selection = vec![Pick::Face { body: b.id, face: top }];
+        ws.viewport_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        ws.cursor = Some(egui::pos2(20.0, 20.0));
+        ws.hover = None;
+        ws.key(egui::Key::Space, egui::Modifiers::NONE);
+        let plane = ws.session.active_sketch().expect("a sketch started").plane;
+        assert!((plane.origin.z - 10.0).abs() < 1e-9 && plane.normal().z > 0.99, "{plane:?}");
     }
 
     /// #118: Backspace with a History step opened suppresses that step (as the reference does); again does nothing.

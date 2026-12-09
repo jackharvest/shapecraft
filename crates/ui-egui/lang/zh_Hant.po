@@ -9079,3 +9079,7 @@ msgstr "配合測試"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Other"
 msgstr "其他"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "傳送到 {}"

@@ -388,28 +388,34 @@ pub(super) fn properties(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
     }
 }
 
-/// The workspace switcher sliding in from the left (everything else dimmed), as observed.
+/// The workspace switcher sliding in from the left (everything below the title bar dimmed), as observed.
 pub(super) fn switcher(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
     // The panel runs up over the title bar (the window's buttons sit on it), 220 wide; rows of 50
-    // from the title bar's foot, the highlight 10 in, a 40 pt icon cell, the label 64 in.
+    // from the title bar's foot, the highlight 10 in, a 40 pt icon cell, the label 64 in. It slides in whole (its
+    // rows with it) while the rest darkens to about half (measured: the view 26 → 14).
+    let k = ws.switcher_in();
     let top = full.top() + Tokens::TITLEBAR_H;
     let dim = Rect::from_min_max(pos2(full.left(), top), full.max);
     let p = ui.painter().clone();
-    let panel = Rect::from_min_max(full.min, pos2(full.left() + 220.0, full.bottom()));
-    p.rect_filled(dim, 0.0, Color32::from_black_alpha(110));
-    p.rect_filled(panel, 0.0, theme::c(0x2b2b2d));
-    p.line_segment([panel.right_top(), panel.right_bottom()], Stroke::new(1.0, theme::c(0x1a1a1a)));
+    let slide = (k - 1.0) * 221.0;
+    let panel = Rect::from_min_max(pos2(full.left() + slide, full.top()), pos2(full.left() + 220.0 + slide, full.bottom()));
+    p.rect_filled(dim, 0.0, Color32::from_black_alpha((120.0 * k).round() as u8));
+    p.rect_filled(panel, 0.0, theme::c(0x454648));
+    p.line_segment([panel.left_top() + vec2(0.0, 0.5), panel.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, theme::c(0x58595b)));
+    p.line_segment([panel.right_top() + vec2(0.5, 0.0), panel.right_bottom() + vec2(0.5, 0.0)], Stroke::new(1.0, theme::c(0x39393b)));
+    p.line_segment([panel.right_top() + vec2(1.5, 0.0), panel.right_bottom() + vec2(1.5, 0.0)], Stroke::new(1.0, theme::c(0x040404)));
+    // Leaving, it slides out without taking clicks.
+    let live = ws.switcher;
     let mut y = top;
     let row = |ui: &mut Ui, y: f32, icon: Icon, label: &str, on: bool, id: (&str, u64)| -> bool {
         let r = Rect::from_min_size(pos2(panel.left() + 10.0, y), vec2(panel.width() - 20.0, 50.0));
         let resp = ui.interact(r, ui.scope_id().with(id), Sense::click());
         if on {
-            ui.painter().rect_filled(r, radius(6), theme::c(0x48484b));
+            ui.painter().rect_filled(r, radius(6), theme::c(0x5e5e60));
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, radius(6), theme::c(0x3a3a3c));
+            ui.painter().rect_filled(r, radius(6), theme::c(0x535355));
         }
         let cell = Rect::from_center_size(pos2(r.left() + 26.0, r.center().y), vec2(40.0, 40.0));
-        ui.painter().rect_filled(cell, radius(6), theme::c(0x3d3d3f));
         icons::paint(ui.painter(), cell.shrink(5.0), icon, Tokens::icon());
         ui.painter().text(
             pos2(r.left() + 54.0, r.center().y),
@@ -418,7 +424,7 @@ pub(super) fn switcher(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
             theme::body(13.5),
             Tokens::text(),
         );
-        resp.clicked()
+        live && resp.clicked()
     };
     let modeling = ws.drawings.is_none() && !ws.visualizing && !ws.printing;
     if row(ui, y, Icon::Modeling, "Modeling", modeling, ("sw", 0)) {
@@ -461,7 +467,7 @@ pub(super) fn switcher(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
     }
     let outside =
         ui.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|q| dim.contains(q) && !panel.contains(q)));
-    if outside && ws.now - ws.popup_opened_at > 0.15 {
+    if live && outside && ws.now - ws.popup_opened_at > 0.15 {
         ws.switcher = false;
     }
 }

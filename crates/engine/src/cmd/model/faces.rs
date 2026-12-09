@@ -839,6 +839,12 @@ pub(super) fn move_faces(s: &mut Session, p: &Params) -> Result<Value> {
             return moved_faces(s, body, &marks, moved);
         }
     }
+    // Slid any other way: the faces go along and the faces around them tilt or bend to meet them, as observed.
+    if turn.is_none()
+        && let Ok(moved) = s.kernel.reshape_faces(&shape, &faces, by)
+    {
+        return moved_faces(s, body, &marks, moved);
+    }
     let place = |s: &Session, piece: &Shape| -> Result<Shape> {
         let mut out = piece.clone();
         if let Some((axis, angle)) = turn {

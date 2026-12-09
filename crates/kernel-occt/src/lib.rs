@@ -640,6 +640,16 @@ impl Kernel for OcctKernel {
         blend_out("remove faces", |out| unsafe { ffi::sk_remove_faces(s, faces.as_ptr(), faces.len(), out) })
     }
 
+    fn reshape_faces(&self, shape: &Shape, faces: &[u32], by: DVec3) -> Result<Shape> {
+        finite("move faces", &[by.x, by.y, by.z])?;
+        if faces.is_empty() || faces.len() > 10_000 {
+            return Err(KernelError::InvalidInput("pick 1 to 10000 faces to move".into()));
+        }
+        let s = raw(shape)?;
+        // SAFETY: `faces` outlives the call.
+        shape_out("move faces", |out| unsafe { ffi::sk_reshape_faces(s, faces.as_ptr(), faces.len(), by.x, by.y, by.z, out) })
+    }
+
     fn split_by_plane(&self, shape: &Shape, origin: DVec3, normal: DVec3) -> Result<Vec<Shape>> {
         finite("split", &[origin.x, origin.y, origin.z, normal.x, normal.y, normal.z])?;
         let s = raw(shape)?;
