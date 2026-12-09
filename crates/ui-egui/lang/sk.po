@@ -9083,3 +9083,23 @@ msgstr "Iné"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Send to {}"
 msgstr "Odoslať do {}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Ready to print"
+msgstr "Pripravené na tlač"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "1 thing to check"
+msgstr "1 vec na kontrolu"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} things to check"
+msgstr "{#} veci na kontrolu"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Turned for printing"
+msgstr "Otočené na tlač"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As modelled"
+msgstr "Ako bolo modelované"

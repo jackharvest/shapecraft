@@ -9083,3 +9083,23 @@ msgstr "기타"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Send to {}"
 msgstr "{}(으)로 보내기"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Ready to print"
+msgstr "출력 준비 완료"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "1 thing to check"
+msgstr "확인할 항목 1개"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} things to check"
+msgstr "확인할 항목 {#}개"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Turned for printing"
+msgstr "출력용으로 회전됨"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As modelled"
+msgstr "모델링한 그대로"

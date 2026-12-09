@@ -9083,3 +9083,23 @@ msgstr "其他"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Send to {}"
 msgstr "发送到 {}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Ready to print"
+msgstr "可以打印"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "1 thing to check"
+msgstr "1 项需要检查"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} things to check"
+msgstr "{#} 项需要检查"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Turned for printing"
+msgstr "已为打印旋转"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As modelled"
+msgstr "按建模方向"

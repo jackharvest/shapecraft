@@ -9083,3 +9083,23 @@ msgstr "Altre"
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Send to {}"
 msgstr "Invia a {}"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Ready to print"
+msgstr "Pronto per la stampa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "1 thing to check"
+msgstr "1 cosa da controllare"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} things to check"
+msgstr "{#} cose da controllare"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Turned for printing"
+msgstr "Ruotato per la stampa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As modelled"
+msgstr "Come modellato"

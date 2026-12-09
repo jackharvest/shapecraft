@@ -259,7 +259,8 @@ impl Workspace {
                 }
                 c
             },
-            show_axes: self.view_opts.axes,
+            // On the printer's plate the build volume stands in for the axes.
+            show_axes: self.view_opts.axes && !self.printing,
             show_edges: self.view_opts.edges,
             // A History step under the pointer: the model goes see-through, its hidden edges showing, so what the
             // step made shows wherever it is (#118).

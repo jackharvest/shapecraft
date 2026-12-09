@@ -59,6 +59,8 @@ pub struct PrintWs {
     /// The pop-down open in the panel and the row it hangs from.
     pub menu: Option<(PrintMenu, Rect)>,
     pub limits_open: bool,
+    /// Sections folded shut (by their title).
+    pub closed: Vec<&'static str>,
     /// The camera was fitted to the plate since the workspace opened.
     pub framed: bool,
     pub(super) scene: Option<(u64, Arc<Document>)>,
@@ -146,7 +148,7 @@ fn plate_picture(pr: &Printer, brand: bool) -> (u32, u32, Vec<u8>) {
     let (w, h) = ((pr.size[0] * PLATE_PX).round().clamp(16.0, 2400.0) as u32, (pr.size[1] * PLATE_PX).round().clamp(16.0, 2400.0) as u32);
     let px_mm = w as f64 / pr.size[0];
     let (base, speck, line, ink): ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) = match pr.plate {
-        Plate::TexturedDark => ([40.0, 37.0, 34.0], [92.0, 78.0, 52.0], [62.0, 58.0, 52.0], [150.0, 140.0, 120.0]),
+        Plate::TexturedDark => ([31.0, 31.0, 33.0], [84.0, 74.0, 54.0], [56.0, 56.0, 60.0], [128.0, 128.0, 136.0]),
         Plate::TexturedGold => ([120.0, 92.0, 48.0], [160.0, 128.0, 72.0], [140.0, 108.0, 60.0], [40.0, 28.0, 14.0]),
         Plate::SmoothBlack => ([24.0, 24.0, 26.0], [34.0, 34.0, 36.0], [52.0, 52.0, 56.0], [140.0, 140.0, 146.0]),
         Plate::Plain => ([58.0, 58.0, 60.0], [64.0, 64.0, 66.0], [78.0, 78.0, 82.0], [150.0, 150.0, 156.0]),
@@ -161,7 +163,8 @@ fn plate_picture(pr: &Printer, brand: bool) -> (u32, u32, Vec<u8>) {
             seed ^= seed >> 17;
             seed ^= seed << 5;
             let r = (seed & 0xffff) as f32 / 65535.0;
-            let t = if textured { (r - 0.5) * 0.35 + if r > 0.985 { 0.6 } else { 0.0 } } else { (r - 0.5) * 0.06 };
+            // A fine even grain, with the odd brighter fleck of the powder coat.
+            let t = if textured { (r - 0.5) * 0.18 + if r > 0.992 { 0.55 } else { 0.0 } } else { (r - 0.5) * 0.05 };
             let mut c = [0.0f32; 3];
             for k in 0..3 {
                 c[k] = base[k] + (speck[k] - base[k]) * t.clamp(-0.3, 1.0);
@@ -174,10 +177,16 @@ fn plate_picture(pr: &Printer, brand: bool) -> (u32, u32, Vec<u8>) {
             };
             let major = near(mx, 50.0).min(near(my, 50.0)) < 0.9;
             let minor = near(mx, 10.0).min(near(my, 10.0)) < 0.5;
-            let a = if major {
-                0.55
+            // The printable area's rim, 3 mm in from the edge, like the line printed on real sheets.
+            let (ex, ey) = (pr.size[0] - mx, pr.size[1] - my);
+            let edge = [mx, my, ex, ey].into_iter().fold(f64::INFINITY, f64::min);
+            let rim = ((edge - 3.0).abs() * px_mm) < 0.7;
+            let a = if rim {
+                0.75
+            } else if major {
+                0.42
             } else if minor {
-                0.28
+                0.18
             } else {
                 0.0
             };
@@ -538,7 +547,7 @@ impl Workspace {
         }
         // The build volume.
         let [x, y, z] = printer(&prefs).size;
-        let c = Rgba(140, 140, 150, 110);
+        let c = Rgba(120, 132, 156, 70);
         let corners = [DVec3::new(0.0, 0.0, 0.0), DVec3::new(x, 0.0, 0.0), DVec3::new(x, y, 0.0), DVec3::new(0.0, y, 0.0)];
         for i in 0..4 {
             let (a, b) = (corners[i], corners[(i + 1) % 4]);
@@ -605,10 +614,70 @@ impl Workspace {
 
 // ---- the panel ----
 
-fn heading(ui: &mut Ui, text: &str) {
-    ui.add_space(10.0);
-    ui.label(egui::RichText::new(crate::i18n::tr_s(text)).font(theme::strong(12.0)).color(Tokens::text_dim()));
-    ui.add_space(3.0);
+/// A section's title as Visualization draws them: a hairline above, bold white, a chevron that folds it. Returns
+/// whether it's open.
+fn section(ws: &mut Workspace, ui: &mut Ui, title: &'static str) -> bool {
+    let w = ui.available_width();
+    ui.add_space(8.0);
+    let (line, _) = ui.allocate_exact_size(vec2(w, 9.0), Sense::hover());
+    ui.painter()
+        .line_segment([pos2(line.left(), line.top() + 0.5), pos2(line.right(), line.top() + 0.5)], Stroke::new(1.0, theme::c(0x3e3d3e)));
+    heading_row(ws, ui, title)
+}
+
+/// The first section's title (no line above it).
+fn heading_row(ws: &mut Workspace, ui: &mut Ui, title: &'static str) -> bool {
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
+    let open = !ws.print.closed.contains(&title);
+    let p = ui.painter();
+    p.text(pos2(r.left() + 2.0, r.center().y), Align2::LEFT_CENTER, crate::i18n::tr_s(title), theme::strong(13.5), Tokens::text_strong());
+    let chev = Rect::from_center_size(pos2(r.right() - 8.0, r.center().y), vec2(9.0, 9.0));
+    let icon = if open { crate::icons::Icon::ChevronDown } else { crate::icons::Icon::ChevronRight };
+    crate::icons::paint(p, chev, icon, if resp.hovered() { Tokens::text() } else { Tokens::text_dim() });
+    if resp.clicked() {
+        if open {
+            ws.print.closed.push(title);
+        } else {
+            ws.print.closed.retain(|t| *t != title);
+        }
+    }
+    ui.add_space(4.0);
+    !ws.print.closed.contains(&title)
+}
+
+/// Rows grouped on a rounded card, as Visualization's lists sit.
+fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::NONE
+        .fill(theme::c(0x2e2e30))
+        .stroke(Stroke::new(1.0, theme::c(0x39393b)))
+        .corner_radius(radius(8))
+        .inner_margin(egui::Margin::symmetric(4, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add(ui)
+        })
+        .inner
+}
+
+/// A quiet line in a card where there's nothing to show yet.
+fn hint(ui: &mut Ui, text: &str) {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, crate::i18n::tr_s(text), theme::body(12.0), Tokens::text_faint());
+}
+
+/// A figure on its own small card: a dim label over a big value.
+fn stat(ui: &mut Ui, r: Rect, label: &str, value: &str, sub: &str) {
+    let p = ui.painter();
+    p.rect_filled(r, radius(8), theme::c(0x2e2e30));
+    p.rect_stroke(r, radius(8), Stroke::new(1.0, theme::c(0x39393b)), StrokeKind::Inside);
+    p.text(pos2(r.left() + 10.0, r.top() + 13.0), Align2::LEFT_CENTER, crate::i18n::tr_s(label), theme::body(10.5), Tokens::text_dim());
+    p.text(pos2(r.left() + 10.0, r.top() + 33.0), Align2::LEFT_CENTER, value, theme::strong(16.0), Tokens::text_strong());
+    if !sub.is_empty() {
+        p.text(pos2(r.left() + 10.0, r.bottom() - 11.0), Align2::LEFT_CENTER, sub, theme::body(10.5), Tokens::text_faint());
+    }
 }
 
 /// A row: a swatch, a label, a value at the right and a switch when `on` is given. Returns whether the switch was
@@ -622,9 +691,8 @@ fn check_row(ui: &mut Ui, swatch: Option<Color32>, label: &str, value: &str, war
     }
     let mut x = r.left() + 6.0;
     if let Some(c) = swatch {
-        let s = Rect::from_center_size(pos2(x + 6.0, r.center().y), vec2(11.0, 11.0));
         let faded = on == Some(false);
-        p.rect_filled(s, radius(3), if faded { c.gamma_multiply(0.3) } else { c });
+        p.circle_filled(pos2(x + 6.0, r.center().y), 5.0, if faded { c.gamma_multiply(0.3) } else { c });
         x += 18.0;
     }
     p.text(pos2(x, r.center().y), Align2::LEFT_CENTER, crate::i18n::tr_s(label), theme::body(12.5), Tokens::text());
@@ -714,8 +782,9 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
     let scrolled = egui::ScrollArea::vertical().id_salt("print-scroll").show(&mut child, |ui| {
         ui.set_width(body.width() - 8.0);
-        printer_card(ws, ui);
-        printer_section(ws, ui);
+        if printer_card(ws, ui) {
+            printer_section(ws, ui);
+        }
         checks_section(ws, ui);
         orient_section(ws, ui);
         fixes_section(ws, ui);
@@ -984,9 +1053,9 @@ fn dropdown(ui: &mut Ui, which: PrintMenu, at: Rect, width: f32, bounds: Rect, e
 
 /// The printer, up top where the panel starts: big enough to see what the checks are measured against, and a
 /// click away from changing it.
-fn printer_card(ws: &mut Workspace, ui: &mut Ui) {
+fn printer_card(ws: &mut Workspace, ui: &mut Ui) -> bool {
     let pr = printer(&ws.settings.print);
-    heading(ui, "Printer");
+    let shown = heading_row(ws, ui, "Printer");
     let w = ui.available_width();
     let (r, resp) = ui.allocate_exact_size(vec2(w, 46.0), Sense::click());
     let open = ws.print.menu.is_some_and(|m| m.0 == PrintMenu::Printer && m.1 == r);
@@ -1011,7 +1080,8 @@ fn printer_card(ws: &mut Workspace, ui: &mut Ui) {
     if resp.clicked() {
         toggle_menu(ws, PrintMenu::Printer, r);
     }
-    ui.add_space(4.0);
+    ui.add_space(6.0);
+    shown
 }
 
 fn printer_section(ws: &mut Workspace, ui: &mut Ui) {
@@ -1026,15 +1096,17 @@ fn printer_section(ws: &mut Workspace, ui: &mut Ui) {
         }
     }
     let p = &mut ws.settings.print;
-    if check_row(ui, None, "Show Plate", "", false, Some(p.plate)) {
-        p.plate = !p.plate;
-    }
-    if p.plate && check_row(ui, None, "Printer Name on Plate", "", false, Some(p.brand)) {
-        p.brand = !p.brand;
-    }
-    if check_row(ui, None, "Layer Lines", &format!("{} mm", trim(p.layer)), false, Some(p.layers)) {
-        p.layers = !p.layers;
-    }
+    card(ui, |ui| {
+        if check_row(ui, None, "Show Plate", "", false, Some(p.plate)) {
+            p.plate = !p.plate;
+        }
+        if p.plate && check_row(ui, None, "Printer Name on Plate", "", false, Some(p.brand)) {
+            p.brand = !p.brand;
+        }
+        if check_row(ui, None, "Layer Lines", &format!("{} mm", trim(p.layer)), false, Some(p.layers)) {
+            p.layers = !p.layers;
+        }
+    });
 }
 
 fn checks_section(ws: &mut Workspace, ui: &mut Ui) {
@@ -1054,79 +1126,140 @@ fn checks_section(ws: &mut Workspace, ui: &mut Ui) {
         narrow += usize::from(!f.narrow.is_empty());
         misfits += usize::from(!f.fits);
     }
-    heading(ui, "Checks");
-    let p = &mut ws.settings.print;
-    let support_text = if support < 1.0 { crate::i18n::tr_s("None") } else { format!("{:.1} cm²", support / 100.0) };
-    if check_row(ui, Some(theme::c(0xe23a30)), "Needs Support", &support_text, support >= 1.0, Some(p.overhangs)) {
-        p.overhangs = !p.overhangs;
-    }
-    let bridge_text = match long {
-        0 if longest > 0.0 => crate::i18n::tr_s(format!("OK, longest {:.0} mm", longest)),
-        0 => crate::i18n::tr_s("None"),
-        n => crate::i18n::tr_s(format!("{n} over {:.0} mm", lim.bridge)),
-    };
-    if check_row(ui, Some(theme::c(0xdc3cd2)), "Long Bridges", &bridge_text, long > 0, Some(p.bridges)) {
-        p.bridges = !p.bridges;
-    }
-    let islands_text = if islands == 0 { crate::i18n::tr_s("None") } else { format!("{islands}") };
-    if check_row(ui, Some(theme::c(0xff463c)), "Starts in Mid-Air", &islands_text, islands > 0, Some(p.islands)) {
-        p.islands = !p.islands;
-    }
-    let thin_text = if thin == 0 { crate::i18n::tr_s("None") } else { format!("{:.2} mm", thinnest) };
-    if check_row(ui, Some(theme::c(0x965aff)), "Thin Walls", &thin_text, thin > 0, Some(p.thin)) {
-        p.thin = !p.thin;
-    }
-    let narrow_text = if narrow == 0 { crate::i18n::tr_s("None") } else { format!("{narrow}") };
-    if check_row(ui, Some(theme::c(0x28d2e6)), "Gaps That Close", &narrow_text, narrow > 0, Some(p.gaps)) {
-        p.gaps = !p.gaps;
-    }
     let overlaps = clear.iter().filter(|c| c.2.overlap).count();
-    let clear_text = match (clear.len(), overlaps) {
-        (0, _) => crate::i18n::tr_s("None"),
-        (n, 0) => crate::i18n::tr_s(format!("{n} under {} mm", trim(lim.gap))),
-        (n, o) => crate::i18n::tr_s(format!("{n} ({o} overlap)")),
-    };
-    if check_row(ui, Some(theme::c(0xff8000)), "Tight Fits", &clear_text, !clear.is_empty(), Some(p.clearances)) {
-        p.clearances = !p.clearances;
+    let issues = usize::from(support >= 1.0)
+        + usize::from(long > 0)
+        + usize::from(islands > 0)
+        + usize::from(thin > 0)
+        + usize::from(narrow > 0)
+        + usize::from(!clear.is_empty())
+        + usize::from(misfits > 0);
+    if !found.is_empty() {
+        ui.add_space(8.0);
+        status_banner(ui, issues);
     }
-    let fit_text = if misfits == 0 { crate::i18n::tr_s("Fits") } else { crate::i18n::tr_s(format!("{misfits} too big")) };
-    check_row(ui, None, "Plate", &fit_text, misfits > 0, None);
-    ui.add_space(2.0);
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
-    ui.painter().text(
-        pos2(r.left() + 6.0, r.center().y),
-        Align2::LEFT_CENTER,
-        format!("{} {}", if ws.print.limits_open { "▾" } else { "▸" }, crate::i18n::tr_s("Limits")),
-        theme::body(12.0),
-        Tokens::text_dim(),
-    );
-    if resp.clicked() {
+    if !section(ws, ui, "Checks") {
+        return;
+    }
+    let p = &mut ws.settings.print;
+    let limits_open = ws.print.limits_open;
+    let toggled = card(ui, |ui| {
+        let support_text = if support < 1.0 { crate::i18n::tr_s("None") } else { format!("{:.1} cm²", support / 100.0) };
+        if check_row(ui, Some(theme::c(0xe23a30)), "Needs Support", &support_text, support >= 1.0, Some(p.overhangs)) {
+            p.overhangs = !p.overhangs;
+        }
+        let bridge_text = match long {
+            0 if longest > 0.0 => crate::i18n::tr_s(format!("OK, longest {:.0} mm", longest)),
+            0 => crate::i18n::tr_s("None"),
+            n => crate::i18n::tr_s(format!("{n} over {:.0} mm", lim.bridge)),
+        };
+        if check_row(ui, Some(theme::c(0xdc3cd2)), "Long Bridges", &bridge_text, long > 0, Some(p.bridges)) {
+            p.bridges = !p.bridges;
+        }
+        let islands_text = if islands == 0 { crate::i18n::tr_s("None") } else { format!("{islands}") };
+        if check_row(ui, Some(theme::c(0xff463c)), "Starts in Mid-Air", &islands_text, islands > 0, Some(p.islands)) {
+            p.islands = !p.islands;
+        }
+        let thin_text = if thin == 0 { crate::i18n::tr_s("None") } else { format!("{:.2} mm", thinnest) };
+        if check_row(ui, Some(theme::c(0x965aff)), "Thin Walls", &thin_text, thin > 0, Some(p.thin)) {
+            p.thin = !p.thin;
+        }
+        let narrow_text = if narrow == 0 { crate::i18n::tr_s("None") } else { format!("{narrow}") };
+        if check_row(ui, Some(theme::c(0x28d2e6)), "Gaps That Close", &narrow_text, narrow > 0, Some(p.gaps)) {
+            p.gaps = !p.gaps;
+        }
+        let clear_text = match (clear.len(), overlaps) {
+            (0, _) => crate::i18n::tr_s("None"),
+            (n, 0) => crate::i18n::tr_s(format!("{n} under {} mm", trim(lim.gap))),
+            (n, o) => crate::i18n::tr_s(format!("{n} ({o} overlap)")),
+        };
+        if check_row(ui, Some(theme::c(0xff8000)), "Tight Fits", &clear_text, !clear.is_empty(), Some(p.clearances)) {
+            p.clearances = !p.clearances;
+        }
+        let fit_text = if misfits == 0 { crate::i18n::tr_s("Fits") } else { crate::i18n::tr_s(format!("{misfits} too big")) };
+        check_row(ui, None, "Plate", &fit_text, misfits > 0, None);
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, radius(5), Tokens::row_hover());
+        }
+        ui.painter().text(
+            pos2(r.left() + 6.0, r.center().y),
+            Align2::LEFT_CENTER,
+            crate::i18n::tr_s("Limits"),
+            theme::body(12.5),
+            Tokens::text(),
+        );
+        let chev = Rect::from_center_size(pos2(r.right() - 12.0, r.center().y), vec2(9.0, 9.0));
+        let icon = if limits_open { crate::icons::Icon::ChevronDown } else { crate::icons::Icon::ChevronRight };
+        crate::icons::paint(ui.painter(), chev, icon, Tokens::text_dim());
+        if limits_open {
+            number(ui, "Overhang", "°", &mut p.overhang, 0.0, 89.0, "overhang");
+            number(ui, "Bridge", "mm", &mut p.bridge, 0.0, 500.0, "bridge");
+            number(ui, "Thinnest Wall", "mm", &mut p.wall, 0.0, 20.0, "wall");
+            number(ui, "Narrowest Gap", "mm", &mut p.gap, 0.0, 5.0, "gap");
+            number(ui, "Layer Height", "mm", &mut p.layer, 0.04, 1.0, "layer");
+            ui.add_space(3.0);
+        }
+        resp.clicked()
+    });
+    if toggled {
         ws.print.limits_open = !ws.print.limits_open;
-    }
-    if ws.print.limits_open {
-        let p = &mut ws.settings.print;
-        number(ui, "Overhang", "°", &mut p.overhang, 0.0, 89.0, "overhang");
-        number(ui, "Bridge", "mm", &mut p.bridge, 0.0, 500.0, "bridge");
-        number(ui, "Thinnest Wall", "mm", &mut p.wall, 0.0, 20.0, "wall");
-        number(ui, "Narrowest Gap", "mm", &mut p.gap, 0.0, 5.0, "gap");
-        number(ui, "Layer Height", "mm", &mut p.layer, 0.04, 1.0, "layer");
     }
 }
 
+/// The verdict over the checks: green when nothing needs a look, amber with how many do.
+fn status_banner(ui: &mut Ui, issues: usize) {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
+    let (fill, edge, ink, text) = if issues == 0 {
+        (theme::c(0x1d3326), theme::c(0x2d5a3d), theme::c(0x4cd07d), crate::i18n::tr_s("Ready to print"))
+    } else if issues == 1 {
+        (theme::c(0x3a2e1a), theme::c(0x66502a), theme::c(0xffb340), crate::i18n::tr_s("1 thing to check"))
+    } else {
+        (theme::c(0x3a2e1a), theme::c(0x66502a), theme::c(0xffb340), crate::i18n::tr_s(format!("{issues} things to check")))
+    };
+    let p = ui.painter();
+    p.rect_filled(r, radius(8), fill);
+    p.rect_stroke(r, radius(8), Stroke::new(1.0, edge), StrokeKind::Inside);
+    let c = pos2(r.left() + 20.0, r.center().y);
+    p.circle_filled(c, 9.0, ink);
+    if issues == 0 {
+        let s = Stroke::new(2.0, fill);
+        p.line_segment([c + vec2(-4.0, 0.2), c + vec2(-1.2, 3.0)], s);
+        p.line_segment([c + vec2(-1.2, 3.0), c + vec2(4.2, -3.2)], s);
+    } else {
+        p.text(c, Align2::CENTER_CENTER, "!", theme::strong(13.0), fill);
+    }
+    p.text(pos2(r.left() + 38.0, r.center().y), Align2::LEFT_CENTER, text, theme::strong(13.0), Tokens::text_strong());
+}
+
 fn orient_section(ws: &mut Workspace, ui: &mut Ui) {
-    heading(ui, "Orientation");
+    if !section(ws, ui, "Orientation") {
+        return;
+    }
     let Some(id) = ws.print_selected() else {
-        ui.label(
-            egui::RichText::new(crate::i18n::tr_s("Select a body to lay it down another way"))
-                .font(theme::body(12.0))
-                .color(Tokens::text_faint()),
-        );
+        card(ui, |ui| hint(ui, "Select a body to lay it down another way"));
         return;
     };
     let Some(b) = ws.session.doc.body(id) else { return };
     let mesh_key = Arc::as_ptr(&b.mesh) as usize;
     let posed = ws.session.doc.print.has_pose(id);
-    ui.label(egui::RichText::new(b.name.clone()).font(theme::body(12.5)).color(Tokens::text_strong()));
+    let name = b.name.clone();
+    card(ui, |ui| {
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+        let p = ui.painter();
+        crate::icons::paint(
+            p,
+            Rect::from_center_size(pos2(r.left() + 14.0, r.center().y), vec2(14.0, 14.0)),
+            crate::icons::Icon::Body,
+            Tokens::text_dim(),
+        );
+        p.text(pos2(r.left() + 30.0, r.center().y), Align2::LEFT_CENTER, name, theme::strong(12.5), Tokens::text_strong());
+        let state = if posed { crate::i18n::tr_s("Turned for printing") } else { crate::i18n::tr_s("As modelled") };
+        p.text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, state, theme::body(11.0), Tokens::text_faint());
+    });
+    ui.add_space(6.0);
     let have = matches!(&ws.print.poses, Some((p, k, _)) if *p == id && *k == mesh_key);
     if !have && button(ui, "Find Best Orientation", true, true) {
         let lim = limits(&ws.settings.print);
@@ -1152,28 +1285,31 @@ fn orient_section(ws: &mut Workspace, ui: &mut Ui) {
         let current = ws.session.doc.print.pose(id);
         for (i, pose) in list.iter().enumerate() {
             let w = ui.available_width();
-            let (r, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
             let q = orient::quat(pose);
             let on = q.angle_between(current) < 1e-3;
             let pp = ui.painter();
             pp.rect_filled(
                 r,
-                radius(6),
+                radius(8),
                 if on {
                     theme::c(0x213cb0)
                 } else if resp.hovered() {
-                    Tokens::row_hover()
+                    theme::c(0x3a3a3c)
                 } else {
-                    theme::c(0x2f2e30)
+                    theme::c(0x2e2e30)
                 },
             );
+            if !on {
+                pp.rect_stroke(r, radius(8), Stroke::new(1.0, theme::c(0x39393b)), StrokeKind::Inside);
+            }
             let what = if pose.support_area < 1.0 {
                 crate::i18n::tr_s("No support")
             } else {
                 crate::i18n::tr_s(format!("{:.1} cm² support", pose.support_area / 100.0))
             };
             pp.text(
-                pos2(r.left() + 10.0, r.top() + 11.0),
+                pos2(r.left() + 12.0, r.top() + 13.0),
                 Align2::LEFT_CENTER,
                 format!("{}. {what}", i + 1),
                 theme::body(12.5),
@@ -1181,7 +1317,7 @@ fn orient_section(ws: &mut Workspace, ui: &mut Ui) {
             );
             let fits = if pose.fits { String::new() } else { format!(" · {}", crate::i18n::tr_s("too big")) };
             pp.text(
-                pos2(r.left() + 10.0, r.top() + 25.0),
+                pos2(r.left() + 12.0, r.top() + 28.0),
                 Align2::LEFT_CENTER,
                 format!("{}{fits}", crate::i18n::tr_s(format!("height {:.0} mm · on plate {:.1} cm²", pose.height, pose.contact / 100.0))),
                 theme::body(11.0),
@@ -1209,7 +1345,9 @@ fn orient_section(ws: &mut Workspace, ui: &mut Ui) {
 }
 
 fn fixes_section(ws: &mut Workspace, ui: &mut Ui) {
-    heading(ui, "Fixes");
+    if !section(ws, ui, "Fixes") {
+        return;
+    }
     let sel = ws.print_selected().filter(|id| ws.session.doc.body(*id).is_some_and(|b| !b.is_mesh()));
     match sel {
         Some(id) => {
@@ -1227,10 +1365,8 @@ fn fixes_section(ws: &mut Workspace, ui: &mut Ui) {
             }
         }
         None => {
-            ui.label(
-                egui::RichText::new(crate::i18n::tr_s("Select a body for its fixes")).font(theme::body(12.0)).color(Tokens::text_faint()),
-            );
-            ui.add_space(4.0);
+            card(ui, |ui| hint(ui, "Select a body for its fixes"));
+            ui.add_space(6.0);
         }
     }
     if button(ui, "Make a Fit Test", false, true) {
@@ -1251,36 +1387,41 @@ fn colours_section(ws: &mut Workspace, ui: &mut Ui) {
     if used.is_empty() {
         return;
     }
-    heading(ui, "Colors");
-    let mut off = 0;
-    for c in used.iter().take(16) {
-        let (sp, d) = spools::nearest(*c);
-        let w = ui.available_width();
-        let (r, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(Rect::from_center_size(pos2(r.left() + 12.0, r.center().y), vec2(14.0, 14.0)), radius(3), swatch_of(*c));
-        let exact = d <= spools::EXACT;
-        let near = d <= spools::SLIGHTLY_OFF;
-        if near && !exact {
-            off += 1;
-            p.text(pos2(r.left() + 24.0, r.center().y), Align2::LEFT_CENTER, "→", theme::body(12.0), Tokens::text_dim());
-            p.rect_filled(Rect::from_center_size(pos2(r.left() + 40.0, r.center().y), vec2(14.0, 14.0)), radius(3), swatch_of(sp.color()));
-        }
-        let label = if exact {
-            sp.label()
-        } else if near {
-            format!("{} ({:.0} ΔE)", sp.label(), d)
-        } else {
-            crate::i18n::tr_s("Custom color")
-        };
-        p.text(
-            pos2(r.left() + if near && !exact { 54.0 } else { 26.0 }, r.center().y),
-            Align2::LEFT_CENTER,
-            theme::elide(p, &label, theme::body(12.0), w - 60.0),
-            theme::body(12.0),
-            if exact { Tokens::text() } else { Tokens::text_dim() },
-        );
+    if !section(ws, ui, "Colors") {
+        return;
     }
+    let mut off = 0;
+    card(ui, |ui| {
+        for c in used.iter().take(16) {
+            let (sp, d) = spools::nearest(*c);
+            let w = ui.available_width();
+            let (r, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
+            let p = ui.painter();
+            p.circle_filled(pos2(r.left() + 13.0, r.center().y), 7.0, swatch_of(*c));
+            let exact = d <= spools::EXACT;
+            let near = d <= spools::SLIGHTLY_OFF;
+            if near && !exact {
+                off += 1;
+                p.text(pos2(r.left() + 24.0, r.center().y), Align2::LEFT_CENTER, "→", theme::body(12.0), Tokens::text_dim());
+                p.circle_filled(pos2(r.left() + 41.0, r.center().y), 7.0, swatch_of(sp.color()));
+            }
+            let label = if exact {
+                sp.label()
+            } else if near {
+                format!("{} ({:.0} ΔE)", sp.label(), d)
+            } else {
+                crate::i18n::tr_s("Custom color")
+            };
+            p.text(
+                pos2(r.left() + if near && !exact { 54.0 } else { 26.0 }, r.center().y),
+                Align2::LEFT_CENTER,
+                theme::elide(p, &label, theme::body(12.0), w - 60.0),
+                theme::body(12.0),
+                if exact { Tokens::text() } else { Tokens::text_dim() },
+            );
+        }
+    });
+    ui.add_space(6.0);
     if off > 0 && button(ui, "Snap to Spool Colors", false, true) {
         let items: Vec<u64> = ws.session.doc.bodies.iter().map(|b| b.id.0).collect();
         let _ = ws.run("print_snap_colors", json!({ "items": items }));
@@ -1293,28 +1434,11 @@ fn estimate_section(ws: &mut Workspace, ui: &mut Ui) {
     if found.is_empty() {
         return;
     }
-    heading(ui, "Estimate");
+    if !section(ws, ui, "Estimate") {
+        return;
+    }
     let lim = limits(&ws.settings.print);
-    let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
-    let p = ui.painter();
-    p.text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, crate::i18n::tr_s("Filament"), theme::body(12.5), Tokens::text());
-    p.text(
-        pos2(r.right() - 6.0, r.center().y),
-        Align2::RIGHT_CENTER,
-        format!("{} ▾", ws.settings.print.material),
-        theme::body(12.5),
-        Tokens::text_strong(),
-    );
-    if resp.clicked() {
-        toggle_menu(ws, PrintMenu::Material, r);
-    }
-    let pp = &mut ws.settings.print;
-    number(ui, "Price", "/kg", &mut pp.price, 0.0, 10_000.0, "price");
-    let mut infill = pp.infill * 100.0;
-    if number(ui, "Infill", "%", &mut infill, 0.0, 100.0, "infill") {
-        pp.infill = infill / 100.0;
-    }
+    let pp = &ws.settings.print;
     let (mut g, mut m, mut cost, mut min) = (0.0, 0.0, 0.0, 0.0);
     for (_, f) in &found {
         let e = analysis::estimate(f, &lim, pp.density, pp.price, pp.infill, 2.0);
@@ -1325,9 +1449,43 @@ fn estimate_section(ws: &mut Workspace, ui: &mut Ui) {
     }
     let time =
         if min >= 60.0 { format!("{}h {:02}m", (min / 60.0).floor(), (min % 60.0).round()) } else { format!("{:.0}m", min.max(1.0)) };
-    check_row(ui, None, "Filament", &format!("{g:.0} g · {m:.1} m"), false, None);
-    check_row(ui, None, "Cost", &format!("{cost:.2}"), false, None);
-    check_row(ui, None, "Time (rough)", &format!("≈ {time}"), false, None);
+    // Three figures side by side, then what they're worked out from.
+    let w = ui.available_width();
+    let (row, _) = ui.allocate_exact_size(vec2(w, 62.0), Sense::hover());
+    let tile = (w - 12.0) / 3.0;
+    let at = |k: f32| Rect::from_min_size(pos2(row.left() + k * (tile + 6.0), row.top()), vec2(tile, row.height()));
+    stat(ui, at(0.0), "Filament", &format!("{g:.0} g"), &format!("{m:.1} m"));
+    stat(ui, at(1.0), "Cost", &format!("{cost:.2}"), &pp.material);
+    stat(ui, at(2.0), "Time (rough)", &format!("≈ {time}"), "");
+    ui.add_space(6.0);
+    let menu_open = ws.print.menu.is_some_and(|m| m.0 == PrintMenu::Material);
+    let material = ws.settings.print.material.clone();
+    let clicked = card(ui, |ui| {
+        let w = ui.available_width();
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() || menu_open {
+            p.rect_filled(r, radius(5), Tokens::row_hover());
+        }
+        p.text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, crate::i18n::tr_s("Material"), theme::body(12.5), Tokens::text());
+        p.text(
+            pos2(r.right() - 8.0, r.center().y),
+            Align2::RIGHT_CENTER,
+            format!("{material} ▾"),
+            theme::strong(12.5),
+            Tokens::text_strong(),
+        );
+        let pp = &mut ws.settings.print;
+        number(ui, "Price", "/kg", &mut pp.price, 0.0, 10_000.0, "price");
+        let mut infill = pp.infill * 100.0;
+        if number(ui, "Infill", "%", &mut infill, 0.0, 100.0, "infill") {
+            pp.infill = infill / 100.0;
+        }
+        resp.clicked().then_some(r)
+    });
+    if let Some(r) = clicked {
+        toggle_menu(ws, PrintMenu::Material, r);
+    }
 }
 
 #[cfg(test)]

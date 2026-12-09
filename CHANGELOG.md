@@ -36,6 +36,9 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
 - **STL, 3MF and Send to Slicer use the print orientation** once a body has one (Use Print Orientation in the Export
   dialog turns it off).
 - Parasolid export can take just the selected bodies.
+- **The Print workspace got a proper look:** sections fold like Visualization's, rows sit on cards, a banner says
+  whether the model is ready to print or how many things to check, the estimate shows as three figures, and the plate
+  is a clean charcoal sheet with its printable area marked (no axis lines across it).
 - The printer is shown big at the top of the Print panel, and its list (like the slicer's and the filament's) pops
   over the panel instead of pushing everything down.
 - **Space sketches on the picked face** even with the pointer moved away from it, and the camera glides there

@@ -241,7 +241,7 @@ impl Workspace {
                     (None, false) => SceneColors::default(),
                 }
             },
-            show_axes: self.view_opts.axes && !self.visualizing,
+            show_axes: self.view_opts.axes && !self.visualizing && !self.printing,
             show_edges: self.view_opts.edges && (self.visualizing || self.settings.shot_edges),
             show_hidden_edges: self.view_opts.hidden_edges && (self.visualizing || self.settings.shot_edges),
             show_decals: self.view_opts.decals,
