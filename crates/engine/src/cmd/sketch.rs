@@ -1309,11 +1309,11 @@ fn sketch_chamfer(s: &mut Session, p: &Params) -> Result<Value> {
     let mut held = Vec::new();
     for cut in first..sketch.entities.len() {
         let ends = shapecraft_doc::constraints::points(&sketch.entities[cut]);
-        for line in 0..first {
-            if !matches!(sketch.entities[line], SketchEntity::Line { .. }) {
+        for (line, entity) in sketch.entities.iter().enumerate().take(first) {
+            if !matches!(entity, SketchEntity::Line { .. }) {
                 continue;
             }
-            let line_pts = shapecraft_doc::constraints::points(&sketch.entities[line]);
+            let line_pts = shapecraft_doc::constraints::points(entity);
             for (k, q) in ends.iter().take(2).enumerate() {
                 if let Some(j) = line_pts.iter().take(2).position(|p| p.distance(*q) < 1e-9) {
                     held.push(Constraint::Coincident {
