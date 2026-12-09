@@ -23,6 +23,8 @@ pub use sketch::{
 };
 
 mod facets;
+pub mod print;
+pub use print::PrintSettings;
 pub mod project;
 pub use facets::Facets;
 mod visual;
@@ -992,6 +994,8 @@ pub struct Document {
     pub decal_images: Vec<DecalImage>,
     pub decals: Vec<Decal>,
     pub visual: VisualSettings,
+    /// The Print workspace: each body's print orientation.
+    pub print: PrintSettings,
     /// Items sidebar folders; a folder's items can be folders too.
     pub folders: Vec<Folder>,
     /// Items dragged to a place of their own in the Items list: their sort key (see [`Document::item_key`]).

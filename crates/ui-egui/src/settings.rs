@@ -105,6 +105,8 @@ pub struct Settings {
     pub tool_variants: std::collections::BTreeMap<String, usize>,
     /// Export ▸ Slicer: the slicer last opened (its name).
     pub slicer: String,
+    /// The Print workspace: printer, limits, what it shows.
+    pub print: PrintPrefs,
     /// Export ▸ SVG: join connected curves into one shape, keep true curves, pixels per inch, curve resolution (0–100).
     pub svg_join: bool,
     pub svg_curves: bool,
@@ -224,6 +226,7 @@ impl Default for Settings {
             view_only_seen: false,
             last_export_dir: None,
             slicer: String::new(),
+            print: PrintPrefs::default(),
             svg_join: true,
             svg_curves: true,
             svg_dpi: 96.0,
@@ -535,5 +538,62 @@ mod tests {
         let _ = std::fs::write(&path, r#"{"nav_preset": "Shayper3D Classic"}"#);
         assert_eq!(Settings::load(&path).preset().name, "ShapeCraft Classic");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The Print workspace's choices, kept between projects: the printer last picked (a custom one's size), the limits
+/// the checks use, the filament for estimates, and what the view shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrintPrefs {
+    pub printer: String,
+    pub custom_size: [f64; 3],
+    pub overhang: f64,
+    pub bridge: f64,
+    pub wall: f64,
+    pub gap: f64,
+    pub layer: f64,
+    /// Filament for the estimates: its name, density (g/cm³) and price per kg; infill 0..1.
+    pub material: String,
+    pub density: f64,
+    pub price: f64,
+    pub infill: f64,
+    /// The plate, the printer's name on it, layer lines on the bodies.
+    pub plate: bool,
+    pub brand: bool,
+    pub layers: bool,
+    /// Which checks paint the bodies.
+    pub overhangs: bool,
+    pub bridges: bool,
+    pub islands: bool,
+    pub thin: bool,
+    pub gaps: bool,
+    pub clearances: bool,
+}
+
+impl Default for PrintPrefs {
+    fn default() -> Self {
+        Self {
+            printer: "bambu-h2s".into(),
+            custom_size: [256.0, 256.0, 256.0],
+            overhang: 45.0,
+            bridge: 15.0,
+            wall: 0.8,
+            gap: 0.2,
+            layer: 0.2,
+            material: "PLA".into(),
+            density: 1.24,
+            price: 20.0,
+            infill: 0.15,
+            plate: true,
+            brand: true,
+            layers: true,
+            overhangs: true,
+            bridges: true,
+            islands: true,
+            thin: true,
+            gaps: true,
+            clearances: true,
+        }
     }
 }

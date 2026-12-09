@@ -24,6 +24,12 @@ pub enum AppAction {
     ExportAs(Format),
     /// The last export's formats into its folder again.
     QuickExport,
+    /// The Export dialog for the selected bodies only (Selection Only on).
+    ExportSelection,
+    /// The last export's formats, the selected bodies only, into its folder again.
+    QuickExportSelection,
+    /// The selected bodies, straight into the slicer last used.
+    SlicerSelection,
     Quit,
     GoHome,
     /// Help ▸ Check for Updates…

@@ -119,6 +119,11 @@ impl Format {
         self.info().0
     }
 
+    /// Writes bodies, so it can write just the selected ones.
+    pub fn takes_items(self) -> bool {
+        self.per_body() || matches!(self, Format::Parasolid | Format::Slicer)
+    }
+
     pub fn from_label(name: &str) -> Option<Format> {
         FORMATS.iter().find(|f| f.1 == name).map(|f| f.0)
     }
@@ -182,6 +187,15 @@ pub struct ExportDialog {
     pub svg_res: String,
     /// Quick Export: straight into this folder, no save dialog.
     pub quick: Option<std::path::PathBuf>,
+    /// The bodies selected when the dialog opened, and whether only they are written (like a "selected only" box).
+    pub selection: Vec<u64>,
+    pub selection_only: bool,
+    /// Some body has a print orientation (Print workspace): mesh files for printing can be written in it.
+    pub has_poses: bool,
+    pub print_pose: bool,
+    /// The printer the Print workspace uses (its plate lays the bodies out), and a custom one's size.
+    pub printer: String,
+    pub printer_size: [f64; 3],
     /// An "Open in …" row was clicked: export now, into that slicer.
     go: bool,
     scroll: f32,
@@ -218,6 +232,12 @@ impl ExportDialog {
             svg_dpi: "96".into(),
             svg_res: "100".into(),
             quick: None,
+            selection: Vec::new(),
+            selection_only: false,
+            has_poses: false,
+            print_pose: true,
+            printer: String::new(),
+            printer_size: [256.0; 3],
             go: false,
             scroll: 0.0,
             list_scroll: 0.0,
@@ -266,6 +286,16 @@ impl ExportDialog {
         }
     }
 
+    /// Only the selected bodies are written.
+    pub fn only_selection(&self) -> bool {
+        self.selection_only && !self.selection.is_empty()
+    }
+
+    /// The Selection Only row shows (something is selected and a chosen format writes bodies).
+    pub fn shows_selection(&self) -> bool {
+        !self.selection.is_empty() && self.chosen.iter().any(|f| f.takes_items())
+    }
+
     /// "Save Each 1st-Level Item Separately" applies (an SVG alone has only Include Hidden Items).
     pub fn shows_separately(&self) -> bool {
         self.chosen.iter().any(|f| *f != Format::Svg)
@@ -274,6 +304,14 @@ impl ExportDialog {
     /// The engine parameters every chosen format shares (the path and items are added per file).
     pub fn params(&self, f: Format) -> serde_json::Value {
         let mut p = serde_json::json!({ "hidden": self.hidden });
+        if self.only_selection() && f.takes_items() {
+            p["items"] = serde_json::json!(self.selection);
+        }
+        if self.has_poses && self.print_pose && matches!(f, Format::ThreeMf | Format::Slicer | Format::Stl) {
+            p["print_pose"] = serde_json::json!(true);
+            p["printer"] = serde_json::json!(self.printer);
+            p["size"] = serde_json::json!(self.printer_size);
+        }
         if matches!(
             f,
             Format::ThreeMf | Format::Slicer | Format::Stl | Format::Glb | Format::Obj | Format::Usdz | Format::Fbx | Format::Vrml
@@ -485,6 +523,14 @@ fn settings(d: &mut ExportDialog, ui: &mut Ui, p: &egui::Painter, f: Format, k: 
                 card(p, r);
                 label(p, r.left() + 10.0, r.center().y, "Include Vertex Colors", Some("Painted faces keep their colors"));
                 switch(ui, p, r.right() - 10.0, r.center().y, ("exp-vcolors", k), &mut d.vertex_colors);
+            }
+        }
+        if d.has_poses && matches!(f, Format::ThreeMf | Format::Slicer | Format::Stl) {
+            let r = row(&mut y, CARD_H);
+            if paint {
+                card(p, r);
+                label(p, r.left() + 10.0, r.center().y, "Use Print Orientation", Some("Laid on the plate as in the Print workspace"));
+                switch(ui, p, r.right() - 10.0, r.center().y, ("exp-pose", k), &mut d.print_pose);
             }
         }
         if d.has_meshes {
@@ -726,7 +772,8 @@ pub(super) fn dialog(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
     let right = Rect::from_min_max(pos2(list.right() + 1.0, r.top()), r.max);
     let (x0, x1) = (right.left() + 18.0, right.right() - 18.0);
     // An SVG alone has no "Save Each 1st-Level Item Separately" row; the footer sits one row lower.
-    let footer_top = r.bottom() - if d.shows_separately() { 230.0 } else { 230.0 - CARD_H - 2.0 };
+    let extra_rows = usize::from(d.shows_selection());
+    let footer_top = r.bottom() - if d.shows_separately() { 230.0 } else { 230.0 - CARD_H - 2.0 } - extra_rows as f32 * (CARD_H + 2.0);
     let pane = Rect::from_min_max(right.min, pos2(right.right(), footer_top));
     if d.chosen.is_empty() {
         p.text(
@@ -812,18 +859,32 @@ pub(super) fn dialog(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
             .text_color(Tokens::text_strong()),
     );
     let separately = d.shows_separately();
-    let toggles =
-        Rect::from_min_size(pos2(x0, name_row.bottom() + 6.0), vec2(x1 - x0, if separately { CARD_H * 2.0 + 2.0 } else { CARD_H }));
+    let picked = d.shows_selection();
+    let rows = 1 + usize::from(separately) + usize::from(picked);
+    let toggles = Rect::from_min_size(pos2(x0, name_row.bottom() + 6.0), vec2(x1 - x0, CARD_H * rows as f32 + (rows - 1) as f32 * 2.0));
     card(&p, toggles);
-    let ya = toggles.top() + CARD_H / 2.0;
+    let mut top = toggles.top();
+    if picked {
+        // Only what's selected, as other apps offer it ("Selected Objects"): no hiding things to export one part.
+        let n = d.selection.len();
+        let sub = if n == 1 { "The selected body".to_string() } else { format!("The {n} selected bodies") };
+        label(&p, toggles.left() + 10.0, top + CARD_H / 2.0, "Selection Only", Some(&sub));
+        switch(ui, &p, toggles.right() - 10.0, top + CARD_H / 2.0, ("exp-selection", 0), &mut d.selection_only);
+        p.line_segment(
+            [pos2(toggles.left() + 10.0, top + CARD_H + 1.0), pos2(toggles.right() - 10.0, top + CARD_H + 1.0)],
+            Stroke::new(1.0, theme::c(0x2c2c2c)),
+        );
+        top += CARD_H + 2.0;
+    }
+    let ya = top + CARD_H / 2.0;
     label(&p, toggles.left() + 10.0, ya, "Include Hidden Items", None);
     switch(ui, &p, toggles.right() - 10.0, ya, ("exp-hidden", 0), &mut d.hidden);
     if separately {
         p.line_segment(
-            [pos2(toggles.left() + 10.0, toggles.top() + CARD_H + 1.0), pos2(toggles.right() - 10.0, toggles.top() + CARD_H + 1.0)],
+            [pos2(toggles.left() + 10.0, top + CARD_H + 1.0), pos2(toggles.right() - 10.0, top + CARD_H + 1.0)],
             Stroke::new(1.0, theme::c(0x2c2c2c)),
         );
-        let yb = toggles.top() + CARD_H * 1.5 + 2.0;
+        let yb = top + CARD_H * 1.5 + 2.0;
         label(&p, toggles.left() + 10.0, yb, "Save Each 1st-Level Item Separately", Some("Files are named after the items"));
         switch(ui, &p, toggles.right() - 10.0, yb, ("exp-separate", 0), &mut d.separately);
     }

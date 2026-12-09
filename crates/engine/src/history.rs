@@ -101,6 +101,9 @@ pub const FEATURES: &[Feature] = &[
     Feature { command: "axis_cylinder", name: "Axis - Cylinder/Cone", fields: &[] },
     Feature { command: "axis_2points", name: "Axis - 2 Points", fields: &[] },
     Feature { command: "axis_2planes", name: "Axis - 2 Planes", fields: &[] },
+    Feature { command: "print_teardrop", name: "Teardrop Hole", fields: &[] },
+    Feature { command: "print_base_chamfer", name: "Base Chamfer", fields: &[f("distance", "Distance", Length, 0.4)] },
+    Feature { command: "print_fit_test", name: "Fit Test", fields: &[] },
     Feature { command: "import_file", name: "Import", fields: &[] },
     Feature { command: "import_project", name: "Import Project", fields: &[] },
 ];
@@ -141,6 +144,7 @@ pub(crate) const UNLOGGED: &[&str] = &[
     "update_decal",
     "delete_decal",
     "visual_settings",
+    "print_pose",
     "import_environment",
     "rename_environment",
     "delete_environment",
@@ -148,6 +152,7 @@ pub(crate) const UNLOGGED: &[&str] = &[
 
 /// Commands that change the document without being modeling steps.
 const QUIET: &[&str] = &[
+    "print_snap_colors",
     "rename",
     "rename_project",
     "show_hide",
@@ -882,7 +887,7 @@ fn step_key(before: u64, step: &HistoryStep) -> u64 {
     h.finish()
 }
 
-/// Decals and the Visualization settings aren't history steps: they move to the rebuilt document, decals only while
+/// Decals, the Visualization settings and print poses aren't history steps: they move to the rebuilt document, decals only while
 /// their body is still there. So do the Shapr3D links of bodies our own steps remade from Shapr3D's extrudes (the
 /// import leaves those to the steps after it; ids replay the same).
 fn carry_visual(to: &mut shapecraft_doc::Document, from: &mut shapecraft_doc::Document) {
@@ -895,6 +900,8 @@ fn carry_visual(to: &mut shapecraft_doc::Document, from: &mut shapecraft_doc::Do
     }
     to.decal_images = std::mem::take(&mut from.decal_images);
     to.visual = std::mem::take(&mut from.visual);
+    let alive: std::collections::HashSet<_> = to.bodies.iter().map(|b| b.id).collect();
+    to.print = std::mem::take(&mut from.print).sanitized(|id| alive.contains(&id));
     let bodies = &to.bodies;
     to.decals = std::mem::take(&mut from.decals).into_iter().filter(|d| bodies.iter().any(|b| b.id == d.body)).collect();
 }

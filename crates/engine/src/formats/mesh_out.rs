@@ -95,8 +95,9 @@ pub fn write_obj(bodies: &[ExportBody], mtl_name: &str) -> (String, String) {
 ///
 /// Colours go in a Materials-extension colour group (Bambu Studio and OrcaSlicer read those from other apps and put
 /// each colour on its own filament), and `Metadata/model_settings.config` names that filament per object (OrcaSlicer
-/// only keeps it from there). The core `basematerials` list stays for readers without the extension. No project
-/// settings are written: a partial one makes OrcaSlicer crash.
+/// only keeps it from there). Faces painted their own colour carry it per triangle from the same group, which those
+/// slicers offer to match to filaments when the file opens. The core `basematerials` list stays for readers without
+/// the extension. No project settings are written: a partial one makes OrcaSlicer crash.
 pub fn write_3mf(bodies: &[ExportBody]) -> Option<Vec<u8>> {
     let group = bodies.len() + 2;
     let mut model = String::from(
@@ -106,15 +107,43 @@ pub fn write_3mf(bodies: &[ExportBody]) -> Option<Vec<u8>> {
         let _ = writeln!(model, "   <base name=\"{}\" displaycolor=\"{}\" />", xml_escape(b.name), hex(b.color));
     }
     model.push_str("  </basematerials>\n");
+    // The group: each body's colour (index = body), then every painted colour not already in it.
+    let mut colours: Vec<String> = bodies.iter().map(|b| hex(b.color)).collect();
+    let painted: Vec<Vec<Option<usize>>> = bodies
+        .iter()
+        .map(|b| {
+            let n = b.mesh.indices.len() / 3;
+            if b.paint.len() != b.mesh.positions.len() || b.paint.is_empty() {
+                return vec![None; n];
+            }
+            let own = hex(b.color);
+            b.mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| {
+                    let c = hex(*b.paint.get(t[0] as usize)?);
+                    if c == own {
+                        return None;
+                    }
+                    Some(colours.iter().position(|x| *x == c).unwrap_or_else(|| {
+                        colours.push(c);
+                        colours.len() - 1
+                    }))
+                })
+                .collect()
+        })
+        .collect();
     let _ = writeln!(model, "  <m:colorgroup id=\"{group}\">");
-    for b in bodies {
-        let _ = writeln!(model, "   <m:color color=\"{}FF\" />", hex(b.color));
+    for c in &colours {
+        let _ = writeln!(model, "   <m:color color=\"{c}FF\" />");
     }
     model.push_str("  </m:colorgroup>\n");
     for (i, b) in bodies.iter().enumerate() {
         let pts: Vec<DVec3> = b.mesh.positions.iter().map(|p| DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))).collect();
         let tris: Vec<[u32; 3]> = b.mesh.indices.as_chunks::<3>().0.to_vec();
-        let (pts, idx) = super::weld(&pts, &tris);
+        let (pts, idx) = super::weld_each(&pts, &tris);
         let _ = write!(
             model,
             "  <object id=\"{}\" name=\"{}\" type=\"model\" pid=\"{group}\" pindex=\"{i}\">\n   <mesh>\n    <vertices>\n",
@@ -125,8 +154,16 @@ pub fn write_3mf(bodies: &[ExportBody]) -> Option<Vec<u8>> {
             let _ = writeln!(model, "     <vertex x=\"{}\" y=\"{}\" z=\"{}\" />", p.x as f32, p.y as f32, p.z as f32);
         }
         model.push_str("    </vertices>\n    <triangles>\n");
-        for t in idx.as_chunks::<3>().0 {
-            let _ = writeln!(model, "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" />", t[0], t[1], t[2]);
+        for (k, t) in idx.iter().enumerate() {
+            let Some(t) = t else { continue };
+            match painted.get(i).and_then(|v| v.get(k)).copied().flatten() {
+                Some(c) => {
+                    let _ = writeln!(model, "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" pid=\"{group}\" p1=\"{c}\" />", t[0], t[1], t[2]);
+                }
+                None => {
+                    let _ = writeln!(model, "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" />", t[0], t[1], t[2]);
+                }
+            }
         }
         model.push_str("    </triangles>\n   </mesh>\n  </object>\n");
     }

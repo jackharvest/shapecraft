@@ -273,6 +273,15 @@ pub(super) fn context_menu(ws: &mut Workspace, ui: &mut Ui, at: Pos2, under: Opt
         ];
     } else {
         rows.extend([("Show/Hide", false), ("Isolate", false)]);
+        // Over a body: write just the selection (the body under the pointer when it isn't in it), no hiding the rest.
+        if body.is_some() && ws.session.active_sketch.is_none() {
+            rows.extend([
+                ("", false),
+                ("Export Selection…", false),
+                ("Quick Export Selection", false),
+                ("Send Selection to Slicer", false),
+            ]);
+        }
         // In an open sketch, over one of its curves: Find Open Ends.
         if ws.session.active_sketch.is_some() && under.and_then(|p| p.sketch()) == ws.session.active_sketch {
             rows.push(("Find Open Ends", false));
@@ -410,6 +419,18 @@ pub(super) fn context_menu(ws: &mut Workspace, ui: &mut Ui, at: Pos2, under: Opt
             if !ws.session.selection.is_empty() {
                 ws.ui_action(UiAction::Isolate);
             }
+        }
+        "Export Selection…" | "Quick Export Selection" | "Send Selection to Slicer" => {
+            if let Some(b) = body
+                && !ws.session.selection.iter().any(|p| p.body() == Some(b))
+            {
+                ws.session.selection = vec![Pick::Body { body: b }];
+            }
+            ws.app_request = Some(match label {
+                "Export Selection…" => crate::menubar::AppAction::ExportSelection,
+                "Quick Export Selection" => crate::menubar::AppAction::QuickExportSelection,
+                _ => crate::menubar::AppAction::SlicerSelection,
+            });
         }
         "Zoom to" => ws.zoom_to(body),
         "Show Grid" => ws.view_opts.grid = !v.grid,

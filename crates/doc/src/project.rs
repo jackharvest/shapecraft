@@ -108,9 +108,15 @@ struct ProjectFile {
     decals: Vec<crate::Decal>,
     #[serde(default)]
     visual: crate::VisualSettings,
+    #[serde(default, skip_serializing_if = "no_poses")]
+    print: crate::PrintSettings,
     /// The Shapr3D project this one came from; its file is saved beside it as source.shapr.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shapr: Option<crate::ShaprLink>,
+}
+
+fn no_poses(p: &crate::PrintSettings) -> bool {
+    p.poses.is_empty()
 }
 
 /// The Shapr3D file a project came from.
@@ -228,6 +234,7 @@ fn file_of(doc: &Document) -> ProjectFile {
         decal_images: doc.decal_images.clone(),
         decals: doc.decals.clone(),
         visual: doc.visual.clone(),
+        print: doc.print.clone(),
         shapr: doc.shapr.clone(),
     }
 }
@@ -506,6 +513,7 @@ fn build(
         visual.environment = visual.panoramas.iter().position(|p| p.id == id).map_or(0, |k| crate::BUILTIN_ENVIRONMENTS + k);
     }
     doc.visual = visual.sanitized();
+    let print = file.print.clone();
     // A link whose file is gone is dropped: exports then write a fresh Shapr3D project.
     doc.shapr = file.shapr.and_then(|mut link| {
         let bytes = fs::read(dir?.join(SHAPR_SOURCE)).ok()?;
@@ -569,6 +577,8 @@ fn build(
             .collect();
         doc.bodies.push(Body { id: rec.id, name: rec.name, shape, mesh, visible: rec.visible, appearance, face_colors, facets });
     }
+    let alive: std::collections::HashSet<ItemId> = doc.bodies.iter().map(|b| b.id).collect();
+    doc.print = print.sanitized(|id| alive.contains(&id));
     let (bodies, pictures) = (&doc.bodies, &doc.decal_images);
     doc.decals = file
         .decals

@@ -28,6 +28,12 @@ pub const MAX_IMPORT_TRIANGLES: usize = 10_000_000;
 
 /// Merges positions that are equal to within 1e-6 of the mesh size and drops triangles that collapse.
 pub fn weld(points: &[DVec3], tris: &[[u32; 3]]) -> (Vec<DVec3>, Vec<u32>) {
+    let (pts, kept) = weld_each(points, tris);
+    (pts, kept.into_iter().flatten().flatten().collect())
+}
+
+/// Like [`weld`], with each triangle kept in its place (`None` where it collapsed).
+pub fn weld_each(points: &[DVec3], tris: &[[u32; 3]]) -> (Vec<DVec3>, Vec<Option<[u32; 3]>>) {
     let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
     for p in points {
         lo = lo.min(*p);
@@ -46,13 +52,12 @@ pub fn weld(points: &[DVec3], tris: &[[u32; 3]]) -> (Vec<DVec3>, Vec<u32>) {
         });
         map.push(id);
     }
-    let mut idx = Vec::with_capacity(tris.len() * 3);
-    for t in tris {
-        let [a, b, c] = t.map(|i| map.get(i as usize).copied().unwrap_or(u32::MAX));
-        if a == u32::MAX || b == u32::MAX || c == u32::MAX || a == b || b == c || a == c {
-            continue;
-        }
-        idx.extend([a, b, c]);
-    }
+    let idx = tris
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| map.get(i as usize).copied().unwrap_or(u32::MAX));
+            (!(a == u32::MAX || b == u32::MAX || c == u32::MAX || a == b || b == c || a == c)).then_some([a, b, c])
+        })
+        .collect();
     (out, idx)
 }

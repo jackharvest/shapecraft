@@ -20,6 +20,7 @@ pub mod history;
 mod keep;
 pub mod meshops;
 mod params;
+pub mod print;
 pub mod progress;
 mod refs;
 pub mod thread;
@@ -464,8 +465,10 @@ impl Session {
             && before.images == self.doc.images
             && before.saved_views == self.doc.saved_views
             && before.folders == self.doc.folders;
-        let visual_same =
-            before.decals == self.doc.decals && before.decal_images == self.doc.decal_images && before.visual == self.doc.visual;
+        let visual_same = before.decals == self.doc.decals
+            && before.decal_images == self.doc.decal_images
+            && before.visual == self.doc.visual
+            && before.print == self.doc.print;
         // Merging steps may change nothing but the history.
         let steps_same = before.history.iter().map(|h| (&h.label, &h.kind)).eq(self.doc.history.iter().map(|h| (&h.label, &h.kind)));
         !(shapes_same && sketches_same && visual_same && steps_same && before.name == self.doc.name && before.units == self.doc.units)

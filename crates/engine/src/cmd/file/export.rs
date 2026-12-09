@@ -32,7 +32,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "File/Export to/Parasolid file…",
             shortcut: None,
             help: "Export bodies as Parasolid binary parts (.x_b); several bodies give one file each",
-            params: r#"{"path": "/out.x_b", "hidden": false}"#,
+            params: r#"{"path": "/out.x_b", "items": [ids]?, "hidden": false}"#,
             modifies: false,
             enabled: |s| !s.doc.bodies.is_empty(),
             run: export_parasolid,
@@ -54,7 +54,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "File/Export to/STL…",
             shortcut: None,
             help: "Export bodies as a binary STL mesh",
-            params: r#"{"path": "/out.stl", "items": [ids]?, "hidden": false, "resolution": "high"|"low", "tolerance": mm? (0.001–10: how far the triangles may be off the exact surface, instead of a resolution), "ascii": false, "units": "mm"|"cm"|"m"|"in"}"#,
+            params: r#"{"path": "/out.stl", "items": [ids]?, "hidden": false, "resolution": "high"|"low", "tolerance": mm? (0.001–10: how far the triangles may be off the exact surface, instead of a resolution), "ascii": false, "units": "mm"|"cm"|"m"|"in", "print_pose": false (each body in its print pose, laid out on the plate of "printer"/"size")}"#,
             modifies: false,
             enabled: |s| !s.doc.bodies.is_empty(),
             run: export_stl,
@@ -76,7 +76,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "File/Export to/3MF…",
             shortcut: None,
             help: "Export bodies as a 3MF package for 3D printing, with their colors",
-            params: r#"{"path": "/out.3mf", "items": [ids]?, "hidden": false, "resolution": "high"|"low", "tolerance": mm? (0.001–10: how far the triangles may be off the exact surface, instead of a resolution), "colors": true}"#,
+            params: r#"{"path": "/out.3mf", "items": [ids]?, "hidden": false, "resolution": "high"|"low", "tolerance": mm? (0.001–10: how far the triangles may be off the exact surface, instead of a resolution), "colors": true (body and face colours; slicers offer to match them to filaments), "print_pose": false (each body in its print pose, laid out on the plate of "printer"/"size")}"#,
             modifies: false,
             enabled: |s| !s.doc.bodies.is_empty(),
             run: export_3mf,
@@ -480,7 +480,18 @@ fn export_bodies<'a>(s: &'a Session, p: &Params) -> Result<Vec<formats::ExportBo
     // Looser triangles may also turn further from one to the next, tighter ones less.
     let angle = |t: f64| (0.35 * (t / project::deflection()).sqrt()).clamp(0.1, 0.8);
     let colors = p.bool_or("colors", true);
-    chosen_bodies(s, p)?
+    let chosen = chosen_bodies(s, p)?;
+    // In each body's print pose, laid out on the plate as the Print workspace shows it.
+    let posed: Option<std::collections::HashMap<shapecraft_doc::ItemId, Arc<shapecraft_kernel::Mesh>>> = if p.bool_or("print_pose", false) {
+        let lim = crate::cmd::print::limits(p)?;
+        let ids: Vec<_> = chosen.iter().map(|b| b.id).collect();
+        Some(crate::print::slicer_meshes(s, &ids, [lim.bed[0], lim.bed[1]]).into_iter().collect())
+    } else {
+        None
+    };
+    // 3MF carries face colours by default (per triangle); the other formats only when asked.
+    let paint_default = p.opt_str("path").is_some_and(|f| f.to_ascii_lowercase().ends_with(".3mf"));
+    chosen
         .into_iter()
         .map(|b| {
             let plain = shapecraft_doc::Appearance { color: [0.7, 0.7, 0.72], gloss: 0.3, ..Default::default() };
@@ -489,7 +500,24 @@ fn export_bodies<'a>(s: &'a Session, p: &Params) -> Result<Vec<formats::ExportBo
                 Some(t) if !b.is_mesh() => Arc::new(s.kernel.mesh_within(&b.shape, t, angle(t))?),
                 _ => b.mesh.clone(),
             };
-            let paint = if p.bool_or("vertex_colors", false) && !b.face_colors.is_empty() {
+            let mesh = match posed.as_ref().and_then(|m| m.get(&b.id)) {
+                // The posed mesh has the view's triangles; a re-meshed export is turned the same way.
+                Some(placed) if Arc::ptr_eq(&mesh, &b.mesh) => placed.clone(),
+                Some(placed) => {
+                    let q = s.doc.print.pose(b.id);
+                    let turned = crate::print::posed_mesh(&mesh, q, None);
+                    let shift = match (placed.bounds(), turned.bounds()) {
+                        (Some((a, c)), Some((lo, hi))) => [(a[0] + c[0] - lo[0] - hi[0]) * 0.5, (a[1] + c[1] - lo[1] - hi[1]) * 0.5],
+                        _ => [0.0, 0.0],
+                    };
+                    Arc::new(shapecraft_kernel::Mesh {
+                        positions: turned.positions.iter().map(|v| [v[0] + shift[0], v[1] + shift[1], v[2]]).collect(),
+                        ..turned
+                    })
+                }
+                None => mesh,
+            };
+            let paint = if p.bool_or("vertex_colors", paint_default) && colors && !b.face_colors.is_empty() {
                 let mut paint = vec![look.color; mesh.positions.len()];
                 for (t, face) in mesh.indices.as_chunks::<3>().0.iter().zip(&mesh.triangle_faces) {
                     if let Some((_, c)) = b.face_colors.iter().find(|(f, _)| f == face) {
@@ -554,11 +582,9 @@ fn export_glb(s: &mut Session, p: &Params) -> Result<Value> {
 /// Bodies as Parasolid parts (.x_b); several bodies go to one file each, named after the body.
 fn export_parasolid(s: &mut Session, p: &Params) -> Result<Value> {
     let path = path_param(p, "path")?;
-    let shapes: Vec<_> = s
-        .doc
-        .bodies
+    let shapes: Vec<_> = chosen_bodies(s, p)?
         .iter()
-        .filter(|b| s.doc.item_shown(b.id) || p.bool_or("hidden", false))
+        .filter(|b| !b.is_mesh())
         .map(|b| crate::cmd::model::working_shape(s, b.id, false))
         .collect::<Result<Vec<_>>>()?;
     // One file with every body, as the format allows (a list of parts): text for .x_t, binary otherwise.

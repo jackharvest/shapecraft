@@ -8,6 +8,7 @@ mod construct;
 mod edit;
 pub(crate) mod file;
 pub(crate) mod model;
+mod print;
 mod sketch;
 mod visual;
 
@@ -53,6 +54,7 @@ pub fn registry() -> &'static [CommandSpec] {
         v.extend(construct::commands());
         v.extend(file::commands());
         v.extend(visual::commands());
+        v.extend(print::commands());
         v
     })
 }

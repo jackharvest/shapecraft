@@ -1195,20 +1195,48 @@ impl ShapeCraftApp {
 
     /// Opens the Export dialog, optionally with one format picked.
     fn export_dialog(&mut self, preset: Option<Format>) {
+        self.export_dialog_for(preset, false);
+    }
+
+    /// The Export dialog; with `selection`, Selection Only is on (the right-click Export Selection…).
+    fn export_dialog_for(&mut self, preset: Option<Format>, selection: bool) {
         let Some(ws) = self.ws.as_deref_mut() else { return };
         let mut d = ExportDialog::new(&ws.session.doc.name, preset);
-        d.has_meshes = ws.session.doc.bodies.iter().any(shapecraft_doc::Body::is_mesh);
-        d.slicer = crate::workspace::slicers::pick(&ws.settings.slicer);
-        svg_from_settings(&mut d, &ws.settings, &ws.session);
+        fill_export(&mut d, ws);
+        d.selection_only = selection && !d.selection.is_empty();
+        if d.selection_only
+            && let [one] = d.selection.as_slice()
+            && let Some(b) = ws.session.doc.body(shapecraft_doc::ItemId(*one))
+        {
+            d.file_name = b.name.clone();
+        }
         ws.export = Some(d);
+    }
+
+    /// The selected bodies into the slicer last used, without the dialog.
+    fn slicer_selection(&mut self) {
+        let Some(ws) = self.ws.as_deref_mut() else { return };
+        let mut d = ExportDialog::new(&ws.session.doc.name, Some(Format::Slicer));
+        fill_export(&mut d, ws);
+        if d.selection.is_empty() {
+            ws.toast("Select bodies to send to the slicer".to_string());
+            return;
+        }
+        d.selection_only = true;
+        if let [one] = d.selection.as_slice()
+            && let Some(b) = ws.session.doc.body(shapecraft_doc::ItemId(*one))
+        {
+            d.file_name = b.name.clone();
+        }
+        ws.wants_export = Some(d);
+        self.run_export();
     }
 
     /// File ▸ Export to ▸ SVG…: straight to the save dialog with the last SVG settings.
     fn export_svg_now(&mut self) {
         let Some(ws) = self.ws.as_deref_mut() else { return };
         let mut d = ExportDialog::new(&ws.session.doc.name, Some(crate::workspace::export::Format::Svg));
-        d.has_meshes = ws.session.doc.bodies.iter().any(shapecraft_doc::Body::is_mesh);
-        svg_from_settings(&mut d, &ws.settings, &ws.session);
+        fill_export(&mut d, ws);
         ws.wants_export = Some(d);
         self.run_export();
     }
@@ -1216,6 +1244,11 @@ impl ShapeCraftApp {
     /// Quick Export to Favorite Formats: the last export's formats, written again into its folder without asking;
     /// before any export it opens the Export dialog.
     fn quick_export(&mut self) {
+        self.quick_export_for(false);
+    }
+
+    /// Quick Export; with `selection`, only the selected bodies (named after the body when there's one).
+    fn quick_export_for(&mut self, selection: bool) {
         let Some(ws) = self.ws.as_deref_mut() else { return };
         let formats: Vec<Format> =
             ws.settings.favorite_formats.iter().filter_map(|n| Format::from_label(n)).filter(|f| *f != Format::Slicer).collect();
@@ -1223,14 +1256,25 @@ impl ShapeCraftApp {
         match dir {
             Some(dir) if !formats.is_empty() => {
                 let mut d = ExportDialog::new(&ws.session.doc.name, None);
-                d.has_meshes = ws.session.doc.bodies.iter().any(shapecraft_doc::Body::is_mesh);
-                svg_from_settings(&mut d, &ws.settings, &ws.session);
+                fill_export(&mut d, ws);
                 d.chosen = formats;
                 d.quick = Some(dir);
+                if selection {
+                    if d.selection.is_empty() {
+                        ws.toast("Select bodies to export".to_string());
+                        return;
+                    }
+                    d.selection_only = true;
+                    if let [one] = d.selection.as_slice()
+                        && let Some(b) = ws.session.doc.body(shapecraft_doc::ItemId(*one))
+                    {
+                        d.file_name = b.name.clone();
+                    }
+                }
                 ws.wants_export = Some(d);
                 self.run_export();
             }
-            _ => self.export_dialog(None),
+            _ => self.export_dialog_for(None, selection),
         }
     }
 
@@ -1307,7 +1351,7 @@ impl ShapeCraftApp {
                     .doc
                     .bodies
                     .iter()
-                    .filter(|b| b.visible || d.hidden)
+                    .filter(|b| if d.only_selection() { d.selection.contains(&b.id.0) } else { b.visible || d.hidden })
                     .map(|b| (b.name.replace(['/', '\\', ':'], "-"), Some(b.id.0)))
                     .collect()
             } else {
@@ -2384,6 +2428,9 @@ impl ShapeCraftApp {
             AppAction::ExportAs(crate::workspace::export::Format::Svg) => self.export_svg_now(),
             AppAction::ExportAs(f) => self.export_dialog(Some(f)),
             AppAction::QuickExport => self.quick_export(),
+            AppAction::ExportSelection => self.export_dialog_for(None, true),
+            AppAction::QuickExportSelection => self.quick_export_for(true),
+            AppAction::SlicerSelection => self.slicer_selection(),
             AppAction::Quit => self.leave(After::Quit),
             AppAction::CheckUpdates => shapecraft_update::Updater::global().check_now(),
             AppAction::GetStarted | AppAction::Tutorials => {
@@ -3076,6 +3123,25 @@ pub(crate) fn open_page(url: &str) {
 fn drawn_state(ws: &Workspace) -> Value {
     let (d, preparing) = ws.gpu.drawn();
     json!({ "triangles": d.triangles, "segments": d.segments, "coarse": d.coarse, "preparing": preparing })
+}
+
+/// What every Export dialog starts from: mesh bodies, the slicer and SVG settings, the selected bodies, print poses
+/// and the printer.
+fn fill_export(d: &mut ExportDialog, ws: &crate::workspace::Workspace) {
+    let doc = &ws.session.doc;
+    d.has_meshes = doc.bodies.iter().any(shapecraft_doc::Body::is_mesh);
+    d.slicer = crate::workspace::slicers::pick(&ws.settings.slicer);
+    svg_from_settings(d, &ws.settings, &ws.session);
+    let mut picked: Vec<u64> = Vec::new();
+    for b in ws.session.selection.iter().filter_map(shapecraft_doc::Pick::body) {
+        if !picked.contains(&b.0) {
+            picked.push(b.0);
+        }
+    }
+    d.selection = picked;
+    d.has_poses = doc.bodies.iter().any(|b| doc.print.has_pose(b.id));
+    d.printer = ws.settings.print.printer.clone();
+    d.printer_size = ws.settings.print.custom_size;
 }
 
 fn svg_from_settings(d: &mut ExportDialog, s: &crate::settings::Settings, session: &shapecraft_engine::Session) {

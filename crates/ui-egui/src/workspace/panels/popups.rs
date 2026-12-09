@@ -634,7 +634,7 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
         }
         entries.extend(["", "Delete"]);
         if is_body {
-            entries.extend(["", "Zoom to", "", "New Drawing..."]);
+            entries.extend(["", "Zoom to", "", "Export Selection…", "Send Selection to Slicer", "", "New Drawing..."]);
         }
         let rows: Vec<(&str, Option<crate::icons::Icon>, bool)> = entries.iter().map(|l| (*l, None, false)).collect();
         let (picked, menu_rect) = crate::workspace::popover::pull_down(ui, "item-menu", at + vec2(0.0, -5.0), 160.0, &rows);
@@ -674,6 +674,18 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
             }
             Some("Isolate") => {
                 ws.isolated = Some(vec![id]);
+                ws.item_menu = None;
+            }
+            Some(label @ ("Export Selection…" | "Send Selection to Slicer")) => {
+                // The row's body, with the others picked in the list when it's one of them.
+                if !ws.session.selection.iter().any(|p| p.body() == Some(id)) {
+                    ws.session.selection = vec![shapecraft_doc::Pick::Body { body: id }];
+                }
+                ws.app_request = Some(if label == "Export Selection…" {
+                    crate::menubar::AppAction::ExportSelection
+                } else {
+                    crate::menubar::AppAction::SlicerSelection
+                });
                 ws.item_menu = None;
             }
             Some("New Drawing...") => {
