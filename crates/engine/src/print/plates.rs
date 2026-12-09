@@ -18,7 +18,10 @@ pub const EDGE: f64 = 4.0;
 /// The corner kept free for the prime tower when a plate prints more than one colour: its size (mm) and how far in
 /// from the plate's back right corner it ends.
 pub const TOWER: f64 = 50.0;
+/// Where a big bed's slicer keeps it (the H2 series, 340 mm and up across).
 const TOWER_IN: [f64; 2] = [54.0, 49.0];
+/// On smaller beds right by the corner, so a big part still fits beside it.
+const TOWER_IN_SMALL: [f64; 2] = [15.0, 15.0];
 
 /// How many plates go in one row of the grid (as the slicers do: the square root, rounded up).
 pub fn columns(count: usize) -> usize {
@@ -38,8 +41,9 @@ pub fn origin(i: usize, count: usize, bed: [f64; 2]) -> DVec2 {
 pub fn tower_rect(bed: [f64; 2]) -> [f64; 4] {
     let w = TOWER.min(bed[0] * 0.3);
     let d = TOWER.min(bed[1] * 0.3);
-    let x = (bed[0] - TOWER_IN[0] - w).max(EDGE);
-    let y = (bed[1] - TOWER_IN[1] - d).max(EDGE);
+    let inset = if bed[0] >= 300.0 { TOWER_IN } else { TOWER_IN_SMALL };
+    let x = (bed[0] - inset[0] - w).max(EDGE);
+    let y = (bed[1] - inset[1] - d).max(EDGE);
     [x, y, w, d]
 }
 
@@ -223,8 +227,30 @@ pub fn pack(items: &[Item], min_plates: usize, bed: [f64; 2], tower: bool, slots
                 *u = true;
             }
         }
+        // Fits the bed but not inside its clear edge: it prints alone, in the middle of a plate of its own.
+        let tight = !fits_empty(w, d) && ((w <= bed[0] + 1e-6 && d <= bed[1] + 1e-6) || (d <= bed[0] + 1e-6 && w <= bed[1] + 1e-6));
+        let alone = |bin: &mut Bin, plate: usize| -> Spot {
+            *bin = new_bin(false);
+            bin.place(area);
+            bin.colours = colours.clone();
+            let turned = !(w <= bed[0] + 1e-6 && d <= bed[1] + 1e-6);
+            Spot { plate, center: DVec2::new(bed[0], bed[1]) * 0.5, turned, on_plate: true }
+        };
         let spot = match pin {
+            Some(p) if tight => (!used[p]).then(|| alone(&mut bins[p], p)),
             Some(p) => put_or_clear(&mut bins[p], p, !used[p]),
+            None if tight => {
+                let free = (0..bins.len()).find(|k| !used[*k] && bins[*k].colours.is_empty());
+                match free {
+                    Some(k) => Some(alone(&mut bins[k], k)),
+                    None if bins.len() < shapecraft_doc::print::MAX_PLATES => {
+                        bins.push(new_bin(false));
+                        let k = bins.len() - 1;
+                        Some(alone(&mut bins[k], k))
+                    }
+                    None => None,
+                }
+            }
             None if !fits_empty(w, d) => None,
             None => {
                 let mut s = None;
@@ -262,22 +288,58 @@ pub fn pack(items: &[Item], min_plates: usize, bed: [f64; 2], tower: bool, slots
             behind[p] += w + g;
         }
     }
-    // Without a tower to keep clear, each plate's group sits in its middle, as a slicer centres it.
+    // Each plate's group sits in its middle, as a slicer centres it; with a tower corner to keep clear, as near the
+    // middle as it goes without coming into that corner (not packed into the far corners of the plate).
+    let half_of = |i: usize, s: &Spot| if s.turned { DVec2::new(items[i].d, items[i].w) } else { DVec2::new(items[i].w, items[i].d) } * 0.5;
+    let [tx, ty, tw, td] = tower_rect(bed);
+    let keep_out = R { x: tx - g, y: ty - g, w: tw + 2.0 * g, h: td + 2.0 * g };
     for (p, bin) in bins.iter().enumerate().take(count) {
-        if !bin.tower {
-            let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
-            for (i, s) in out.iter().enumerate().filter(|(_, s)| s.on_plate && s.plate == p) {
-                let (w, d) = (items[i].w, items[i].d);
-                let half = if s.turned { DVec2::new(d, w) } else { DVec2::new(w, d) } * 0.5;
-                lo = lo.min(s.center - half);
-                hi = hi.max(s.center + half);
-            }
-            if lo.is_finite() {
-                let shift = DVec2::new(bed[0], bed[1]) * 0.5 - (lo + hi) * 0.5;
-                for s in out.iter_mut().filter(|s| s.on_plate && s.plate == p) {
-                    s.center += shift;
+        let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
+        for (i, s) in out.iter().enumerate().filter(|(_, s)| s.on_plate && s.plate == p) {
+            let half = half_of(i, s);
+            lo = lo.min(s.center - half);
+            hi = hi.max(s.center + half);
+        }
+        if !lo.is_finite() {
+            continue;
+        }
+        let full = DVec2::new(bed[0], bed[1]) * 0.5 - (lo + hi) * 0.5;
+        let clear = |shift: DVec2| {
+            out.iter().enumerate().filter(|(_, s)| s.on_plate && s.plate == p).all(|(i, s)| {
+                let (c, h) = (s.center + shift, half_of(i, s));
+                let r = R { x: c.x - h.x, y: c.y - h.y, w: 2.0 * h.x, h: 2.0 * h.y };
+                r.x >= EDGE - 1e-6
+                    && r.y >= EDGE - 1e-6
+                    && r.x + r.w <= bed[0] - EDGE + 1e-6
+                    && r.y + r.h <= bed[1] - EDGE + 1e-6
+                    && !r.overlaps(&keep_out)
+            })
+        };
+        let shift = if !bin.tower {
+            full
+        } else {
+            // The furthest step towards the middle that stays clear, then each way on its own for the rest.
+            let mut best = DVec2::ZERO;
+            for k in (1..=20).rev() {
+                let t = full * (k as f64 / 20.0);
+                if clear(t) {
+                    best = t;
+                    break;
                 }
             }
+            for axis in [DVec2::X, DVec2::Y] {
+                for k in (1..=20).rev() {
+                    let t = best + (full - best) * axis * (k as f64 / 20.0);
+                    if clear(t) {
+                        best = t;
+                        break;
+                    }
+                }
+            }
+            best
+        };
+        for s in out.iter_mut().filter(|s| s.on_plate && s.plate == p) {
+            s.center += shift;
         }
     }
     (bins.iter().map(|b| b.tower).collect(), out)

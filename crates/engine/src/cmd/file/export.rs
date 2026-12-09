@@ -54,7 +54,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "File/Export to/STL…",
             shortcut: None,
             help: "Export bodies as a binary STL mesh",
-            params: r#"{"path": "/out.stl", "items": [ids]?, "hidden": false, "resolution": "high"|"low", "tolerance": mm? (0.001–10: how far the triangles may be off the exact surface, instead of a resolution), "ascii": false, "units": "mm"|"cm"|"m"|"in", "print_pose": false (each body in its print pose, laid out on the plate of "printer"/"size")}"#,
+            params: r#"{"path": "/out.stl", "items": [ids]?, "hidden": false, "resolution": "high"|"low", "tolerance": mm? (0.001–10: how far the triangles may be off the exact surface, instead of a resolution), "ascii": false, "units": "mm"|"cm"|"m"|"in", "print_pose": false (each body in its print pose, laid out on the plate of "printer"/"size"), "slicer": name? ("Bambu Studio" with a Bambu Lab printer: a Bambu Studio project that opens on that printer's presets, plates and filaments)}"#,
             modifies: false,
             enabled: |s| !s.doc.bodies.is_empty(),
             run: export_stl,
@@ -76,7 +76,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "File/Export to/3MF…",
             shortcut: None,
             help: "Export bodies as a 3MF package for 3D printing, with their colors",
-            params: r#"{"path": "/out.3mf", "items": [ids]?, "hidden": false, "resolution": "high"|"low", "tolerance": mm? (0.001–10: how far the triangles may be off the exact surface, instead of a resolution), "colors": true (body and face colours; slicers offer to match them to filaments), "print_pose": false (each body in its print pose, laid out on the plate of "printer"/"size")}"#,
+            params: r#"{"path": "/out.3mf", "items": [ids]?, "hidden": false, "resolution": "high"|"low", "tolerance": mm? (0.001–10: how far the triangles may be off the exact surface, instead of a resolution), "colors": true (body and face colours; slicers offer to match them to filaments), "print_pose": false (each body in its print pose, laid out on the plate of "printer"/"size"), "slicer": name? ("Bambu Studio" with a Bambu Lab printer: a Bambu Studio project that opens on that printer's presets, plates and filaments)}"#,
             modifies: false,
             enabled: |s| !s.doc.bodies.is_empty(),
             run: export_3mf,
@@ -563,9 +563,34 @@ fn export_3mf(s: &mut Session, p: &Params) -> Result<Value> {
     let path = path_param(p, "path")?;
     let (bodies, layout) = export_bodies_laid_out(s, p)?;
     // Laid out for printing: each print object one object of the file (its bodies its parts), on its plate.
+    // Going to Bambu Studio for one of its printers: a Bambu Studio project on that printer's own presets.
+    let to_bambu = p.opt_str("slicer") == Some("Bambu Studio");
+    let profile = if to_bambu { p.opt_str("printer").and_then(crate::print::printers::bambu) } else { None };
     let print = layout.map(|l| formats::PrintGroups {
         objects: l.objects.iter().map(|o| (s.doc.body(o.object.root).map(|b| b.name.clone()).unwrap_or_default(), o.plate)).collect(),
         plates: l.plates.iter().map(|pl| pl.name.clone()).collect(),
+        bambu: profile.map(|bp| {
+            let bed = [l.bed[0], l.bed[1]];
+            let home = crate::print::plates::tower_rect(bed);
+            formats::BambuProject {
+                machine: bp.machine.into(),
+                model: bp.model.into(),
+                process: bp.process.into(),
+                filament: bp.filament.into(),
+                extruders: bp.extruders.iter().map(|e| e.to_string()).collect(),
+                variants: bp.variants.iter().map(|v| v.to_string()).collect(),
+                // Each plate's tower in the corner kept free for it (a little in from the corner's edges).
+                towers: l
+                    .plates
+                    .iter()
+                    .map(|pl| match pl.tower {
+                        Some(t) => [t[0] - pl.origin.x + 4.0, t[1] - pl.origin.y + 4.0],
+                        None => [home[0] + 4.0, home[1] + 4.0],
+                    })
+                    .collect(),
+                prime_tower: !l.plates.iter().any(|pl| pl.no_tower_room),
+            }
+        }),
     });
     let bytes = formats::write_3mf_print(&bodies, print.as_ref())
         .ok_or_else(|| EngineError::BadParams("the model is too large for a 3MF file".into()))?;

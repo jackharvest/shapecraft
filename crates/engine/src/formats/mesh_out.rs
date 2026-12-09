@@ -32,6 +32,161 @@ pub struct ExportBody<'a> {
 pub struct PrintGroups {
     pub objects: Vec<(String, usize)>,
     pub plates: Vec<String>,
+    /// Going to Bambu Studio for one of its printers: written as a Bambu Studio project, so it opens on that
+    /// printer with its plates, filaments and prime towers (a plain 3MF opens there as geometry only).
+    pub bambu: Option<BambuProject>,
+}
+
+/// The Bambu Studio side of a print layout: which system presets it opens on, and each plate's prime tower spot.
+#[derive(Clone, Debug, Default)]
+pub struct BambuProject {
+    pub machine: String,
+    pub model: String,
+    pub process: String,
+    pub filament: String,
+    pub extruders: Vec<String>,
+    pub variants: Vec<String>,
+    /// Per plate, the prime tower's corner on that plate (mm from the plate's own origin).
+    pub towers: Vec<[f64; 2]>,
+    /// A prime tower at all: off when some plate has no room left for one (Bambu Studio can't turn it off for one
+    /// plate, and its printers flush colour changes into their purge chute without it).
+    pub prime_tower: bool,
+}
+
+/// The Bambu Studio version the project says it's from: the 2.0 format (per-nozzle filament variants), old enough
+/// that any 2.x opens it without asking about a newer file.
+const BAMBU_VERSION: &str = "02.00.00.00";
+
+/// The filaments a print uses: each distinct colour, the bodies' in the order they come, then painted ones.
+fn filament_colours(bodies: &[ExportBody]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |c: String| {
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    };
+    for b in bodies {
+        add(hex(b.color));
+    }
+    for b in bodies.iter().filter(|b| b.paint.len() == b.mesh.positions.len()) {
+        for c in &b.paint {
+            add(hex(*c));
+        }
+    }
+    out
+}
+
+/// A whole triangle painted with filament `slot` (1-based), in the slicers' triangle-selector code: two split bits
+/// and the state, four bits more past state 2, written as hex from the last nibble ("4", "8", "0C", "1C" …).
+fn paint_code(slot: usize) -> Option<String> {
+    match slot {
+        0 => None,
+        1 | 2 => Some(format!("{:X}", slot << 2)),
+        s if s - 3 < 15 => Some(format!("{:X}C", s - 3)),
+        _ => None,
+    }
+}
+
+/// How much to purge going from one filament colour to another (mm³): Bambu Studio's colour rule (a hue and
+/// saturation step and a brightness step, light after dark costing most), on the generous side, plus what's in the
+/// nozzle, at most 900. Clean colours over saved filament; its Purging Volumes button can work it out again.
+fn flush_volume(from: &str, to: &str) -> f64 {
+    let rgb = |h: &str| -> [f64; 3] {
+        let v = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).map_or(1.0, |b| b as f64 / 255.0);
+        [v(1), v(3), v(5)]
+    };
+    let hsv = |c: [f64; 3]| {
+        let (mx, mn) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+        let d = mx - mn;
+        let h = if d <= 0.0 {
+            0.0
+        } else if mx == c[0] {
+            60.0 * ((c[1] - c[2]) / d).rem_euclid(6.0)
+        } else if mx == c[1] {
+            60.0 * ((c[2] - c[0]) / d + 2.0)
+        } else {
+            60.0 * ((c[0] - c[1]) / d + 4.0)
+        };
+        (h.to_radians(), if mx > 0.0 { d / mx } else { 0.0 }, mx)
+    };
+    let lum = |c: [f64; 3]| c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+    let (a, b) = (rgb(from), rgb(to));
+    let ((ha, sa, va), (hb, sb, vb)) = (hsv(a), hsv(b));
+    let mut hs = ((ha.cos() * sa * va - hb.cos() * sb * vb).powi(2) + (ha.sin() * sa * va - hb.sin() * sb * vb).powi(2)).sqrt().min(1.2);
+    let (la, lb) = (lum(a), lum(b));
+    let lumi = if lb >= la {
+        (lb - la).powf(0.7) * 560.0
+    } else {
+        hs = hs.min(0.67 * vb + 0.33 * va);
+        (la - lb) * 80.0
+    };
+    let h = 230.0 * hs;
+    let v = (h * h + lumi * lumi + h * lumi).sqrt().max(60.0);
+    (v * 1.3 + 107.0).min(900.0).round()
+}
+
+/// `Metadata/project_settings.config` for Bambu Studio: the printer, process and filament system presets by name
+/// (each filament inheriting the PLA one), and per preset one setting said to differ from it. That list is what
+/// makes Bambu Studio take every other setting from the named preset instead of its built-in defaults.
+fn bambu_settings(bp: &BambuProject, filaments: &[String]) -> String {
+    let n = filaments.len().max(1);
+    let colours: Vec<String> = if filaments.is_empty() { vec!["#FFFFFF".into()] } else { filaments.to_vec() };
+    let first: Vec<&str> = bp.variants.first().map_or(vec!["Direct Drive Standard"], |v| v.split(',').collect());
+    let mut variant = Vec::new();
+    let mut self_index = Vec::new();
+    for k in 0..n {
+        for v in &first {
+            variant.push(v.to_string());
+            self_index.push((k + 1).to_string());
+        }
+    }
+    let towers: Vec<[f64; 2]> = if bp.towers.is_empty() { vec![[0.0, 0.0]] } else { bp.towers.clone() };
+    let num = |v: f64| format!("{}", (v * 1000.0).round() / 1000.0);
+    let mut inherits = vec![String::new()];
+    inherits.extend(std::iter::repeat_n(bp.filament.clone(), n));
+    inherits.push(String::new());
+    let mut different = vec!["enable_prime_tower".to_string()];
+    different.extend(std::iter::repeat_n("filament_type".to_string(), n));
+    different.push("printer_model".into());
+    let nozzles = bp.extruders.len().max(1);
+    let mut flush = Vec::with_capacity(n * n * nozzles);
+    for _ in 0..nozzles {
+        for a in &colours {
+            for b in &colours {
+                flush.push(if a == b { "0".to_string() } else { format!("{}", flush_volume(a, b)) });
+            }
+        }
+    }
+    let v = json!({
+        "flush_volumes_matrix": flush,
+        "flush_volumes_vector": vec!["140"; 2 * n],
+        "flush_multiplier": vec!["1"; nozzles],
+        "flush_multiplier_fast": vec!["1.2"; nozzles],
+        "from": "project",
+        "name": "project_settings",
+        "version": BAMBU_VERSION,
+        "printer_settings_id": bp.machine,
+        "printer_model": bp.model,
+        "printer_variant": "0.4",
+        "nozzle_diameter": vec!["0.4"; bp.extruders.len().max(1)],
+        "extruder_type": bp.extruders,
+        "extruder_variant_list": bp.variants,
+        "print_settings_id": bp.process,
+        "filament_settings_id": vec![bp.filament.clone(); n],
+        "filament_ids": vec!["GFA00"; n],
+        "filament_type": vec!["PLA"; n],
+        "filament_colour": colours,
+        "filament_extruder_variant": variant,
+        "filament_self_index": self_index,
+        "filament_map": vec!["1"; n],
+        "filament_map_mode": "Auto For Flush",
+        "inherits_group": inherits,
+        "different_settings_to_system": different,
+        "enable_prime_tower": if bp.prime_tower { "1" } else { "0" },
+        "wipe_tower_x": towers.iter().map(|t| num(t[0])).collect::<Vec<_>>(),
+        "wipe_tower_y": towers.iter().map(|t| num(t[1])).collect::<Vec<_>>(),
+    });
+    serde_json::to_string_pretty(&v).unwrap_or_default()
 }
 
 fn clean(name: &str) -> String {
@@ -125,8 +280,15 @@ pub fn write_3mf_print(bodies: &[ExportBody], print: Option<&PrintGroups>) -> Op
         None => Vec::new(),
     };
     let component_id = |k: usize| group + 1 + k;
-    let mut model = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:m=\"http://schemas.microsoft.com/3dmanufacturing/material/2015/02\">\n <metadata name=\"Application\">ShapeCraft</metadata>\n <resources>\n  <basematerials id=\"1\">\n",
+    let bambu = print.and_then(|pg| pg.bambu.as_ref());
+    let filaments = filament_colours(bodies);
+    // Bambu Studio only reads plates, filaments and parts from a file it made, and paint from its own triangle code.
+    let app = match bambu {
+        Some(_) => format!("BambuStudio-{BAMBU_VERSION}</metadata>\n <metadata name=\"BambuStudio:3mfVersion\">1"),
+        None => "ShapeCraft".to_string(),
+    };
+    let mut model = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:m=\"http://schemas.microsoft.com/3dmanufacturing/material/2015/02\">\n <metadata name=\"Application\">{app}</metadata>\n <resources>\n  <basematerials id=\"1\">\n",
     );
     for b in bodies {
         let _ = writeln!(model, "   <base name=\"{}\" displaycolor=\"{}\" />", xml_escape(b.name), hex(b.color));
@@ -182,6 +344,18 @@ pub fn write_3mf_print(bodies: &[ExportBody], print: Option<&PrintGroups>) -> Op
         for (k, t) in idx.iter().enumerate() {
             let Some(t) = t else { continue };
             match painted.get(i).and_then(|v| v.get(k)).copied().flatten() {
+                Some(c) if bambu.is_some() => {
+                    let slot = colours.get(c).and_then(|h| filaments.iter().position(|f| f == h)).map_or(0, |p| p + 1);
+                    match paint_code(slot) {
+                        Some(code) => {
+                            let _ =
+                                writeln!(model, "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" paint_color=\"{code}\" />", t[0], t[1], t[2]);
+                        }
+                        None => {
+                            let _ = writeln!(model, "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" />", t[0], t[1], t[2]);
+                        }
+                    }
+                }
                 Some(c) => {
                     let _ = writeln!(model, "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" pid=\"{group}\" p1=\"{c}\" />", t[0], t[1], t[2]);
                 }
@@ -216,34 +390,28 @@ pub fn write_3mf_print(bodies: &[ExportBody], print: Option<&PrintGroups>) -> Op
     model.push_str(" </build>\n</model>\n");
     let types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\" /><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\" /><Default Extension=\"config\" ContentType=\"text/xml\" /></Types>\n";
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\" /></Relationships>\n";
-    super::zip::store(&[
+    let mut files = vec![
         ("[Content_Types].xml", types.as_bytes().to_vec()),
         ("_rels/.rels", rels.as_bytes().to_vec()),
         ("3D/3dmodel.model", model.into_bytes()),
-        ("Metadata/model_settings.config", filament_slots(bodies, print, &objects, &|k| component_id(k)).into_bytes()),
-    ])
+        ("Metadata/model_settings.config", filament_slots(bodies, &filaments, print, &objects, &|k| component_id(k)).into_bytes()),
+    ];
+    if let Some(bp) = bambu {
+        files.push(("Metadata/project_settings.config", bambu_settings(bp, &filaments).into_bytes()));
+    }
+    super::zip::store(&files)
 }
 
 /// The slicer's settings per object: its name and filament (1-based, one per distinct body colour in the order they
 /// first appear); a multi-part object's parts each with theirs; the plates with their names and objects.
 fn filament_slots(
     bodies: &[ExportBody],
+    filaments: &[String],
     print: Option<&PrintGroups>,
     objects: &[(usize, Vec<usize>)],
     component_id: &dyn Fn(usize) -> usize,
 ) -> String {
-    let mut colours: Vec<String> = Vec::new();
-    let mut slot_of = |c: [f32; 3]| {
-        let c = hex(c);
-        match colours.iter().position(|x| *x == c) {
-            Some(k) => k + 1,
-            None => {
-                colours.push(c);
-                colours.len()
-            }
-        }
-    };
-    let slots: Vec<usize> = bodies.iter().map(|b| slot_of(b.color)).collect();
+    let slots: Vec<usize> = bodies.iter().map(|b| filaments.iter().position(|f| *f == hex(b.color)).map_or(1, |k| k + 1)).collect();
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
     let in_group = |i: usize| objects.iter().any(|(_, parts)| parts.len() > 1 && parts.contains(&i));
     // The file object each print object went out as, for the plates below.
@@ -525,7 +693,7 @@ mod tests {
         let red = [0.9, 0.1, 0.1];
         let blue = [0.1, 0.2, 0.9];
         let bodies = [body("A", red), body("B", blue), body("C & D", red)];
-        let cfg = filament_slots(&bodies, None, &[], &|k| k);
+        let cfg = filament_slots(&bodies, &filament_colours(&bodies), None, &[], &|k| k);
         assert!(cfg.contains("<object id=\"2\">\n    <metadata key=\"name\" value=\"A\"/>\n    <metadata key=\"extruder\" value=\"1\"/>"));
         assert!(cfg.contains("<object id=\"3\">\n    <metadata key=\"name\" value=\"B\"/>\n    <metadata key=\"extruder\" value=\"2\"/>"));
         assert!(cfg.contains("value=\"C &amp; D\"/>\n    <metadata key=\"extruder\" value=\"1\"/>"));
@@ -534,5 +702,21 @@ mod tests {
         assert!(text.contains("<m:colorgroup id=\"5\">"));
         assert!(text.contains("pid=\"5\" pindex=\"2\""));
         assert!(text.contains("Metadata/model_settings.config"));
+    }
+
+    #[test]
+    fn purging_costs_most_from_dark_to_light() {
+        let (dark_to_light, light_to_dark) = (flush_volume("#161616", "#FFFFFF"), flush_volume("#FFFFFF", "#161616"));
+        assert!(dark_to_light > 600.0 && dark_to_light <= 900.0, "{dark_to_light}");
+        assert!(light_to_dark < 250.0, "{light_to_dark}");
+        assert_eq!(flush_volume("#FF0000", "#FF0000"), 185.0, "the least: 60 by the rule, then the nozzle");
+    }
+
+    #[test]
+    fn paint_codes_are_the_slicers_triangle_states() {
+        let codes: Vec<_> = (0..6).map(paint_code).collect();
+        assert_eq!(codes, [None, Some("4".into()), Some("8".into()), Some("0C".into()), Some("1C".into()), Some("2C".into())]);
+        assert_eq!(paint_code(17), Some("EC".into()));
+        assert_eq!(paint_code(18), None);
     }
 }

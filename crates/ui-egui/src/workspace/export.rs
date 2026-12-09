@@ -315,6 +315,8 @@ impl ExportDialog {
             p["printer"] = serde_json::json!(self.printer);
             p["size"] = serde_json::json!(self.printer_size);
             p["slots"] = serde_json::json!(self.slots);
+            // The slicer it's for: Bambu Studio gets a project on the printer's own presets.
+            p["slicer"] = serde_json::json!(self.slicer);
         }
         if matches!(
             f,
@@ -935,4 +937,24 @@ pub(super) fn dialog(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
         return;
     }
     ws.export = Some(d);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_print_export_names_its_slicer() {
+        let mut d = ExportDialog::new("Model", Some(Format::Slicer));
+        d.has_poses = true;
+        d.printer = "bambu-h2s".into();
+        d.slicer = "Bambu Studio".into();
+        let p = d.params(Format::Slicer);
+        assert_eq!(p["slicer"], "Bambu Studio");
+        assert_eq!(p["printer"], "bambu-h2s");
+        assert_eq!(p["print_pose"], true);
+        // Not laid out for printing: a plain mesh, no slicer project.
+        d.print_pose = false;
+        assert!(d.params(Format::Slicer).get("slicer").is_none());
+    }
 }

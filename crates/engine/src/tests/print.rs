@@ -354,3 +354,73 @@ fn what_one_plate_cant_hold_goes_on_more_and_the_3mf_keeps_them() {
     assert!(xs.iter().any(|x| *x > 216.0 && *x < 396.0), "plate 2 is 216 mm along: {xs:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn for_bambu_studio_the_3mf_is_a_project_on_the_printers_own_presets() {
+    let mut s = session();
+    // A white block with one black face, a red tile sunk into it, and a second block.
+    let block = cube(&s, [0.0, 0.0, 0.0], [40.0, 40.0, 10.0]);
+    let pocket = cube(&s, [10.0, 10.0, 9.0], [20.0, 20.0, 2.0]);
+    let block = s.kernel.boolean(BoolOp::Subtract, &block, &pocket).unwrap();
+    let a = add(&mut s, block);
+    let tile = cube(&s, [10.0, 10.0, 9.0], [20.0, 20.0, 1.0]);
+    let t = add(&mut s, tile);
+    let other = cube(&s, [100.0, 0.0, 0.0], [20.0, 20.0, 20.0]);
+    let _ = add(&mut s, other);
+    colour(&mut s, a, [1.0, 1.0, 1.0]);
+    colour(&mut s, t, [0.8, 0.1, 0.1]);
+    s.execute("set_face_color", &json!({"body": a.0, "faces": [0], "color": [0, 0, 0]})).unwrap();
+    let dir = std::env::temp_dir().join(format!("shapecraft-bambu-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("p.3mf");
+    s.execute("export_3mf", &json!({"path": path, "print_pose": true, "printer": "bambu-x1c", "slicer": "Bambu Studio"})).unwrap();
+    let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+    assert!(text.contains("<metadata name=\"Application\">BambuStudio-02.00.00.00</metadata>"));
+    assert!(text.contains("Metadata/project_settings.config"));
+    let start = text.find("\"from\": \"project\"").map(|i| text[..i].rfind('{').unwrap()).unwrap();
+    let end = start + text[start..].find("\n}").unwrap() + 2;
+    let cfg: serde_json::Value = serde_json::from_str(&text[start..end]).unwrap();
+    assert_eq!(cfg["printer_settings_id"], "Bambu Lab X1 Carbon 0.4 nozzle");
+    assert_eq!(cfg["print_settings_id"], "0.20mm Standard @BBL X1C");
+    // White, red, the grey block, then the painted black: four filaments, each Bambu PLA Basic.
+    assert_eq!(cfg["filament_colour"], json!(["#FFFFFF", "#CC1A1A", "#B3B3B8", "#000000"]), "{cfg}");
+    assert_eq!(cfg["filament_settings_id"].as_array().unwrap().len(), 4);
+    assert_eq!(cfg["inherits_group"].as_array().unwrap().len(), 6);
+    assert_eq!(cfg["different_settings_to_system"].as_array().unwrap().len(), 6);
+    let variants = cfg["filament_extruder_variant"].as_array().unwrap().len();
+    assert_eq!(variants, cfg["filament_self_index"].as_array().unwrap().len());
+    assert_eq!(variants, 8, "two variants per filament on the X1C");
+    assert_eq!(cfg["enable_prime_tower"], "1");
+    assert_eq!(cfg["flush_volumes_matrix"].as_array().unwrap().len(), 16, "four filaments by four, one nozzle");
+    assert_eq!(cfg["wipe_tower_x"].as_array().unwrap().len(), 1);
+    // The black face in Bambu's own paint: filament 4.
+    assert!(text.matches("paint_color=\"1C\"").count() >= 2, "the black face's triangles");
+    assert!(!text.contains(" p1=\""), "no standard per-triangle colour for Bambu Studio");
+    // Any other slicer gets the plain 3MF.
+    s.execute("export_3mf", &json!({"path": path, "print_pose": true, "printer": "bambu-x1c", "slicer": "OrcaSlicer"})).unwrap();
+    let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+    assert!(text.contains("<metadata name=\"Application\">ShapeCraft</metadata>") && !text.contains("project_settings"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_part_that_only_just_fits_the_bed_gets_a_plate_of_its_own() {
+    let mut s = session();
+    // 176 mm wide on the A1 mini's 180 mm bed: inside the bed, not inside its clear edge.
+    let long = cube(&s, [0.0, 0.0, 0.0], [176.0, 60.0, 5.0]);
+    let a = add(&mut s, long);
+    let wide = cube(&s, [0.0, 100.0, 0.0], [176.0, 60.0, 5.0]);
+    let b = add(&mut s, wide);
+    let small = cube(&s, [300.0, 0.0, 0.0], [20.0, 20.0, 5.0]);
+    let c = add(&mut s, small);
+    colour(&mut s, c, [0.8, 0.1, 0.1]);
+    let v = s.execute("print_plates", &json!({"printer": "bambu-a1-mini"})).unwrap().value;
+    let plates = v["plates"].as_array().unwrap();
+    assert_eq!(plates.len(), 3, "{v}");
+    for id in [a, b, c] {
+        let p = plates.iter().find(|p| p["objects"].as_array().unwrap().iter().any(|o| o["body"] == id.0)).unwrap();
+        let o = p["objects"].as_array().unwrap().iter().find(|o| o["body"] == id.0).unwrap();
+        assert_eq!(o["on_plate"], true, "{v}");
+    }
+    assert!(plates.iter().all(|p| p["objects"].as_array().unwrap().len() == 1), "{v}");
+}

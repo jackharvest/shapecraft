@@ -79,3 +79,84 @@ impl Printer {
         if self.brand.is_empty() { self.model.to_string() } else { format!("{} {}", self.brand, self.model) }
     }
 }
+
+/// What Bambu Studio calls a Bambu Lab printer's own profiles (its system presets, version 2.x), so a 3MF sent there
+/// opens on that printer with its standard process and Bambu PLA Basic in every slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BambuProfile {
+    /// The printer preset ("Bambu Lab H2S 0.4 nozzle") and its model name.
+    pub machine: &'static str,
+    pub model: &'static str,
+    /// The 0.20 mm standard process and the PLA Basic filament for it.
+    pub process: &'static str,
+    pub filament: &'static str,
+    /// Per nozzle: its extruder type and the variants Bambu Studio keeps filament settings for.
+    pub extruders: &'static [&'static str],
+    pub variants: &'static [&'static str],
+}
+
+const DD: &str = "Direct Drive";
+const V2: &str = "Direct Drive Standard,Direct Drive High Flow";
+const V3: &str = "Direct Drive Standard,Direct Drive High Flow,Direct Drive E3D High Flow";
+
+/// The Bambu Studio profiles of one of our Bambu Lab printers (none for other brands).
+pub fn bambu(id: &str) -> Option<BambuProfile> {
+    let b =
+        |machine, model, process, filament, extruders, variants| BambuProfile { machine, model, process, filament, extruders, variants };
+    Some(match id {
+        "bambu-h2s" => b("Bambu Lab H2S 0.4 nozzle", "Bambu Lab H2S", "0.20mm Standard @BBL H2S", "Bambu PLA Basic @BBL H2S", &[DD], &[V3]),
+        "bambu-h2d" => b(
+            "Bambu Lab H2D 0.4 nozzle",
+            "Bambu Lab H2D",
+            "0.20mm Standard @BBL H2D",
+            "Bambu PLA Basic @BBL H2D",
+            &[DD, DD],
+            &[V3, "Direct Drive Standard,Direct Drive High Flow,Direct Drive TPU High Flow,Direct Drive E3D High Flow"],
+        ),
+        "bambu-h2d-pro" => b(
+            "Bambu Lab H2D Pro 0.4 nozzle",
+            "Bambu Lab H2D Pro",
+            "0.20mm Standard @BBL H2DP",
+            "Bambu PLA Basic @BBL H2DP",
+            &[DD, DD],
+            &[V2, "Direct Drive Standard,Direct Drive High Flow,Direct Drive TPU High Flow"],
+        ),
+        "bambu-h2c" => {
+            b("Bambu Lab H2C 0.4 nozzle", "Bambu Lab H2C", "0.20mm Standard @BBL H2C", "Bambu PLA Basic @BBL H2C", &[DD, DD], &[V3, V2])
+        }
+        "bambu-x2d" => b(
+            "Bambu Lab X2D 0.4 nozzle",
+            "Bambu Lab X2D",
+            "0.20mm Standard @BBL X2D",
+            "Bambu PLA Basic @BBL X2D 0.4 nozzle",
+            &[DD, "Bowden"],
+            &[V3, "Bowden Standard,Bowden High Flow,Bowden E3D High Flow"],
+        ),
+        "bambu-x1c" => {
+            b("Bambu Lab X1 Carbon 0.4 nozzle", "Bambu Lab X1 Carbon", "0.20mm Standard @BBL X1C", "Bambu PLA Basic @BBL X1C", &[DD], &[V2])
+        }
+        "bambu-x1e" => b("Bambu Lab X1E 0.4 nozzle", "Bambu Lab X1E", "0.20mm Standard @BBL X1C", "Bambu PLA Basic @BBL X1C", &[DD], &[V2]),
+        "bambu-p2s" => b("Bambu Lab P2S 0.4 nozzle", "Bambu Lab P2S", "0.20mm Standard @BBL P2S", "Bambu PLA Basic @BBL P2S", &[DD], &[V3]),
+        "bambu-p1s" => {
+            b("Bambu Lab P1S 0.4 nozzle", "Bambu Lab P1S", "0.20mm Standard @BBL X1C", "Bambu PLA Basic @BBL P1S 0.4 nozzle", &[DD], &[V2])
+        }
+        "bambu-p1p" => b("Bambu Lab P1P 0.4 nozzle", "Bambu Lab P1P", "0.20mm Standard @BBL P1P", "Bambu PLA Basic @BBL P1P", &[DD], &[V2]),
+        "bambu-a1" => b(
+            "Bambu Lab A1 0.4 nozzle",
+            "Bambu Lab A1",
+            "0.20mm Standard @BBL A1",
+            "Bambu PLA Basic @BBL A1",
+            &[DD],
+            &["Direct Drive Standard"],
+        ),
+        "bambu-a1-mini" => b(
+            "Bambu Lab A1 mini 0.4 nozzle",
+            "Bambu Lab A1 mini",
+            "0.20mm Standard @BBL A1M",
+            "Bambu PLA Basic @BBL A1M",
+            &[DD],
+            &["Direct Drive Standard"],
+        ),
+        _ => return None,
+    })
+}
