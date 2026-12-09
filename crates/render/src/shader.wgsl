@@ -7,7 +7,7 @@ struct Globals {
     light: vec4<f32>,
     // section plane normal (xyz) and offset (w); n·p > w is cut away
     section: vec4<f32>,
-    // surface analysis: x mode (0 none, 1 zebra, 2 curvature), y 1 = vertical stripes, z scale
+    // surface analysis: x mode (0 none, 1 zebra, 2 curvature, 3 print layers), y 1 = vertical stripes, z scale (layer mm)
     analysis: vec4<f32>,
     // x: light intensity (Visualization)
     visual: vec4<f32>,
@@ -174,8 +174,16 @@ fn fs_mesh(v: MeshOut) -> @location(0) vec4<f32> {
     let painted = select(pow((v.paint.rgb + 0.055) / 1.055, vec3<f32>(2.4)), v.paint.rgb / 12.92, v.paint.rgb <= vec3<f32>(0.04045));
     var base = select(b.color.rgb, painted, v.paint.a > 0.5);
     base = mix(base, vec3<f32>(b.wash.y), b.wash.x);
+    // Print: layer lines, `analysis.z` mm apart, faded out where they'd be finer than a couple of pixels.
+    if (g.analysis.x > 2.5) {
+        let k = v.world.z / max(g.analysis.z, 0.01);
+        let f = fract(k);
+        let fine = clamp(fwidth(k) * 2.5, 0.0, 1.0);
+        let ridge = smoothstep(0.0, 0.3, f) * smoothstep(1.0, 0.7, f);
+        base = base * mix(0.82 + 0.18 * ridge, 0.93, fine);
+    }
     // Surface analysis replaces the colour (selection still shows).
-    if (g.analysis.x > 0.5 && !face_selected(v.face) && b.flags.x == 0u) {
+    if (g.analysis.x > 0.5 && g.analysis.x < 2.5 && !face_selected(v.face) && b.flags.x == 0u) {
         if (g.analysis.x < 1.5) {
             let r = reflect(-to_eye, n);
             let a = select(asin(clamp(r.z, -1.0, 1.0)), atan2(r.y, r.x), g.analysis.y > 0.5);

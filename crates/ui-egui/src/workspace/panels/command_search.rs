@@ -64,6 +64,12 @@ fn searchable(id: &str) -> bool {
         "rename_environment",
         "delete_environment",
         "visual_settings",
+        // The Print workspace shows these (its checks, poses, printers and spool colours).
+        "print_pose",
+        "print_check",
+        "print_orient",
+        "print_printers",
+        "print_spools",
     ];
     !ELSEWHERE.contains(&id)
 }

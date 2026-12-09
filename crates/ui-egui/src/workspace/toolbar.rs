@@ -173,6 +173,8 @@ pub enum UiAction {
     /// View ▸ Material / Environment / Camera Properties: that page of Visualization's sidebar.
     VisTab(u8),
     Visualization,
+    /// The Print workspace (toggles).
+    Print,
     /// The tool-mode buttons: confirm, abandon, and the tool's on/off option (Keep Originals, Copy).
     ToolDone,
     ToolCancel,
@@ -292,6 +294,8 @@ pub const IDLE: &[ToolDef] = &[
     ToolDef { flyout: true, ..t(Icon::Tools, "Tools", "", Flyout(Category::Tools)) },
     // 26.200 ends the idle set with Visualize (the workspaces moved into the Project drawer, s11-002).
     t(Icon::Visualize, "Visualize", "", U(UiAction::Visualization)),
+    // ShapeCraft's own: the bodies on a printer's plate, checked for printing.
+    t(Icon::Print, "Print", "", U(UiAction::Print)),
 ];
 
 pub const SKETCHING: &[ToolDef] = &[

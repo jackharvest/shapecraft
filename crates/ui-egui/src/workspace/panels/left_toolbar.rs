@@ -18,6 +18,10 @@ const EXIT_SKETCHING: ToolDef =
 const EXIT_VISUALIZATION: ToolDef =
     ToolDef { icon: Icon::Close, label: "Exit Visualization", sub: None, keys: "", action: Action::Ui(UiAction::Modeling), flyout: false };
 
+/// The Print workspace's way back.
+const EXIT_PRINT: ToolDef =
+    ToolDef { icon: Icon::Close, label: "Exit Print", sub: None, keys: "", action: Action::Ui(UiAction::Print), flyout: false };
+
 /// The contextual middle group of the toolbar, and the run-time sub-label of its first button.
 pub(in crate::workspace) fn context_tools(ws: &Workspace) -> (Vec<ToolDef>, Option<String>) {
     let mut v = Vec::new();
@@ -30,6 +34,12 @@ pub(in crate::workspace) fn context_tools(ws: &Workspace) -> (Vec<ToolDef>, Opti
     }
     if ws.creating_drawing {
         return (toolbar::CREATE_DRAWING.to_vec(), None);
+    }
+    if ws.printing {
+        if ws.session.selection.is_empty() {
+            return (vec![EXIT_PRINT], None);
+        }
+        return (vec![toolbar::SELECTION_HEAD, EXIT_PRINT], None);
     }
     // Visualization: with something picked, Deselect All comes first and nothing else joins (no Delete).
     if ws.visualizing {
@@ -333,8 +343,9 @@ pub(in crate::workspace) fn is_active(ws: &Workspace, def: &ToolDef) -> bool {
         (Action::Tool(K::Mirror), Tool::Mirror(t)) => !t.split,
         (Action::Tool(K::SplitBody), Tool::Mirror(t)) => t.split,
         (Action::Flyout(cat), _) => ws.flyout.is_some_and(|(c, _)| c == cat) || ws.flyout_sub.is_some_and(|(c, _)| c == cat),
-        (Action::Ui(UiAction::Modeling), _) => ws.drawings.is_none() && !ws.visualizing,
+        (Action::Ui(UiAction::Modeling), _) => ws.drawings.is_none() && !ws.visualizing && !ws.printing,
         (Action::Ui(UiAction::Visualization), _) => ws.visualizing,
+        (Action::Ui(UiAction::Print), _) => ws.printing,
         (Action::Ui(UiAction::Drawings), _) => ws.drawings.is_some() || ws.switcher,
         (Action::Ui(UiAction::ToggleItems), _) => ws.show_items,
         _ => false,
@@ -375,7 +386,15 @@ impl Workspace {
             self.drawings.as_ref().and_then(|d| self.session.doc.drawings.iter().find(|s| s.id == d.id)).map(|s| s.name.clone());
         let top: Vec<ToolDef> = toolbar::TOP.to_vec();
         // The sub-label names the workspace: Modeling, Visualization, or the open drawing (s11-110).
-        let workspace = open_drawing.clone().unwrap_or_else(|| if self.visualizing { "Visualization".into() } else { "Modeling".into() });
+        let workspace = open_drawing.clone().unwrap_or_else(|| {
+            if self.visualizing {
+                "Visualization".into()
+            } else if self.printing {
+                "Print".into()
+            } else {
+                "Modeling".into()
+            }
+        });
         let subs: Vec<Option<String>> = vec![Some(workspace)];
         let top_active: Vec<bool> = vec![self.switcher];
         // With Menu Labels off a phone shows these two as icons too.
@@ -501,7 +520,7 @@ impl Workspace {
             });
         }
         // Visualization and a tool waiting for picks keep only Isolate down here; Measure keeps itself (as observed).
-        if !drawing && !self.visualizing && self.measuring {
+        if !drawing && !self.visualizing && !self.printing && self.measuring {
             bottom.push(ToolDef {
                 icon: Icon::Measure,
                 label: "Measure",
@@ -512,6 +531,7 @@ impl Workspace {
             });
         } else if !drawing
             && !self.visualizing
+            && !self.printing
             && mode.is_none()
             && !matches!(self.tool, Tool::Project)
             && (!(self.picked_modify_tool()
@@ -589,6 +609,7 @@ impl Workspace {
         let idle_column = self.idle_column();
         let delete_tail = !idle_column
             && !self.visualizing
+            && !self.printing
             && (!matches!(self.session.selection_kind(), SelectionKind::Nothing | SelectionKind::Edges)
                 || self.session.active_sketch.is_some());
         let sketching =

@@ -94,6 +94,13 @@ result lists the changed bodies in `bodies`.
   `rectangle` returned to round just that one. Its arcs are held tangent and equal: `fillet_radius {entity, radius}`
   gives them all a new radius in the same corners.
 - Environments and materials show only in Visualize: `ui.toggle {"panel": "visualization"}` before capturing.
+- 3D printing: `print_check {items?, printer?}` reports support area and volume, long bridges, mid-air starts, thin
+  walls, narrow gaps, clearances between bodies and the filament estimate, each body in its print pose.
+  `print_orient {body}` ranks ways to lay it down; `print_pose {items, down: [x,y,z]}` (or `reset: true`) sets the
+  pose exports use with `print_pose: true` (not a history step: the model doesn't turn). Fixes are steps:
+  `print_teardrop {body, all: true}`, `print_base_chamfer {body, distance}`, `print_fit_test {diameter,
+  clearances}`. `print_snap_colors` moves colours within a few ΔE of a real spool onto it; `print_printers` and
+  `print_spools {color?}` list what they know. `ui.toggle {"panel": "print"}` opens the Print workspace.
 - Body names count up and aren't reused, so tool bodies consumed by a boolean leave gaps ("Body 31" with 27
   bodies). Address bodies by `id`, not by name.
 

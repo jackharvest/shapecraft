@@ -10,6 +10,8 @@ pub enum Icon {
     Tablet,
     Modeling,
     Visualization,
+    /// The Print workspace: a nozzle over a part being printed in layers, on a plate.
+    Print,
     Drawings,
     Items,
     /// The Items filter's All Items: a hexagon with stacked layers inside.
@@ -442,6 +444,18 @@ fn paint_dark(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let (_, grey) = two_tone(color);
             pen.fill(&hexagon(12.0, 12.0, 11.0), grey);
             color_wheel(painter, pen.at(12.0, 12.0), 6.5 * pen.s);
+        }
+        // A nozzle laying the top layer of a part on a plate.
+        Print => {
+            let (_, grey) = two_tone(color);
+            pen.fill(&[(8.0, 2.5), (16.0, 2.5), (16.0, 6.5), (13.4, 9.5), (10.6, 9.5), (8.0, 6.5)], color);
+            pen.line(&[(12.0, 9.5), (12.0, 11.2)]);
+            for (k, y) in [17.0f32, 14.2, 11.4].iter().enumerate() {
+                let w = 6.5 - k as f32 * 1.2;
+                let c = if k == 2 { color } else { grey };
+                pen.fill(&[(12.0 - w, *y - 2.0), (12.0 + w, *y - 2.0), (12.0 + w, *y), (12.0 - w, *y)], c);
+            }
+            pen.line(&[(2.5, 19.8), (21.5, 19.8)]);
         }
         // A framed sheet with a white block and a title block (as observed).
         Drawings => {

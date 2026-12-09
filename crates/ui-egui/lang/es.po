@@ -8799,3 +8799,283 @@ msgstr "✓ Fecha de modificación"
 #: crates/ui-egui/src/landing.rs
 msgid "✓ Name"
 msgstr "✓ Nombre"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print"
+msgstr "Imprimir"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Open Print…"
+msgstr "Abrir Imprimir…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Exit Print"
+msgstr "Salir de Imprimir"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer"
+msgstr "Impresora"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom size"
+msgstr "Tamaño personalizado"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Depth"
+msgstr "Profundidad"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Show Plate"
+msgstr "Mostrar placa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer Name on Plate"
+msgstr "Nombre de la impresora en la placa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Lines"
+msgstr "Líneas de capa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Checks"
+msgstr "Comprobaciones"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Needs Support"
+msgstr "Necesita soportes"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Long Bridges"
+msgstr "Puentes largos"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Starts in Mid-Air"
+msgstr "Empieza en el aire"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thin Walls"
+msgstr "Paredes finas"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Gaps That Close"
+msgstr "Huecos que se cierran"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Tight Fits"
+msgstr "Ajustes estrechos"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits"
+msgstr "Cabe"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate"
+msgstr "Placa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overhang"
+msgstr "Voladizo"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bridge"
+msgstr "Puente"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thinnest Wall"
+msgstr "Pared más fina"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Narrowest Gap"
+msgstr "Hueco más estrecho"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Height"
+msgstr "Altura de capa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "OK, longest {#} mm"
+msgstr "OK, el más largo {#} mm"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} over {#} mm"
+msgstr "{#} de más de {#} mm"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} under {#} mm"
+msgstr "{#} de menos de {#} mm"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} ({#} overlap)"
+msgstr "{#} ({#} se solapan)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} too big"
+msgstr "{#} demasiado grande"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "too big"
+msgstr "demasiado grande"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select a body to lay it down another way"
+msgstr "Selecciona un cuerpo para apoyarlo de otra forma"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Find Best Orientation"
+msgstr "Buscar la mejor orientación"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No support"
+msgstr "Sin soportes"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} cm² support"
+msgstr "{#} cm² de soportes"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "height {#} mm · on plate {#} cm²"
+msgstr "altura {#} mm · en la placa {#} cm²"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a Face…"
+msgstr "Haz clic en una cara…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Lay on Face"
+msgstr "Apoyar sobre cara"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Modelled"
+msgstr "Como se modeló"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the body on"
+msgstr "Haz clic en una cara plana para apoyar el cuerpo"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fixes"
+msgstr "Arreglos"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No Holes on Their Side"
+msgstr "No hay agujeros de lado"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop 1 Hole"
+msgstr "Hacer 1 agujero en lágrima"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop {#} Holes"
+msgstr "Hacer {#} agujeros en lágrima"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer the Base (Elephant's Foot)"
+msgstr "Achaflanar la base (pata de elefante)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select a body for its fixes"
+msgstr "Selecciona un cuerpo para ver sus arreglos"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Make a Fit Test"
+msgstr "Crear prueba de ajuste"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors"
+msgstr "Colores"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom color"
+msgstr "Color personalizado"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Snap to Spool Colors"
+msgstr "Ajustar a colores de bobina"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Colors"
+msgstr "Colores de filamento"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Estimate"
+msgstr "Estimación"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament"
+msgstr "Filamento"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Price"
+msgstr "Precio"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Infill"
+msgstr "Relleno"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Cost"
+msgstr "Coste"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Time (rough)"
+msgstr "Tiempo (aprox.)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to Slicer"
+msgstr "Enviar al laminador"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Export Selection…"
+msgstr "Exportar selección…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Quick Export Selection"
+msgstr "Exportación rápida de la selección"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send Selection to Slicer"
+msgstr "Enviar selección al laminador"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select bodies to export"
+msgstr "Selecciona los cuerpos que exportar"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select bodies to send to the slicer"
+msgstr "Selecciona los cuerpos que enviar al laminador"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Selection Only"
+msgstr "Solo la selección"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "The selected body"
+msgstr "El cuerpo seleccionado"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "The {#} selected bodies"
+msgstr "Los {#} cuerpos seleccionados"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Use Print Orientation"
+msgstr "Usar orientación de impresión"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Laid on the plate as in the Print workspace"
+msgstr "Apoyado en la placa como en Imprimir"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop Hole"
+msgstr "Agujero en lágrima"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Base Chamfer"
+msgstr "Chaflán de base"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fit Test"
+msgstr "Prueba de ajuste"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Other"
+msgstr "Otras"

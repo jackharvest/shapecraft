@@ -1930,6 +1930,7 @@ impl ShapeCraftApp {
                     "grid" => ws.view_opts.grid = !ws.view_opts.grid,
                     "drawings" => ws.ui_action(crate::workspace::toolbar::UiAction::Drawings),
                     "visualization" => ws.ui_action(crate::workspace::toolbar::UiAction::Visualization),
+                    "print" => ws.ui_action(crate::workspace::toolbar::UiAction::Print),
                     "help" => ws.ui_action(crate::workspace::toolbar::UiAction::Help),
                     "preferences" => {
                         ws.prefs_tab = params.get("tab").and_then(Value::as_u64).unwrap_or(0).min(9) as usize;

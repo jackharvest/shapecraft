@@ -1468,9 +1468,82 @@ pub(super) fn color_alpha_picker(
         hsv = Hsva::from(c);
         out = Some(c);
     }
+    let mut bottom = y + 12.0;
+    // Filament colours (bodies and faces, not the backdrop): the nearest real spool, and a grid of them to pick from,
+    // so a print's colours are ones a slicer can match exactly.
+    if id != "backdrop" {
+        let current = out.unwrap_or(color);
+        let rgb = [current.r(), current.g(), current.b()].map(|v| f32::from(v) / 255.0);
+        let (near, d) = shapecraft_engine::print::spools::nearest(rgb);
+        let open_key = ui.scope_id().with("filament-colors-open");
+        let open = ui.data(|m| m.get_temp::<bool>(open_key)).unwrap_or(false);
+        let y = bottom + 14.0;
+        let row = Rect::from_min_max(pos2(left, y - 9.0), pos2(left + width, y + 9.0));
+        let resp = ui.interact(row, key.with("filament"), Sense::click());
+        p.text(
+            pos2(left, y),
+            Align2::LEFT_CENTER,
+            format!("{} {}", if open { "▾" } else { "▸" }, crate::i18n::tr("Filament Colors")),
+            theme::body(11.0),
+            if resp.hovered() { Tokens::text() } else { Tokens::text_dim() },
+        );
+        let note = if d <= shapecraft_engine::print::spools::EXACT {
+            near.label()
+        } else if d <= shapecraft_engine::print::spools::SLIGHTLY_OFF {
+            format!("≈ {}", near.label())
+        } else {
+            String::new()
+        };
+        p.text(pos2(left + width, y), Align2::RIGHT_CENTER, note, theme::body(10.5), Tokens::text_faint());
+        if resp.clicked() {
+            ui.data_mut(|m| m.insert_temp(open_key, !open));
+        }
+        bottom = y + 10.0;
+        if open {
+            let cell = 17.0;
+            let per = ((width + 3.0) / (cell + 3.0)).floor().max(1.0) as usize;
+            let mut hovered = None;
+            // Greys light to dark, then the colours round the wheel.
+            let mut order: Vec<&shapecraft_engine::print::spools::Spool> = shapecraft_engine::print::spools::SPOOLS.iter().collect();
+            let place = |sp: &shapecraft_engine::print::spools::Spool| {
+                let c = sp.color();
+                let hsv = Hsva::from(Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8));
+                if hsv.s < 0.15 { (0, -hsv.v) } else { (1 + (hsv.h * 12.0) as i32, -hsv.v) }
+            };
+            order.sort_by(|a, b| {
+                let (pa, pb) = (place(a), place(b));
+                pa.0.cmp(&pb.0).then(pa.1.total_cmp(&pb.1))
+            });
+            for (i, sp) in order.into_iter().enumerate() {
+                let (cx, cy) = ((i % per) as f32, (i / per) as f32);
+                let r = Rect::from_min_size(pos2(left + cx * (cell + 3.0), bottom + 4.0 + cy * (cell + 3.0)), vec2(cell, cell));
+                let c = sp.color();
+                let col = Color32::from_rgb((c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8, (c[2] * 255.0).round() as u8);
+                p.rect_filled(r, radius(3), col);
+                let same = shapecraft_engine::print::spools::delta_e(rgb, c) <= shapecraft_engine::print::spools::EXACT;
+                let sr = ui.interact(r, key.with(("spool", i)), Sense::click());
+                if same || sr.hovered() {
+                    p.rect_stroke(r.expand(1.5), radius(4), Stroke::new(1.5, Color32::WHITE), StrokeKind::Outside);
+                } else {
+                    p.rect_stroke(r, radius(3), Stroke::new(1.0, Color32::from_white_alpha(28)), StrokeKind::Inside);
+                }
+                if sr.hovered() {
+                    hovered = Some(sp.label());
+                }
+                if sr.clicked() {
+                    hsv = Hsva::from(col);
+                    out = Some(col);
+                }
+            }
+            let rows = shapecraft_engine::print::spools::SPOOLS.len().div_ceil(per) as f32;
+            bottom += 4.0 + rows * (cell + 3.0) + 4.0;
+            p.text(pos2(left, bottom + 7.0), Align2::LEFT_CENTER, hovered.unwrap_or_default(), theme::body(10.5), Tokens::text_dim());
+            bottom += 16.0;
+        }
+    }
     let shown = out.unwrap_or(color);
     ui.data_mut(|d| d.insert_temp(key, (shown, hsv)));
-    (out, alpha_out, y + 12.0)
+    (out, alpha_out, bottom)
 }
 
 /// The opacity bar: 20 pt tall like the hue bar, less the 38 pt percentage field at its right.

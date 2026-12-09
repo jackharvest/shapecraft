@@ -463,6 +463,7 @@ fn touch_more_menu(ws: &mut Workspace, ui: &mut Ui, more: Rect, more_c: Pos2, be
             ("Quick Export", None, Pick::App(AppAction::QuickExport)),
             ("Open Screenshot Tool…", None, Pick::Ui(UiAction::Screenshot)),
             ("Open Visualization…", None, Pick::Ui(UiAction::Visualization)),
+            ("Open Print…", None, Pick::Ui(UiAction::Print)),
         ],
     ];
     let menu = Rect::from_min_size(pos2(more_c.x - 236.0 + 23.0, below), vec2(W, 16.0 + main.len() as f32 * ROW + 9.0));

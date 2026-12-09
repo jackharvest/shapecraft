@@ -26,6 +26,7 @@ mod numpad;
 mod panels;
 mod popover;
 pub(crate) mod prefs;
+pub(crate) mod print;
 mod section;
 mod sheet_views;
 mod shortcuts;
@@ -233,6 +234,9 @@ pub struct Workspace {
     pub wants_export: Option<export::ExportDialog>,
     /// The Visualization workspace: materials on, edges off.
     pub visualizing: bool,
+    /// The Print workspace is open (the right-hand column shows its panel).
+    pub printing: bool,
+    pub print: print::PrintWs,
     /// Its sidebar (in the History slot), tab, material search, the "Change" mode while something is selected, a
     /// color being dragged in the picker. The environment and its settings live in the document (`visual`).
     pub vis_sidebar: bool,
@@ -825,6 +829,8 @@ impl Workspace {
                 .map_or(working::WAIT_INLINE, |ms| std::time::Duration::from_millis(ms.min(60_000))),
             wants_export: None,
             visualizing: false,
+            printing: false,
+            print: Default::default(),
             vis_sidebar: true,
             vis_tab: 0,
             vis_search: String::new(),
@@ -1031,7 +1037,7 @@ impl Workspace {
 
     /// Drawn the Visualize way: in the Visualize workspace, or with the Visualized display mode while modeling.
     pub(crate) fn visualized_look(&self) -> bool {
-        self.visualizing || self.display == shapecraft_render::DisplayMode::Visualized
+        !self.printing && (self.visualizing || self.display == shapecraft_render::DisplayMode::Visualized)
     }
 
     /// View ▸ Visualized (⌥V): a display mode: the left column, History and every tool stay
@@ -1321,6 +1327,7 @@ impl Workspace {
         let side_open = match &self.drawings {
             Some(d) => d.props,
             None if self.visualizing => self.vis_sidebar,
+            None if self.printing => !teaching,
             None => self.show_history && !teaching,
         };
         // On a phone the Visualize sheet takes two fifths of the width.
@@ -1368,6 +1375,10 @@ impl Workspace {
             self.just_drawn.clear();
         }
         self.update_preview();
+        if self.printing {
+            let _ = self.print_scene();
+            self.print_frame();
+        }
         // Viewport first so the floating controls drawn after it win the hit test.
         let began = std::time::Instant::now();
         let clip = ui.clip_rect();
@@ -1425,11 +1436,15 @@ impl Workspace {
                 2
             } else if self.visualizing {
                 1
+            } else if self.printing {
+                3
             } else {
                 0
             };
             if self.drawings.is_some() {
                 drawings::properties(self, ui, r);
+            } else if self.printing {
+                print::sidebar(self, ui, r);
             } else if self.visualizing {
                 if self.session.selection.is_empty() {
                     self.vis_changing = false;

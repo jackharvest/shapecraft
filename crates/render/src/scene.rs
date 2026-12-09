@@ -63,6 +63,11 @@ pub enum Overlay {
         tris: Vec<[DVec3; 3]>,
         color: Rgba,
     },
+    /// Colour laid on bodies' own surfaces: hidden where something is in front (the Print workspace's checks).
+    Paint {
+        tris: Vec<[DVec3; 3]>,
+        color: Rgba,
+    },
 }
 
 /// How bodies are drawn (View ▸ Wireframe / X-Ray / Shaded).
@@ -81,6 +86,10 @@ pub enum DisplayMode {
     Curvature {
         scale: u16,
     },
+    /// The Print workspace: the bodies in their own colours with layer lines `layer` micrometres apart.
+    Print {
+        layer: u16,
+    },
     /// Shaders ▸ Visualized (View ▸ Visualized ⌥V): the Visualize look (no edges, grid or axes, the backdrop
     /// and floor shadow) while modeling goes on as usual.
     Visualized,
@@ -95,19 +104,28 @@ impl DisplayMode {
             DisplayMode::Zebra { .. } => "Zebra",
             DisplayMode::Curvature { .. } => "Curvature Map",
             DisplayMode::Visualized => "Visualized",
+            DisplayMode::Print { .. } => "Print",
         }
     }
 
     /// Solid bodies, drawn like Shaded (the surface analyses only change the colour).
     pub fn solid(self) -> bool {
-        matches!(self, DisplayMode::Shaded | DisplayMode::Zebra { .. } | DisplayMode::Curvature { .. } | DisplayMode::Visualized)
+        matches!(
+            self,
+            DisplayMode::Shaded
+                | DisplayMode::Zebra { .. }
+                | DisplayMode::Curvature { .. }
+                | DisplayMode::Visualized
+                | DisplayMode::Print { .. }
+        )
     }
 
-    /// For the shader: mode (0 none, 1 zebra, 2 curvature), vertical, scale.
+    /// For the shader: mode (0 none, 1 zebra, 2 curvature, 3 layer lines), vertical, scale (layer height in mm).
     pub fn analysis(self) -> [f32; 4] {
         match self {
             DisplayMode::Zebra { vertical, scale } => [1.0, if vertical { 1.0 } else { 0.0 }, scale as f32 / 100.0, 0.0],
             DisplayMode::Curvature { scale } => [2.0, 0.0, scale as f32 / 100.0, 0.0],
+            DisplayMode::Print { layer } => [3.0, 0.0, (layer.max(10) as f32) / 1000.0, 0.0],
             _ => [0.0; 4],
         }
     }
@@ -471,6 +489,7 @@ pub(crate) fn build(scene: &SceneInput, camera: &Camera, size: DVec2) -> Built {
             }
             Overlay::Dot { p, color, size } => out.dots.push((*p, *color, *size)),
             Overlay::Fill { tris, color } => out.fills.extend(tris.iter().map(|t| (*t, *color, true))),
+            Overlay::Paint { tris, color } => out.fills.extend(tris.iter().map(|t| (*t, *color, false))),
         }
     }
     out

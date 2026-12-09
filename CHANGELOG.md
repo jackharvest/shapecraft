@@ -2,6 +2,36 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.14.0-alpha
+**A Print workspace: your parts on the printer's plate, checked before you slice.**
+### New
+- **Print** (next to Visualize in the toolbar, in the workspace switcher, the Tools menu and File ▸ Export to): the bodies laid on your
+  printer's plate the way they'll print, with layer lines up close. Bambu Lab's whole lineup is there, the H2S
+  first, plus popular Prusa, Creality, Elegoo, Qidi and Voron printers, or type your own size. The plate shows the
+  printer's name and a 10 mm grid; both can be turned off. Your pick is remembered.
+- **Checks painted on the model:** where it needs support (red), steep overhangs (amber), bridges (blue, magenta
+  when longer than your limit), spots that start in mid-air, walls too thin and gaps too narrow to print, and parts
+  that sit too close to each other (or overlap). Each has a count and a switch, and the limits (overhang angle,
+  bridge length, wall, gap, layer height) can be changed.
+- **Best orientation:** pick a body and the panel ranks the ways to lay it down by how much support each needs,
+  how tall it stands and how much sits on the plate. Hover one to preview it, click to use it, or click Lay on Face
+  and pick a flat face. The model itself doesn't turn: the pose goes to the slicer when you export.
+- **Fixes for printing:** round holes on their side become teardrops (no sagging roof), the bottom edge gets a small
+  chamfer against elephant's foot, and Make a Fit Test adds a bar of holes at several clearances with a matching
+  peg, to find the fit your printer gives.
+- **Spool colours:** the Print panel names the real filament nearest each colour you used and snaps the slightly-off
+  ones to it; the colour picker has a Filament Colors grid (Bambu PLA Basic, PLA Matte and PETG HF).
+- **Filament estimate:** grams, metres, cost and a rough print time for your material, price and infill.
+- **Export Selection:** right-click a body (double-click selects the whole body) for Export Selection…, Quick
+  Export Selection or Send Selection to Slicer, and the Export dialog has a Selection Only switch. No more hiding
+  everything else to export one part. Also in the Items list's menu.
+### Changed
+- **3MF keeps painted faces.** Faces coloured on their own go to the slicer with their colour, so Bambu Studio offers
+  to match them to your filaments when the file opens.
+- **STL, 3MF and Send to Slicer use the print orientation** once a body has one (Use Print Orientation in the Export
+  dialog turns it off).
+- Parasolid export can take just the selected bodies.
+
 ## 0.13.34-alpha
 **Sketch fillets take a typed radius and change together; offsets go inward; older sketches open on the model as it is.**
 ### Changed

@@ -226,12 +226,22 @@ pub fn analyze(m: &PMesh, lim: &Limits) -> Findings {
         }
     }
 
-    // Islands: lowest points (all neighbours level or higher) away from the plate.
+    // Islands: lowest points (all neighbours level or higher) away from the plate, with only underside around them
+    // (a tip or a dome hanging down). The floor of a slot stands on what's under it, and the corner of a ledge
+    // grows out of the wall beside it; a flat face hanging free is a floating span (below).
     let nb = m.neighbours();
+    let mut not_down = vec![false; m.p.len()];
+    let mut faces_down = vec![false; m.p.len()];
+    for (t, tri) in m.tris.iter().enumerate() {
+        for v in tri {
+            not_down[*v as usize] |= m.n[t].z > -0.05;
+            faces_down[*v as usize] |= m.n[t].z < -0.05;
+        }
+    }
     let mut islands: Vec<DVec3> = Vec::new();
     for (v, list) in nb.iter().enumerate() {
         let p = m.p[v];
-        if p.z <= z0 + lim.layer * 0.5 || list.is_empty() {
+        if p.z <= z0 + lim.layer * 0.5 || list.is_empty() || not_down[v] || !faces_down[v] {
             continue;
         }
         let min = list.iter().all(|&o| m.p[o as usize].z >= p.z - 1e-6);

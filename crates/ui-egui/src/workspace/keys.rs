@@ -70,11 +70,17 @@ impl Workspace {
                     }
                 }
                 // ⌘C / ⌘V reach us as Copy / Paste (text fields have had their turn above).
-                egui::Event::Cut if self.drawings.is_none() && !self.visualizing && !self.session.selection.is_empty() => self.cut_items(),
-                egui::Event::Copy if self.drawings.is_none() && !self.visualizing && !self.session.selection.is_empty() => {
+                egui::Event::Cut
+                    if self.drawings.is_none() && !self.visualizing && !self.printing && !self.session.selection.is_empty() =>
+                {
+                    self.cut_items()
+                }
+                egui::Event::Copy
+                    if self.drawings.is_none() && !self.visualizing && !self.printing && !self.session.selection.is_empty() =>
+                {
                     self.copy_items()
                 }
-                egui::Event::Paste(text) if self.drawings.is_none() && !self.visualizing => {
+                egui::Event::Paste(text) if self.drawings.is_none() && !self.visualizing && !self.printing => {
                     self.paste_text(&text);
                 }
                 egui::Event::Text(text) if self.takes_values() || self.dim_edit.is_some() => {
@@ -190,6 +196,17 @@ impl Workspace {
                     }
                 }
                 _ => {}
+            }
+            return;
+        }
+        // Print: no tools here. Escape stops laying a body on a face, else lets go of the selection.
+        if self.printing && !cmd {
+            if key == Key::Escape {
+                if self.print.lay_on_face {
+                    self.print.lay_on_face = false;
+                } else {
+                    self.session.selection.clear();
+                }
             }
             return;
         }
@@ -517,7 +534,7 @@ impl Workspace {
     /// No tool running, or a sketch tool armed with nothing drawn yet: Return has nothing to apply.
     fn nothing_to_finish(&self) -> bool {
         match &self.tool {
-            Tool::Idle => self.drawings.is_none() && !self.visualizing,
+            Tool::Idle => self.drawings.is_none() && !self.visualizing && !self.printing,
             Tool::Line { first: None, last: None }
             | Tool::Rectangle { first: None }
             | Tool::Circle { center: None }

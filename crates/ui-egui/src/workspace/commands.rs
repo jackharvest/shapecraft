@@ -334,6 +334,12 @@ impl Workspace {
     }
 
     fn doc_as_shown(&self, show_uncut: bool) -> std::borrow::Cow<'_, shapecraft_doc::Document> {
+        // The Print workspace shows the bodies posed on the plate (built each frame by print_scene).
+        if self.printing
+            && let Some((_, d)) = &self.print.scene
+        {
+            return std::borrow::Cow::Borrowed(d.as_ref());
+        }
         // Sketch Fillet shows the rounded sketch in place of the original (s11-095).
         if let (Tool::SketchFillet { corners, radius, .. }, Some(id)) = (&self.tool, self.session.active_sketch) {
             let r = self.numeric.as_deref().and_then(|t| self.eval_typed(t)).map(f64::abs).unwrap_or(*radius);

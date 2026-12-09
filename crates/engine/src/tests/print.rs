@@ -201,6 +201,11 @@ fn the_fit_test_makes_a_bar_and_a_peg() {
     let block = (pitch * 3.0 + 2.0) * 16.0 * 5.0;
     let holes: f64 = [0.1, 0.2, 0.3].iter().map(|c| std::f64::consts::PI * (3.0 + c) * (3.0 + c) * 5.0).sum();
     assert!(block - holes - bar > 0.0 && block - holes - bar < 40.0, "notches only: {}", block - holes - bar);
+    // Its notches' floors are low points, but they stand on the bar: nothing starts in mid-air.
+    for id in [s.doc.bodies[0].id, s.doc.bodies[1].id] {
+        let f = findings(&s, id, &Limits::default());
+        assert!(f.islands.is_empty(), "{:?}", f.islands);
+    }
 }
 
 #[test]

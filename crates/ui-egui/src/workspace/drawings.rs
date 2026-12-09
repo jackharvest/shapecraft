@@ -420,16 +420,29 @@ pub(super) fn switcher(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
         );
         resp.clicked()
     };
-    let modeling = ws.drawings.is_none() && !ws.visualizing;
+    let modeling = ws.drawings.is_none() && !ws.visualizing && !ws.printing;
     if row(ui, y, Icon::Modeling, "Modeling", modeling, ("sw", 0)) {
         ws.drawings = None;
         ws.visualizing = false;
+        if ws.printing {
+            ws.toggle_print();
+        }
         ws.switcher = false;
     }
     y += 50.0;
     if row(ui, y, Icon::Visualization, "Visualization", ws.visualizing, ("sw", 1)) {
         ws.drawings = None;
+        if ws.printing {
+            ws.toggle_print();
+        }
         ws.visualizing = true;
+        ws.switcher = false;
+    }
+    y += 50.0;
+    if row(ui, y, Icon::Print, "Print", ws.printing, ("sw", 3)) {
+        if !ws.printing {
+            ws.toggle_print();
+        }
         ws.switcher = false;
     }
     y += 64.0;

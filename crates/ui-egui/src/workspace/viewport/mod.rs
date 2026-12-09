@@ -175,7 +175,7 @@ impl Workspace {
         let px = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
         let tiles: Vec<PlaneTile> = self.plane_tiles().into_iter().map(|(_, t)| t).collect();
         self.refresh_section_caps();
-        let overlays = self.overlays();
+        let overlays = if self.printing { self.print_overlays() } else { self.overlays() };
         let grid = self
             .sketch_plane()
             // Choosing a plane: the hovered tile previews its grid. Otherwise an empty project shows none (s11-020),
@@ -187,7 +187,7 @@ impl Workspace {
                 }
                 _ => None,
             })
-            .or((self.view_opts.grid && !matches!(self.tool, Tool::PickPlane { .. })).then(|| {
+            .or((self.view_opts.grid && !self.printing && !matches!(self.tool, Tool::PickPlane { .. })).then(|| {
                 [SketchPlane::XY, SketchPlane::YZ, SketchPlane { origin: DVec3::ZERO, x: DVec3::Z, y: DVec3::X }][self.grid_plane.min(2)]
             }));
         // Going into a sketch the grid fades up as the camera turns to it, and fades away leaving it.
@@ -244,7 +244,7 @@ impl Workspace {
             {
                 None
             } else {
-                self.menu_hover.or(self.hover).or(self.items_hover)
+                self.menu_hover.or(self.hover).or(self.items_hover).filter(|p| p.body() != Some(super::print::PLATE_BODY))
             },
             active_sketch: self.session.active_sketch,
             plane_tiles: &tiles,
@@ -264,9 +264,19 @@ impl Workspace {
             // A History step under the pointer: the model goes see-through, its hidden edges showing, so what the
             // step made shows wherever it is (#118).
             show_hidden_edges: self.view_opts.hidden_edges || self.step_hovered(),
-            show_decals: self.view_opts.decals,
+            show_decals: self.view_opts.decals || self.printing,
             grid,
-            display: if self.step_hovered() { shapecraft_render::DisplayMode::XRay } else { self.display },
+            display: if self.printing {
+                if self.settings.print.layers {
+                    shapecraft_render::DisplayMode::Print { layer: (self.settings.print.layer * 1000.0).round().clamp(10.0, 2000.0) as u16 }
+                } else {
+                    shapecraft_render::DisplayMode::Shaded
+                }
+            } else if self.step_hovered() {
+                shapecraft_render::DisplayMode::XRay
+            } else {
+                self.display
+            },
             section: self.section.map(|s| (s.origin(), s.normal)),
             presentation: self.visualized_look(),
             backdrop: Rgba::hex(super::visual::backdrop(&self.session.doc.visual)),

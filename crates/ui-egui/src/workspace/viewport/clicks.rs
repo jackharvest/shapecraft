@@ -15,6 +15,18 @@ use crate::workspace::tools::{AXES, Tool};
 
 impl Workspace {
     pub(super) fn handle_clicks(&mut self, ui: &Ui, resp: &egui::Response) {
+        // The Print workspace: clicks pick whole bodies (or the face to lay one on); nothing is edited here.
+        if self.printing {
+            let Some(c) = self.cursor else { return };
+            if resp.secondary_clicked() {
+                let under = self.pick_at(c).and_then(|(p, _)| p.body()).filter(|b| *b != crate::workspace::print::PLATE_BODY);
+                self.context_menu = Some((c, under.map(|body| Pick::Body { body }), self.now));
+            } else if resp.clicked() {
+                let shift = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+                self.print_click(c, shift);
+            }
+            return;
+        }
         if resp.secondary_clicked()
             && let Some(c) = self.cursor
         {

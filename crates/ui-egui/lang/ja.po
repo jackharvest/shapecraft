@@ -8799,3 +8799,283 @@ msgstr "✓ 変更日"
 #: crates/ui-egui/src/landing.rs
 msgid "✓ Name"
 msgstr "✓ 名前"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print"
+msgstr "印刷"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Open Print…"
+msgstr "印刷を開く…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Exit Print"
+msgstr "印刷を終了"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer"
+msgstr "プリンター"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom size"
+msgstr "カスタムサイズ"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Depth"
+msgstr "奥行き"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Show Plate"
+msgstr "プレートを表示"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer Name on Plate"
+msgstr "プレートにプリンター名"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Lines"
+msgstr "積層線"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Checks"
+msgstr "チェック"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Needs Support"
+msgstr "サポートが必要"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Long Bridges"
+msgstr "長いブリッジ"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Starts in Mid-Air"
+msgstr "空中から始まる"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thin Walls"
+msgstr "薄い壁"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Gaps That Close"
+msgstr "ふさがる隙間"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Tight Fits"
+msgstr "きつい嵌め合い"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits"
+msgstr "収まる"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate"
+msgstr "プレート"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overhang"
+msgstr "オーバーハング"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bridge"
+msgstr "ブリッジ"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thinnest Wall"
+msgstr "最小の壁厚"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Narrowest Gap"
+msgstr "最小の隙間"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Height"
+msgstr "積層ピッチ"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "OK, longest {#} mm"
+msgstr "OK、最長 {#} mm"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} over {#} mm"
+msgstr "{#} 件が {#} mm 超"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} under {#} mm"
+msgstr "{#} 件が {#} mm 未満"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} ({#} overlap)"
+msgstr "{#}（{#} 件が重なり）"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} too big"
+msgstr "{#} 件が大きすぎる"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "too big"
+msgstr "大きすぎる"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select a body to lay it down another way"
+msgstr "別の向きで置くボディを選択"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Find Best Orientation"
+msgstr "最適な向きを探す"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No support"
+msgstr "サポートなし"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "{#} cm² support"
+msgstr "サポート {#} cm²"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "height {#} mm · on plate {#} cm²"
+msgstr "高さ {#} mm · 接地 {#} cm²"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a Face…"
+msgstr "面をクリック…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Lay on Face"
+msgstr "面で置く"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Modelled"
+msgstr "モデルのまま"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the body on"
+msgstr "ボディを置く平らな面をクリック"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fixes"
+msgstr "修正"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No Holes on Their Side"
+msgstr "横向きの穴なし"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop 1 Hole"
+msgstr "1 個の穴をティアドロップに"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop {#} Holes"
+msgstr "{#} 個の穴をティアドロップに"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer the Base (Elephant's Foot)"
+msgstr "底面を面取り（エレファントフット）"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select a body for its fixes"
+msgstr "修正するボディを選択"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Make a Fit Test"
+msgstr "嵌め合いテストを作成"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors"
+msgstr "色"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom color"
+msgstr "カスタム色"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Snap to Spool Colors"
+msgstr "スプールの色に合わせる"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Colors"
+msgstr "フィラメントの色"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Estimate"
+msgstr "見積もり"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament"
+msgstr "フィラメント"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Price"
+msgstr "価格"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Infill"
+msgstr "インフィル"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Cost"
+msgstr "費用"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Time (rough)"
+msgstr "時間（目安）"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to Slicer"
+msgstr "スライサーに送る"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Export Selection…"
+msgstr "選択範囲を書き出す…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Quick Export Selection"
+msgstr "選択範囲をクイック書き出し"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send Selection to Slicer"
+msgstr "選択範囲をスライサーに送る"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select bodies to export"
+msgstr "書き出すボディを選択"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select bodies to send to the slicer"
+msgstr "スライサーに送るボディを選択"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Selection Only"
+msgstr "選択範囲のみ"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "The selected body"
+msgstr "選択したボディ"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "The {#} selected bodies"
+msgstr "選択した {#} 個のボディ"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Use Print Orientation"
+msgstr "印刷の向きを使う"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Laid on the plate as in the Print workspace"
+msgstr "印刷ワークスペースと同じくプレートに配置"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop Hole"
+msgstr "ティアドロップ穴"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Base Chamfer"
+msgstr "底面面取り"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fit Test"
+msgstr "嵌め合いテスト"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Other"
+msgstr "その他"

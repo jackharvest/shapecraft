@@ -204,12 +204,19 @@ impl Workspace {
             UiAction::Modeling => {
                 self.drawings = None;
                 self.visualizing = false;
+                if self.printing {
+                    self.toggle_print();
+                }
             }
             UiAction::Visualization => {
                 self.drawings = None;
+                if self.printing {
+                    self.toggle_print();
+                }
                 self.visualizing = !self.visualizing;
                 self.tool = Tool::Idle;
             }
+            UiAction::Print => self.toggle_print(),
             UiAction::Drawings => {
                 self.switcher = !self.switcher;
                 self.popup_opened_at = self.now;
