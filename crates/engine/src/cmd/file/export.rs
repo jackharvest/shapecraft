@@ -489,7 +489,10 @@ fn export_bodies_laid_out<'a>(s: &'a Session, p: &Params) -> Result<(Vec<formats
     // In each object's print pose, laid out on the plates as the Print workspace shows them.
     let layout = if p.bool_or("print_pose", false) {
         let lim = crate::cmd::print::limits(p)?;
-        let ids: Vec<_> = chosen.iter().map(|b| b.id).collect();
+        // Every object on the plates is laid out, as the Print workspace shows them, so the bodies written (a
+        // selection, say) keep the spots shown there instead of being packed again on their own.
+        let mut ids: Vec<_> = s.doc.bodies.iter().filter(|b| s.doc.item_shown(b.id)).map(|b| b.id).collect();
+        ids.extend(chosen.iter().map(|b| b.id).filter(|id| !s.doc.item_shown(*id)));
         Some(crate::print::print_layout(s, &ids, lim.bed, crate::cmd::print::slots(p)?))
     } else {
         None

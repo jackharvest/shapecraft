@@ -205,12 +205,10 @@ fn color_param(p: &Params, key: &str) -> Result<[f32; 3]> {
 
 /// The limits from params (printer, sizes) over the defaults.
 pub fn limits(p: &Params) -> Result<analysis::Limits> {
-    let printer = printers::resolve(p.opt_str("printer").unwrap_or(printers::DEFAULT), [0.0; 3]);
+    // "size" is a custom printer's bed; a known printer keeps its own (the UI sends its custom size along always).
+    let custom = if p.has("size") { p.vec3("size")?.to_array() } else { [0.0; 3] };
+    let printer = printers::resolve(p.opt_str("printer").unwrap_or(printers::DEFAULT), custom);
     let mut lim = analysis::Limits { bed: printer.size, nozzle: printer.nozzle, ..Default::default() };
-    if p.has("size") {
-        let v = p.vec3("size")?;
-        lim.bed = [v.x, v.y, v.z];
-    }
     lim.overhang = p.f64_or("overhang", lim.overhang)?;
     lim.bridge = p.f64_or("bridge", lim.bridge)?;
     lim.wall = p.f64_or("wall", lim.wall)?;

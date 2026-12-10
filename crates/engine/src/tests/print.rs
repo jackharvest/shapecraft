@@ -462,3 +462,63 @@ fn a_part_that_only_just_fits_the_bed_gets_a_plate_of_its_own() {
     }
     assert!(plates.iter().all(|p| p["objects"].as_array().unwrap().len() == 1), "{v}");
 }
+
+/// Each object's footprint in a written 3MF: (name, x min, y min, x max, y max).
+fn footprints(path: &std::path::Path) -> Vec<(String, f64, f64, f64, f64)> {
+    let text = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
+    let model = &text[text.find("<resources>").unwrap()..text.find("</resources>").unwrap()];
+    let num = |s: &str, key: &str| -> f64 {
+        let at = s.find(key).unwrap() + key.len();
+        s[at..at + s[at..].find('"').unwrap()].parse().unwrap()
+    };
+    model
+        .split("<object ")
+        .skip(1)
+        .filter(|o| o.contains("<vertex "))
+        .map(|o| {
+            let name = o[o.find("name=\"").unwrap() + 6..].split('"').next().unwrap().to_string();
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for v in o.split("<vertex ").skip(1) {
+                let (x, y) = (num(v, "x=\""), num(v, "y=\""));
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+            (name, x0, y0, x1, y1)
+        })
+        .collect()
+}
+
+#[test]
+fn the_slicer_gets_every_object_where_the_print_workspace_shows_it() {
+    let mut s = session();
+    let l1 = cube(&s, [0.0, 0.0, 0.0], [60.0, 15.0, 10.0]);
+    let l2 = cube(&s, [0.0, 0.0, 0.0], [15.0, 40.0, 10.0]);
+    let l = union(&s, &[l1, l2]);
+    let a = add(&mut s, l);
+    let c = cube(&s, [100.0, 0.0, 0.0], [20.0, 20.0, 20.0]);
+    let b = add(&mut s, c);
+    let p = cube(&s, [200.0, 0.0, 0.0], [10.0, 10.0, 40.0]);
+    let c = add(&mut s, p);
+    // The L in the front left corner, the cube at the back right, the post on plate 2.
+    s.execute("print_place", &json!({"items": [a.0], "plate": 0, "at": [40.0, 40.0]})).unwrap();
+    let keep = json!([{"item": a.0, "plate": 0, "at": [40.0, 40.0]}]);
+    s.execute("print_place", &json!({"items": [b.0], "plate": 0, "at": [250.0, 200.0], "keep": keep})).unwrap();
+    s.execute("print_plate", &json!({"action": "add"})).unwrap();
+    s.execute("print_place", &json!({"items": [c.0], "plate": 1, "at": [100.0, 100.0]})).unwrap();
+    let dir = std::env::temp_dir().join(format!("shapecraft-spots-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("p.3mf");
+    // As the app sends it: the H2S, with the (unused) custom printer size along.
+    let send = json!({"path": path, "print_pose": true, "printer": "bambu-h2s", "size": [256.0, 256.0, 256.0], "slots": 4, "slicer": "Bambu Studio"});
+    s.execute("export_3mf", &send).unwrap();
+    let f = footprints(&path);
+    assert_eq!(f[0], ("Body 01".into(), 10.0, 20.0, 70.0, 60.0), "{f:?}");
+    assert_eq!(f[1], ("Body 02".into(), 240.0, 190.0, 260.0, 210.0), "{f:?}");
+    // Plate 2 starts 340 × 1.2 to the right, as in Bambu Studio's plate grid.
+    assert_eq!(f[2], ("Body 03".into(), 503.0, 95.0, 513.0, 105.0), "{f:?}");
+    // Only the cube (as Send does with a selection): still at the back right, not packed again on its own.
+    let mut one = send.clone();
+    one["items"] = json!([b.0]);
+    s.execute("export_3mf", &one).unwrap();
+    assert_eq!(footprints(&path), vec![("Body 02".into(), 240.0, 190.0, 260.0, 210.0)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -41,6 +41,9 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
   gets a plate of its own.
 - When a plate has no room at all for a prime tower, the Bambu Studio project turns the tower off rather than
   printing it into a part.
+- Send to Slicer put objects somewhere other than where the Print workspace showed them on any printer but a custom
+  one (the export packed them onto a 256 mm bed), and sending a selection packed it again on its own. Every object now
+  lands in the slicer exactly where it sits on the plate in ShapeCraft.
 
 ## 0.14.1-alpha
 **More ways to draw circles and ellipses, a sketch Chamfer, and an Interface Size for touch screens.**
