@@ -129,9 +129,18 @@ msgstr "답변 1개"
 msgid "1 sketch"
 msgstr "스케치 1개"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "1 thing to check"
+msgstr "확인할 항목 1개"
+
 #: crates/ui-egui/src/report.rs
 msgid "1. Draw a rectangle\n2. Extrude it 10 mm\n3. …"
 msgstr "1. 직사각형 그리기\n2. 10 mm 돌출\n3. …"
+
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/toolbar.rs
+msgid "2 Points"
+msgstr "2점"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -142,6 +151,10 @@ msgstr "2선 중심선"
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "2-Point Centerline"
 msgstr "2점 중심선"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "2-Point Circle (C)"
+msgstr "2점 원 (C)"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -171,6 +184,10 @@ msgstr "3점 각도"
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "3-Point Arc (A)"
 msgstr "3점 호(A)"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "3-Point Circle (C)"
+msgstr "3점 원 (C)"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -576,6 +593,11 @@ msgstr "영역 선택"
 msgid "Area Selection."
 msgstr "영역 선택."
 
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "모든 플레이트 다시 배치"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Arris parity"
 msgstr "Arris 완성도"
@@ -586,6 +608,18 @@ msgstr "화살표 키로 1 mm 또는 1°씩 이동(⇧ 10)"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Arrow keys nudge Move/Rotate 1 mm or 1° (⇧ 10)"
 msgstr "화살표 키로 이동/회전 1 mm 또는 1° (⇧ 10)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Meant"
+msgstr "의도대로"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Modelled"
+msgstr "모델링한 그대로"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As modelled"
+msgstr "모델링한 그대로"
 
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/updates.rs
@@ -741,6 +775,11 @@ msgstr "백업은 여기서 바꿀 수 없습니다. 먼저 작업 폴더로 복
 msgid "Bakes every step so far into one. Sketches stop driving bodies, and the steps can't be edited again once the project is closed."
 msgstr "지금까지의 단계를 하나로 합칩니다. 스케치가 더는 바디를 움직이지 않으며, 프로젝트를 닫으면 단계를 편집할 수 없습니다."
 
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Base Chamfer"
+msgstr "바닥 모따기"
+
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Base Diameter"
 msgstr "밑면 지름"
@@ -762,6 +801,11 @@ msgstr "여러분의 이름으로 ShapeCraft GitHub의 공개 이슈가 됩니�
 msgid "Best Available"
 msgstr "가능한 최선"
 
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "전체 최적 방향"
+
 #: crates/ui-egui/src/workspace/export.rs
 msgid "Binary"
 msgstr "바이너리"
@@ -778,6 +822,7 @@ msgstr "흑백 무대"
 msgid "Blend one shape into another"
 msgstr "한 모양에서 다른 모양으로 잇기"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Blue"
@@ -845,11 +890,20 @@ msgstr "뷰 아래쪽"
 msgid "Boundary Profiles"
 msgstr "경계 프로파일"
 
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/toolbar.rs
+msgid "Bounding Box"
+msgstr "경계 상자"
+
 #: crates/engine/src/history.rs
 #: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/backup.rs
 msgid "Box"
 msgstr "상자"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bridge"
+msgstr "브릿지"
 
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Bright Exhibition Space"
@@ -973,10 +1027,22 @@ msgid "Chain"
 msgstr "체인"
 
 #: crates/engine/src/cmd/model/mod.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/engine/src/history.rs
-#: crates/kernel/src/lib.rs
 msgid "Chamfer"
 msgstr "모따기"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Chamfer Sketch"
+msgstr "스케치 모따기"
+
+#: crates/ui-egui/src/workspace/start_tool.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "모따기는 스케치 안의 모서리를 자릅니다. 먼저 스케치를 시작하세요"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer the Base (Elephant's Foot)"
+msgstr "바닥 모따기 (코끼리 발)"
 
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
@@ -990,6 +1056,7 @@ msgid "Chamfer/Fillet (F)"
 msgstr "모따기/필릿(F)"
 
 #: crates/ui-egui/src/workspace/mod.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Change"
 msgstr "변경"
@@ -1046,6 +1113,10 @@ msgstr "업데이트 확인 중…"
 msgid "Checking…"
 msgstr "확인 중…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Checks"
+msgstr "검사"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Choose a Folder…"
 msgstr "폴더 선택…"
@@ -1094,7 +1165,7 @@ msgstr "선택: {}"
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/sketch.rs
 msgid "Circle"
 msgstr "원"
 
@@ -1143,6 +1214,10 @@ msgstr "클리어 코트"
 msgid "Click"
 msgstr "클릭"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a Face…"
+msgstr "면을 클릭…"
+
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click a circle"
 msgstr "원을 클릭하세요"
@@ -1165,6 +1240,13 @@ msgstr "면을 클릭해 시작하세요. Return은 끝내기, Escape는 취소�
 
 msgid "Click a face, the grid or the origin to place it"
 msgstr "면, 그리드 또는 원점을 클릭해 배치"
+
+msgid "Click a flat face to lay the body on"
+msgstr "바디를 놓을 평평한 면을 클릭하세요"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "객체를 눕힐 평평한 면을 클릭하세요"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click a line or an arc near an end to grow it to the next curve. Return keeps it; Escape takes it all back."
@@ -1304,6 +1386,10 @@ msgid "Click the two end centers, then pull out the radius. Type to set the leng
 msgstr "양 끝 중심을 클릭한 다음 반지름을 당기세요. 입력하면 길이와 반지름이 정해집니다"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Click the two ends of a diameter"
+msgstr "지름의 양 끝을 클릭하세요"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click the two ends of the arc, then a third point to shape the curve. Return finishes it."
 msgstr "호의 양 끝을 클릭한 다음 모양을 정할 세 번째 점을 클릭하세요. Return으로 끝냅니다."
 
@@ -1312,6 +1398,7 @@ msgid "Click three points on faces"
 msgstr "면 위의 세 점을 클릭하세요"
 
 #: crates/ui-egui/src/workspace/annotate.rs
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click three points on the circle"
 msgstr "원 위의 세 점을 클릭하세요"
 
@@ -1338,6 +1425,10 @@ msgstr "꼭짓점이나 끝 두 곳을 클릭하세요"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click two edges; the centerline runs between them"
 msgstr "두 모서리를 클릭하세요. 중심선이 그 사이를 지납니다"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "들어갈 상자의 마주 보는 두 모서리를 클릭하세요"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click two parallel edges"
@@ -1421,6 +1512,14 @@ msgstr "색상"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Colored Mood"
 msgstr "색감 있는 분위기"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors"
+msgstr "색상"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "플레이트당 색상"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Coming from another CAD"
@@ -1582,6 +1681,10 @@ msgstr "모서리"
 msgid "Corner Type"
 msgstr "모서리 유형"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Cost"
+msgstr "비용"
+
 #: crates/ui-egui/src/backup.rs
 msgid "Couldn't back up: {}"
 msgstr "백업하지 못했습니다: {}"
@@ -1705,9 +1808,9 @@ msgstr "곡선 분석"
 msgid "Curves"
 msgstr "곡선"
 
+#: crates/engine/src/print/printers.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/workspace/export.rs
-#: crates/ui-egui/src/workspace/import_prefs.rs
 msgid "Custom"
 msgstr "사용자 지정"
 
@@ -1722,6 +1825,14 @@ msgstr "길이 지정"
 #: crates/ui-egui/src/app.rs
 msgid "Custom Material"
 msgstr "사용자 지정 재질"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom color"
+msgstr "사용자 지정 색상"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom size"
+msgstr "사용자 지정 크기"
 
 #: crates/engine/src/thread.rs
 msgid "Custom: 90°, in"
@@ -1929,6 +2040,10 @@ msgstr "{#}일 후 삭제"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Density"
 msgstr "밀도"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Depth"
+msgstr "깊이"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Describe a scene and get a picture of your model in it."
@@ -2153,6 +2268,10 @@ msgid "Drag right to select "
 msgstr "오른쪽으로 드래그해 선택: "
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "화살표를 끌어 거리를 정하고, 모서리를 클릭해 추가하거나 뺍니다."
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Drag the arrow to set the radius; click corners to add or take them away."
 msgstr "화살표를 드래그해 반지름을 정하고 꼭짓점을 클릭해 추가하거나 빼세요."
 
@@ -2307,7 +2426,7 @@ msgstr "편집…"
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/sketch.rs
 msgid "Ellipse"
 msgstr "타원"
 
@@ -2371,6 +2490,10 @@ msgstr "Esc "
 msgid "Escape"
 msgstr "Escape"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Estimate"
+msgstr "예상치"
+
 #: crates/ui-egui/src/tutorials.rs
 msgid "Every shape starts as a drawing. Draw a circle."
 msgstr "모든 모양은 그림에서 시작합니다. 원을 그리세요."
@@ -2419,6 +2542,11 @@ msgstr "격리 끝내기"
 msgid "Exit Measure"
 msgstr "측정 종료"
 
+#: crates/ui-egui/src/workspace/panels/left_toolbar.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Exit Print"
+msgstr "프린트 종료"
+
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Exit Screenshot"
 msgstr "스크린샷 끝내기"
@@ -2449,6 +2577,11 @@ msgstr "내보내기({#})"
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Export Drawing"
 msgstr "도면 내보내기"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Export Selection…"
+msgstr "선택 항목 내보내기…"
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Export drawing…"
@@ -2571,6 +2704,18 @@ msgstr "시야각"
 msgid "Field of View…"
 msgstr "시야각…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament"
+msgstr "필라멘트"
+
+#: crates/ui-egui/src/workspace/visual.rs
+msgid "Filament Colors"
+msgstr "필라멘트 색상"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "필라멘트 슬롯"
+
 #: crates/ui-egui/src/global_menu.rs
 #: crates/ui-egui/src/landing.rs
 #: crates/ui-egui/src/menubar.rs
@@ -2658,6 +2803,10 @@ msgstr "여기서 필릿은 항상 접하는 모서리로 이어집니다"
 msgid "Filter by:"
 msgstr "필터:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Find Best Orientation"
+msgstr "최적 방향 찾기"
+
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Find Open Ends"
@@ -2692,6 +2841,23 @@ msgstr "맞춤"
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Fit Point Spline (I)"
 msgstr "맞춤점 스플라인(I)"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Fit Test"
+msgstr "맞춤 테스트"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits"
+msgstr "맞음"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits Between Parts"
+msgstr "부품 사이 맞춤"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fixes"
+msgstr "수정"
 
 #: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -2807,6 +2973,10 @@ msgstr "G2 - 곡률"
 msgid "GPU:"
 msgstr "GPU:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Gaps That Close"
+msgstr "메워지는 틈"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "General"
 msgstr "일반"
@@ -2916,6 +3086,7 @@ msgstr "그래픽:"
 msgid "Graphite"
 msgstr "그래파이트"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Green"
 msgstr "초록"
@@ -2958,6 +3129,7 @@ msgid "Healing"
 msgstr "복구"
 
 #: crates/engine/src/history.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Height"
 msgstr "높이"
@@ -3040,6 +3212,10 @@ msgstr "단축키"
 #: crates/ui-egui/src/workspace/importing.rs
 msgid "Hover a History step to see what it made."
 msgstr "기록 단계에 포인터를 올리면 그 단계가 만든 것을 볼 수 있습니다."
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "이 화면에 맞춘 크기 대비 버튼과 패널의 크기입니다."
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "How close our Rust kernel is to Open CASCADE"
@@ -3220,6 +3396,10 @@ msgstr "시각화 재질 포함"
 msgid "Include X, Y, Z Deltas"
 msgstr "X, Y, Z 차이 포함"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Infill"
+msgstr "내부 채움"
+
 #: crates/report/src/draft.rs
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Input"
@@ -3253,6 +3433,10 @@ msgstr "설치됨"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Installed. Open {} and sign in."
 msgstr "설치했습니다. {}을(를) 열고 로그인하세요."
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Interface Size"
+msgstr "인터페이스 크기"
 
 #: crates/ui-egui/src/workspace/measure.rs
 msgid "Interference"
@@ -3471,6 +3655,13 @@ msgstr "키보드 단축키:"
 msgid "Keyboard Shortcuts…"
 msgstr "키보드 단축키…"
 
+msgid "Laid on the plate as in the Print workspace"
+msgstr "프린트 작업 공간처럼 베드에 배치"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "인쇄 작업 공간과 같이 플레이트에 배치"
+
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Landscape"
 msgstr "가로"
@@ -3499,6 +3690,18 @@ msgstr "마지막으로 색상을 고르세요."
 #: crates/ui-egui/src/updates.rs
 msgid "Later"
 msgstr "나중에"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Lay on Face"
+msgstr "면으로 놓기"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Height"
+msgstr "레이어 높이"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Lines"
+msgstr "레이어 선"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Learn a Tool"
@@ -3539,6 +3742,10 @@ msgstr "길이 - {}"
 msgid "Length Precision"
 msgstr "길이 정밀도"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "객체 고정 해제"
+
 #: crates/doc/src/lib.rs
 #: crates/engine/src/cmd/file/drawing.rs
 #: crates/ui-egui/src/workspace/drawings.rs
@@ -3560,6 +3767,7 @@ msgid "Light Rotation"
 msgstr "빛 회전"
 
 #: crates/ui-egui/src/workspace/annotate.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Limits"
 msgstr "한계"
 
@@ -3664,6 +3872,10 @@ msgstr "로프트: 화분"
 msgid "Log"
 msgstr "로그"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Long Bridges"
+msgstr "긴 브릿지"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Look"
 msgstr "모습"
@@ -3718,6 +3930,10 @@ msgstr "선택한 서비스가 여러분의 계정이나 컴퓨터에서 만듭�
 msgid "Make Construction"
 msgstr "보조선으로 변경"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Make a Fit Test"
+msgstr "맞춤 테스트 만들기"
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Make as many as your provider allows"
 msgstr "제공업체가 허용하는 만큼 만드세요"
@@ -3765,7 +3981,7 @@ msgstr "시스템을 따르거나 항상 밝게 또는 어둡게."
 
 #: crates/engine/src/formats/fbx.rs
 #: crates/ui-egui/src/app.rs
-#: crates/ui-egui/src/workspace/visual.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Material"
 msgstr "재질"
 
@@ -3779,6 +3995,14 @@ msgstr "무광"
 
 msgid "Maximum Distance"
 msgstr "최대 거리"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Meant"
+msgstr "의도함"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Meant like this"
+msgstr "의도한 맞춤"
 
 #: crates/engine/src/cmd/file/measure.rs
 #: crates/kernel/src/lib.rs
@@ -4036,6 +4260,10 @@ msgstr "이름(내림차순)"
 msgid "Name:"
 msgstr "이름:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Narrowest Gap"
+msgstr "가장 좁은 틈"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Navigation"
 msgstr "탐색"
@@ -4059,6 +4287,10 @@ msgstr "탐색 프리셋…"
 #: crates/ui-egui/src/workspace/shortcuts.rs
 msgid "Nearest Ortho View"
 msgstr "가장 가까운 정투영 뷰"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Needs Support"
+msgstr "서포트 필요"
 
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Needs the Open CASCADE kernel (Preferences ▸ Advanced)"
@@ -4122,6 +4354,10 @@ msgstr "선택 항목으로 새 그룹({n}개)"
 msgid "New Pairing Key"
 msgstr "새 페어링 키"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "새 플레이트"
+
 #: crates/engine/src/cmd/file/shapr.rs
 #: crates/ui-egui/src/menubar.rs
 msgid "New Project"
@@ -4167,6 +4403,10 @@ msgstr "아직 Apple Pencil 없음"
 msgid "No GitHub account? Make one free"
 msgstr "GitHub 계정이 없나요? 무료로 만들기"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No Holes on Their Side"
+msgstr "옆으로 난 구멍 없음"
+
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "No Pencil? A mouse or trackpad works too."
 msgstr "Pencil이 없나요? 마우스나 트랙패드도 됩니다."
@@ -4188,6 +4428,10 @@ msgstr "클라우드 저장소 앱을 찾지 못했습니다(NAS나 아무 폴�
 #: crates/ui-egui/src/workspace/viewport/in_place.rs
 msgid "No fonts found"
 msgstr "글꼴을 찾지 못했습니다"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No gap at all"
+msgstr "틈이 전혀 없음"
 
 #: crates/ui-egui/src/workspace/history.rs
 msgid "No history step matches"
@@ -4237,6 +4481,10 @@ msgstr "결과 없음"
 msgid "No results for \"{}\""
 msgstr "\"{}\"에 대한 결과가 없습니다"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "프라임 타워를 놓을 자리가 없습니다"
+
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "No stylus yet"
 msgstr "아직 스타일러스 없음"
@@ -4245,14 +4493,18 @@ msgstr "아직 스타일러스 없음"
 msgid "No stylus? A USB-C or Bluetooth mouse works too."
 msgstr "스타일러스가 없나요? USB-C나 블루투스 마우스도 됩니다."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No support"
+msgstr "서포트 없음"
+
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Non-uniform"
 msgstr "비균일"
 
 #: crates/ui-egui/src/workspace/measure.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
-#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "None"
 msgstr "없음"
 
@@ -4329,6 +4581,10 @@ msgstr "이 버전용은 아직 없습니다."
 msgid "Nothing logged yet."
 msgstr "아직 기록이 없습니다."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "이 플레이트에는 아직 아무것도 없습니다"
+
 #: crates/ui-egui/src/report.rs
 msgid "Nothing sent yet. Your reports and ideas will show up here."
 msgstr "아직 보낸 것이 없습니다. 신고와 아이디어가 여기에 표시됩니다."
@@ -4341,6 +4597,9 @@ msgstr "합칠 것이 없습니다"
 msgid "Nothing's backed up there yet (or it can't be reached now)"
 msgstr "아직 백업된 것이 없습니다(또는 지금 연결할 수 없음)"
 
+msgid "OK, longest {#} mm"
+msgstr "OK, 최장 {#} mm"
+
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/popups.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -4350,6 +4609,10 @@ msgstr "객체 측정"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Object Shadow"
 msgstr "물체 그림자"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Objects on Top of Each Other"
+msgstr "서로 겹친 오브젝트"
 
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -4457,6 +4720,9 @@ msgstr "포인터 아래 버튼만"
 msgid "Only the scene around it is made up"
 msgstr "주위 장면만 만들어집니다"
 
+msgid "Only {#} mm gap"
+msgstr "틈이 {#} mm뿐"
+
 #: crates/ui-egui/src/workspace/decals.rs
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 #: crates/ui-egui/src/workspace/visual.rs
@@ -4508,6 +4774,11 @@ msgstr "열린 면"
 #: crates/ui-egui/src/report.rs
 msgid "Open Issue to Paste"
 msgstr "이슈를 열어 붙여넣기"
+
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/panels/titlebar.rs
+msgid "Open Print…"
+msgstr "프린트 열기…"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Open Projects to put this in a new folder"
@@ -4578,6 +4849,7 @@ msgstr "ShapeCraft에만 있는 옵션."
 msgid "Or drag the arrow on the dashed circle"
 msgstr "또는 점선 원의 화살표를 드래그하세요"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
 msgid "Orange"
@@ -4593,7 +4865,7 @@ msgstr "회전:"
 
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/drawings.rs
-#: crates/ui-egui/src/workspace/step_card.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Orientation"
 msgstr "방향"
 
@@ -4608,6 +4880,10 @@ msgstr "원점"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Orthographic"
 msgstr "직교"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Other"
+msgstr "기타"
 
 #: crates/ui-egui/src/cloud.rs
 msgid "Other computers"
@@ -4628,6 +4904,14 @@ msgstr "출력 형식"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Overflow"
 msgstr "오버플로"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overhang"
+msgstr "오버행"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overlap by {#} mm"
+msgstr "{#} mm 겹침"
 
 #: crates/ui-egui/src/workspace/export.rs
 msgid "PDF from Drawing"
@@ -4682,6 +4966,10 @@ msgstr "Parasolid(바이너리)"
 #: crates/ui-egui/src/menubar.rs
 msgid "Parasolid file…"
 msgstr "Parasolid 파일…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Parts printed apart come out a little bigger. Give parts that slide, turn or snap together about {#} mm, or mark a fit you meant."
+msgstr "따로 출력한 부품은 조금 더 크게 나옵니다. 미끄러지거나 돌거나 끼워지는 부품에는 약 {#} mm 틈을 두거나, 의도한 맞춤으로 표시하세요."
 
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/menubar.rs
@@ -4954,6 +5242,7 @@ msgstr "고정해 항상 표시"
 msgid "Pinch"
 msgstr "두 손가락 오므리기"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Pink"
 msgstr "분홍"
@@ -5070,6 +5359,21 @@ msgstr "평면과 축"
 msgid "Plastic"
 msgstr "플라스틱"
 
+#: crates/doc/src/project.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate"
+msgstr "베드"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "플레이트 {#}"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "플레이트"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Plugins"
 msgstr "플러그인"
@@ -5090,6 +5394,7 @@ msgid "Point-to-Point Distance"
 msgstr "점-점 거리"
 
 #: crates/ui-egui/src/workspace/area.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Points"
 msgstr "점"
 
@@ -5182,14 +5487,44 @@ msgstr "이 버튼을 누르거나 95를 입력하고 Return을 누르세요. �
 msgid "Preview"
 msgstr "미리보기"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Price"
+msgstr "가격"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "프라임 타워 자리"
+
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/workspace/actions.rs
 #: crates/ui-egui/src/workspace/panels/left_toolbar.rs
 msgid "Primitives"
 msgstr "기본 도형"
 
+#: crates/render/src/scene.rs
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/drawings.rs
+msgid "Print"
+msgstr "프린트"
+
 msgid "Print Fit"
 msgstr "인쇄 맞춤"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "파트를 따로 인쇄"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "하나의 객체로 인쇄"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer"
+msgstr "프린터"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer Name on Plate"
+msgstr "베드에 프린터 이름"
 
 #: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -5317,6 +5652,7 @@ msgstr "띠를 위로 당기면 받침의 일부가 됩니다."
 msgid "Pure Rust: no C++ underneath to crash"
 msgstr "순수 Rust: 충돌할 C++ 없음"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Purple"
 msgstr "보라"
@@ -5353,6 +5689,10 @@ msgstr "수량"
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "Quick Export"
 msgstr "빠른 내보내기"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+msgid "Quick Export Selection"
+msgstr "선택 항목 빠른 내보내기"
 
 #: crates/ui-egui/src/menubar.rs
 msgid "Quick Export to Favorite Formats"
@@ -5397,6 +5737,10 @@ msgstr "접속 가능:"
 #: crates/ui-egui/src/workspace/importing.rs
 msgid "Reading the file…"
 msgstr "파일 읽는 중…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Ready to print"
+msgstr "출력 준비 완료"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Really Delete"
@@ -5458,6 +5802,7 @@ msgstr "직사각형"
 msgid "Rectangle (R)"
 msgstr "직사각형(R)"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
 msgid "Red"
@@ -5490,6 +5835,10 @@ msgstr "릴리스 노트"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Remove"
 msgstr "제거"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "플레이트 제거"
 
 #: crates/engine/src/cmd/edit.rs
 #: crates/ui-egui/src/landing.rs
@@ -5790,6 +6139,10 @@ msgstr "STL 파일에는 단위 없는 숫자만 있습니다."
 msgid "STLs stay light"
 msgstr "STL은 가볍게"
 
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Same Size Upright and Sideways"
+msgstr "세로와 가로에서 같은 크기"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Same projects and Recents on every computer signed in to it."
 msgstr "로그인한 모든 컴퓨터에서 같은 프로젝트와 최근 항목."
@@ -6058,9 +6411,16 @@ msgstr "텍스트 전체 선택"
 msgid "Select a body first"
 msgstr "먼저 바디를 선택하세요"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select a body for its fixes"
+msgstr "수정할 바디를 선택하세요"
+
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select a body or face to align"
 msgstr "정렬할 바디나 면을 선택하세요"
+
+msgid "Select a body to lay it down another way"
+msgstr "다른 방향으로 놓을 바디를 선택하세요"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Select a body to split, then a face, plane or sketch line to split it with."
@@ -6133,6 +6493,10 @@ msgstr "뷰를 선택한 다음 필요한 투영을 켜세요."
 msgid "Select an edge"
 msgstr "모서리를 선택하세요"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "다른 방향으로 눕힐 객체를 선택하세요"
+
 #: crates/ui-egui/src/workspace/measure.rs
 msgid "Select any item to measure."
 msgstr "잴 항목을 선택하세요."
@@ -6157,6 +6521,10 @@ msgstr "복사할 바디나 스케치를 선택하세요"
 msgid "Select bodies to cut"
 msgstr "잘라낼 바디 선택"
 
+#: crates/ui-egui/src/app.rs
+msgid "Select bodies to export"
+msgstr "내보낼 바디를 선택하세요"
+
 #: crates/ui-egui/src/workspace/actions.rs
 msgid "Select bodies to isolate"
 msgstr "격리할 바디를 선택하세요"
@@ -6172,6 +6540,10 @@ msgstr "회전할 바디를 선택하세요"
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to scale"
 msgstr "크기를 바꿀 바디를 선택하세요"
+
+#: crates/ui-egui/src/app.rs
+msgid "Select bodies to send to the slicer"
+msgstr "슬라이서로 보낼 바디를 선택하세요"
 
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to split"
@@ -6381,9 +6753,18 @@ msgstr "선택한 면"
 msgid "Selection Extension:"
 msgstr "선택 확장:"
 
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Selection Only"
+msgstr "선택 항목만"
+
 #: crates/ui-egui/src/report.rs
 msgid "Send"
 msgstr "보내기"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Send Selection to Slicer"
+msgstr "선택 항목을 슬라이서로 보내기"
 
 #: crates/ui-egui/src/report.rs
 msgid "Send along"
@@ -6392,6 +6773,13 @@ msgstr "함께 보내기"
 #: crates/ui-egui/src/report.rs
 msgid "Send from the browser instead"
 msgstr "브라우저에서 보내기"
+
+msgid "Send to Slicer"
+msgstr "슬라이서로 보내기"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "{}(으)로 보내기"
 
 #: crates/ui-egui/src/report.rs
 msgid "Sending…"
@@ -6666,6 +7054,10 @@ msgstr "버튼 이름 표시:"
 msgid "Show Pinned Measurements"
 msgstr "고정된 측정값 표시"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Show Plate"
+msgstr "베드 표시"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Show Projects Folder"
 msgstr "프로젝트 폴더 보기"
@@ -6835,6 +7227,7 @@ msgid "Skip This Version"
 msgstr "이 버전 건너뛰기"
 
 #: crates/ui-egui/src/workspace/export.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Slicer"
 msgstr "슬라이서"
 
@@ -6849,6 +7242,10 @@ msgstr "슬롯"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Small"
 msgstr "작게"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "바닥 면적이 작음 (브림 추가)"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Small and portable: the road to the browser"
@@ -6877,6 +7274,10 @@ msgstr "스냅 대상"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Snap to Model"
 msgstr "모델에 스냅"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Snap to Spool Colors"
+msgstr "스풀 색상에 맞추기"
 
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Snapping Hints"
@@ -7041,6 +7442,10 @@ msgstr "모델링을 시작하면 항목이 여기에 표시됩니다"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Starting…"
 msgstr "시작 중…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Starts in Mid-Air"
+msgstr "공중에서 시작"
 
 msgid "Stay shown until every region is used"
 msgstr "모든 영역을 사용할 때까지 표시"
@@ -7265,6 +7670,19 @@ msgstr "대상"
 msgid "Targets"
 msgstr "대상"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop 1 Hole"
+msgstr "구멍 1개를 물방울형으로"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Teardrop Hole"
+msgstr "물방울형 구멍"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop {#} Holes"
+msgstr "구멍 {#}개를 물방울형으로"
+
 #: crates/ui-egui/src/report.rs
 msgid "Tell us what you were doing, and we'll look into it."
 msgstr "무엇을 하고 있었는지 알려 주시면 살펴보겠습니다."
@@ -7433,6 +7851,10 @@ msgstr "Open CASCADE와 같음"
 msgid "The second point sets how big the circle is"
 msgstr "두 번째 점이 원의 크기를 정합니다"
 
+#: crates/ui-egui/src/workspace/export.rs
+msgid "The selected body"
+msgstr "선택한 바디"
+
 #: crates/ui-egui/src/report.rs
 msgid "The sign-in was canceled on GitHub."
 msgstr "GitHub에서 로그인이 취소되었습니다."
@@ -7464,6 +7886,9 @@ msgstr "이 두께에서는 벽이 들어가지 않습니다."
 #: crates/ui-egui/src/plugins.rs
 msgid "The whole picture restyled, your model included."
 msgstr "모델을 포함해 그림 전체의 스타일을 바꿉니다."
+
+msgid "The {#} selected bodies"
+msgstr "선택한 바디 {#}개"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Theme"
@@ -7500,6 +7925,14 @@ msgstr "이 프로파일들을 잇지 못했습니다. 서로 교차하지 않�
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Thickness"
 msgstr "두께"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thin Walls"
+msgstr "얇은 벽"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thinnest Wall"
+msgstr "가장 얇은 벽"
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Third Angle"
@@ -7614,6 +8047,10 @@ msgstr "세 손가락 쓸기"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Through All"
 msgstr "관통"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Time (rough)"
+msgstr "시간 (대략)"
 
 #: crates/doc/src/lib.rs
 msgid "Tinted"
@@ -7827,6 +8264,10 @@ msgstr "그리는 중에도 뷰를 돌립니다(손가락은 뷰만 움직임)."
 msgid "Turn the view."
 msgstr "뷰를 돌립니다."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Turned for printing"
+msgstr "출력용으로 회전됨"
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Turned off. Turn it on to change its settings."
 msgstr "꺼져 있습니다. 설정을 바꾸려면 켜세요."
@@ -7964,7 +8405,7 @@ msgstr "합치기, 빼기, 교차"
 
 #: crates/engine/src/cmd/edit.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/drawings.rs
+#: crates/ui-egui/src/workspace/commands.rs
 msgid "Units"
 msgstr "단위"
 
@@ -8031,6 +8472,13 @@ msgstr "업데이트:"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Upper Limit"
 msgstr "상한"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "인쇄 배치 사용"
+
+msgid "Use Print Orientation"
+msgstr "프린트 방향 사용"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Use Prompt"
@@ -8214,6 +8662,10 @@ msgstr "진행 중인 가져오기가 끝날 때까지 기다리세요"
 msgid "Waiting for you to approve it…"
 msgstr "승인을 기다리는 중…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Warn"
+msgstr "경고"
+
 #: crates/ui-egui/src/workspace/import_prefs.rs
 msgid "Warning: Some Geometry May Not Import Cleanly"
 msgstr "주의: 일부 형상이 제대로 가져와지지 않을 수 있습니다"
@@ -8270,6 +8722,10 @@ msgstr "{}을(를) 누르거나 프로젝트를 닫거나 종료할 때"
 msgid "Where should your projects live?"
 msgstr "프로젝트를 어디에 둘까요?"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "들어가는 곳에"
+
 #: crates/ui-egui/src/onboarding.rs
 msgid "Which device do you want to use for modeling?"
 msgstr "어떤 장치로 모델링하시겠어요?"
@@ -8283,6 +8739,7 @@ msgstr "전체 그림"
 msgid "Why a choice? No single point of failure: if one kernel stalls, breaks or changes course, ShapeCraft carries on with the other. And no one library decides what ShapeCraft can become."
 msgstr "왜 선택하나요? 한 곳이 무너져도 멈추지 않기 위해서입니다. 한 커널이 막히거나 방향을 바꾸면 ShapeCraft는 다른 커널로 계속합니다. 어느 한 라이브러리가 ShapeCraft의 앞날을 정하지 않습니다."
 
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Width"
 msgstr "너비"
@@ -8381,6 +8838,7 @@ msgstr "Y자 블렌드는 아직 없습니다"
 msgid "YZ Plane"
 msgstr "YZ 평면"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Yellow"
 msgstr "노랑"
@@ -8527,9 +8985,17 @@ msgstr "교차"
 msgid "development build"
 msgstr "개발 빌드"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "들어가지 않음"
+
 #: crates/ui-egui/src/workspace/area.rs
 msgid "fully included"
 msgstr "완전히 포함"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "height {#} mm · on plate {#} cm²"
+msgstr "높이 {#} mm · 베드 접촉 {#} cm²"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "in your cloud storage, a NAS or another drive, kept up to date."
@@ -8615,9 +9081,17 @@ msgstr "서비스"
 msgid "the view couldn't be rendered"
 msgstr "뷰를 그리지 못했습니다"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "too big"
+msgstr "너무 큼"
+
 #: crates/ui-egui/src/tutorials.rs
 msgid "type "
 msgstr "입력: "
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "최대 {#} mm"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "with an update downloaded"
@@ -8639,6 +9113,12 @@ msgstr "축 {#}개"
 
 msgid "{#} bodies"
 msgstr "바디 {#}개"
+
+msgid "{#} cm² support"
+msgstr "서포트 {#} cm²"
+
+msgid "{#} colors, {#} slots"
+msgstr "{#}색, 슬롯 {#}개"
 
 msgid "{#} curves"
 msgstr "곡선 {#}개"
@@ -8679,11 +9159,23 @@ msgstr "모델링 검사 {#}/{#} 통과"
 msgid "{#} open ends"
 msgstr "열린 끝점 {#}개"
 
+msgid "{#} over {#}"
+msgstr "{#}개가 {#} 초과"
+
+msgid "{#} over {#} mm"
+msgstr "{#}개가 {#} mm 초과"
+
+msgid "{#} parts"
+msgstr "파트 {#}개"
+
 msgid "{#} pictures, kept on this computer"
 msgstr "그림 {#}장, 이 컴퓨터에 보관"
 
 msgid "{#} planes"
 msgstr "평면 {#}개"
+
+msgid "{#} plates full"
+msgstr "꽉 찬 플레이트 {#}개"
 
 msgid "{#} points"
 msgstr "점 {#}개"
@@ -8694,12 +9186,24 @@ msgstr "답변 {#}개"
 msgid "{#} sketches"
 msgstr "스케치 {#}개"
 
+msgid "{#} things to check"
+msgstr "확인할 항목 {#}개"
+
+msgid "{#} too big"
+msgstr "{#}개가 너무 큼"
+
+msgid "{#} too snug"
+msgstr "{#}곳이 너무 빡빡함"
+
 msgid "{#} with limits"
 msgstr "{#}개 제한 있음"
 
 #: crates/ui-egui/src/landing.rs
 msgid "{n} min"
 msgstr "{n}분"
+
+msgid "{} + {#} parts"
+msgstr "{} + 파트 {#}개"
 
 #: crates/ui-egui/src/landing.rs
 msgid "{} Backup"
@@ -8799,461 +9303,3 @@ msgstr "✓ 수정일"
 #: crates/ui-egui/src/landing.rs
 msgid "✓ Name"
 msgstr "✓ 이름"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print"
-msgstr "프린트"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Open Print…"
-msgstr "프린트 열기…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Exit Print"
-msgstr "프린트 종료"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Printer"
-msgstr "프린터"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Custom size"
-msgstr "사용자 지정 크기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Depth"
-msgstr "깊이"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Show Plate"
-msgstr "베드 표시"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Printer Name on Plate"
-msgstr "베드에 프린터 이름"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Layer Lines"
-msgstr "레이어 선"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Checks"
-msgstr "검사"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Needs Support"
-msgstr "서포트 필요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Long Bridges"
-msgstr "긴 브릿지"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Starts in Mid-Air"
-msgstr "공중에서 시작"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Thin Walls"
-msgstr "얇은 벽"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Gaps That Close"
-msgstr "메워지는 틈"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Tight Fits"
-msgstr "빡빡한 맞춤"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fits"
-msgstr "맞음"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plate"
-msgstr "베드"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Overhang"
-msgstr "오버행"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Bridge"
-msgstr "브릿지"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Thinnest Wall"
-msgstr "가장 얇은 벽"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Narrowest Gap"
-msgstr "가장 좁은 틈"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Layer Height"
-msgstr "레이어 높이"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "OK, longest {#} mm"
-msgstr "OK, 최장 {#} mm"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} over {#} mm"
-msgstr "{#}개가 {#} mm 초과"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} under {#} mm"
-msgstr "{#}개가 {#} mm 미만"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} ({#} overlap)"
-msgstr "{#} ({#}개 겹침)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} too big"
-msgstr "{#}개가 너무 큼"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "too big"
-msgstr "너무 큼"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select a body to lay it down another way"
-msgstr "다른 방향으로 놓을 바디를 선택하세요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Find Best Orientation"
-msgstr "최적 방향 찾기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No support"
-msgstr "서포트 없음"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} cm² support"
-msgstr "서포트 {#} cm²"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "height {#} mm · on plate {#} cm²"
-msgstr "높이 {#} mm · 베드 접촉 {#} cm²"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a Face…"
-msgstr "면을 클릭…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Lay on Face"
-msgstr "면으로 놓기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "As Modelled"
-msgstr "모델링한 그대로"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a flat face to lay the body on"
-msgstr "바디를 놓을 평평한 면을 클릭하세요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fixes"
-msgstr "수정"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No Holes on Their Side"
-msgstr "옆으로 난 구멍 없음"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop 1 Hole"
-msgstr "구멍 1개를 물방울형으로"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop {#} Holes"
-msgstr "구멍 {#}개를 물방울형으로"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer the Base (Elephant's Foot)"
-msgstr "바닥 모따기 (코끼리 발)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select a body for its fixes"
-msgstr "수정할 바디를 선택하세요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Make a Fit Test"
-msgstr "맞춤 테스트 만들기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Colors"
-msgstr "색상"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Custom color"
-msgstr "사용자 지정 색상"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Snap to Spool Colors"
-msgstr "스풀 색상에 맞추기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament Colors"
-msgstr "필라멘트 색상"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Estimate"
-msgstr "예상치"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament"
-msgstr "필라멘트"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Price"
-msgstr "가격"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Infill"
-msgstr "내부 채움"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Cost"
-msgstr "비용"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Time (rough)"
-msgstr "시간 (대략)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send to Slicer"
-msgstr "슬라이서로 보내기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Export Selection…"
-msgstr "선택 항목 내보내기…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Quick Export Selection"
-msgstr "선택 항목 빠른 내보내기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send Selection to Slicer"
-msgstr "선택 항목을 슬라이서로 보내기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select bodies to export"
-msgstr "내보낼 바디를 선택하세요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select bodies to send to the slicer"
-msgstr "슬라이서로 보낼 바디를 선택하세요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Selection Only"
-msgstr "선택 항목만"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "The selected body"
-msgstr "선택한 바디"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "The {#} selected bodies"
-msgstr "선택한 바디 {#}개"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Use Print Orientation"
-msgstr "프린트 방향 사용"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Laid on the plate as in the Print workspace"
-msgstr "프린트 작업 공간처럼 베드에 배치"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop Hole"
-msgstr "물방울형 구멍"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Base Chamfer"
-msgstr "바닥 모따기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fit Test"
-msgstr "맞춤 테스트"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Other"
-msgstr "기타"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send to {}"
-msgstr "{}(으)로 보내기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Ready to print"
-msgstr "출력 준비 완료"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "1 thing to check"
-msgstr "확인할 항목 1개"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} things to check"
-msgstr "확인할 항목 {#}개"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Turned for printing"
-msgstr "출력용으로 회전됨"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "As modelled"
-msgstr "모델링한 그대로"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Interface Size"
-msgstr "인터페이스 크기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "How big buttons and panels are, against the size picked for this screen."
-msgstr "이 화면에 맞춘 크기 대비 버튼과 패널의 크기입니다."
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Same Size Upright and Sideways"
-msgstr "세로와 가로에서 같은 크기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "2 Points"
-msgstr "2점"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Bounding Box"
-msgstr "경계 상자"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "2-Point Circle (C)"
-msgstr "2점 원 (C)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click the two ends of a diameter"
-msgstr "지름의 양 끝을 클릭하세요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "3-Point Circle (C)"
-msgstr "3점 원 (C)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click two opposite corners of the box it fits in"
-msgstr "들어갈 상자의 마주 보는 두 모서리를 클릭하세요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer Sketch"
-msgstr "스케치 모따기"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Drag the arrow to set the distance; click corners to add or take them away."
-msgstr "화살표를 끌어 거리를 정하고, 모서리를 클릭해 추가하거나 뺍니다."
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer cuts corners inside a sketch: start one first"
-msgstr "모따기는 스케치 안의 모서리를 자릅니다. 먼저 스케치를 시작하세요"
-
-#: crates/engine/src/cmd/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plates"
-msgstr "플레이트"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "New Plate"
-msgstr "새 플레이트"
-
-#: crates/doc/src/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plate {#}"
-msgstr "플레이트 {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Wherever It Fits"
-msgstr "들어가는 곳에"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Let Its Objects Go Anywhere"
-msgstr "객체 고정 해제"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Remove Plate"
-msgstr "플레이트 제거"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Nothing on this plate yet"
-msgstr "이 플레이트에는 아직 아무것도 없습니다"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "doesn't fit"
-msgstr "들어가지 않음"
-
-msgid "{#} parts"
-msgstr "파트 {#}개"
-
-msgid "{} + {#} parts"
-msgstr "{} + 파트 {#}개"
-
-msgid "{#} colors, {#} slots"
-msgstr "{#}색, 슬롯 {#}개"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No room left for the prime tower"
-msgstr "프라임 타워를 놓을 자리가 없습니다"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print as One Object"
-msgstr "하나의 객체로 인쇄"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print Its Parts Separately"
-msgstr "파트를 따로 인쇄"
-
-#: crates/engine/src/cmd/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Best Orientation for Everything"
-msgstr "전체 최적 방향"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Arrange All Plates Again"
-msgstr "모든 플레이트 다시 배치"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Small Footprint (Add a Brim)"
-msgstr "바닥 면적이 작음 (브림 추가)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Colors per Plate"
-msgstr "플레이트당 색상"
-
-msgid "{#} over {#}"
-msgstr "{#}개가 {#} 초과"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Prime Tower Room"
-msgstr "프라임 타워 자리"
-
-msgid "{#} plates full"
-msgstr "꽉 찬 플레이트 {#}개"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament Slots"
-msgstr "필라멘트 슬롯"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select an object to lay it down another way"
-msgstr "다른 방향으로 눕힐 객체를 선택하세요"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a flat face to lay the object on"
-msgstr "객체를 눕힐 평평한 면을 클릭하세요"
-
-#: crates/ui-egui/src/workspace/export.rs
-msgid "Use Print Layout"
-msgstr "인쇄 배치 사용"
-
-#: crates/ui-egui/src/workspace/export.rs
-msgid "Laid on the plates as in the Print workspace"
-msgstr "인쇄 작업 공간과 같이 플레이트에 배치"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "up to {#} mm"
-msgstr "최대 {#} mm"

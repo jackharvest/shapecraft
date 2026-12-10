@@ -307,6 +307,8 @@ pub struct Clearance {
     /// The smallest gap found (0 where they overlap).
     pub min: f64,
     pub overlap: bool,
+    /// How far they run into each other where they overlap (0 when they only touch).
+    pub depth: f64,
     /// Triangles of each body that are too close: (triangle, gap).
     pub tris_a: Vec<(u32, f64)>,
     pub tris_b: Vec<(u32, f64)>,
@@ -324,11 +326,11 @@ pub fn clearances(meshes: &[PMesh], gap: f64, reach: f64) -> Vec<Clearance> {
             if !near {
                 continue;
             }
-            let (ta, ova, mina) = one_way(ma, mb, &bvhs[b], gap, reach);
-            let (tb, ovb, minb) = one_way(mb, ma, &bvhs[a], gap, reach);
+            let (ta, ova, mina, da) = one_way(ma, mb, &bvhs[b], gap, reach);
+            let (tb, ovb, minb, db) = one_way(mb, ma, &bvhs[a], gap, reach);
             let min = mina.min(minb);
             if min.is_finite() {
-                out.push(Clearance { a, b, min, overlap: ova || ovb, tris_a: ta, tris_b: tb });
+                out.push(Clearance { a, b, min, overlap: ova || ovb, depth: da.max(db), tris_a: ta, tris_b: tb });
             }
         }
         if out.len() > 10_000 {
@@ -338,8 +340,8 @@ pub fn clearances(meshes: &[PMesh], gap: f64, reach: f64) -> Vec<Clearance> {
     out
 }
 
-fn one_way(from: &PMesh, to: &PMesh, bvh: &Bvh, gap: f64, reach: f64) -> (Vec<(u32, f64)>, bool, f64) {
-    let (mut close, mut overlap, mut min) = (Vec::new(), false, f64::INFINITY);
+fn one_way(from: &PMesh, to: &PMesh, bvh: &Bvh, gap: f64, reach: f64) -> (Vec<(u32, f64)>, bool, f64, f64) {
+    let (mut close, mut overlap, mut min, mut depth) = (Vec::new(), false, f64::INFINITY, 0.0f64);
     let (lo, hi) = (to.lo - DVec3::splat(reach), to.hi + DVec3::splat(reach));
     for t in (0..from.tris.len()).step_by(from.ray_step()) {
         let c = from.centroid(t);
@@ -364,9 +366,15 @@ fn one_way(from: &PMesh, to: &PMesh, bvh: &Bvh, gap: f64, reach: f64) -> (Vec<(u
             overlap = true;
             min = 0.0;
             close.push((t as u32, 0.0));
+            // Back into this body, the other one's surface leaves off this far in.
+            if let Some(h) = bvh.ray(to, c, -n, 1e-6, reach.max(1.0) * 50.0, None)
+                && to.n[h.tri as usize].dot(n) < -0.5
+            {
+                depth = depth.max(h.t);
+            }
         }
     }
-    (close, overlap, min)
+    (close, overlap, min, depth)
 }
 
 /// Whether a point is inside a closed mesh (odd crossings straight up).

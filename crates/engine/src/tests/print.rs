@@ -145,7 +145,45 @@ fn clearances_between_parts_find_tight_gaps_and_overlaps() {
     assert!((tight["min_gap"].as_f64().unwrap() - 0.15).abs() < 1e-3 && tight["overlap"] == false, "{tight}");
     let hit = c.iter().find(|x| x["a"] == ids[2].0 && x["b"] == ids[3].0).expect("the overlap");
     assert_eq!(hit["overlap"], true);
+    assert!((hit["depth"].as_f64().unwrap() - 3.0).abs() < 0.1, "how far they run into each other: {hit}");
     assert_eq!(c.len(), 2, "{c:?}");
+    // A fit marked as meant isn't warned about any more (and undo brings the warning back).
+    s.execute("print_fit_meant", &json!({"items": [ids[3].0, ids[2].0]})).unwrap();
+    let v = s.execute("print_check", &json!({"items": ids.iter().map(|i| i.0).collect::<Vec<_>>()})).unwrap().value;
+    assert_eq!(v["clearances"].as_array().unwrap().len(), 1, "{v}");
+    s.execute("undo", &json!({})).unwrap();
+    assert!(s.doc.print.fits_meant.is_empty());
+}
+
+#[test]
+fn an_object_put_down_by_hand_stays_where_it_was_put() {
+    let mut s = session();
+    let a = cube(&s, [0.0, 0.0, 0.0], [20.0, 20.0, 10.0]);
+    let b = cube(&s, [40.0, 0.0, 0.0], [30.0, 10.0, 10.0]);
+    let (a, b) = (add(&mut s, a), add(&mut s, b));
+    s.execute("print_place", &json!({"items": [a.0], "plate": 0, "at": [30.0, 200.0]})).unwrap();
+    let v = s.execute("print_plates", &json!({"printer": "bambu-x1c"})).unwrap().value;
+    let objs = v["plates"][0]["objects"].as_array().unwrap();
+    let pa = objs.iter().find(|o| o["body"] == a.0).unwrap();
+    assert_eq!(pa["at"], json!([30.0, 200.0]), "{v}");
+    assert_eq!(pa["placed_by_hand"], true);
+    assert!(objs.iter().any(|o| o["body"] == b.0 && o["on_plate"] == true), "{v}");
+    // Dragged past the edge: it stays on the plate.
+    s.execute("print_place", &json!({"items": [a.0], "plate": 0, "at": [-50.0, 200.0]})).unwrap();
+    let v = s.execute("print_plates", &json!({"printer": "bambu-x1c"})).unwrap().value;
+    let pa = v["plates"][0]["objects"].as_array().unwrap().iter().find(|o| o["body"] == a.0).unwrap().clone();
+    assert_eq!(pa["at"], json!([14.0, 200.0]), "{v}");
+    // Put down on top of the other one (kept where it is): flagged.
+    let v = s.execute("print_plates", &json!({"printer": "bambu-x1c"})).unwrap().value;
+    let pb = v["plates"][0]["objects"].as_array().unwrap().iter().find(|o| o["body"] == b.0).unwrap().clone();
+    let keep = json!([{"item": b.0, "plate": 0, "at": pb["at"]}]);
+    s.execute("print_place", &json!({"items": [a.0], "plate": 0, "at": pb["at"], "keep": keep})).unwrap();
+    assert!(s.doc.print.spot(b).is_some(), "the other one stays where it was");
+    let v = s.execute("print_plates", &json!({"printer": "bambu-x1c"})).unwrap().value;
+    assert_eq!(v["overlapping"], json!([[a.0, b.0]]), "{v}");
+    // Arranging again lets it go.
+    s.execute("print_plate", &json!({"action": "auto"})).unwrap();
+    assert!(s.doc.print.spots.is_empty() && s.doc.print.pins.is_empty());
 }
 
 #[test]

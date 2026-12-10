@@ -129,9 +129,18 @@ msgstr "1 odpoveď"
 msgid "1 sketch"
 msgstr "1 náčrt"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "1 thing to check"
+msgstr "1 vec na kontrolu"
+
 #: crates/ui-egui/src/report.rs
 msgid "1. Draw a rectangle\n2. Extrude it 10 mm\n3. …"
 msgstr "1. Nakreslite obdĺžnik\n2. Vytiahnite ho o 10 mm\n3. …"
+
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/toolbar.rs
+msgid "2 Points"
+msgstr "2 body"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -142,6 +151,10 @@ msgstr "Osová čiara z 2 čiar"
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "2-Point Centerline"
 msgstr "Osová čiara z 2 bodov"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "2-Point Circle (C)"
+msgstr "Kružnica cez 2 body (C)"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -171,6 +184,10 @@ msgstr "Uhol z 3 bodov"
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "3-Point Arc (A)"
 msgstr "Oblúk z 3 bodov (A)"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "3-Point Circle (C)"
+msgstr "Kružnica cez 3 body (C)"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -576,6 +593,11 @@ msgstr "Výber oblasti"
 msgid "Area Selection."
 msgstr "Výber oblasti."
 
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "Znova rozložiť všetky podložky"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Arris parity"
 msgstr "Porovnanie Arris"
@@ -586,6 +608,18 @@ msgstr "Šípky posúvajú o 1 mm alebo 1° (⇧ 10)"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Arrow keys nudge Move/Rotate 1 mm or 1° (⇧ 10)"
 msgstr "Šípky posúvajú/otáčajú o 1 mm alebo 1° (⇧ 10)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Meant"
+msgstr "Ako zamýšľané"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Modelled"
+msgstr "Ako vymodelované"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As modelled"
+msgstr "Ako bolo modelované"
 
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/updates.rs
@@ -741,6 +775,11 @@ msgstr "Zálohy sa tu nemenia: najprv ju obnovte do Pracovného priečinka"
 msgid "Bakes every step so far into one. Sketches stop driving bodies, and the steps can't be edited again once the project is closed."
 msgstr "Spojí všetky doterajšie kroky do jedného. Náčrty prestanú riadiť telesá a po zatvorení projektu sa kroky už nedajú upravovať."
 
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Base Chamfer"
+msgstr "Skosenie základne"
+
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Base Diameter"
 msgstr "Priemer podstavy"
@@ -762,6 +801,11 @@ msgstr "Bude z toho verejné hlásenie na GitHube ShapeCraftu pod vaším menom.
 msgid "Best Available"
 msgstr "Najlepšie dostupné"
 
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "Najlepšia orientácia pre všetko"
+
 #: crates/ui-egui/src/workspace/export.rs
 msgid "Binary"
 msgstr "Binárny"
@@ -778,6 +822,7 @@ msgstr "Čiernobiela scéna"
 msgid "Blend one shape into another"
 msgstr "Prechod z jedného tvaru do druhého"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Blue"
@@ -845,11 +890,20 @@ msgstr "Spodok pohľadu"
 msgid "Boundary Profiles"
 msgstr "Hraničné profily"
 
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/toolbar.rs
+msgid "Bounding Box"
+msgstr "Ohraničujúci rámec"
+
 #: crates/engine/src/history.rs
 #: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/backup.rs
 msgid "Box"
 msgstr "Kváder"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bridge"
+msgstr "Most"
 
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Bright Exhibition Space"
@@ -973,10 +1027,22 @@ msgid "Chain"
 msgstr "Reťaz"
 
 #: crates/engine/src/cmd/model/mod.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/engine/src/history.rs
-#: crates/kernel/src/lib.rs
 msgid "Chamfer"
 msgstr "Skosenie"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Chamfer Sketch"
+msgstr "Skosiť náčrt"
+
+#: crates/ui-egui/src/workspace/start_tool.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "Skosenie odreže rohy v náčrte: najprv nejaký začnite"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer the Base (Elephant's Foot)"
+msgstr "Skosiť základňu (sloní chodidlo)"
 
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
@@ -990,6 +1056,7 @@ msgid "Chamfer/Fillet (F)"
 msgstr "Skosenie/Zaoblenie (F)"
 
 #: crates/ui-egui/src/workspace/mod.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Change"
 msgstr "Zmeniť"
@@ -1046,6 +1113,10 @@ msgstr "Hľadajú sa aktualizácie…"
 msgid "Checking…"
 msgstr "Kontroluje sa…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Checks"
+msgstr "Kontroly"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Choose a Folder…"
 msgstr "Vybrať priečinok…"
@@ -1094,7 +1165,7 @@ msgstr "Vybrané: {}"
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/sketch.rs
 msgid "Circle"
 msgstr "Kružnica"
 
@@ -1143,6 +1214,10 @@ msgstr "Lak"
 msgid "Click"
 msgstr "Kliknutie"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a Face…"
+msgstr "Kliknite na plochu…"
+
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click a circle"
 msgstr "Kliknite na kružnicu"
@@ -1165,6 +1240,13 @@ msgstr "Začnite kliknutím na plochu. Enter dokončí; Escape zruší."
 
 msgid "Click a face, the grid or the origin to place it"
 msgstr "Kliknite na plochu, mriežku alebo počiatok a umiestnite ho"
+
+msgid "Click a flat face to lay the body on"
+msgstr "Kliknite na rovnú plochu, na ktorú sa teleso položí"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "Kliknite na rovnú plochu, na ktorú sa objekt položí"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click a line or an arc near an end to grow it to the next curve. Return keeps it; Escape takes it all back."
@@ -1304,6 +1386,10 @@ msgid "Click the two end centers, then pull out the radius. Type to set the leng
 msgstr "Kliknite na oba stredy koncov a vytiahnite polomer. Písaním zadáte dĺžku a polomer"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Click the two ends of a diameter"
+msgstr "Kliknite na oba konce priemeru"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click the two ends of the arc, then a third point to shape the curve. Return finishes it."
 msgstr "Kliknite na oba konce oblúka a potom na tretí bod, ktorý určí tvar. Enter ho dokončí."
 
@@ -1312,6 +1398,7 @@ msgid "Click three points on faces"
 msgstr "Kliknite na tri body na plochách"
 
 #: crates/ui-egui/src/workspace/annotate.rs
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click three points on the circle"
 msgstr "Kliknite na tri body kružnice"
 
@@ -1338,6 +1425,10 @@ msgstr "Kliknite na dva rohy alebo konce"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click two edges; the centerline runs between them"
 msgstr "Kliknite na dve hrany; osová čiara povedie medzi nimi"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "Kliknite na dva protiľahlé rohy rámca, do ktorého sa zmestí"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click two parallel edges"
@@ -1421,6 +1512,14 @@ msgstr "Farba"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Colored Mood"
 msgstr "Farebná nálada"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors"
+msgstr "Farby"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "Farby na podložku"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Coming from another CAD"
@@ -1582,6 +1681,10 @@ msgstr "Roh"
 msgid "Corner Type"
 msgstr "Typ rohu"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Cost"
+msgstr "Náklady"
+
 #: crates/ui-egui/src/backup.rs
 msgid "Couldn't back up: {}"
 msgstr "Nepodarilo sa zálohovať: {}"
@@ -1705,9 +1808,9 @@ msgstr "Analýza kriviek"
 msgid "Curves"
 msgstr "Krivky"
 
+#: crates/engine/src/print/printers.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/workspace/export.rs
-#: crates/ui-egui/src/workspace/import_prefs.rs
 msgid "Custom"
 msgstr "Vlastné"
 
@@ -1722,6 +1825,14 @@ msgstr "Vlastná dĺžka"
 #: crates/ui-egui/src/app.rs
 msgid "Custom Material"
 msgstr "Vlastný materiál"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom color"
+msgstr "Vlastná farba"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom size"
+msgstr "Vlastná veľkosť"
 
 #: crates/engine/src/thread.rs
 msgid "Custom: 90°, in"
@@ -1929,6 +2040,10 @@ msgstr "Odstráni sa o {#} dní"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Density"
 msgstr "Hustota"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Depth"
+msgstr "Hĺbka"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Describe a scene and get a picture of your model in it."
@@ -2153,6 +2268,10 @@ msgid "Drag right to select "
 msgstr "Ťahaním doprava vyberte"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "Potiahnutím šípky nastavte vzdialenosť; kliknutím na rohy ich pridáte alebo odoberiete."
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Drag the arrow to set the radius; click corners to add or take them away."
 msgstr "Ťahaním šípky nastavíte polomer; kliknutím na rohy ich pridáte alebo odoberiete."
 
@@ -2307,7 +2426,7 @@ msgstr "Upraviť…"
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/sketch.rs
 msgid "Ellipse"
 msgstr "Elipsa"
 
@@ -2371,6 +2490,10 @@ msgstr "Esc"
 msgid "Escape"
 msgstr "Escape"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Estimate"
+msgstr "Odhad"
+
 #: crates/ui-egui/src/tutorials.rs
 msgid "Every shape starts as a drawing. Draw a circle."
 msgstr "Každý tvar sa začína kresbou. Nakreslite kružnicu."
@@ -2419,6 +2542,11 @@ msgstr "Ukončiť izoláciu"
 msgid "Exit Measure"
 msgstr "Ukončiť meranie"
 
+#: crates/ui-egui/src/workspace/panels/left_toolbar.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Exit Print"
+msgstr "Ukončiť Tlač"
+
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Exit Screenshot"
 msgstr "Ukončiť snímku obrazovky"
@@ -2449,6 +2577,11 @@ msgstr "Exportovať ({#})"
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Export Drawing"
 msgstr "Exportovať výkres"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Export Selection…"
+msgstr "Exportovať výber…"
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Export drawing…"
@@ -2571,6 +2704,18 @@ msgstr "Zorné pole"
 msgid "Field of View…"
 msgstr "Zorné pole…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament"
+msgstr "Filament"
+
+#: crates/ui-egui/src/workspace/visual.rs
+msgid "Filament Colors"
+msgstr "Farby filamentu"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "Sloty filamentu"
+
 #: crates/ui-egui/src/global_menu.rs
 #: crates/ui-egui/src/landing.rs
 #: crates/ui-egui/src/menubar.rs
@@ -2658,6 +2803,10 @@ msgstr "Zaoblenia tu vždy pokračujú po dotyčnicových hranách"
 msgid "Filter by:"
 msgstr "Filtrovať podľa:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Find Best Orientation"
+msgstr "Nájsť najlepšiu orientáciu"
+
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Find Open Ends"
@@ -2692,6 +2841,23 @@ msgstr "Prispôsobiť"
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Fit Point Spline (I)"
 msgstr "Spline cez body (I)"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Fit Test"
+msgstr "Test uloženia"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits"
+msgstr "Zmestí sa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits Between Parts"
+msgstr "Uloženia medzi dielmi"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fixes"
+msgstr "Opravy"
 
 #: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -2807,6 +2973,10 @@ msgstr "G2 – zakrivenie"
 msgid "GPU:"
 msgstr "GPU:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Gaps That Close"
+msgstr "Medzery, ktoré sa zalejú"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "General"
 msgstr "Všeobecné"
@@ -2916,6 +3086,7 @@ msgstr "Grafika:"
 msgid "Graphite"
 msgstr "Grafitová"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Green"
 msgstr "Zelená"
@@ -2958,6 +3129,7 @@ msgid "Healing"
 msgstr "Oprava"
 
 #: crates/engine/src/history.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Height"
 msgstr "Výška"
@@ -3040,6 +3212,10 @@ msgstr "Klávesové skratky"
 #: crates/ui-egui/src/workspace/importing.rs
 msgid "Hover a History step to see what it made."
 msgstr "Prejdite ukazovateľom nad krokom histórie a uvidíte, čo vytvoril."
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "Veľkosť tlačidiel a panelov oproti veľkosti zvolenej pre túto obrazovku."
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "How close our Rust kernel is to Open CASCADE"
@@ -3220,6 +3396,10 @@ msgstr "Zahrnúť materiály vizualizácie"
 msgid "Include X, Y, Z Deltas"
 msgstr "Zahrnúť rozdiely X, Y, Z"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Infill"
+msgstr "Výplň"
+
 #: crates/report/src/draft.rs
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Input"
@@ -3253,6 +3433,10 @@ msgstr "Nainštalované"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Installed. Open {} and sign in."
 msgstr "Nainštalované. Otvorte {} a prihláste sa."
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Interface Size"
+msgstr "Veľkosť rozhrania"
 
 #: crates/ui-egui/src/workspace/measure.rs
 msgid "Interference"
@@ -3471,6 +3655,13 @@ msgstr "Klávesové skratky:"
 msgid "Keyboard Shortcuts…"
 msgstr "Klávesové skratky…"
 
+msgid "Laid on the plate as in the Print workspace"
+msgstr "Položené na podložku ako v Tlači"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "Položené na podložkách ako v pracovnom priestore Tlač"
+
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Landscape"
 msgstr "Na šírku"
@@ -3499,6 +3690,18 @@ msgstr "Nakoniec vyberte farbu."
 #: crates/ui-egui/src/updates.rs
 msgid "Later"
 msgstr "Neskôr"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Lay on Face"
+msgstr "Položiť na plochu"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Height"
+msgstr "Výška vrstvy"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Lines"
+msgstr "Čiary vrstiev"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Learn a Tool"
@@ -3539,6 +3742,10 @@ msgstr "Dĺžka - {}"
 msgid "Length Precision"
 msgstr "Presnosť dĺžky"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "Uvoľniť jej objekty"
+
 #: crates/doc/src/lib.rs
 #: crates/engine/src/cmd/file/drawing.rs
 #: crates/ui-egui/src/workspace/drawings.rs
@@ -3560,6 +3767,7 @@ msgid "Light Rotation"
 msgstr "Natočenie svetla"
 
 #: crates/ui-egui/src/workspace/annotate.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Limits"
 msgstr "Medze"
 
@@ -3664,6 +3872,10 @@ msgstr "Loft: kvetináč"
 msgid "Log"
 msgstr "Záznam"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Long Bridges"
+msgstr "Dlhé mosty"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Look"
 msgstr "Vzhľad"
@@ -3718,6 +3930,10 @@ msgstr "Vytvorené službou, ktorú ste vybrali, na vašom účte alebo počíta
 msgid "Make Construction"
 msgstr "Zmeniť na pomocnú"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Make a Fit Test"
+msgstr "Vytvoriť test uloženia"
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Make as many as your provider allows"
 msgstr "Vytvorte ich toľko, koľko dovolí váš poskytovateľ"
@@ -3765,7 +3981,7 @@ msgstr "Podľa systému, alebo vždy svetlý či tmavý."
 
 #: crates/engine/src/formats/fbx.rs
 #: crates/ui-egui/src/app.rs
-#: crates/ui-egui/src/workspace/visual.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Material"
 msgstr "Materiál"
 
@@ -3779,6 +3995,14 @@ msgstr "Matný"
 
 msgid "Maximum Distance"
 msgstr "Maximálna vzdialenosť"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Meant"
+msgstr "Zámerné"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Meant like this"
+msgstr "Zámerne takto"
 
 #: crates/engine/src/cmd/file/measure.rs
 #: crates/kernel/src/lib.rs
@@ -4036,6 +4260,10 @@ msgstr "Názov (Z – A)"
 msgid "Name:"
 msgstr "Názov:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Narrowest Gap"
+msgstr "Najužšia medzera"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Navigation"
 msgstr "Navigácia"
@@ -4059,6 +4287,10 @@ msgstr "Predvoľby navigácie…"
 #: crates/ui-egui/src/workspace/shortcuts.rs
 msgid "Nearest Ortho View"
 msgstr "Najbližší pravouhlý pohľad"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Needs Support"
+msgstr "Potrebuje podpery"
 
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Needs the Open CASCADE kernel (Preferences ▸ Advanced)"
@@ -4122,6 +4354,10 @@ msgstr "Nová skupina z výberu ({n} položky)"
 msgid "New Pairing Key"
 msgstr "Nový kľúč párovania"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "Nová podložka"
+
 #: crates/engine/src/cmd/file/shapr.rs
 #: crates/ui-egui/src/menubar.rs
 msgid "New Project"
@@ -4167,6 +4403,10 @@ msgstr "Zatiaľ bez Apple Pencil"
 msgid "No GitHub account? Make one free"
 msgstr "Nemáte účet na GitHube? Vytvorte si ho zadarmo"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No Holes on Their Side"
+msgstr "Žiadne vodorovné diery"
+
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "No Pencil? A mouse or trackpad works too."
 msgstr "Nemáte Pencil? Poslúži aj myš alebo trackpad."
@@ -4188,6 +4428,10 @@ msgstr "Nenašli sa žiadne cloudové úložiská (funguje aj NAS alebo ľubovo�
 #: crates/ui-egui/src/workspace/viewport/in_place.rs
 msgid "No fonts found"
 msgstr "Nenašli sa žiadne písma"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No gap at all"
+msgstr "Žiadna medzera"
 
 #: crates/ui-egui/src/workspace/history.rs
 msgid "No history step matches"
@@ -4237,6 +4481,10 @@ msgstr "Žiadne výsledky"
 msgid "No results for \"{}\""
 msgstr "Žiadne výsledky pre „{}“"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "Nezostalo miesto na čistiacu vežu"
+
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "No stylus yet"
 msgstr "Zatiaľ žiadne pero"
@@ -4245,14 +4493,18 @@ msgstr "Zatiaľ žiadne pero"
 msgid "No stylus? A USB-C or Bluetooth mouse works too."
 msgstr "Nemáte pero? Poslúži aj myš cez USB-C alebo Bluetooth."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No support"
+msgstr "Bez podpier"
+
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Non-uniform"
 msgstr "Nerovnomerné"
 
 #: crates/ui-egui/src/workspace/measure.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
-#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "None"
 msgstr "Žiadne"
 
@@ -4329,6 +4581,10 @@ msgstr "Pre túto verziu tu zatiaľ nič nie je."
 msgid "Nothing logged yet."
 msgstr "Zatiaľ nič nezaznamenané."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "Na tejto podložke zatiaľ nič nie je"
+
 #: crates/ui-egui/src/report.rs
 msgid "Nothing sent yet. Your reports and ideas will show up here."
 msgstr "Zatiaľ nič odoslané. Vaše hlásenia a nápady sa zobrazia tu."
@@ -4341,6 +4597,9 @@ msgstr "Nie je čo zlúčiť"
 msgid "Nothing's backed up there yet (or it can't be reached now)"
 msgstr "Zatiaľ tam nie je nič zálohované (alebo to teraz nie je dostupné)"
 
+msgid "OK, longest {#} mm"
+msgstr "OK, najdlhší {#} mm"
+
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/popups.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -4350,6 +4609,10 @@ msgstr "Rozmery objektu"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Object Shadow"
 msgstr "Tieň objektu"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Objects on Top of Each Other"
+msgstr "Objekty na sebe"
 
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -4457,6 +4720,9 @@ msgstr "Len pre tlačidlo pod ukazovateľom"
 msgid "Only the scene around it is made up"
 msgstr "Vymyslená je len scéna okolo"
 
+msgid "Only {#} mm gap"
+msgstr "Medzera len {#} mm"
+
 #: crates/ui-egui/src/workspace/decals.rs
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 #: crates/ui-egui/src/workspace/visual.rs
@@ -4508,6 +4774,11 @@ msgstr "Otvorené plochy"
 #: crates/ui-egui/src/report.rs
 msgid "Open Issue to Paste"
 msgstr "Otvoriť hlásenie na vloženie"
+
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/panels/titlebar.rs
+msgid "Open Print…"
+msgstr "Otvoriť Tlač…"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Open Projects to put this in a new folder"
@@ -4578,6 +4849,7 @@ msgstr "Možnosti, ktoré nájdete len v ShapeCrafte."
 msgid "Or drag the arrow on the dashed circle"
 msgstr "Alebo potiahnite šípku na prerušovanej kružnici"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
 msgid "Orange"
@@ -4593,7 +4865,7 @@ msgstr "Otáčanie:"
 
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/drawings.rs
-#: crates/ui-egui/src/workspace/step_card.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Orientation"
 msgstr "Orientácia"
 
@@ -4608,6 +4880,10 @@ msgstr "Počiatok"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Orthographic"
 msgstr "Pravouhlé"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Other"
+msgstr "Iné"
 
 #: crates/ui-egui/src/cloud.rs
 msgid "Other computers"
@@ -4628,6 +4904,14 @@ msgstr "Výstupný formát"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Overflow"
 msgstr "Presah"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overhang"
+msgstr "Previs"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overlap by {#} mm"
+msgstr "Prekrývajú sa o {#} mm"
 
 #: crates/ui-egui/src/workspace/export.rs
 msgid "PDF from Drawing"
@@ -4682,6 +4966,10 @@ msgstr "Parasolid (binárny)"
 #: crates/ui-egui/src/menubar.rs
 msgid "Parasolid file…"
 msgstr "Súbor Parasolid…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Parts printed apart come out a little bigger. Give parts that slide, turn or snap together about {#} mm, or mark a fit you meant."
+msgstr "Diely tlačené zvlášť vyjdú o niečo väčšie. Dielom, ktoré sa posúvajú, otáčajú alebo zacvakávajú, nechajte asi {#} mm, alebo označte uloženie ako zámerné."
 
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/menubar.rs
@@ -4954,6 +5242,7 @@ msgstr "Pripnúť a stále zobrazovať"
 msgid "Pinch"
 msgstr "Roztiahnutie prstov"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Pink"
 msgstr "Ružová"
@@ -5070,6 +5359,21 @@ msgstr "Roviny a osi"
 msgid "Plastic"
 msgstr "Plast"
 
+#: crates/doc/src/project.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate"
+msgstr "Podložka"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "Podložka {#}"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "Podložky"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Plugins"
 msgstr "Doplnky"
@@ -5090,6 +5394,7 @@ msgid "Point-to-Point Distance"
 msgstr "Vzdialenosť dvoch bodov"
 
 #: crates/ui-egui/src/workspace/area.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Points"
 msgstr "Body"
 
@@ -5182,14 +5487,44 @@ msgstr "Stlačte toto tlačidlo, alebo napíšte 95 a stlačte Enter: čísla fu
 msgid "Preview"
 msgstr "Náhľad"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Price"
+msgstr "Cena"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "Miesto na čistiacu vežu"
+
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/workspace/actions.rs
 #: crates/ui-egui/src/workspace/panels/left_toolbar.rs
 msgid "Primitives"
 msgstr "Primitíva"
 
+#: crates/render/src/scene.rs
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/drawings.rs
+msgid "Print"
+msgstr "Tlač"
+
 msgid "Print Fit"
 msgstr "Tlačová vôľa"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "Tlačiť jeho diely samostatne"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "Tlačiť ako jeden objekt"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer"
+msgstr "Tlačiareň"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer Name on Plate"
+msgstr "Názov tlačiarne na podložke"
 
 #: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -5317,6 +5652,7 @@ msgstr "Vytiahnite pás nahor: stane sa súčasťou základne."
 msgid "Pure Rust: no C++ underneath to crash"
 msgstr "Čistý Rust: pod ním žiadne C++, čo by padlo"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Purple"
 msgstr "Fialová"
@@ -5353,6 +5689,10 @@ msgstr "Počet"
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "Quick Export"
 msgstr "Rýchly export"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+msgid "Quick Export Selection"
+msgstr "Rýchly export výberu"
 
 #: crates/ui-egui/src/menubar.rs
 msgid "Quick Export to Favorite Formats"
@@ -5397,6 +5737,10 @@ msgstr "Dostupné z:"
 #: crates/ui-egui/src/workspace/importing.rs
 msgid "Reading the file…"
 msgstr "Číta sa súbor…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Ready to print"
+msgstr "Pripravené na tlač"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Really Delete"
@@ -5458,6 +5802,7 @@ msgstr "Obdĺžnik"
 msgid "Rectangle (R)"
 msgstr "Obdĺžnik (R)"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
 msgid "Red"
@@ -5490,6 +5835,10 @@ msgstr "Poznámky k vydaniu"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Remove"
 msgstr "Odstrániť"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "Odstrániť podložku"
 
 #: crates/engine/src/cmd/edit.rs
 #: crates/ui-egui/src/landing.rs
@@ -5790,6 +6139,10 @@ msgstr "Súbory STL obsahujú len čísla bez jednotky;"
 msgid "STLs stay light"
 msgstr "STL ostávajú ľahké"
 
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Same Size Upright and Sideways"
+msgstr "Rovnaká veľkosť na výšku aj na šírku"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Same projects and Recents on every computer signed in to it."
 msgstr "Rovnaké projekty a Nedávne na každom počítači, ktorý je k nemu prihlásený."
@@ -6058,9 +6411,16 @@ msgstr "Vybrať celý text"
 msgid "Select a body first"
 msgstr "Najprv vyberte teleso"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select a body for its fixes"
+msgstr "Vyberte teleso pre jeho opravy"
+
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select a body or face to align"
 msgstr "Vyberte teleso alebo plochu na zarovnanie"
+
+msgid "Select a body to lay it down another way"
+msgstr "Vyberte teleso a položte ho inak"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Select a body to split, then a face, plane or sketch line to split it with."
@@ -6133,6 +6493,10 @@ msgstr "Vyberte pohľad a zapnite všetky potrebné premietania."
 msgid "Select an edge"
 msgstr "Vyberte hranu"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "Vyberte objekt a položte ho inak"
+
 #: crates/ui-egui/src/workspace/measure.rs
 msgid "Select any item to measure."
 msgstr "Vyberte ľubovoľnú položku na meranie."
@@ -6157,6 +6521,10 @@ msgstr "Vyberte telesá alebo náčrty na kopírovanie"
 msgid "Select bodies to cut"
 msgstr "Vyberte telesá na vystrihnutie"
 
+#: crates/ui-egui/src/app.rs
+msgid "Select bodies to export"
+msgstr "Vyberte telesá na export"
+
 #: crates/ui-egui/src/workspace/actions.rs
 msgid "Select bodies to isolate"
 msgstr "Vyberte telesá na izoláciu"
@@ -6172,6 +6540,10 @@ msgstr "Vyberte telesá na otočenie"
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to scale"
 msgstr "Vyberte telesá na zmenu mierky"
+
+#: crates/ui-egui/src/app.rs
+msgid "Select bodies to send to the slicer"
+msgstr "Vyberte telesá pre slicer"
 
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to split"
@@ -6381,9 +6753,18 @@ msgstr "Vybrané plochy"
 msgid "Selection Extension:"
 msgstr "Rozšírenie výberu:"
 
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Selection Only"
+msgstr "Iba výber"
+
 #: crates/ui-egui/src/report.rs
 msgid "Send"
 msgstr "Odoslať"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Send Selection to Slicer"
+msgstr "Poslať výber do sliceru"
 
 #: crates/ui-egui/src/report.rs
 msgid "Send along"
@@ -6392,6 +6773,13 @@ msgstr "Priložiť"
 #: crates/ui-egui/src/report.rs
 msgid "Send from the browser instead"
 msgstr "Odoslať radšej z prehliadača"
+
+msgid "Send to Slicer"
+msgstr "Poslať do sliceru"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "Odoslať do {}"
 
 #: crates/ui-egui/src/report.rs
 msgid "Sending…"
@@ -6666,6 +7054,10 @@ msgstr "Zobrazovať popisy tlačidiel menu:"
 msgid "Show Pinned Measurements"
 msgstr "Zobraziť pripnuté merania"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Show Plate"
+msgstr "Zobraziť podložku"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Show Projects Folder"
 msgstr "Zobraziť priečinok projektov"
@@ -6835,6 +7227,7 @@ msgid "Skip This Version"
 msgstr "Preskočiť túto verziu"
 
 #: crates/ui-egui/src/workspace/export.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Slicer"
 msgstr "Slicer"
 
@@ -6849,6 +7242,10 @@ msgstr "Drážka"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Small"
 msgstr "Malá"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "Malá základňa (pridajte okraj)"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Small and portable: the road to the browser"
@@ -6877,6 +7274,10 @@ msgstr "Prichytávať k"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Snap to Model"
 msgstr "Prichytiť k modelu"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Snap to Spool Colors"
+msgstr "Prispôsobiť farbám cievok"
 
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Snapping Hints"
@@ -7041,6 +7442,10 @@ msgstr "Začnite modelovať a uvidíte tu svoje položky"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Starting…"
 msgstr "Spúšťa sa…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Starts in Mid-Air"
+msgstr "Začína vo vzduchu"
 
 msgid "Stay shown until every region is used"
 msgstr "Zobrazené, kým sa nepoužije každá oblasť"
@@ -7265,6 +7670,19 @@ msgstr "Cieľ"
 msgid "Targets"
 msgstr "Ciele"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop 1 Hole"
+msgstr "Urobiť 1 dieru kvapkovitú"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Teardrop Hole"
+msgstr "Kvapkovitá diera"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop {#} Holes"
+msgstr "Urobiť {#} dier kvapkovitých"
+
 #: crates/ui-egui/src/report.rs
 msgid "Tell us what you were doing, and we'll look into it."
 msgstr "Povedzte nám, čo ste robili, a pozrieme sa na to."
@@ -7433,6 +7851,10 @@ msgstr "Rovnako ako Open CASCADE"
 msgid "The second point sets how big the circle is"
 msgstr "Druhý bod určuje, aká veľká bude kružnica"
 
+#: crates/ui-egui/src/workspace/export.rs
+msgid "The selected body"
+msgstr "Vybrané teleso"
+
 #: crates/ui-egui/src/report.rs
 msgid "The sign-in was canceled on GitHub."
 msgstr "Prihlásenie bolo na GitHube zrušené."
@@ -7464,6 +7886,9 @@ msgstr "Steny sa pri tejto hrúbke nezmestia."
 #: crates/ui-egui/src/plugins.rs
 msgid "The whole picture restyled, your model included."
 msgstr "Celý obrázok v novom štýle, aj s modelom."
+
+msgid "The {#} selected bodies"
+msgstr "Vybrané telesá: {#}"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Theme"
@@ -7500,6 +7925,14 @@ msgstr "Tieto profily sa nedali spojiť. Skontrolujte, či sa nekrížia."
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Thickness"
 msgstr "Hrúbka"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thin Walls"
+msgstr "Tenké steny"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thinnest Wall"
+msgstr "Najtenšia stena"
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Third Angle"
@@ -7614,6 +8047,10 @@ msgstr "Potiahnutie troma prstami"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Through All"
 msgstr "Cez všetko"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Time (rough)"
+msgstr "Čas (približne)"
 
 #: crates/doc/src/lib.rs
 msgid "Tinted"
@@ -7827,6 +8264,10 @@ msgstr "Otáčanie pohľadu aj počas kreslenia (prsty len hýbu pohľadom)."
 msgid "Turn the view."
 msgstr "Otáčanie pohľadu."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Turned for printing"
+msgstr "Otočené na tlač"
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Turned off. Turn it on to change its settings."
 msgstr "Vypnuté. Zapnite ho, ak chcete meniť jeho nastavenia."
@@ -7964,7 +8405,7 @@ msgstr "Zjednotenie, odčítanie, prienik"
 
 #: crates/engine/src/cmd/edit.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/drawings.rs
+#: crates/ui-egui/src/workspace/commands.rs
 msgid "Units"
 msgstr "Jednotky"
 
@@ -8031,6 +8472,13 @@ msgstr "Aktualizácie:"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Upper Limit"
 msgstr "Horná medza"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "Použiť rozloženie tlače"
+
+msgid "Use Print Orientation"
+msgstr "Použiť orientáciu tlače"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Use Prompt"
@@ -8214,6 +8662,10 @@ msgstr "Počkajte, kým sa dokončí prebiehajúci import"
 msgid "Waiting for you to approve it…"
 msgstr "Čaká sa na vaše schválenie…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Warn"
+msgstr "Upozorňovať"
+
 #: crates/ui-egui/src/workspace/import_prefs.rs
 msgid "Warning: Some Geometry May Not Import Cleanly"
 msgstr "Upozornenie: niektorá geometria sa nemusí naimportovať čisto"
@@ -8270,6 +8722,10 @@ msgstr "Keď stlačím {}, zavriem projekt alebo skončím"
 msgid "Where should your projects live?"
 msgstr "Kde majú byť uložené vaše projekty?"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "Kam sa zmestí"
+
 #: crates/ui-egui/src/onboarding.rs
 msgid "Which device do you want to use for modeling?"
 msgstr "Aké zariadenie chcete používať na modelovanie?"
@@ -8283,6 +8739,7 @@ msgstr "Celý obrázok"
 msgid "Why a choice? No single point of failure: if one kernel stalls, breaks or changes course, ShapeCraft carries on with the other. And no one library decides what ShapeCraft can become."
 msgstr "Prečo výber? Nijaké jediné slabé miesto: ak sa jedno jadro zasekne alebo zmení smer, ShapeCraft pokračuje s druhým. A žiadna knižnica sama nerozhoduje, čím sa ShapeCraft stane."
 
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Width"
 msgstr "Šírka"
@@ -8381,6 +8838,7 @@ msgstr "Prechody v tvare Y zatiaľ nie sú hotové"
 msgid "YZ Plane"
 msgstr "Rovina YZ"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Yellow"
 msgstr "Žltá"
@@ -8527,9 +8985,17 @@ msgstr "pretínajúce"
 msgid "development build"
 msgstr "vývojová verzia"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "nezmestí sa"
+
 #: crates/ui-egui/src/workspace/area.rs
 msgid "fully included"
 msgstr "celé obsiahnuté"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "height {#} mm · on plate {#} cm²"
+msgstr "výška {#} mm · na podložke {#} cm²"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "in your cloud storage, a NAS or another drive, kept up to date."
@@ -8615,9 +9081,17 @@ msgstr "služba"
 msgid "the view couldn't be rendered"
 msgstr "pohľad sa nepodarilo vykresliť"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "too big"
+msgstr "príliš veľké"
+
 #: crates/ui-egui/src/tutorials.rs
 msgid "type "
 msgstr "napíšte "
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "do {#} mm"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "with an update downloaded"
@@ -8639,6 +9113,12 @@ msgstr "Osi: {#}"
 
 msgid "{#} bodies"
 msgstr "Telesá: {#}"
+
+msgid "{#} cm² support"
+msgstr "{#} cm² podpier"
+
+msgid "{#} colors, {#} slots"
+msgstr "Farby: {#}, sloty: {#}"
 
 msgid "{#} curves"
 msgstr "Krivky: {#}"
@@ -8679,11 +9159,23 @@ msgstr "Prejde {#} z {#} skúšok modelovania"
 msgid "{#} open ends"
 msgstr "Otvorené konce: {#}"
 
+msgid "{#} over {#}"
+msgstr "{#} nad {#}"
+
+msgid "{#} over {#} mm"
+msgstr "{#} nad {#} mm"
+
+msgid "{#} parts"
+msgstr "Diely: {#}"
+
 msgid "{#} pictures, kept on this computer"
 msgstr "{#} obrázkov, uložené v tomto počítači"
 
 msgid "{#} planes"
 msgstr "Roviny: {#}"
+
+msgid "{#} plates full"
+msgstr "Plné podložky: {#}"
 
 msgid "{#} points"
 msgstr "Body: {#}"
@@ -8694,12 +9186,24 @@ msgstr "Odpovede: {#}"
 msgid "{#} sketches"
 msgstr "Náčrty: {#}"
 
+msgid "{#} things to check"
+msgstr "{#} veci na kontrolu"
+
+msgid "{#} too big"
+msgstr "{#} príliš veľké"
+
+msgid "{#} too snug"
+msgstr "{#} príliš tesné"
+
 msgid "{#} with limits"
 msgstr "{#} s obmedzeniami"
 
 #: crates/ui-egui/src/landing.rs
 msgid "{n} min"
 msgstr "{n} min"
+
+msgid "{} + {#} parts"
+msgstr "{} + diely: {#}"
 
 #: crates/ui-egui/src/landing.rs
 msgid "{} Backup"
@@ -8799,461 +9303,3 @@ msgstr "✓ Dátum zmeny"
 #: crates/ui-egui/src/landing.rs
 msgid "✓ Name"
 msgstr "✓ Názov"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print"
-msgstr "Tlač"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Open Print…"
-msgstr "Otvoriť Tlač…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Exit Print"
-msgstr "Ukončiť Tlač"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Printer"
-msgstr "Tlačiareň"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Custom size"
-msgstr "Vlastná veľkosť"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Depth"
-msgstr "Hĺbka"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Show Plate"
-msgstr "Zobraziť podložku"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Printer Name on Plate"
-msgstr "Názov tlačiarne na podložke"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Layer Lines"
-msgstr "Čiary vrstiev"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Checks"
-msgstr "Kontroly"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Needs Support"
-msgstr "Potrebuje podpery"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Long Bridges"
-msgstr "Dlhé mosty"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Starts in Mid-Air"
-msgstr "Začína vo vzduchu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Thin Walls"
-msgstr "Tenké steny"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Gaps That Close"
-msgstr "Medzery, ktoré sa zalejú"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Tight Fits"
-msgstr "Tesné uloženia"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fits"
-msgstr "Zmestí sa"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plate"
-msgstr "Podložka"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Overhang"
-msgstr "Previs"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Bridge"
-msgstr "Most"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Thinnest Wall"
-msgstr "Najtenšia stena"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Narrowest Gap"
-msgstr "Najužšia medzera"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Layer Height"
-msgstr "Výška vrstvy"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "OK, longest {#} mm"
-msgstr "OK, najdlhší {#} mm"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} over {#} mm"
-msgstr "{#} nad {#} mm"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} under {#} mm"
-msgstr "{#} pod {#} mm"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} ({#} overlap)"
-msgstr "{#} ({#} sa prekrýva)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} too big"
-msgstr "{#} príliš veľké"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "too big"
-msgstr "príliš veľké"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select a body to lay it down another way"
-msgstr "Vyberte teleso a položte ho inak"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Find Best Orientation"
-msgstr "Nájsť najlepšiu orientáciu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No support"
-msgstr "Bez podpier"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} cm² support"
-msgstr "{#} cm² podpier"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "height {#} mm · on plate {#} cm²"
-msgstr "výška {#} mm · na podložke {#} cm²"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a Face…"
-msgstr "Kliknite na plochu…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Lay on Face"
-msgstr "Položiť na plochu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "As Modelled"
-msgstr "Ako vymodelované"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a flat face to lay the body on"
-msgstr "Kliknite na rovnú plochu, na ktorú sa teleso položí"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fixes"
-msgstr "Opravy"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No Holes on Their Side"
-msgstr "Žiadne vodorovné diery"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop 1 Hole"
-msgstr "Urobiť 1 dieru kvapkovitú"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop {#} Holes"
-msgstr "Urobiť {#} dier kvapkovitých"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer the Base (Elephant's Foot)"
-msgstr "Skosiť základňu (sloní chodidlo)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select a body for its fixes"
-msgstr "Vyberte teleso pre jeho opravy"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Make a Fit Test"
-msgstr "Vytvoriť test uloženia"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Colors"
-msgstr "Farby"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Custom color"
-msgstr "Vlastná farba"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Snap to Spool Colors"
-msgstr "Prispôsobiť farbám cievok"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament Colors"
-msgstr "Farby filamentu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Estimate"
-msgstr "Odhad"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament"
-msgstr "Filament"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Price"
-msgstr "Cena"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Infill"
-msgstr "Výplň"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Cost"
-msgstr "Náklady"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Time (rough)"
-msgstr "Čas (približne)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send to Slicer"
-msgstr "Poslať do sliceru"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Export Selection…"
-msgstr "Exportovať výber…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Quick Export Selection"
-msgstr "Rýchly export výberu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send Selection to Slicer"
-msgstr "Poslať výber do sliceru"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select bodies to export"
-msgstr "Vyberte telesá na export"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select bodies to send to the slicer"
-msgstr "Vyberte telesá pre slicer"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Selection Only"
-msgstr "Iba výber"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "The selected body"
-msgstr "Vybrané teleso"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "The {#} selected bodies"
-msgstr "Vybrané telesá: {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Use Print Orientation"
-msgstr "Použiť orientáciu tlače"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Laid on the plate as in the Print workspace"
-msgstr "Položené na podložku ako v Tlači"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop Hole"
-msgstr "Kvapkovitá diera"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Base Chamfer"
-msgstr "Skosenie základne"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fit Test"
-msgstr "Test uloženia"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Other"
-msgstr "Iné"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send to {}"
-msgstr "Odoslať do {}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Ready to print"
-msgstr "Pripravené na tlač"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "1 thing to check"
-msgstr "1 vec na kontrolu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} things to check"
-msgstr "{#} veci na kontrolu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Turned for printing"
-msgstr "Otočené na tlač"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "As modelled"
-msgstr "Ako bolo modelované"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Interface Size"
-msgstr "Veľkosť rozhrania"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "How big buttons and panels are, against the size picked for this screen."
-msgstr "Veľkosť tlačidiel a panelov oproti veľkosti zvolenej pre túto obrazovku."
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Same Size Upright and Sideways"
-msgstr "Rovnaká veľkosť na výšku aj na šírku"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "2 Points"
-msgstr "2 body"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Bounding Box"
-msgstr "Ohraničujúci rámec"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "2-Point Circle (C)"
-msgstr "Kružnica cez 2 body (C)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click the two ends of a diameter"
-msgstr "Kliknite na oba konce priemeru"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "3-Point Circle (C)"
-msgstr "Kružnica cez 3 body (C)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click two opposite corners of the box it fits in"
-msgstr "Kliknite na dva protiľahlé rohy rámca, do ktorého sa zmestí"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer Sketch"
-msgstr "Skosiť náčrt"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Drag the arrow to set the distance; click corners to add or take them away."
-msgstr "Potiahnutím šípky nastavte vzdialenosť; kliknutím na rohy ich pridáte alebo odoberiete."
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer cuts corners inside a sketch: start one first"
-msgstr "Skosenie odreže rohy v náčrte: najprv nejaký začnite"
-
-#: crates/engine/src/cmd/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plates"
-msgstr "Podložky"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "New Plate"
-msgstr "Nová podložka"
-
-#: crates/doc/src/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plate {#}"
-msgstr "Podložka {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Wherever It Fits"
-msgstr "Kam sa zmestí"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Let Its Objects Go Anywhere"
-msgstr "Uvoľniť jej objekty"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Remove Plate"
-msgstr "Odstrániť podložku"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Nothing on this plate yet"
-msgstr "Na tejto podložke zatiaľ nič nie je"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "doesn't fit"
-msgstr "nezmestí sa"
-
-msgid "{#} parts"
-msgstr "Diely: {#}"
-
-msgid "{} + {#} parts"
-msgstr "{} + diely: {#}"
-
-msgid "{#} colors, {#} slots"
-msgstr "Farby: {#}, sloty: {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No room left for the prime tower"
-msgstr "Nezostalo miesto na čistiacu vežu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print as One Object"
-msgstr "Tlačiť ako jeden objekt"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print Its Parts Separately"
-msgstr "Tlačiť jeho diely samostatne"
-
-#: crates/engine/src/cmd/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Best Orientation for Everything"
-msgstr "Najlepšia orientácia pre všetko"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Arrange All Plates Again"
-msgstr "Znova rozložiť všetky podložky"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Small Footprint (Add a Brim)"
-msgstr "Malá základňa (pridajte okraj)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Colors per Plate"
-msgstr "Farby na podložku"
-
-msgid "{#} over {#}"
-msgstr "{#} nad {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Prime Tower Room"
-msgstr "Miesto na čistiacu vežu"
-
-msgid "{#} plates full"
-msgstr "Plné podložky: {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament Slots"
-msgstr "Sloty filamentu"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select an object to lay it down another way"
-msgstr "Vyberte objekt a položte ho inak"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a flat face to lay the object on"
-msgstr "Kliknite na rovnú plochu, na ktorú sa objekt položí"
-
-#: crates/ui-egui/src/workspace/export.rs
-msgid "Use Print Layout"
-msgstr "Použiť rozloženie tlače"
-
-#: crates/ui-egui/src/workspace/export.rs
-msgid "Laid on the plates as in the Print workspace"
-msgstr "Položené na podložkách ako v pracovnom priestore Tlač"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "up to {#} mm"
-msgstr "do {#} mm"

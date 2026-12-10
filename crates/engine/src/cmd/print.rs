@@ -87,6 +87,28 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             run: plate_cmd,
         },
         CommandSpec {
+            id: "print_place",
+            label: "Place on Plate",
+            menu: "",
+            shortcut: None,
+            help: "Put an object down by hand on a plate: it stays there (kept inside the plate's edge) and the rest are packed round it",
+            params: r#"{"items": [id] (a part places its whole object), "plate": n (from 0), "at": [x, y] (mm: the middle of its footprint, from the plate's front left corner), "turned": false (a quarter turn on the plate), "keep": [{"item": id, "plate": n, "at": [x, y], "turned": false}]? (others to keep where they are, as one step)}"#,
+            modifies: true,
+            enabled: has_bodies,
+            run: place_cmd,
+        },
+        CommandSpec {
+            id: "print_fit_meant",
+            label: "Fit Meant",
+            menu: "",
+            shortcut: None,
+            help: "Mark the snug fit (or overlap) between two bodies as meant, so the Print checks stop warning about it; \"meant\": false warns again",
+            params: r#"{"items": [id, id], "meant": true}"#,
+            modifies: true,
+            enabled: has_bodies,
+            run: fit_meant_cmd,
+        },
+        CommandSpec {
             id: "print_join",
             label: "Print Together",
             menu: "",
@@ -320,8 +342,8 @@ fn check(s: &mut Session, p: &Params) -> Result<Value> {
     let same = |a: ItemId, b: ItemId| layout.placed(a).is_some_and(|o| o.object.parts.contains(&b));
     let clear: Vec<Value> = analysis::clearances(&models, lim.gap.max(0.05), 1.0)
         .into_iter()
-        .filter(|c| (c.overlap || c.min < lim.gap) && !same(ids[c.a], ids[c.b]))
-        .map(|c| json!({ "a": ids[c.a].0, "b": ids[c.b].0, "min_gap": (c.min * 1000.0).round() / 1000.0, "overlap": c.overlap }))
+        .filter(|c| (c.overlap || c.min < lim.gap) && !same(ids[c.a], ids[c.b]) && !s.doc.print.fit_meant(ids[c.a], ids[c.b]))
+        .map(|c| json!({ "a": ids[c.a].0, "b": ids[c.b].0, "min_gap": (c.min * 1000.0).round() / 1000.0, "overlap": c.overlap, "depth": (c.depth * 1000.0).round() / 1000.0 }))
         .collect();
     let plates: Vec<Value> = layout
         .plates
@@ -409,6 +431,8 @@ fn plates_cmd(s: &mut Session, p: &Params) -> Result<Value> {
                         "parts": o.object.parts.iter().map(|x| x.0).collect::<Vec<_>>(),
                         "on_plate": o.on_plate,
                         "kept": s.doc.print.pin(o.object.root).is_some(),
+                        "at": [(o.center.x * 100.0).round() / 100.0, (o.center.y * 100.0).round() / 100.0],
+                        "placed_by_hand": s.doc.print.spot(o.object.root).is_some(),
                         "size": v3(o.size),
                     })
                 })
@@ -416,7 +440,53 @@ fn plates_cmd(s: &mut Session, p: &Params) -> Result<Value> {
             json!({ "name": pl.name, "origin": [pl.origin.x, pl.origin.y], "objects": objs, "colors": pl.colours.len(), "prime_tower": pl.tower, "no_tower_room": pl.no_tower_room })
         })
         .collect();
-    Ok(json!({ "plates": plates, "bed": lim.bed }))
+    let overlaps: Vec<[u64; 2]> = layout.overlaps.iter().map(|(a, b)| [a.0, b.0]).collect();
+    Ok(json!({ "plates": plates, "bed": lim.bed, "overlapping": overlaps }))
+}
+
+fn place_cmd(s: &mut Session, p: &Params) -> Result<Value> {
+    let ids = p.ids("items")?;
+    let [id] = ids.as_slice() else { return Err(EngineError::BadParams("give one object in items".into())) };
+    s.doc.body(*id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
+    let root = object_of(s, *id).root;
+    let plate = plate_index(p)?;
+    let at: [f64; 2] = p.parse("at")?;
+    if !at.iter().all(|v| v.is_finite() && v.abs() < 1e6) {
+        return Err(EngineError::BadParams("at must be two numbers in mm".into()));
+    }
+    let turned = p.bool_or("turned", false);
+    #[derive(serde::Deserialize)]
+    struct Keep {
+        item: u64,
+        plate: usize,
+        at: [f64; 2],
+        #[serde(default)]
+        turned: bool,
+    }
+    let keep: Vec<Keep> = if p.has("keep") { p.parse("keep")? } else { Vec::new() };
+    for k in keep.iter().take(shapecraft_doc::print::MAX_POSES) {
+        let id = ItemId(k.item);
+        if s.doc.body(id).is_none() || k.plate >= shapecraft_doc::print::MAX_PLATES {
+            continue;
+        }
+        let r = object_of(s, id).root;
+        if r != root && s.doc.print.spot(r).is_none() {
+            s.doc.print.set_spot(r, k.plate, k.at, k.turned);
+        }
+    }
+    s.doc.print.set_spot(root, plate, at, turned);
+    Ok(json!({ "object": root.0, "plate": plate, "at": at, "turned": turned }))
+}
+
+fn fit_meant_cmd(s: &mut Session, p: &Params) -> Result<Value> {
+    let ids = p.ids("items")?;
+    let [a, b] = ids.as_slice() else { return Err(EngineError::BadParams("give the two bodies in items".into())) };
+    for id in [a, b] {
+        s.doc.body(*id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
+    }
+    let meant = p.bool_or("meant", true);
+    s.doc.print.set_fit_meant(*a, *b, meant);
+    Ok(json!({ "items": [a.0, b.0], "meant": meant }))
 }
 
 fn plate_index(p: &Params) -> Result<usize> {
@@ -491,6 +561,7 @@ fn plate_cmd(s: &mut Session, p: &Params) -> Result<Value> {
                 }
             } else {
                 s.doc.print.pins.clear();
+                s.doc.print.spots.clear();
             }
             Ok(json!({ "pins": s.doc.print.pins.len() }))
         }

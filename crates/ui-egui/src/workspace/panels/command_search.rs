@@ -70,6 +70,8 @@ fn searchable(id: &str) -> bool {
         "print_orient",
         "print_printers",
         "print_spools",
+        "print_place",
+        "print_fit_meant",
     ];
     !ELSEWHERE.contains(&id)
 }

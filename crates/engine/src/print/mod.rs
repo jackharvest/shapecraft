@@ -88,7 +88,8 @@ pub fn side_holes(s: &Session, body: ItemId, min_r: f64) -> Result<Vec<SideHole>
 
 /// A face that is a full round hole (the inside of a cylinder): its axis, radius and middle.
 fn hole_of(s: &Session, shape: &shapecraft_kernel::Shape, mesh: &Mesh, face: u32, tris: &[usize]) -> Result<Option<SideHole>> {
-    if s.kernel.face_plane(shape, face)?.is_some() {
+    // Most faces are ruled out by their mesh alone, before asking the kernel (a second or more on a face-heavy part).
+    if !could_be_round(mesh, tris) || s.kernel.face_plane(shape, face)?.is_some() {
         return Ok(None);
     }
     let Some(axis) = s.kernel.axis_of(shape, SubShape::Face(face))? else { return Ok(None) };
@@ -134,6 +135,36 @@ fn hole_of(s: &Session, shape: &shapecraft_kernel::Shape, mesh: &Mesh, face: u32
     let (t0, t1) = ts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(*v), h.max(*v)));
     let center = axis.origin + dir * ((t0 + t1) * 0.5);
     Ok(Some(SideHole { face, radius: r, center, axis: dir * (t1 - t0) }))
+}
+
+/// Whether a face's mesh could be a round hole: its normals turn (it isn't flat), all square to one axis.
+fn could_be_round(mesh: &Mesh, tris: &[usize]) -> bool {
+    let normals: Vec<DVec3> = tris
+        .iter()
+        .flat_map(|t| (0..3).filter_map(move |k| mesh.indices.get(t * 3 + k)))
+        .filter_map(|i| mesh.normals.get(*i as usize))
+        .map(|n| DVec3::new(f64::from(n[0]), f64::from(n[1]), f64::from(n[2])).normalize_or_zero())
+        .filter(|n| *n != DVec3::ZERO)
+        .collect();
+    let Some(&n0) = normals.first() else { return false };
+    let Some(far) = normals.iter().copied().min_by(|a, b| a.dot(n0).total_cmp(&b.dot(n0))) else { return false };
+    // A full hole turns its normals well past a right angle.
+    if far.dot(n0) > 0.0 {
+        return false;
+    }
+    let axis = n0.cross(far).normalize_or_zero();
+    // Opposite normals (a hole's two sides) leave the axis to a third normal.
+    let axis = if axis == DVec3::ZERO {
+        normals
+            .iter()
+            .map(|n| n0.cross(*n))
+            .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+            .unwrap_or(DVec3::ZERO)
+            .normalize_or_zero()
+    } else {
+        axis
+    };
+    axis != DVec3::ZERO && normals.iter().all(|n| n.dot(axis).abs() < 0.1)
 }
 
 /// Cuts a teardrop (or flat) roof into a round hole on its side, so it prints without support.

@@ -731,6 +731,7 @@ impl Session {
         self.rebuild(self.all_steps(), Strict::No)?;
         self.refresh_regions();
         self.revision += 1;
+        self.content_revision += 1;
         Ok(self.doc.history.iter().filter(|h| h.error.is_some()).count())
     }
 

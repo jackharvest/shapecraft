@@ -140,6 +140,7 @@ impl Workspace {
 
     pub(in crate::workspace) fn dragging_handle(&self) -> bool {
         self.side_drag.is_some()
+            || self.print.drag.is_some()
             || self.curve_drag.is_some()
             // Trim in a sketch: a drag trims (continuous trimming), it doesn't orbit or box.
             || self.trim_drag.is_some()

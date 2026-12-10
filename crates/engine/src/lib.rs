@@ -58,6 +58,8 @@ pub struct Session {
     pub dirty: bool,
     /// Goes up whenever the document changes (commands, undo, redo), for caches and autosave.
     pub revision: u64,
+    /// Goes up like `revision` but not for a selection step: for caches of what the model is, not what's picked.
+    pub content_revision: u64,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     /// Steps a command asks for after it is logged (a Shapr3D import's extrudes, redone as our own steps).
@@ -117,6 +119,7 @@ impl Session {
             path: None,
             dirty: false,
             revision: 0,
+            content_revision: 0,
             undo: Vec::new(),
             redo: Vec::new(),
             followups: Vec::new(),
@@ -158,6 +161,7 @@ impl Session {
             path: self.path.clone(),
             dirty: self.dirty,
             revision: self.revision,
+            content_revision: self.content_revision,
             undo: self.undo.clone(),
             redo: self.redo.clone(),
             followups: Vec::new(),
@@ -190,6 +194,7 @@ impl Session {
             path: self.path.clone(),
             dirty: self.dirty,
             revision: self.revision,
+            content_revision: self.content_revision,
             undo: Vec::new(),
             redo: Vec::new(),
             followups: Vec::new(),
@@ -298,6 +303,7 @@ impl Session {
                         self.keep_replayed();
                     }
                     self.revision += 1;
+                    self.content_revision += 1;
                     self.undo.push(before);
                     if self.undo.len() > UNDO_LIMIT {
                         self.undo.remove(0);
@@ -375,6 +381,7 @@ impl Session {
         self.restore(snap, selection);
         self.prune_selection();
         self.revision += 1;
+        self.content_revision += 1;
         true
     }
 
@@ -386,6 +393,7 @@ impl Session {
         self.restore(snap, selection);
         self.prune_selection();
         self.revision += 1;
+        self.content_revision += 1;
         true
     }
 
@@ -528,6 +536,7 @@ impl Session {
         self.selection = prev.selection;
         self.dirty = true;
         self.revision += 1;
+        self.content_revision += 1;
         self.prune_selection();
         true
     }
@@ -552,6 +561,7 @@ impl Session {
         self.selection = next.selection;
         self.dirty = true;
         self.revision += 1;
+        self.content_revision += 1;
         self.prune_selection();
         true
     }

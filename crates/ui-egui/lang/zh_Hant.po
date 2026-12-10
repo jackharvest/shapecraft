@@ -129,9 +129,18 @@ msgstr "1 條回覆"
 msgid "1 sketch"
 msgstr "1 個草圖"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "1 thing to check"
+msgstr "1 項需要檢查"
+
 #: crates/ui-egui/src/report.rs
 msgid "1. Draw a rectangle\n2. Extrude it 10 mm\n3. …"
 msgstr "1. 畫一個矩形\n2. 拉伸 10 mm\n3. …"
+
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/toolbar.rs
+msgid "2 Points"
+msgstr "兩點"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -142,6 +151,10 @@ msgstr "雙線中心線"
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "2-Point Centerline"
 msgstr "兩點中心線"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "2-Point Circle (C)"
+msgstr "兩點圓 (C)"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -171,6 +184,10 @@ msgstr "三點角度"
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "3-Point Arc (A)"
 msgstr "三點圓弧（A）"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "3-Point Circle (C)"
+msgstr "三點圓 (C)"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -576,6 +593,11 @@ msgstr "區域選擇"
 msgid "Area Selection."
 msgstr "區域選擇。"
 
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "重新排列所有列印板"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Arris parity"
 msgstr "Arris 完成度"
@@ -586,6 +608,18 @@ msgstr "方向鍵微調 1 mm 或 1°(⇧ 10)"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Arrow keys nudge Move/Rotate 1 mm or 1° (⇧ 10)"
 msgstr "方向鍵將移動/旋轉 1 mm 或 1°（⇧ 10）"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Meant"
+msgstr "符合設計"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Modelled"
+msgstr "按建模方向"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As modelled"
+msgstr "依建模方向"
 
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/updates.rs
@@ -741,6 +775,11 @@ msgstr "備份不能在這裡更改：請先恢復到工作資料夾"
 msgid "Bakes every step so far into one. Sketches stop driving bodies, and the steps can't be edited again once the project is closed."
 msgstr "把目前的所有步驟合併為一個。草圖不再驅動實體，專案關閉後這些步驟無法再編輯。"
 
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Base Chamfer"
+msgstr "底邊倒角"
+
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Base Diameter"
 msgstr "底面直徑"
@@ -762,6 +801,11 @@ msgstr "會以你的名義成為 ShapeCraft GitHub 上的公開議題。"
 msgid "Best Available"
 msgstr "最佳可用"
 
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "全部使用最佳方向"
+
 #: crates/ui-egui/src/workspace/export.rs
 msgid "Binary"
 msgstr "二進位制"
@@ -778,6 +822,7 @@ msgstr "黑白舞臺"
 msgid "Blend one shape into another"
 msgstr "從一個形狀過渡到另一個形狀"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Blue"
@@ -845,11 +890,20 @@ msgstr "檢視底部"
 msgid "Boundary Profiles"
 msgstr "邊界輪廓"
 
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/toolbar.rs
+msgid "Bounding Box"
+msgstr "邊界框"
+
 #: crates/engine/src/history.rs
 #: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/backup.rs
 msgid "Box"
 msgstr "長方體"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bridge"
+msgstr "橋接"
 
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Bright Exhibition Space"
@@ -973,10 +1027,22 @@ msgid "Chain"
 msgstr "鏈"
 
 #: crates/engine/src/cmd/model/mod.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/engine/src/history.rs
-#: crates/kernel/src/lib.rs
 msgid "Chamfer"
 msgstr "倒角"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Chamfer Sketch"
+msgstr "草圖倒角"
+
+#: crates/ui-egui/src/workspace/start_tool.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "倒角會切掉草圖中的角：請先開始一個草圖"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer the Base (Elephant's Foot)"
+msgstr "底邊倒角（象腳）"
 
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
@@ -990,6 +1056,7 @@ msgid "Chamfer/Fillet (F)"
 msgstr "倒角/圓角（F）"
 
 #: crates/ui-egui/src/workspace/mod.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Change"
 msgstr "更改"
@@ -1046,6 +1113,10 @@ msgstr "正在檢查更新…"
 msgid "Checking…"
 msgstr "正在檢查…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Checks"
+msgstr "檢查"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Choose a Folder…"
 msgstr "選擇資料夾…"
@@ -1094,7 +1165,7 @@ msgstr "已選擇：{}"
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/sketch.rs
 msgid "Circle"
 msgstr "圓"
 
@@ -1143,6 +1214,10 @@ msgstr "清漆"
 msgid "Click"
 msgstr "點選"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a Face…"
+msgstr "點擊一個面…"
+
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click a circle"
 msgstr "點選一個圓"
@@ -1165,6 +1240,13 @@ msgstr "點選一個面開始。回車鍵完成；Escape 取消。"
 
 msgid "Click a face, the grid or the origin to place it"
 msgstr "按一下面、格線或原點以放置"
+
+msgid "Click a flat face to lay the body on"
+msgstr "點擊一個平面，把實體放在它上面"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "點按一個平面作為物件的底面"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click a line or an arc near an end to grow it to the next curve. Return keeps it; Escape takes it all back."
@@ -1304,6 +1386,10 @@ msgid "Click the two end centers, then pull out the radius. Type to set the leng
 msgstr "點選兩端的中心，再拉出半徑。輸入數字可設定長度和半徑"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Click the two ends of a diameter"
+msgstr "點按直徑的兩端"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click the two ends of the arc, then a third point to shape the curve. Return finishes it."
 msgstr "點選圓弧的兩端，再點第三點確定形狀。回車鍵完成。"
 
@@ -1312,6 +1398,7 @@ msgid "Click three points on faces"
 msgstr "點選面上的三個點"
 
 #: crates/ui-egui/src/workspace/annotate.rs
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click three points on the circle"
 msgstr "點選圓上的三個點"
 
@@ -1338,6 +1425,10 @@ msgstr "點選兩個角或端點"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click two edges; the centerline runs between them"
 msgstr "點選兩條稜邊；中心線在它們之間"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "點按其外框的兩個對角"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click two parallel edges"
@@ -1421,6 +1512,14 @@ msgstr "顏色"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Colored Mood"
 msgstr "彩色氛圍"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors"
+msgstr "顏色"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "每個列印板的顏色"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Coming from another CAD"
@@ -1582,6 +1681,10 @@ msgstr "角點"
 msgid "Corner Type"
 msgstr "角點類型"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Cost"
+msgstr "成本"
+
 #: crates/ui-egui/src/backup.rs
 msgid "Couldn't back up: {}"
 msgstr "無法備份：{}"
@@ -1705,9 +1808,9 @@ msgstr "曲線分析"
 msgid "Curves"
 msgstr "曲線"
 
+#: crates/engine/src/print/printers.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/workspace/export.rs
-#: crates/ui-egui/src/workspace/import_prefs.rs
 msgid "Custom"
 msgstr "自定義"
 
@@ -1722,6 +1825,14 @@ msgstr "自定義長度"
 #: crates/ui-egui/src/app.rs
 msgid "Custom Material"
 msgstr "自定義材質"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom color"
+msgstr "自訂顏色"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom size"
+msgstr "自訂尺寸"
 
 #: crates/engine/src/thread.rs
 msgid "Custom: 90°, in"
@@ -1929,6 +2040,10 @@ msgstr "{#} 天後刪除"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Density"
 msgstr "密度"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Depth"
+msgstr "深度"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Describe a scene and get a picture of your model in it."
@@ -2153,6 +2268,10 @@ msgid "Drag right to select "
 msgstr "向右拖動以選擇 "
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "拖移箭頭設定距離；點按角來加入或移除。"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Drag the arrow to set the radius; click corners to add or take them away."
 msgstr "拖動箭頭設定半徑；點選角來新增或去掉。"
 
@@ -2307,7 +2426,7 @@ msgstr "編輯…"
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/sketch.rs
 msgid "Ellipse"
 msgstr "橢圓"
 
@@ -2371,6 +2490,10 @@ msgstr "Esc "
 msgid "Escape"
 msgstr "Escape"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Estimate"
+msgstr "估算"
+
 #: crates/ui-egui/src/tutorials.rs
 msgid "Every shape starts as a drawing. Draw a circle."
 msgstr "每個形狀都從一張圖開始。畫一個圓。"
@@ -2419,6 +2542,11 @@ msgstr "退出隔離"
 msgid "Exit Measure"
 msgstr "結束測量"
 
+#: crates/ui-egui/src/workspace/panels/left_toolbar.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Exit Print"
+msgstr "結束列印"
+
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Exit Screenshot"
 msgstr "退出截圖"
@@ -2449,6 +2577,11 @@ msgstr "匯出（{#}）"
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Export Drawing"
 msgstr "匯出圖紙"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Export Selection…"
+msgstr "匯出所選…"
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Export drawing…"
@@ -2571,6 +2704,18 @@ msgstr "視野"
 msgid "Field of View…"
 msgstr "視野…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament"
+msgstr "線材"
+
+#: crates/ui-egui/src/workspace/visual.rs
+msgid "Filament Colors"
+msgstr "線材顏色"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "線材槽位"
+
 #: crates/ui-egui/src/global_menu.rs
 #: crates/ui-egui/src/landing.rs
 #: crates/ui-egui/src/menubar.rs
@@ -2658,6 +2803,10 @@ msgstr "這裡的圓角總是沿相切稜邊延續"
 msgid "Filter by:"
 msgstr "篩選條件："
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Find Best Orientation"
+msgstr "尋找最佳方向"
+
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Find Open Ends"
@@ -2692,6 +2841,23 @@ msgstr "適配"
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Fit Point Spline (I)"
 msgstr "擬合點樣條（I）"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Fit Test"
+msgstr "配合測試"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits"
+msgstr "可放下"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits Between Parts"
+msgstr "零件之間的配合"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fixes"
+msgstr "修正"
 
 #: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -2807,6 +2973,10 @@ msgstr "G2 - 曲率"
 msgid "GPU:"
 msgstr "顯示卡："
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Gaps That Close"
+msgstr "會封死的縫隙"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "General"
 msgstr "通用"
@@ -2916,6 +3086,7 @@ msgstr "圖形："
 msgid "Graphite"
 msgstr "石墨色"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Green"
 msgstr "綠色"
@@ -2958,6 +3129,7 @@ msgid "Healing"
 msgstr "修復"
 
 #: crates/engine/src/history.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Height"
 msgstr "高度"
@@ -3040,6 +3212,10 @@ msgstr "快捷鍵"
 #: crates/ui-egui/src/workspace/importing.rs
 msgid "Hover a History step to see what it made."
 msgstr "將指標停在歷史記錄步驟上，可查看它產生的內容。"
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "按鈕和面板相對於為此螢幕選定大小的尺寸。"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "How close our Rust kernel is to Open CASCADE"
@@ -3220,6 +3396,10 @@ msgstr "包含視覺化材質"
 msgid "Include X, Y, Z Deltas"
 msgstr "包含 X、Y、Z 差值"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Infill"
+msgstr "填充"
+
 #: crates/report/src/draft.rs
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Input"
@@ -3253,6 +3433,10 @@ msgstr "已安裝"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Installed. Open {} and sign in."
 msgstr "已安裝。開啟 {} 並登入。"
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Interface Size"
+msgstr "介面大小"
 
 #: crates/ui-egui/src/workspace/measure.rs
 msgid "Interference"
@@ -3471,6 +3655,13 @@ msgstr "鍵盤快捷鍵："
 msgid "Keyboard Shortcuts…"
 msgstr "鍵盤快捷鍵…"
 
+msgid "Laid on the plate as in the Print workspace"
+msgstr "按列印工作區的方式擺在熱床上"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "按列印工作區的樣子放在列印板上"
+
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Landscape"
 msgstr "橫向"
@@ -3499,6 +3690,18 @@ msgstr "最後，選一種顏色。"
 #: crates/ui-egui/src/updates.rs
 msgid "Later"
 msgstr "以後"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Lay on Face"
+msgstr "以面放置"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Height"
+msgstr "層高"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Lines"
+msgstr "層紋"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Learn a Tool"
@@ -3539,6 +3742,10 @@ msgstr "長度 - {}"
 msgid "Length Precision"
 msgstr "長度精度"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "讓其中物件隨意放置"
+
 #: crates/doc/src/lib.rs
 #: crates/engine/src/cmd/file/drawing.rs
 #: crates/ui-egui/src/workspace/drawings.rs
@@ -3560,6 +3767,7 @@ msgid "Light Rotation"
 msgstr "光照旋轉"
 
 #: crates/ui-egui/src/workspace/annotate.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Limits"
 msgstr "限制"
 
@@ -3664,6 +3872,10 @@ msgstr "放樣：花盆"
 msgid "Log"
 msgstr "日誌"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Long Bridges"
+msgstr "長橋接"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Look"
 msgstr "外觀"
@@ -3718,6 +3930,10 @@ msgstr "由你選擇的服務在你自己的賬戶或電腦上生成。"
 msgid "Make Construction"
 msgstr "設為建構"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Make a Fit Test"
+msgstr "產生配合測試件"
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Make as many as your provider allows"
 msgstr "服務商允許多少就做多少"
@@ -3765,7 +3981,7 @@ msgstr "跟隨系統，或始終淺色或深色。"
 
 #: crates/engine/src/formats/fbx.rs
 #: crates/ui-egui/src/app.rs
-#: crates/ui-egui/src/workspace/visual.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Material"
 msgstr "材質"
 
@@ -3779,6 +3995,14 @@ msgstr "啞光"
 
 msgid "Maximum Distance"
 msgstr "最大距離"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Meant"
+msgstr "有意"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Meant like this"
+msgstr "有意如此"
 
 #: crates/engine/src/cmd/file/measure.rs
 #: crates/kernel/src/lib.rs
@@ -4036,6 +4260,10 @@ msgstr "名稱（Z 到 A）"
 msgid "Name:"
 msgstr "名稱："
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Narrowest Gap"
+msgstr "最小間隙"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Navigation"
 msgstr "導覽"
@@ -4059,6 +4287,10 @@ msgstr "導航預設…"
 #: crates/ui-egui/src/workspace/shortcuts.rs
 msgid "Nearest Ortho View"
 msgstr "最近的正交檢視"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Needs Support"
+msgstr "需要支撐"
 
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Needs the Open CASCADE kernel (Preferences ▸ Advanced)"
@@ -4122,6 +4354,10 @@ msgstr "以選取項目新增群組({n} 項)"
 msgid "New Pairing Key"
 msgstr "新的配對金鑰"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "新增列印板"
+
 #: crates/engine/src/cmd/file/shapr.rs
 #: crates/ui-egui/src/menubar.rs
 msgid "New Project"
@@ -4167,6 +4403,10 @@ msgstr "還沒有 Apple Pencil"
 msgid "No GitHub account? Make one free"
 msgstr "沒有 GitHub 賬戶？免費註冊"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No Holes on Their Side"
+msgstr "沒有橫向孔"
+
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "No Pencil? A mouse or trackpad works too."
 msgstr "沒有 Pencil？滑鼠或觸控板也可以。"
@@ -4188,6 +4428,10 @@ msgstr "未找到雲端儲存應用（NAS 或任何資料夾也可以）。"
 #: crates/ui-egui/src/workspace/viewport/in_place.rs
 msgid "No fonts found"
 msgstr "未找到字型"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No gap at all"
+msgstr "完全沒有間隙"
 
 #: crates/ui-egui/src/workspace/history.rs
 msgid "No history step matches"
@@ -4237,6 +4481,10 @@ msgstr "沒有結果"
 msgid "No results for \"{}\""
 msgstr "沒有“{}”的結果"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "沒有空間放置擦拭塔"
+
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "No stylus yet"
 msgstr "還沒有觸控筆"
@@ -4245,14 +4493,18 @@ msgstr "還沒有觸控筆"
 msgid "No stylus? A USB-C or Bluetooth mouse works too."
 msgstr "沒有觸控筆？USB-C 或藍芽滑鼠也可以。"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No support"
+msgstr "無需支撐"
+
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Non-uniform"
 msgstr "非均勻"
 
 #: crates/ui-egui/src/workspace/measure.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
-#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "None"
 msgstr "無"
 
@@ -4329,6 +4581,10 @@ msgstr "此版本暫時沒有可用外掛。"
 msgid "Nothing logged yet."
 msgstr "還沒有任何記錄。"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "此列印板上還沒有物件"
+
 #: crates/ui-egui/src/report.rs
 msgid "Nothing sent yet. Your reports and ideas will show up here."
 msgstr "還沒有傳送過。你的報告和想法會顯示在這裡。"
@@ -4341,6 +4597,9 @@ msgstr "沒有可合併的內容"
 msgid "Nothing's backed up there yet (or it can't be reached now)"
 msgstr "那裡還沒有備份（或目前無法訪問）"
 
+msgid "OK, longest {#} mm"
+msgstr "正常，最長 {#} mm"
+
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/popups.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -4350,6 +4609,10 @@ msgstr "物件測量"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Object Shadow"
 msgstr "物體陰影"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Objects on Top of Each Other"
+msgstr "相互重疊的物件"
 
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -4457,6 +4720,9 @@ msgstr "僅限指標下的按鈕"
 msgid "Only the scene around it is made up"
 msgstr "只有周圍的場景是生成的"
 
+msgid "Only {#} mm gap"
+msgstr "間隙只有 {#} mm"
+
 #: crates/ui-egui/src/workspace/decals.rs
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 #: crates/ui-egui/src/workspace/visual.rs
@@ -4508,6 +4774,11 @@ msgstr "開放面"
 #: crates/ui-egui/src/report.rs
 msgid "Open Issue to Paste"
 msgstr "開啟議題並貼上"
+
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/panels/titlebar.rs
+msgid "Open Print…"
+msgstr "開啟列印…"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Open Projects to put this in a new folder"
@@ -4578,6 +4849,7 @@ msgstr "ShapeCraft 獨有的選項。"
 msgid "Or drag the arrow on the dashed circle"
 msgstr "或拖動虛線圓上的箭頭"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
 msgid "Orange"
@@ -4593,7 +4865,7 @@ msgstr "旋轉："
 
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/drawings.rs
-#: crates/ui-egui/src/workspace/step_card.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Orientation"
 msgstr "方向"
 
@@ -4608,6 +4880,10 @@ msgstr "原點"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Orthographic"
 msgstr "正交"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Other"
+msgstr "其他"
 
 #: crates/ui-egui/src/cloud.rs
 msgid "Other computers"
@@ -4628,6 +4904,14 @@ msgstr "輸出格式"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Overflow"
 msgstr "溢出"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overhang"
+msgstr "懸垂"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overlap by {#} mm"
+msgstr "重疊 {#} mm"
 
 #: crates/ui-egui/src/workspace/export.rs
 msgid "PDF from Drawing"
@@ -4682,6 +4966,10 @@ msgstr "Parasolid（二進位制）"
 #: crates/ui-egui/src/menubar.rs
 msgid "Parasolid file…"
 msgstr "Parasolid 檔案…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Parts printed apart come out a little bigger. Give parts that slide, turn or snap together about {#} mm, or mark a fit you meant."
+msgstr "分開列印的零件會略微變大。需要滑動、轉動或卡扣的零件請留約 {#} mm 間隙，或將其標記為有意的配合。"
 
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/menubar.rs
@@ -4954,6 +5242,7 @@ msgstr "固定並始終顯示"
 msgid "Pinch"
 msgstr "捏合"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Pink"
 msgstr "粉紅色"
@@ -5070,6 +5359,21 @@ msgstr "平面和軸"
 msgid "Plastic"
 msgstr "塑膠"
 
+#: crates/doc/src/project.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate"
+msgstr "熱床"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "列印板 {#}"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "列印板"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Plugins"
 msgstr "外掛"
@@ -5090,6 +5394,7 @@ msgid "Point-to-Point Distance"
 msgstr "點到點距離"
 
 #: crates/ui-egui/src/workspace/area.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Points"
 msgstr "點"
 
@@ -5182,14 +5487,44 @@ msgstr "按這個按鈕，或輸入 95 再按回車鍵：數字在每個工具�
 msgid "Preview"
 msgstr "預覽"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Price"
+msgstr "價格"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "擦拭塔空間"
+
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/workspace/actions.rs
 #: crates/ui-egui/src/workspace/panels/left_toolbar.rs
 msgid "Primitives"
 msgstr "基本體"
 
+#: crates/render/src/scene.rs
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/drawings.rs
+msgid "Print"
+msgstr "列印"
+
 msgid "Print Fit"
 msgstr "列印配合"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "分別列印其零件"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "作為一個物件列印"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer"
+msgstr "印表機"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer Name on Plate"
+msgstr "熱床上顯示印表機名稱"
 
 #: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -5317,6 +5652,7 @@ msgstr "把窄帶向上拉：它會成為底座的一部分。"
 msgid "Pure Rust: no C++ underneath to crash"
 msgstr "純 Rust：底下沒有會當掉的 C++"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Purple"
 msgstr "紫色"
@@ -5353,6 +5689,10 @@ msgstr "數量"
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "Quick Export"
 msgstr "快速匯出"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+msgid "Quick Export Selection"
+msgstr "快速匯出所選"
 
 #: crates/ui-egui/src/menubar.rs
 msgid "Quick Export to Favorite Formats"
@@ -5397,6 +5737,10 @@ msgstr "可訪問自："
 #: crates/ui-egui/src/workspace/importing.rs
 msgid "Reading the file…"
 msgstr "正在讀取檔案…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Ready to print"
+msgstr "可以列印"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Really Delete"
@@ -5458,6 +5802,7 @@ msgstr "矩形"
 msgid "Rectangle (R)"
 msgstr "矩形（R）"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
 msgid "Red"
@@ -5490,6 +5835,10 @@ msgstr "版本說明"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Remove"
 msgstr "移除"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "移除列印板"
 
 #: crates/engine/src/cmd/edit.rs
 #: crates/ui-egui/src/landing.rs
@@ -5790,6 +6139,10 @@ msgstr "STL 檔案只有數字，沒有單位；"
 msgid "STLs stay light"
 msgstr "STL 保持輕巧"
 
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Same Size Upright and Sideways"
+msgstr "直橫向大小相同"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Same projects and Recents on every computer signed in to it."
 msgstr "登入的每臺電腦上都有相同的專案和最近記錄。"
@@ -6058,9 +6411,16 @@ msgstr "選擇整段文字"
 msgid "Select a body first"
 msgstr "請先選擇一個實體"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select a body for its fixes"
+msgstr "選擇一個實體以查看修正"
+
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select a body or face to align"
 msgstr "選擇要對齊的實體或面"
+
+msgid "Select a body to lay it down another way"
+msgstr "選擇一個實體以換個方向擺放"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Select a body to split, then a face, plane or sketch line to split it with."
@@ -6133,6 +6493,10 @@ msgstr "選擇一個檢視，再開啟所需的投影。"
 msgid "Select an edge"
 msgstr "選擇一條稜邊"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "選擇一個物件以換一種方式放置"
+
 #: crates/ui-egui/src/workspace/measure.rs
 msgid "Select any item to measure."
 msgstr "選擇要測量的物件。"
@@ -6157,6 +6521,10 @@ msgstr "選擇要複製的實體或草圖"
 msgid "Select bodies to cut"
 msgstr "選取要剪下的實體"
 
+#: crates/ui-egui/src/app.rs
+msgid "Select bodies to export"
+msgstr "選擇要匯出的實體"
+
 #: crates/ui-egui/src/workspace/actions.rs
 msgid "Select bodies to isolate"
 msgstr "選擇要隔離的實體"
@@ -6172,6 +6540,10 @@ msgstr "選擇要旋轉的實體"
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to scale"
 msgstr "選擇要縮放的實體"
+
+#: crates/ui-egui/src/app.rs
+msgid "Select bodies to send to the slicer"
+msgstr "選擇要傳送到切片軟體的實體"
 
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to split"
@@ -6381,9 +6753,18 @@ msgstr "選中的面"
 msgid "Selection Extension:"
 msgstr "擴充套件選擇："
 
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Selection Only"
+msgstr "僅所選"
+
 #: crates/ui-egui/src/report.rs
 msgid "Send"
 msgstr "傳送"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Send Selection to Slicer"
+msgstr "將所選傳送到切片軟體"
 
 #: crates/ui-egui/src/report.rs
 msgid "Send along"
@@ -6392,6 +6773,13 @@ msgstr "一併傳送"
 #: crates/ui-egui/src/report.rs
 msgid "Send from the browser instead"
 msgstr "改用瀏覽器傳送"
+
+msgid "Send to Slicer"
+msgstr "傳送到切片軟體"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "傳送到 {}"
 
 #: crates/ui-egui/src/report.rs
 msgid "Sending…"
@@ -6666,6 +7054,10 @@ msgstr "顯示按鈕標籤："
 msgid "Show Pinned Measurements"
 msgstr "顯示固定的測量"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Show Plate"
+msgstr "顯示熱床"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Show Projects Folder"
 msgstr "顯示專案資料夾"
@@ -6835,6 +7227,7 @@ msgid "Skip This Version"
 msgstr "跳過此版本"
 
 #: crates/ui-egui/src/workspace/export.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Slicer"
 msgstr "切片軟體"
 
@@ -6849,6 +7242,10 @@ msgstr "槽口"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Small"
 msgstr "小"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "底面太小（加入邊緣）"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Small and portable: the road to the browser"
@@ -6877,6 +7274,10 @@ msgstr "捕捉到"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Snap to Model"
 msgstr "捕捉到模型"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Snap to Spool Colors"
+msgstr "對齊到線材顏色"
 
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Snapping Hints"
@@ -7041,6 +7442,10 @@ msgstr "開始建模，條目會顯示在這裡"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Starting…"
 msgstr "正在啟動…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Starts in Mid-Air"
+msgstr "懸空起始"
 
 msgid "Stay shown until every region is used"
 msgstr "在所有區域用完之前保持顯示"
@@ -7265,6 +7670,19 @@ msgstr "目標"
 msgid "Targets"
 msgstr "目標"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop 1 Hole"
+msgstr "將 1 個孔改為水滴形"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Teardrop Hole"
+msgstr "水滴形孔"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop {#} Holes"
+msgstr "將 {#} 個孔改為水滴形"
+
 #: crates/ui-egui/src/report.rs
 msgid "Tell us what you were doing, and we'll look into it."
 msgstr "告訴我們你當時在做什麼，我們會檢視。"
@@ -7433,6 +7851,10 @@ msgstr "與 Open CASCADE 相同"
 msgid "The second point sets how big the circle is"
 msgstr "第二個點決定圓的大小"
 
+#: crates/ui-egui/src/workspace/export.rs
+msgid "The selected body"
+msgstr "所選實體"
+
 #: crates/ui-egui/src/report.rs
 msgid "The sign-in was canceled on GitHub."
 msgstr "登入已在 GitHub 上取消。"
@@ -7464,6 +7886,9 @@ msgstr "這個厚度放不下壁。"
 #: crates/ui-egui/src/plugins.rs
 msgid "The whole picture restyled, your model included."
 msgstr "整張圖片換一種風格，包括模型。"
+
+msgid "The {#} selected bodies"
+msgstr "所選的 {#} 個實體"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Theme"
@@ -7500,6 +7925,14 @@ msgstr "無法連線這些輪廓。請檢查它們是否相交。"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Thickness"
 msgstr "厚度"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thin Walls"
+msgstr "薄壁"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thinnest Wall"
+msgstr "最薄壁厚"
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Third Angle"
@@ -7614,6 +8047,10 @@ msgstr "三指輕掃"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Through All"
 msgstr "貫穿"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Time (rough)"
+msgstr "時間（粗估）"
 
 #: crates/doc/src/lib.rs
 msgid "Tinted"
@@ -7827,6 +8264,10 @@ msgstr "轉動檢視，繪製時也可以（手指只移動檢視）。"
 msgid "Turn the view."
 msgstr "轉動檢視。"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Turned for printing"
+msgstr "已為列印旋轉"
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Turned off. Turn it on to change its settings."
 msgstr "已關閉。開啟後才能更改它的設定。"
@@ -7964,7 +8405,7 @@ msgstr "合併、減去、相交"
 
 #: crates/engine/src/cmd/edit.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/drawings.rs
+#: crates/ui-egui/src/workspace/commands.rs
 msgid "Units"
 msgstr "單位"
 
@@ -8031,6 +8472,13 @@ msgstr "更新："
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Upper Limit"
 msgstr "上限"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "使用列印配置"
+
+msgid "Use Print Orientation"
+msgstr "使用列印方向"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Use Prompt"
@@ -8214,6 +8662,10 @@ msgstr "請等待當前匯入完成"
 msgid "Waiting for you to approve it…"
 msgstr "等待你批准…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Warn"
+msgstr "提醒"
+
 #: crates/ui-egui/src/workspace/import_prefs.rs
 msgid "Warning: Some Geometry May Not Import Cleanly"
 msgstr "注意：部分幾何可能無法完好匯入"
@@ -8270,6 +8722,10 @@ msgstr "當我按 {}、關閉專案或退出時"
 msgid "Where should your projects live?"
 msgstr "你的專案放在哪裡？"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "放得下的地方"
+
 #: crates/ui-egui/src/onboarding.rs
 msgid "Which device do you want to use for modeling?"
 msgstr "你想用什麼裝置建模？"
@@ -8283,6 +8739,7 @@ msgstr "整張圖片"
 msgid "Why a choice? No single point of failure: if one kernel stalls, breaks or changes course, ShapeCraft carries on with the other. And no one library decides what ShapeCraft can become."
 msgstr "為什麼可以選？沒有單點故障：如果一個核心停滯或改變方向，ShapeCraft 會用另一個繼續。也沒有哪個庫能獨自決定 ShapeCraft 的未來。"
 
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Width"
 msgstr "寬度"
@@ -8381,6 +8838,7 @@ msgstr "Y 形過渡尚未實現"
 msgid "YZ Plane"
 msgstr "YZ 平面"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Yellow"
 msgstr "黃色"
@@ -8527,9 +8985,17 @@ msgstr "交叉"
 msgid "development build"
 msgstr "開發版"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "放不下"
+
 #: crates/ui-egui/src/workspace/area.rs
 msgid "fully included"
 msgstr "完全包含"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "height {#} mm · on plate {#} cm²"
+msgstr "高度 {#} mm · 接觸熱床 {#} cm²"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "in your cloud storage, a NAS or another drive, kept up to date."
@@ -8615,9 +9081,17 @@ msgstr "該服務"
 msgid "the view couldn't be rendered"
 msgstr "無法渲染檢視"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "too big"
+msgstr "過大"
+
 #: crates/ui-egui/src/tutorials.rs
 msgid "type "
 msgstr "輸入 "
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "最長 {#} mm"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "with an update downloaded"
@@ -8639,6 +9113,12 @@ msgstr "{#} 條軸"
 
 msgid "{#} bodies"
 msgstr "{#} 個實體"
+
+msgid "{#} cm² support"
+msgstr "支撐 {#} cm²"
+
+msgid "{#} colors, {#} slots"
+msgstr "{#} 種顏色，{#} 個槽位"
 
 msgid "{#} curves"
 msgstr "{#} 條曲線"
@@ -8679,11 +9159,23 @@ msgstr "{#} / {#} 項建模檢查透過"
 msgid "{#} open ends"
 msgstr "{#} 個開放端點"
 
+msgid "{#} over {#}"
+msgstr "{#} 個超過 {#}"
+
+msgid "{#} over {#} mm"
+msgstr "{#} 處超過 {#} mm"
+
+msgid "{#} parts"
+msgstr "{#} 個零件"
+
 msgid "{#} pictures, kept on this computer"
 msgstr "{#} 張圖片，儲存在這臺電腦上"
 
 msgid "{#} planes"
 msgstr "{#} 個平面"
+
+msgid "{#} plates full"
+msgstr "{#} 個列印板已滿"
 
 msgid "{#} points"
 msgstr "{#} 個點"
@@ -8694,12 +9186,24 @@ msgstr "{#} 條回覆"
 msgid "{#} sketches"
 msgstr "{#} 個草圖"
 
+msgid "{#} things to check"
+msgstr "{#} 項需要檢查"
+
+msgid "{#} too big"
+msgstr "{#} 個過大"
+
+msgid "{#} too snug"
+msgstr "{#} 處太緊"
+
 msgid "{#} with limits"
 msgstr "{#} 項有限制"
 
 #: crates/ui-egui/src/landing.rs
 msgid "{n} min"
 msgstr "{n} 分鐘"
+
+msgid "{} + {#} parts"
+msgstr "{} + {#} 個零件"
 
 #: crates/ui-egui/src/landing.rs
 msgid "{} Backup"
@@ -8799,461 +9303,3 @@ msgstr "✓ 修改日期"
 #: crates/ui-egui/src/landing.rs
 msgid "✓ Name"
 msgstr "✓ 名稱"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print"
-msgstr "列印"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Open Print…"
-msgstr "開啟列印…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Exit Print"
-msgstr "結束列印"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Printer"
-msgstr "印表機"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Custom size"
-msgstr "自訂尺寸"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Depth"
-msgstr "深度"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Show Plate"
-msgstr "顯示熱床"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Printer Name on Plate"
-msgstr "熱床上顯示印表機名稱"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Layer Lines"
-msgstr "層紋"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Checks"
-msgstr "檢查"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Needs Support"
-msgstr "需要支撐"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Long Bridges"
-msgstr "長橋接"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Starts in Mid-Air"
-msgstr "懸空起始"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Thin Walls"
-msgstr "薄壁"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Gaps That Close"
-msgstr "會封死的縫隙"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Tight Fits"
-msgstr "過緊配合"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fits"
-msgstr "可放下"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plate"
-msgstr "熱床"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Overhang"
-msgstr "懸垂"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Bridge"
-msgstr "橋接"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Thinnest Wall"
-msgstr "最薄壁厚"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Narrowest Gap"
-msgstr "最小間隙"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Layer Height"
-msgstr "層高"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "OK, longest {#} mm"
-msgstr "正常，最長 {#} mm"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} over {#} mm"
-msgstr "{#} 處超過 {#} mm"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} under {#} mm"
-msgstr "{#} 處小於 {#} mm"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} ({#} overlap)"
-msgstr "{#}（{#} 處重疊）"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} too big"
-msgstr "{#} 個過大"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "too big"
-msgstr "過大"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select a body to lay it down another way"
-msgstr "選擇一個實體以換個方向擺放"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Find Best Orientation"
-msgstr "尋找最佳方向"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No support"
-msgstr "無需支撐"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} cm² support"
-msgstr "支撐 {#} cm²"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "height {#} mm · on plate {#} cm²"
-msgstr "高度 {#} mm · 接觸熱床 {#} cm²"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a Face…"
-msgstr "點擊一個面…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Lay on Face"
-msgstr "以面放置"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "As Modelled"
-msgstr "按建模方向"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a flat face to lay the body on"
-msgstr "點擊一個平面，把實體放在它上面"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fixes"
-msgstr "修正"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No Holes on Their Side"
-msgstr "沒有橫向孔"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop 1 Hole"
-msgstr "將 1 個孔改為水滴形"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop {#} Holes"
-msgstr "將 {#} 個孔改為水滴形"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer the Base (Elephant's Foot)"
-msgstr "底邊倒角（象腳）"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select a body for its fixes"
-msgstr "選擇一個實體以查看修正"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Make a Fit Test"
-msgstr "產生配合測試件"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Colors"
-msgstr "顏色"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Custom color"
-msgstr "自訂顏色"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Snap to Spool Colors"
-msgstr "對齊到線材顏色"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament Colors"
-msgstr "線材顏色"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Estimate"
-msgstr "估算"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament"
-msgstr "線材"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Price"
-msgstr "價格"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Infill"
-msgstr "填充"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Cost"
-msgstr "成本"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Time (rough)"
-msgstr "時間（粗估）"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send to Slicer"
-msgstr "傳送到切片軟體"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Export Selection…"
-msgstr "匯出所選…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Quick Export Selection"
-msgstr "快速匯出所選"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send Selection to Slicer"
-msgstr "將所選傳送到切片軟體"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select bodies to export"
-msgstr "選擇要匯出的實體"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select bodies to send to the slicer"
-msgstr "選擇要傳送到切片軟體的實體"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Selection Only"
-msgstr "僅所選"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "The selected body"
-msgstr "所選實體"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "The {#} selected bodies"
-msgstr "所選的 {#} 個實體"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Use Print Orientation"
-msgstr "使用列印方向"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Laid on the plate as in the Print workspace"
-msgstr "按列印工作區的方式擺在熱床上"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop Hole"
-msgstr "水滴形孔"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Base Chamfer"
-msgstr "底邊倒角"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fit Test"
-msgstr "配合測試"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Other"
-msgstr "其他"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send to {}"
-msgstr "傳送到 {}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Ready to print"
-msgstr "可以列印"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "1 thing to check"
-msgstr "1 項需要檢查"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} things to check"
-msgstr "{#} 項需要檢查"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Turned for printing"
-msgstr "已為列印旋轉"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "As modelled"
-msgstr "依建模方向"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Interface Size"
-msgstr "介面大小"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "How big buttons and panels are, against the size picked for this screen."
-msgstr "按鈕和面板相對於為此螢幕選定大小的尺寸。"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Same Size Upright and Sideways"
-msgstr "直橫向大小相同"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "2 Points"
-msgstr "兩點"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Bounding Box"
-msgstr "邊界框"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "2-Point Circle (C)"
-msgstr "兩點圓 (C)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click the two ends of a diameter"
-msgstr "點按直徑的兩端"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "3-Point Circle (C)"
-msgstr "三點圓 (C)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click two opposite corners of the box it fits in"
-msgstr "點按其外框的兩個對角"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer Sketch"
-msgstr "草圖倒角"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Drag the arrow to set the distance; click corners to add or take them away."
-msgstr "拖移箭頭設定距離；點按角來加入或移除。"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer cuts corners inside a sketch: start one first"
-msgstr "倒角會切掉草圖中的角：請先開始一個草圖"
-
-#: crates/engine/src/cmd/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plates"
-msgstr "列印板"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "New Plate"
-msgstr "新增列印板"
-
-#: crates/doc/src/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plate {#}"
-msgstr "列印板 {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Wherever It Fits"
-msgstr "放得下的地方"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Let Its Objects Go Anywhere"
-msgstr "讓其中物件隨意放置"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Remove Plate"
-msgstr "移除列印板"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Nothing on this plate yet"
-msgstr "此列印板上還沒有物件"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "doesn't fit"
-msgstr "放不下"
-
-msgid "{#} parts"
-msgstr "{#} 個零件"
-
-msgid "{} + {#} parts"
-msgstr "{} + {#} 個零件"
-
-msgid "{#} colors, {#} slots"
-msgstr "{#} 種顏色，{#} 個槽位"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No room left for the prime tower"
-msgstr "沒有空間放置擦拭塔"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print as One Object"
-msgstr "作為一個物件列印"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print Its Parts Separately"
-msgstr "分別列印其零件"
-
-#: crates/engine/src/cmd/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Best Orientation for Everything"
-msgstr "全部使用最佳方向"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Arrange All Plates Again"
-msgstr "重新排列所有列印板"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Small Footprint (Add a Brim)"
-msgstr "底面太小（加入邊緣）"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Colors per Plate"
-msgstr "每個列印板的顏色"
-
-msgid "{#} over {#}"
-msgstr "{#} 個超過 {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Prime Tower Room"
-msgstr "擦拭塔空間"
-
-msgid "{#} plates full"
-msgstr "{#} 個列印板已滿"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament Slots"
-msgstr "線材槽位"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select an object to lay it down another way"
-msgstr "選擇一個物件以換一種方式放置"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a flat face to lay the object on"
-msgstr "點按一個平面作為物件的底面"
-
-#: crates/ui-egui/src/workspace/export.rs
-msgid "Use Print Layout"
-msgstr "使用列印配置"
-
-#: crates/ui-egui/src/workspace/export.rs
-msgid "Laid on the plates as in the Print workspace"
-msgstr "按列印工作區的樣子放在列印板上"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "up to {#} mm"
-msgstr "最長 {#} mm"

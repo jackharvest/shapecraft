@@ -36,6 +36,11 @@ pub struct PrintSettings {
     pub joined: Vec<(ItemId, ItemId)>,
     /// Bodies that print as their own object even though they'd join another on their own (an inlay printed apart).
     pub apart: Vec<ItemId>,
+    /// Objects put down by hand on the plate they're kept on: (main body, [x, y of its footprint's middle in the
+    /// plate's own frame, quarter turns on the plate]). Only for an object with a pin.
+    pub spots: Vec<(ItemId, [f64; 3])>,
+    /// Pairs of bodies whose snug fit (or overlap) was meant: the Print checks don't warn about them.
+    pub fits_meant: Vec<(ItemId, ItemId)>,
 }
 
 impl PrintSettings {
@@ -62,14 +67,45 @@ impl PrintSettings {
         self.pins.iter().find(|(id, _)| *id == root).map(|(_, p)| *p as usize)
     }
 
-    /// Keeps an object on a plate (`None`: wherever it fits).
+    /// Keeps an object on a plate (`None`: wherever it fits). Where it was put down by hand is forgotten.
     pub fn set_pin(&mut self, root: ItemId, plate: Option<usize>) {
         self.pins.retain(|(id, _)| *id != root);
+        self.spots.retain(|(id, _)| *id != root);
         if let Some(p) = plate.filter(|p| *p < MAX_PLATES) {
             self.pins.push((root, p as u32));
             while self.plates.len() <= p {
                 self.plates.push(PlateSpec::default());
             }
+        }
+    }
+
+    /// Where an object was put down by hand on its plate: its footprint's middle (plate frame) and whether it's
+    /// turned a quarter.
+    pub fn spot(&self, root: ItemId) -> Option<([f64; 2], bool)> {
+        self.pin(root)?;
+        self.spots.iter().find(|(id, _)| *id == root).map(|(_, s)| ([s[0], s[1]], s[2].rem_euclid(2.0) >= 0.5))
+    }
+
+    /// Puts an object down by hand: kept on `plate` with its footprint's middle at `at` (plate frame).
+    pub fn set_spot(&mut self, root: ItemId, plate: usize, at: [f64; 2], turned: bool) {
+        if plate >= MAX_PLATES || !at.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        self.set_pin(root, Some(plate));
+        if self.spots.len() < MAX_POSES {
+            self.spots.push((root, [at[0], at[1], if turned { 1.0 } else { 0.0 }]));
+        }
+    }
+
+    /// Whether the fit between two bodies was marked as meant.
+    pub fn fit_meant(&self, a: ItemId, b: ItemId) -> bool {
+        self.fits_meant.iter().any(|(x, y)| (*x, *y) == (a, b) || (*x, *y) == (b, a))
+    }
+
+    pub fn set_fit_meant(&mut self, a: ItemId, b: ItemId, meant: bool) {
+        self.fits_meant.retain(|(x, y)| !((*x, *y) == (a, b) || (*x, *y) == (b, a)));
+        if meant && a != b && self.fits_meant.len() < MAX_POSES {
+            self.fits_meant.push((a, b));
         }
     }
 
@@ -97,6 +133,8 @@ impl PrintSettings {
         if i < self.plates.len() {
             self.plates.remove(i);
         }
+        let gone: Vec<ItemId> = self.pins.iter().filter(|(_, p)| *p as usize == i).map(|(id, _)| *id).collect();
+        self.spots.retain(|(id, _)| !gone.contains(id));
         self.pins.retain(|(_, p)| *p as usize != i);
         for (_, p) in &mut self.pins {
             if *p as usize > i {
@@ -129,6 +167,11 @@ impl PrintSettings {
         self.joined.truncate(MAX_POSES);
         self.apart.retain(|a| alive(*a));
         self.apart.truncate(MAX_POSES);
+        let pinned: Vec<ItemId> = self.pins.iter().map(|(id, _)| *id).collect();
+        self.spots.retain(|(id, s)| alive(*id) && pinned.contains(id) && s.iter().all(|v| v.is_finite()));
+        self.spots.truncate(MAX_POSES);
+        self.fits_meant.retain(|(a, b)| alive(*a) && alive(*b) && a != b);
+        self.fits_meant.truncate(MAX_POSES);
         self
     }
 }
@@ -183,5 +226,23 @@ mod tests {
         assert!(p.joined.is_empty() && p.apart == vec![ItemId(7)]);
         let p = p.sanitized(|id| id != ItemId(7));
         assert!(p.apart.is_empty());
+    }
+
+    #[test]
+    fn a_spot_set_by_hand_keeps_its_plate_and_goes_with_it() {
+        let mut p = PrintSettings::default();
+        p.set_spot(ItemId(1), 1, [40.0, 60.0], true);
+        assert_eq!(p.pin(ItemId(1)), Some(1));
+        assert_eq!(p.spot(ItemId(1)), Some(([40.0, 60.0], true)));
+        // Sent to another plate from the menu: the spot was for the old one.
+        p.set_pin(ItemId(1), Some(0));
+        assert_eq!(p.spot(ItemId(1)), None);
+        p.set_spot(ItemId(1), 1, [10.0, 20.0], false);
+        p.remove_plate(1);
+        assert!(p.spots.is_empty() && p.pin(ItemId(1)).is_none());
+        p.set_fit_meant(ItemId(2), ItemId(3), true);
+        assert!(p.fit_meant(ItemId(3), ItemId(2)));
+        p.set_fit_meant(ItemId(3), ItemId(2), false);
+        assert!(p.fits_meant.is_empty());
     }
 }

@@ -129,9 +129,18 @@ msgstr "1 ответ"
 msgid "1 sketch"
 msgstr "1 эскиз"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "1 thing to check"
+msgstr "Проверьте 1 пункт"
+
 #: crates/ui-egui/src/report.rs
 msgid "1. Draw a rectangle\n2. Extrude it 10 mm\n3. …"
 msgstr "1. Нарисовать прямоугольник\n2. Выдавить на 10 мм\n3. …"
+
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/toolbar.rs
+msgid "2 Points"
+msgstr "2 точки"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -142,6 +151,10 @@ msgstr "Осевая по 2 линиям"
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "2-Point Centerline"
 msgstr "Осевая по 2 точкам"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "2-Point Circle (C)"
+msgstr "Окружность по 2 точкам (C)"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -171,6 +184,10 @@ msgstr "Угол по 3 точкам"
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "3-Point Arc (A)"
 msgstr "Дуга по 3 точкам (A)"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "3-Point Circle (C)"
+msgstr "Окружность по 3 точкам (C)"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -576,6 +593,11 @@ msgstr "Выбор областью"
 msgid "Area Selection."
 msgstr "Выбор областью."
 
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Arrange All Plates Again"
+msgstr "Заново расставить все столы"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Arris parity"
 msgstr "Сравнение Arris"
@@ -586,6 +608,18 @@ msgstr "Стрелки сдвигают на 1 мм или 1° (⇧ 10)"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Arrow keys nudge Move/Rotate 1 mm or 1° (⇧ 10)"
 msgstr "Стрелки сдвигают/поворачивают на 1 мм или 1° (⇧ 10)"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Meant"
+msgstr "Как задумано"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As Modelled"
+msgstr "Как в модели"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "As modelled"
+msgstr "Как в модели"
 
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/updates.rs
@@ -741,6 +775,11 @@ msgstr "Копии здесь не меняют: сначала восстано
 msgid "Bakes every step so far into one. Sketches stop driving bodies, and the steps can't be edited again once the project is closed."
 msgstr "Объединяет все шаги в один. Эскизы больше не управляют телами, а после закрытия проекта шаги нельзя изменить."
 
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Base Chamfer"
+msgstr "Фаска основания"
+
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Base Diameter"
 msgstr "Диаметр основания"
@@ -762,6 +801,11 @@ msgstr "Станет публичным обращением на GitHub ShapeCr
 msgid "Best Available"
 msgstr "Лучшее доступное"
 
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Best Orientation for Everything"
+msgstr "Лучшая ориентация для всего"
+
 #: crates/ui-egui/src/workspace/export.rs
 msgid "Binary"
 msgstr "Двоичный"
@@ -778,6 +822,7 @@ msgstr "Чёрно-белая сцена"
 msgid "Blend one shape into another"
 msgstr "Плавно перейти от одной формы к другой"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Blue"
@@ -845,11 +890,20 @@ msgstr "Внизу вида"
 msgid "Boundary Profiles"
 msgstr "Граничные профили"
 
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/toolbar.rs
+msgid "Bounding Box"
+msgstr "Ограничивающий прямоугольник"
+
 #: crates/engine/src/history.rs
 #: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/backup.rs
 msgid "Box"
 msgstr "Параллелепипед"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Bridge"
+msgstr "Мост"
 
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Bright Exhibition Space"
@@ -973,10 +1027,22 @@ msgid "Chain"
 msgstr "Цепочка"
 
 #: crates/engine/src/cmd/model/mod.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/engine/src/history.rs
-#: crates/kernel/src/lib.rs
 msgid "Chamfer"
 msgstr "Фаска"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Chamfer Sketch"
+msgstr "Фаска в эскизе"
+
+#: crates/ui-egui/src/workspace/start_tool.rs
+msgid "Chamfer cuts corners inside a sketch: start one first"
+msgstr "Фаска срезает углы в эскизе: сначала начните эскиз"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Chamfer the Base (Elephant's Foot)"
+msgstr "Фаска по основанию (слоновья нога)"
 
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
@@ -990,6 +1056,7 @@ msgid "Chamfer/Fillet (F)"
 msgstr "Фаска/Скругление (F)"
 
 #: crates/ui-egui/src/workspace/mod.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Change"
 msgstr "Изменить"
@@ -1046,6 +1113,10 @@ msgstr "Проверка обновлений…"
 msgid "Checking…"
 msgstr "Проверка…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Checks"
+msgstr "Проверки"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Choose a Folder…"
 msgstr "Выбрать папку…"
@@ -1094,7 +1165,7 @@ msgstr "Выбрано: {}"
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/sketch.rs
 msgid "Circle"
 msgstr "Окружность"
 
@@ -1143,6 +1214,10 @@ msgstr "Лак"
 msgid "Click"
 msgstr "Щелчок"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a Face…"
+msgstr "Щёлкните грань…"
+
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click a circle"
 msgstr "Щёлкните окружность"
@@ -1165,6 +1240,13 @@ msgstr "Щёлкните грань, чтобы начать. Enter заверш
 
 msgid "Click a face, the grid or the origin to place it"
 msgstr "Щёлкните грань, сетку или начало координат, чтобы разместить"
+
+msgid "Click a flat face to lay the body on"
+msgstr "Щёлкните плоскую грань, на которую положить тело"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Click a flat face to lay the object on"
+msgstr "Щёлкните плоскую грань, на которую лечь объекту"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click a line or an arc near an end to grow it to the next curve. Return keeps it; Escape takes it all back."
@@ -1304,6 +1386,10 @@ msgid "Click the two end centers, then pull out the radius. Type to set the leng
 msgstr "Щёлкните центры обоих концов и вытяните радиус. Введите числа, чтобы задать длину и радиус"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Click the two ends of a diameter"
+msgstr "Щёлкните по двум концам диаметра"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click the two ends of the arc, then a third point to shape the curve. Return finishes it."
 msgstr "Щёлкните концы дуги, затем третью точку для её формы. Enter завершает."
 
@@ -1312,6 +1398,7 @@ msgid "Click three points on faces"
 msgstr "Щёлкните три точки на гранях"
 
 #: crates/ui-egui/src/workspace/annotate.rs
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click three points on the circle"
 msgstr "Щёлкните три точки на окружности"
 
@@ -1338,6 +1425,10 @@ msgstr "Щёлкните два угла или конца"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click two edges; the centerline runs between them"
 msgstr "Щёлкните два ребра; осевая пройдёт между ними"
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Click two opposite corners of the box it fits in"
+msgstr "Щёлкните по двум противоположным углам рамки, в которую он вписан"
 
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Click two parallel edges"
@@ -1421,6 +1512,14 @@ msgstr "Цвет"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Colored Mood"
 msgstr "Цветное настроение"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors"
+msgstr "Цвета"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Colors per Plate"
+msgstr "Цветов на стол"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Coming from another CAD"
@@ -1582,6 +1681,10 @@ msgstr "Угол"
 msgid "Corner Type"
 msgstr "Тип угла"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Cost"
+msgstr "Стоимость"
+
 #: crates/ui-egui/src/backup.rs
 msgid "Couldn't back up: {}"
 msgstr "Не удалось сделать копию: {}"
@@ -1705,9 +1808,9 @@ msgstr "Анализ кривых"
 msgid "Curves"
 msgstr "Кривые"
 
+#: crates/engine/src/print/printers.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/workspace/export.rs
-#: crates/ui-egui/src/workspace/import_prefs.rs
 msgid "Custom"
 msgstr "Свой"
 
@@ -1722,6 +1825,14 @@ msgstr "Своя длина"
 #: crates/ui-egui/src/app.rs
 msgid "Custom Material"
 msgstr "Свой материал"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom color"
+msgstr "Свой цвет"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Custom size"
+msgstr "Свой размер"
 
 #: crates/engine/src/thread.rs
 msgid "Custom: 90°, in"
@@ -1929,6 +2040,10 @@ msgstr "Удалится через {#} дн."
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Density"
 msgstr "Плотность"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Depth"
+msgstr "Глубина"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Describe a scene and get a picture of your model in it."
@@ -2153,6 +2268,10 @@ msgid "Drag right to select "
 msgstr "Потяните вправо, чтобы выбрать "
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+msgid "Drag the arrow to set the distance; click corners to add or take them away."
+msgstr "Перетащите стрелку, чтобы задать расстояние; щёлкайте углы, чтобы добавить или убрать их."
+
+#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Drag the arrow to set the radius; click corners to add or take them away."
 msgstr "Потяните стрелку, чтобы задать радиус; щёлкайте углы, чтобы добавить или убрать их."
 
@@ -2307,7 +2426,7 @@ msgstr "Изменить…"
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/sketch.rs
 msgid "Ellipse"
 msgstr "Эллипс"
 
@@ -2371,6 +2490,10 @@ msgstr "Esc "
 msgid "Escape"
 msgstr "Escape"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Estimate"
+msgstr "Оценка"
+
 #: crates/ui-egui/src/tutorials.rs
 msgid "Every shape starts as a drawing. Draw a circle."
 msgstr "Любая форма начинается с рисунка. Нарисуйте окружность."
@@ -2419,6 +2542,11 @@ msgstr "Выйти из изоляции"
 msgid "Exit Measure"
 msgstr "Выйти из измерения"
 
+#: crates/ui-egui/src/workspace/panels/left_toolbar.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Exit Print"
+msgstr "Выйти из печати"
+
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Exit Screenshot"
 msgstr "Выйти из снимка"
@@ -2449,6 +2577,11 @@ msgstr "Экспорт ({#})"
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Export Drawing"
 msgstr "Экспорт чертежа"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Export Selection…"
+msgstr "Экспорт выделенного…"
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Export drawing…"
@@ -2571,6 +2704,18 @@ msgstr "Поле зрения"
 msgid "Field of View…"
 msgstr "Поле зрения…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament"
+msgstr "Филамент"
+
+#: crates/ui-egui/src/workspace/visual.rs
+msgid "Filament Colors"
+msgstr "Цвета филамента"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Filament Slots"
+msgstr "Слоты филамента"
+
 #: crates/ui-egui/src/global_menu.rs
 #: crates/ui-egui/src/landing.rs
 #: crates/ui-egui/src/menubar.rs
@@ -2658,6 +2803,10 @@ msgstr "Здесь скругления всегда идут по касате�
 msgid "Filter by:"
 msgstr "Фильтр:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Find Best Orientation"
+msgstr "Найти лучшую ориентацию"
+
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Find Open Ends"
@@ -2692,6 +2841,23 @@ msgstr "Подогнать"
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Fit Point Spline (I)"
 msgstr "Сплайн по точкам (I)"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Fit Test"
+msgstr "Тест посадки"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits"
+msgstr "Помещается"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fits Between Parts"
+msgstr "Посадки между деталями"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Fixes"
+msgstr "Исправления"
 
 #: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -2807,6 +2973,10 @@ msgstr "G2 - Кривизна"
 msgid "GPU:"
 msgstr "Видеокарта:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Gaps That Close"
+msgstr "Зазоры, которые зарастут"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "General"
 msgstr "Основные"
@@ -2916,6 +3086,7 @@ msgstr "Графика:"
 msgid "Graphite"
 msgstr "Графит"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Green"
 msgstr "Зелёный"
@@ -2958,6 +3129,7 @@ msgid "Healing"
 msgstr "Исправление"
 
 #: crates/engine/src/history.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Height"
 msgstr "Высота"
@@ -3040,6 +3212,10 @@ msgstr "Горячие клавиши"
 #: crates/ui-egui/src/workspace/importing.rs
 msgid "Hover a History step to see what it made."
 msgstr "Наведите указатель на шаг истории, чтобы увидеть, что он создал."
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "How big buttons and panels are, against the size picked for this screen."
+msgstr "Размер кнопок и панелей относительно размера, подобранного для этого экрана."
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "How close our Rust kernel is to Open CASCADE"
@@ -3220,6 +3396,10 @@ msgstr "Включить материалы визуализации"
 msgid "Include X, Y, Z Deltas"
 msgstr "Включить смещения X, Y, Z"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Infill"
+msgstr "Заполнение"
+
 #: crates/report/src/draft.rs
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Input"
@@ -3253,6 +3433,10 @@ msgstr "Установлено"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Installed. Open {} and sign in."
 msgstr "Установлено. Откройте {} и войдите."
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Interface Size"
+msgstr "Размер интерфейса"
 
 #: crates/ui-egui/src/workspace/measure.rs
 msgid "Interference"
@@ -3471,6 +3655,13 @@ msgstr "Сочетания клавиш:"
 msgid "Keyboard Shortcuts…"
 msgstr "Сочетания клавиш…"
 
+msgid "Laid on the plate as in the Print workspace"
+msgstr "Положено на стол, как в разделе «Печать»"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Laid on the plates as in the Print workspace"
+msgstr "Разложено по столам, как в режиме печати"
+
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Landscape"
 msgstr "Альбомная"
@@ -3499,6 +3690,18 @@ msgstr "Напоследок выберите цвет."
 #: crates/ui-egui/src/updates.rs
 msgid "Later"
 msgstr "Позже"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Lay on Face"
+msgstr "Положить на грань"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Height"
+msgstr "Высота слоя"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Layer Lines"
+msgstr "Линии слоёв"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Learn a Tool"
@@ -3539,6 +3742,10 @@ msgstr "Длина - {}"
 msgid "Length Precision"
 msgstr "Точность длин"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Let Its Objects Go Anywhere"
+msgstr "Отпустить его объекты"
+
 #: crates/doc/src/lib.rs
 #: crates/engine/src/cmd/file/drawing.rs
 #: crates/ui-egui/src/workspace/drawings.rs
@@ -3560,6 +3767,7 @@ msgid "Light Rotation"
 msgstr "Поворот света"
 
 #: crates/ui-egui/src/workspace/annotate.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Limits"
 msgstr "Пределы"
 
@@ -3664,6 +3872,10 @@ msgstr "По сечениям: цветочный горшок"
 msgid "Log"
 msgstr "Журнал"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Long Bridges"
+msgstr "Длинные мосты"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Look"
 msgstr "Вид"
@@ -3718,6 +3930,10 @@ msgstr "Сделано выбранной вами службой, на ваше
 msgid "Make Construction"
 msgstr "Сделать вспомогательным"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Make a Fit Test"
+msgstr "Сделать тест посадки"
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Make as many as your provider allows"
 msgstr "Делайте столько, сколько позволяет ваш поставщик"
@@ -3765,7 +3981,7 @@ msgstr "Как в системе либо всегда светлая или т�
 
 #: crates/engine/src/formats/fbx.rs
 #: crates/ui-egui/src/app.rs
-#: crates/ui-egui/src/workspace/visual.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Material"
 msgstr "Материал"
 
@@ -3779,6 +3995,14 @@ msgstr "Матовый"
 
 msgid "Maximum Distance"
 msgstr "Наибольшее расстояние"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Meant"
+msgstr "Задумано"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Meant like this"
+msgstr "Так задумано"
 
 #: crates/engine/src/cmd/file/measure.rs
 #: crates/kernel/src/lib.rs
@@ -4036,6 +4260,10 @@ msgstr "Имя (Я-А)"
 msgid "Name:"
 msgstr "Имя:"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Narrowest Gap"
+msgstr "Самый узкий зазор"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Navigation"
 msgstr "Навигация"
@@ -4059,6 +4287,10 @@ msgstr "Наборы навигации…"
 #: crates/ui-egui/src/workspace/shortcuts.rs
 msgid "Nearest Ortho View"
 msgstr "Ближайший прямой вид"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Needs Support"
+msgstr "Нужны поддержки"
 
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Needs the Open CASCADE kernel (Preferences ▸ Advanced)"
@@ -4122,6 +4354,10 @@ msgstr "Новая группа из выделения ({n} эл.)"
 msgid "New Pairing Key"
 msgstr "Новый ключ сопряжения"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "New Plate"
+msgstr "Новый стол"
+
 #: crates/engine/src/cmd/file/shapr.rs
 #: crates/ui-egui/src/menubar.rs
 msgid "New Project"
@@ -4167,6 +4403,10 @@ msgstr "Apple Pencil пока нет"
 msgid "No GitHub account? Make one free"
 msgstr "Нет аккаунта GitHub? Создайте бесплатно"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No Holes on Their Side"
+msgstr "Нет горизонтальных отверстий"
+
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "No Pencil? A mouse or trackpad works too."
 msgstr "Нет Pencil? Подойдёт мышь или трекпад."
@@ -4188,6 +4428,10 @@ msgstr "Программы облачного хранения не найден
 #: crates/ui-egui/src/workspace/viewport/in_place.rs
 msgid "No fonts found"
 msgstr "Шрифты не найдены"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No gap at all"
+msgstr "Зазора нет совсем"
 
 #: crates/ui-egui/src/workspace/history.rs
 msgid "No history step matches"
@@ -4237,6 +4481,10 @@ msgstr "Ничего не найдено"
 msgid "No results for \"{}\""
 msgstr "Ничего не найдено: «{}»"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No room left for the prime tower"
+msgstr "Не осталось места для черновой башни"
+
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "No stylus yet"
 msgstr "Стилуса пока нет"
@@ -4245,14 +4493,18 @@ msgstr "Стилуса пока нет"
 msgid "No stylus? A USB-C or Bluetooth mouse works too."
 msgstr "Нет стилуса? Подойдёт мышь USB-C или Bluetooth."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "No support"
+msgstr "Без поддержек"
+
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Non-uniform"
 msgstr "Неравномерный"
 
 #: crates/ui-egui/src/workspace/measure.rs
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
-#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "None"
 msgstr "Нет"
 
@@ -4329,6 +4581,10 @@ msgstr "Для этой версии пока ничего нет."
 msgid "Nothing logged yet."
 msgstr "Пока ничего не записано."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Nothing on this plate yet"
+msgstr "На этом столе пока ничего нет"
+
 #: crates/ui-egui/src/report.rs
 msgid "Nothing sent yet. Your reports and ideas will show up here."
 msgstr "Пока ничего не отправлено. Ваши обращения и идеи появятся здесь."
@@ -4341,6 +4597,9 @@ msgstr "Нечего объединять"
 msgid "Nothing's backed up there yet (or it can't be reached now)"
 msgstr "Там пока ничего не сохранено (или сейчас недоступно)"
 
+msgid "OK, longest {#} mm"
+msgstr "ОК, самый длинный {#} мм"
+
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/popups.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -4350,6 +4609,10 @@ msgstr "Размеры объекта"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Object Shadow"
 msgstr "Тень объекта"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Objects on Top of Each Other"
+msgstr "Объекты друг на друге"
 
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
@@ -4457,6 +4720,9 @@ msgstr "Только у кнопки под указателем"
 msgid "Only the scene around it is made up"
 msgstr "Выдумана только сцена вокруг"
 
+msgid "Only {#} mm gap"
+msgstr "Зазор всего {#} мм"
+
 #: crates/ui-egui/src/workspace/decals.rs
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 #: crates/ui-egui/src/workspace/visual.rs
@@ -4508,6 +4774,11 @@ msgstr "Открытые грани"
 #: crates/ui-egui/src/report.rs
 msgid "Open Issue to Paste"
 msgstr "Открыть обращение для вставки"
+
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/panels/titlebar.rs
+msgid "Open Print…"
+msgstr "Открыть печать…"
 
 #: crates/ui-egui/src/landing.rs
 msgid "Open Projects to put this in a new folder"
@@ -4578,6 +4849,7 @@ msgstr "Параметры, которые есть только в ShapeCraft."
 msgid "Or drag the arrow on the dashed circle"
 msgstr "Или потяните стрелку на пунктирной окружности"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
 msgid "Orange"
@@ -4593,7 +4865,7 @@ msgstr "Вращение:"
 
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/drawings.rs
-#: crates/ui-egui/src/workspace/step_card.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Orientation"
 msgstr "Ориентация"
 
@@ -4608,6 +4880,10 @@ msgstr "Начало координат"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Orthographic"
 msgstr "Ортогональный"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Other"
+msgstr "Другие"
 
 #: crates/ui-egui/src/cloud.rs
 msgid "Other computers"
@@ -4628,6 +4904,14 @@ msgstr "Формат вывода"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Overflow"
 msgstr "Переполнение"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overhang"
+msgstr "Нависание"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Overlap by {#} mm"
+msgstr "Перекрываются на {#} мм"
 
 #: crates/ui-egui/src/workspace/export.rs
 msgid "PDF from Drawing"
@@ -4682,6 +4966,10 @@ msgstr "Parasolid (двоичный)"
 #: crates/ui-egui/src/menubar.rs
 msgid "Parasolid file…"
 msgstr "Файл Parasolid…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Parts printed apart come out a little bigger. Give parts that slide, turn or snap together about {#} mm, or mark a fit you meant."
+msgstr "Детали, напечатанные отдельно, выходят чуть больше. Оставьте около {#} мм деталям, которые скользят, вращаются или защёлкиваются, или отметьте посадку как задуманную."
 
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/menubar.rs
@@ -4954,6 +5242,7 @@ msgstr "Закрепить и показывать всегда"
 msgid "Pinch"
 msgstr "Щипок"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Pink"
 msgstr "Розовый"
@@ -5070,6 +5359,21 @@ msgstr "Плоскости и оси"
 msgid "Plastic"
 msgstr "Пластик"
 
+#: crates/doc/src/project.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate"
+msgstr "Стол"
+
+#: crates/doc/src/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plate {#}"
+msgstr "Стол {#}"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Plates"
+msgstr "Столы"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Plugins"
 msgstr "Плагины"
@@ -5090,6 +5394,7 @@ msgid "Point-to-Point Distance"
 msgstr "Расстояние точка-точка"
 
 #: crates/ui-egui/src/workspace/area.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Points"
 msgstr "Точки"
 
@@ -5182,14 +5487,44 @@ msgstr "Нажмите эту кнопку или введите 95 и нажм�
 msgid "Preview"
 msgstr "Просмотр"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Price"
+msgstr "Цена"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Prime Tower Room"
+msgstr "Место для черновой башни"
+
 #: crates/engine/src/cmd/model/mod.rs
 #: crates/ui-egui/src/workspace/actions.rs
 #: crates/ui-egui/src/workspace/panels/left_toolbar.rs
 msgid "Primitives"
 msgstr "Примитивы"
 
+#: crates/render/src/scene.rs
+#: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/drawings.rs
+msgid "Print"
+msgstr "Печать"
+
 msgid "Print Fit"
 msgstr "Зазор для печати"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print Its Parts Separately"
+msgstr "Печатать его части отдельно"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Print as One Object"
+msgstr "Печатать как один объект"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer"
+msgstr "Принтер"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Printer Name on Plate"
+msgstr "Название принтера на столе"
 
 #: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -5317,6 +5652,7 @@ msgstr "Потяните полосу вверх: она станет часть
 msgid "Pure Rust: no C++ underneath to crash"
 msgstr "Чистый Rust: под ним нет C++, который может упасть"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Purple"
 msgstr "Фиолетовый"
@@ -5353,6 +5689,10 @@ msgstr "Количество"
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
 msgid "Quick Export"
 msgstr "Быстрый экспорт"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+msgid "Quick Export Selection"
+msgstr "Быстрый экспорт выделенного"
 
 #: crates/ui-egui/src/menubar.rs
 msgid "Quick Export to Favorite Formats"
@@ -5397,6 +5737,10 @@ msgstr "Доступно с:"
 #: crates/ui-egui/src/workspace/importing.rs
 msgid "Reading the file…"
 msgstr "Чтение файла…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Ready to print"
+msgstr "Готово к печати"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Really Delete"
@@ -5458,6 +5802,7 @@ msgstr "Прямоугольник"
 msgid "Rectangle (R)"
 msgstr "Прямоугольник (R)"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
 msgid "Red"
@@ -5490,6 +5835,10 @@ msgstr "Заметки о версии"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Remove"
 msgstr "Удалить"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Remove Plate"
+msgstr "Удалить стол"
 
 #: crates/engine/src/cmd/edit.rs
 #: crates/ui-egui/src/landing.rs
@@ -5790,6 +6139,10 @@ msgstr "В файлах STL только числа без единиц;"
 msgid "STLs stay light"
 msgstr "STL остаются лёгкими"
 
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Same Size Upright and Sideways"
+msgstr "Одинаковый размер вертикально и горизонтально"
+
 #: crates/ui-egui/src/setup.rs
 msgid "Same projects and Recents on every computer signed in to it."
 msgstr "Те же проекты и недавние на каждом подключённом компьютере."
@@ -6058,9 +6411,16 @@ msgstr "Выбрать весь текст"
 msgid "Select a body first"
 msgstr "Сначала выберите тело"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select a body for its fixes"
+msgstr "Выберите тело для исправлений"
+
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select a body or face to align"
 msgstr "Выберите тело или грань для выравнивания"
+
+msgid "Select a body to lay it down another way"
+msgstr "Выберите тело, чтобы положить его иначе"
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Select a body to split, then a face, plane or sketch line to split it with."
@@ -6133,6 +6493,10 @@ msgstr "Выберите вид и включите нужные проекци�
 msgid "Select an edge"
 msgstr "Выберите ребро"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Select an object to lay it down another way"
+msgstr "Выберите объект, чтобы положить его иначе"
+
 #: crates/ui-egui/src/workspace/measure.rs
 msgid "Select any item to measure."
 msgstr "Выберите, что измерить."
@@ -6157,6 +6521,10 @@ msgstr "Выберите тела или эскизы для копирован�
 msgid "Select bodies to cut"
 msgstr "Выберите тела для вырезания"
 
+#: crates/ui-egui/src/app.rs
+msgid "Select bodies to export"
+msgstr "Выберите тела для экспорта"
+
 #: crates/ui-egui/src/workspace/actions.rs
 msgid "Select bodies to isolate"
 msgstr "Выберите тела для изоляции"
@@ -6172,6 +6540,10 @@ msgstr "Выберите тела для поворота"
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to scale"
 msgstr "Выберите тела для масштаба"
+
+#: crates/ui-egui/src/app.rs
+msgid "Select bodies to send to the slicer"
+msgstr "Выберите тела для слайсера"
 
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to split"
@@ -6381,9 +6753,18 @@ msgstr "Выбранные грани"
 msgid "Selection Extension:"
 msgstr "Расширение выбора:"
 
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Selection Only"
+msgstr "Только выделенное"
+
 #: crates/ui-egui/src/report.rs
 msgid "Send"
 msgstr "Отправить"
+
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Send Selection to Slicer"
+msgstr "Отправить выделенное в слайсер"
 
 #: crates/ui-egui/src/report.rs
 msgid "Send along"
@@ -6392,6 +6773,13 @@ msgstr "Приложить"
 #: crates/ui-egui/src/report.rs
 msgid "Send from the browser instead"
 msgstr "Отправить через браузер"
+
+msgid "Send to Slicer"
+msgstr "Отправить в слайсер"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Send to {}"
+msgstr "Отправить в {}"
 
 #: crates/ui-egui/src/report.rs
 msgid "Sending…"
@@ -6666,6 +7054,10 @@ msgstr "Подписи кнопок:"
 msgid "Show Pinned Measurements"
 msgstr "Показать закреплённые измерения"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Show Plate"
+msgstr "Показать стол"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Show Projects Folder"
 msgstr "Показать папку проектов"
@@ -6835,6 +7227,7 @@ msgid "Skip This Version"
 msgstr "Пропустить эту версию"
 
 #: crates/ui-egui/src/workspace/export.rs
+#: crates/ui-egui/src/workspace/print.rs
 msgid "Slicer"
 msgstr "Слайсер"
 
@@ -6849,6 +7242,10 @@ msgstr "Паз"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Small"
 msgstr "Маленький"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Small Footprint (Add a Brim)"
+msgstr "Малая опора (добавьте кайму)"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Small and portable: the road to the browser"
@@ -6877,6 +7274,10 @@ msgstr "Привязка к"
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Snap to Model"
 msgstr "Привязка к модели"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Snap to Spool Colors"
+msgstr "Подогнать к цветам катушек"
 
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Snapping Hints"
@@ -7041,6 +7442,10 @@ msgstr "Начните моделировать, и элементы появя�
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Starting…"
 msgstr "Запуск…"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Starts in Mid-Air"
+msgstr "Начинается в воздухе"
 
 msgid "Stay shown until every region is used"
 msgstr "Видны, пока не использованы все области"
@@ -7265,6 +7670,19 @@ msgstr "Цель"
 msgid "Targets"
 msgstr "Цели"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop 1 Hole"
+msgstr "Сделать 1 отверстие каплевидным"
+
+#: crates/engine/src/cmd/print.rs
+#: crates/engine/src/history.rs
+msgid "Teardrop Hole"
+msgstr "Каплевидное отверстие"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Teardrop {#} Holes"
+msgstr "Сделать {#} отверстий каплевидными"
+
 #: crates/ui-egui/src/report.rs
 msgid "Tell us what you were doing, and we'll look into it."
 msgstr "Расскажите, что вы делали, и мы разберёмся."
@@ -7433,6 +7851,10 @@ msgstr "Так же, как Open CASCADE"
 msgid "The second point sets how big the circle is"
 msgstr "Вторая точка задаёт размер окружности"
 
+#: crates/ui-egui/src/workspace/export.rs
+msgid "The selected body"
+msgstr "Выбранное тело"
+
 #: crates/ui-egui/src/report.rs
 msgid "The sign-in was canceled on GitHub."
 msgstr "Вход отменён на GitHub."
@@ -7464,6 +7886,9 @@ msgstr "Стенки такой толщины не помещаются."
 #: crates/ui-egui/src/plugins.rs
 msgid "The whole picture restyled, your model included."
 msgstr "Всё изображение в новом стиле, включая модель."
+
+msgid "The {#} selected bodies"
+msgstr "Выбранные тела: {#}"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Theme"
@@ -7500,6 +7925,14 @@ msgstr "Эти профили не удалось соединить. Прове
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Thickness"
 msgstr "Толщина"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thin Walls"
+msgstr "Тонкие стенки"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Thinnest Wall"
+msgstr "Самая тонкая стенка"
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Third Angle"
@@ -7614,6 +8047,10 @@ msgstr "Смахивание тремя пальцами"
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Through All"
 msgstr "Насквозь"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Time (rough)"
+msgstr "Время (примерно)"
 
 #: crates/doc/src/lib.rs
 msgid "Tinted"
@@ -7827,6 +8264,10 @@ msgstr "Вращать вид, даже рисуя (пальцы только д
 msgid "Turn the view."
 msgstr "Вращать вид."
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Turned for printing"
+msgstr "Повёрнуто для печати"
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Turned off. Turn it on to change its settings."
 msgstr "Выключен. Включите, чтобы менять его настройки."
@@ -7964,7 +8405,7 @@ msgstr "Объединение, вычитание, пересечение"
 
 #: crates/engine/src/cmd/edit.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/drawings.rs
+#: crates/ui-egui/src/workspace/commands.rs
 msgid "Units"
 msgstr "Единицы"
 
@@ -8031,6 +8472,13 @@ msgstr "Обновления:"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Upper Limit"
 msgstr "Верхний предел"
+
+#: crates/ui-egui/src/workspace/export.rs
+msgid "Use Print Layout"
+msgstr "Использовать раскладку печати"
+
+msgid "Use Print Orientation"
+msgstr "Ориентация для печати"
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Use Prompt"
@@ -8214,6 +8662,10 @@ msgstr "Дождитесь окончания текущего импорта"
 msgid "Waiting for you to approve it…"
 msgstr "Ждём вашего подтверждения…"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Warn"
+msgstr "Предупреждать"
+
 #: crates/ui-egui/src/workspace/import_prefs.rs
 msgid "Warning: Some Geometry May Not Import Cleanly"
 msgstr "Внимание: часть геометрии может импортироваться с дефектами"
@@ -8270,6 +8722,10 @@ msgstr "Когда я нажимаю {}, закрываю проект или в
 msgid "Where should your projects live?"
 msgstr "Где хранить ваши проекты?"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Wherever It Fits"
+msgstr "Куда поместится"
+
 #: crates/ui-egui/src/onboarding.rs
 msgid "Which device do you want to use for modeling?"
 msgstr "Чем вы хотите моделировать?"
@@ -8283,6 +8739,7 @@ msgstr "Всё изображение"
 msgid "Why a choice? No single point of failure: if one kernel stalls, breaks or changes course, ShapeCraft carries on with the other. And no one library decides what ShapeCraft can become."
 msgstr "Зачем выбор? Нет единой точки отказа: если одно ядро встанет или сменит курс, ShapeCraft продолжит на другом. И ни одна библиотека не решает в одиночку, каким станет ShapeCraft."
 
+#: crates/ui-egui/src/workspace/print.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Width"
 msgstr "Ширина"
@@ -8381,6 +8838,7 @@ msgstr "Y-образных переходов пока нет"
 msgid "YZ Plane"
 msgstr "Плоскость YZ"
 
+#: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 msgid "Yellow"
 msgstr "Жёлтый"
@@ -8527,9 +8985,17 @@ msgstr "пересечение"
 msgid "development build"
 msgstr "сборка для разработки"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "doesn't fit"
+msgstr "не помещается"
+
 #: crates/ui-egui/src/workspace/area.rs
 msgid "fully included"
 msgstr "полностью внутри"
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "height {#} mm · on plate {#} cm²"
+msgstr "высота {#} мм · на столе {#} см²"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "in your cloud storage, a NAS or another drive, kept up to date."
@@ -8615,9 +9081,17 @@ msgstr "служба"
 msgid "the view couldn't be rendered"
 msgstr "не удалось нарисовать вид"
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "too big"
+msgstr "слишком большой"
+
 #: crates/ui-egui/src/tutorials.rs
 msgid "type "
 msgstr "введите "
+
+#: crates/ui-egui/src/workspace/print.rs
+msgid "up to {#} mm"
+msgstr "до {#} мм"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "with an update downloaded"
@@ -8639,6 +9113,12 @@ msgstr "Осей: {#}"
 
 msgid "{#} bodies"
 msgstr "Тел: {#}"
+
+msgid "{#} cm² support"
+msgstr "{#} см² поддержек"
+
+msgid "{#} colors, {#} slots"
+msgstr "Цветов: {#}, слотов: {#}"
 
 msgid "{#} curves"
 msgstr "Кривых: {#}"
@@ -8679,11 +9159,23 @@ msgstr "Пройдено {#} из {#} проверок"
 msgid "{#} open ends"
 msgstr "Открытых концов: {#}"
 
+msgid "{#} over {#}"
+msgstr "{#} больше {#}"
+
+msgid "{#} over {#} mm"
+msgstr "{#} длиннее {#} мм"
+
+msgid "{#} parts"
+msgstr "Частей: {#}"
+
 msgid "{#} pictures, kept on this computer"
 msgstr "Изображений на этом компьютере: {#}"
 
 msgid "{#} planes"
 msgstr "Плоскостей: {#}"
+
+msgid "{#} plates full"
+msgstr "Заполнено столов: {#}"
 
 msgid "{#} points"
 msgstr "Точек: {#}"
@@ -8694,12 +9186,24 @@ msgstr "Ответов: {#}"
 msgid "{#} sketches"
 msgstr "Эскизов: {#}"
 
+msgid "{#} things to check"
+msgstr "Проверьте пунктов: {#}"
+
+msgid "{#} too big"
+msgstr "{#} слишком большие"
+
+msgid "{#} too snug"
+msgstr "{#} слишком туго"
+
 msgid "{#} with limits"
 msgstr "С ограничениями: {#}"
 
 #: crates/ui-egui/src/landing.rs
 msgid "{n} min"
 msgstr "{n} мин"
+
+msgid "{} + {#} parts"
+msgstr "{} + частей: {#}"
 
 #: crates/ui-egui/src/landing.rs
 msgid "{} Backup"
@@ -8799,461 +9303,3 @@ msgstr "✓ Дата изменения"
 #: crates/ui-egui/src/landing.rs
 msgid "✓ Name"
 msgstr "✓ Имя"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print"
-msgstr "Печать"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Open Print…"
-msgstr "Открыть печать…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Exit Print"
-msgstr "Выйти из печати"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Printer"
-msgstr "Принтер"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Custom size"
-msgstr "Свой размер"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Depth"
-msgstr "Глубина"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Show Plate"
-msgstr "Показать стол"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Printer Name on Plate"
-msgstr "Название принтера на столе"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Layer Lines"
-msgstr "Линии слоёв"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Checks"
-msgstr "Проверки"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Needs Support"
-msgstr "Нужны поддержки"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Long Bridges"
-msgstr "Длинные мосты"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Starts in Mid-Air"
-msgstr "Начинается в воздухе"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Thin Walls"
-msgstr "Тонкие стенки"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Gaps That Close"
-msgstr "Зазоры, которые зарастут"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Tight Fits"
-msgstr "Тугие посадки"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fits"
-msgstr "Помещается"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plate"
-msgstr "Стол"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Overhang"
-msgstr "Нависание"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Bridge"
-msgstr "Мост"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Thinnest Wall"
-msgstr "Самая тонкая стенка"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Narrowest Gap"
-msgstr "Самый узкий зазор"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Layer Height"
-msgstr "Высота слоя"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "OK, longest {#} mm"
-msgstr "ОК, самый длинный {#} мм"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} over {#} mm"
-msgstr "{#} длиннее {#} мм"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} under {#} mm"
-msgstr "{#} меньше {#} мм"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} ({#} overlap)"
-msgstr "{#} ({#} пересекаются)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} too big"
-msgstr "{#} слишком большие"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "too big"
-msgstr "слишком большой"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select a body to lay it down another way"
-msgstr "Выберите тело, чтобы положить его иначе"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Find Best Orientation"
-msgstr "Найти лучшую ориентацию"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No support"
-msgstr "Без поддержек"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} cm² support"
-msgstr "{#} см² поддержек"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "height {#} mm · on plate {#} cm²"
-msgstr "высота {#} мм · на столе {#} см²"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a Face…"
-msgstr "Щёлкните грань…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Lay on Face"
-msgstr "Положить на грань"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "As Modelled"
-msgstr "Как в модели"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a flat face to lay the body on"
-msgstr "Щёлкните плоскую грань, на которую положить тело"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fixes"
-msgstr "Исправления"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No Holes on Their Side"
-msgstr "Нет горизонтальных отверстий"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop 1 Hole"
-msgstr "Сделать 1 отверстие каплевидным"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop {#} Holes"
-msgstr "Сделать {#} отверстий каплевидными"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer the Base (Elephant's Foot)"
-msgstr "Фаска по основанию (слоновья нога)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select a body for its fixes"
-msgstr "Выберите тело для исправлений"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Make a Fit Test"
-msgstr "Сделать тест посадки"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Colors"
-msgstr "Цвета"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Custom color"
-msgstr "Свой цвет"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Snap to Spool Colors"
-msgstr "Подогнать к цветам катушек"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament Colors"
-msgstr "Цвета филамента"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Estimate"
-msgstr "Оценка"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament"
-msgstr "Филамент"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Price"
-msgstr "Цена"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Infill"
-msgstr "Заполнение"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Cost"
-msgstr "Стоимость"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Time (rough)"
-msgstr "Время (примерно)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send to Slicer"
-msgstr "Отправить в слайсер"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Export Selection…"
-msgstr "Экспорт выделенного…"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Quick Export Selection"
-msgstr "Быстрый экспорт выделенного"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send Selection to Slicer"
-msgstr "Отправить выделенное в слайсер"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select bodies to export"
-msgstr "Выберите тела для экспорта"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select bodies to send to the slicer"
-msgstr "Выберите тела для слайсера"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Selection Only"
-msgstr "Только выделенное"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "The selected body"
-msgstr "Выбранное тело"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "The {#} selected bodies"
-msgstr "Выбранные тела: {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Use Print Orientation"
-msgstr "Ориентация для печати"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Laid on the plate as in the Print workspace"
-msgstr "Положено на стол, как в разделе «Печать»"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Teardrop Hole"
-msgstr "Каплевидное отверстие"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Base Chamfer"
-msgstr "Фаска основания"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Fit Test"
-msgstr "Тест посадки"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Other"
-msgstr "Другие"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Send to {}"
-msgstr "Отправить в {}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Ready to print"
-msgstr "Готово к печати"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "1 thing to check"
-msgstr "Проверьте 1 пункт"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "{#} things to check"
-msgstr "Проверьте пунктов: {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Turned for printing"
-msgstr "Повёрнуто для печати"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "As modelled"
-msgstr "Как в модели"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Interface Size"
-msgstr "Размер интерфейса"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "How big buttons and panels are, against the size picked for this screen."
-msgstr "Размер кнопок и панелей относительно размера, подобранного для этого экрана."
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Same Size Upright and Sideways"
-msgstr "Одинаковый размер вертикально и горизонтально"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "2 Points"
-msgstr "2 точки"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Bounding Box"
-msgstr "Ограничивающий прямоугольник"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "2-Point Circle (C)"
-msgstr "Окружность по 2 точкам (C)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click the two ends of a diameter"
-msgstr "Щёлкните по двум концам диаметра"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "3-Point Circle (C)"
-msgstr "Окружность по 3 точкам (C)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click two opposite corners of the box it fits in"
-msgstr "Щёлкните по двум противоположным углам рамки, в которую он вписан"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer Sketch"
-msgstr "Фаска в эскизе"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Drag the arrow to set the distance; click corners to add or take them away."
-msgstr "Перетащите стрелку, чтобы задать расстояние; щёлкайте углы, чтобы добавить или убрать их."
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Chamfer cuts corners inside a sketch: start one first"
-msgstr "Фаска срезает углы в эскизе: сначала начните эскиз"
-
-#: crates/engine/src/cmd/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plates"
-msgstr "Столы"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "New Plate"
-msgstr "Новый стол"
-
-#: crates/doc/src/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Plate {#}"
-msgstr "Стол {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Wherever It Fits"
-msgstr "Куда поместится"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Let Its Objects Go Anywhere"
-msgstr "Отпустить его объекты"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Remove Plate"
-msgstr "Удалить стол"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Nothing on this plate yet"
-msgstr "На этом столе пока ничего нет"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "doesn't fit"
-msgstr "не помещается"
-
-msgid "{#} parts"
-msgstr "Частей: {#}"
-
-msgid "{} + {#} parts"
-msgstr "{} + частей: {#}"
-
-msgid "{#} colors, {#} slots"
-msgstr "Цветов: {#}, слотов: {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "No room left for the prime tower"
-msgstr "Не осталось места для черновой башни"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print as One Object"
-msgstr "Печатать как один объект"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Print Its Parts Separately"
-msgstr "Печатать его части отдельно"
-
-#: crates/engine/src/cmd/print.rs
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Best Orientation for Everything"
-msgstr "Лучшая ориентация для всего"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Arrange All Plates Again"
-msgstr "Заново расставить все столы"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Small Footprint (Add a Brim)"
-msgstr "Малая опора (добавьте кайму)"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Colors per Plate"
-msgstr "Цветов на стол"
-
-msgid "{#} over {#}"
-msgstr "{#} больше {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Prime Tower Room"
-msgstr "Место для черновой башни"
-
-msgid "{#} plates full"
-msgstr "Заполнено столов: {#}"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Filament Slots"
-msgstr "Слоты филамента"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Select an object to lay it down another way"
-msgstr "Выберите объект, чтобы положить его иначе"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Click a flat face to lay the object on"
-msgstr "Щёлкните плоскую грань, на которую лечь объекту"
-
-#: crates/ui-egui/src/workspace/export.rs
-msgid "Use Print Layout"
-msgstr "Использовать раскладку печати"
-
-#: crates/ui-egui/src/workspace/export.rs
-msgid "Laid on the plates as in the Print workspace"
-msgstr "Разложено по столам, как в режиме печати"
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "up to {#} mm"
-msgstr "до {#} мм"

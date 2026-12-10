@@ -157,6 +157,8 @@ pub struct Item {
     pub d: f64,
     pub pin: Option<usize>,
     pub colours: Vec<usize>,
+    /// Put down by hand on its pinned plate: its footprint's middle (plate frame) and whether it's turned a quarter.
+    pub at: Option<(DVec2, bool)>,
 }
 
 /// Packs footprints onto plates of `bed`: at least `min_plates`, with the prime tower's corner kept free on each
@@ -182,7 +184,49 @@ pub fn pack(items: &[Item], min_plates: usize, bed: [f64; 2], tower: bool, slots
         bins.push(new_bin(tower));
     }
     let mut out = vec![Spot { plate: 0, center: DVec2::ZERO, turned: false, on_plate: false }; items.len()];
-    let mut order: Vec<usize> = (0..items.len()).collect();
+    // Objects put down by hand stay where they were put (kept inside the plate's clear edge), and their plates aren't
+    // centred again; the rest are packed round them. The tower keeps its corner if none of them is in it.
+    let mut by_hand = vec![false; bins.len()];
+    let mut done = vec![false; items.len()];
+    for p in 0..bins.len() {
+        let mine: Vec<usize> = (0..items.len()).filter(|i| items[*i].pin == Some(p) && items[*i].at.is_some()).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        by_hand[p] = true;
+        let mut bin = new_bin(false);
+        let mut taken: Vec<R> = Vec::new();
+        for i in mine {
+            let Some((at, turned)) = items[i].at else { continue };
+            let (w, d) = (items[i].w.max(0.0), items[i].d.max(0.0));
+            let (ww, hh) = if turned { (d, w) } else { (w, d) };
+            let fits = ww <= bed[0] + 1e-6 && hh <= bed[1] + 1e-6;
+            let keep = |v: f64, half: f64, len: f64| {
+                if 2.0 * half <= len - 2.0 * EDGE { v.clamp(EDGE + half, len - EDGE - half) } else { len * 0.5 }
+            };
+            let c = DVec2::new(keep(at.x, ww * 0.5, bed[0]), keep(at.y, hh * 0.5, bed[1]));
+            let r = R { x: c.x - ww * 0.5 - g * 0.5, y: c.y - hh * 0.5 - g * 0.5, w: ww + g, h: hh + g };
+            bin.place(r);
+            taken.push(r);
+            for col in &items[i].colours {
+                if !bin.colours.contains(col) {
+                    bin.colours.push(*col);
+                }
+            }
+            out[i] = Spot { plate: p, center: c, turned, on_plate: fits };
+            done[i] = true;
+        }
+        if tower {
+            let [x, y, w, d] = tower_rect(bed);
+            let t = R { x: x - g * 0.5, y: y - g * 0.5, w: w + g, h: d + g };
+            if !taken.iter().any(|r| r.overlaps(&t)) {
+                bin.place(t);
+                bin.tower = true;
+            }
+        }
+        bins[p] = bin;
+    }
+    let mut order: Vec<usize> = (0..items.len()).filter(|i| !done[*i]).collect();
     // Kept ones first, then biggest first (by area, then the longer side).
     order.sort_by(|a, b| {
         let (ia, ib) = (&items[*a], &items[*b]);
@@ -294,6 +338,9 @@ pub fn pack(items: &[Item], min_plates: usize, bed: [f64; 2], tower: bool, slots
     let [tx, ty, tw, td] = tower_rect(bed);
     let keep_out = R { x: tx - g, y: ty - g, w: tw + 2.0 * g, h: td + 2.0 * g };
     for (p, bin) in bins.iter().enumerate().take(count) {
+        if by_hand.get(p).copied().unwrap_or(false) {
+            continue;
+        }
         let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
         for (i, s) in out.iter().enumerate().filter(|(_, s)| s.on_plate && s.plate == p) {
             let half = half_of(i, s);
@@ -356,6 +403,12 @@ pub struct Placed {
     pub shift: DVec3,
     /// Its size as it prints.
     pub size: DVec3,
+    /// Its footprint's middle in its plate's own frame.
+    pub center: DVec2,
+    /// Turned a quarter on the plate to fit.
+    pub turned: bool,
+    /// Its outline seen from above (convex), where it prints.
+    pub hull: Vec<DVec2>,
 }
 
 impl Placed {
@@ -383,6 +436,8 @@ pub struct Layout {
     pub plates: Vec<PlateOut>,
     pub objects: Vec<Placed>,
     pub bed: [f64; 3],
+    /// Objects on the same plate that run into each other (put down by hand on top of one another): main bodies.
+    pub overlaps: Vec<(ItemId, ItemId)>,
 }
 
 impl Layout {
@@ -455,6 +510,7 @@ pub fn layout(doc: &Document, objects: &[ObjectSpec], pose: &dyn Fn(ItemId) -> D
             w: hi.x - lo.x,
             d: hi.y - lo.y,
             pin: doc.print.pin(o.root),
+            at: doc.print.spot(o.root).map(|(c, t)| (DVec2::new(c[0], c[1]), t)),
             colours: cs.iter().filter_map(|c| all.iter().position(|x| super::spools::delta_e(*x, *c) < 0.5)).collect(),
         })
         .collect();
@@ -493,6 +549,14 @@ pub fn layout(doc: &Document, objects: &[ObjectSpec], pose: &dyn Fn(ItemId) -> D
             turn,
             shift,
             size: if s.turned { DVec3::new(size.y, size.x, size.z) } else { size },
+            center: s.center,
+            turned: s.turned,
+            hull: hull(o.parts.iter().filter_map(|id| doc.body(*id)).flat_map(|b| {
+                b.mesh.positions.iter().map(move |p| {
+                    let v = turn * DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])) + shift;
+                    DVec2::new(v.x, v.y)
+                })
+            })),
         });
     }
     for (pl, kept) in plates.iter_mut().zip(towers) {
@@ -505,7 +569,66 @@ pub fn layout(doc: &Document, objects: &[ObjectSpec], pose: &dyn Fn(ItemId) -> D
             }
         }
     }
-    Layout { plates, objects: placed, bed }
+    let mut overlaps = Vec::new();
+    for (i, a) in placed.iter().enumerate() {
+        for b in &placed[i + 1..] {
+            if a.on_plate && b.on_plate && a.plate == b.plate && hulls_overlap(&a.hull, &b.hull, 0.5) {
+                overlaps.push((a.object.root, b.object.root));
+            }
+        }
+    }
+    Layout { plates, objects: placed, bed, overlaps }
+}
+
+/// The convex hull of points (counter-clockwise).
+fn hull(points: impl Iterator<Item = DVec2>) -> Vec<DVec2> {
+    let mut p: Vec<DVec2> = points.filter(|v| v.is_finite()).collect();
+    p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    p.dedup_by(|a, b| (*a - *b).length_squared() < 1e-12);
+    if p.len() < 3 {
+        return p;
+    }
+    let cross = |o: DVec2, a: DVec2, b: DVec2| (a - o).perp_dot(b - o);
+    let mut h: Vec<DVec2> = Vec::with_capacity(64);
+    for pass in 0..2 {
+        let start = h.len();
+        let it: Box<dyn Iterator<Item = &DVec2>> = if pass == 0 { Box::new(p.iter()) } else { Box::new(p.iter().rev()) };
+        for &q in it {
+            while h.len() >= start + 2 && cross(h[h.len() - 2], h[h.len() - 1], q) <= 0.0 {
+                h.pop();
+            }
+            h.push(q);
+        }
+        h.pop();
+    }
+    h
+}
+
+/// Whether two objects' outlines (see [`Placed::hull`]) run into each other.
+pub fn outlines_overlap(a: &[DVec2], b: &[DVec2]) -> bool {
+    hulls_overlap(a, b, 0.5)
+}
+
+/// Whether two convex outlines overlap by more than `by` (mm) along every way of telling them apart.
+fn hulls_overlap(a: &[DVec2], b: &[DVec2], by: f64) -> bool {
+    if a.len() < 3 || b.len() < 3 {
+        return false;
+    }
+    for poly in [a, b] {
+        for k in 0..poly.len() {
+            let e = poly[(k + 1) % poly.len()] - poly[k];
+            let n = DVec2::new(-e.y, e.x).normalize_or_zero();
+            if n == DVec2::ZERO {
+                continue;
+            }
+            let span = |q: &[DVec2]| q.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v.dot(n)), hi.max(v.dot(n))));
+            let ((a0, a1), (b0, b1)) = (span(a), span(b));
+            if a1.min(b1) - a0.max(b0) <= by {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// A mesh turned by `q` (about the origin) and moved by `shift`.
@@ -541,7 +664,7 @@ mod tests {
     }
 
     fn it(w: f64, d: f64, pin: Option<usize>) -> Item {
-        Item { w, d, pin, colours: Vec::new() }
+        Item { w, d, pin, ..Default::default() }
     }
 
     #[test]
@@ -550,11 +673,11 @@ mod tests {
         // black, yellow) joins it, the black feet go back to plate 1.
         let (bk, y, w, f, si) = (0, 1, 2, 3, 4);
         let items = [
-            Item { w: 160.0, d: 160.0, pin: None, colours: vec![bk, y, w, f] },
-            Item { w: 176.0, d: 112.0, pin: None, colours: vec![si] },
-            Item { w: 176.0, d: 94.0, pin: None, colours: vec![si, bk, y] },
-            Item { w: 58.0, d: 28.0, pin: None, colours: vec![bk] },
-            Item { w: 58.0, d: 28.0, pin: None, colours: vec![bk] },
+            Item { w: 160.0, d: 160.0, pin: None, colours: vec![bk, y, w, f], at: None },
+            Item { w: 176.0, d: 112.0, pin: None, colours: vec![si], at: None },
+            Item { w: 176.0, d: 94.0, pin: None, colours: vec![si, bk, y], at: None },
+            Item { w: 58.0, d: 28.0, pin: None, colours: vec![bk], at: None },
+            Item { w: 58.0, d: 28.0, pin: None, colours: vec![bk], at: None },
         ];
         let (t, s) = pack(&items, 0, [340.0, 320.0], true, 4);
         assert_eq!(t.len(), 2);
@@ -577,6 +700,45 @@ mod tests {
             assert!(a.center.x - w / 2.0 >= EDGE - 1e-6 && a.center.x + w / 2.0 <= bed[0] - EDGE + 1e-6, "{a:?}");
             assert!(a.center.y - d / 2.0 >= EDGE - 1e-6 && a.center.y + d / 2.0 <= bed[1] - EDGE + 1e-6, "{a:?}");
         }
+    }
+
+    #[test]
+    fn a_part_put_down_by_hand_stays_and_the_rest_go_round_it() {
+        let bed = [256.0, 256.0];
+        // Put by the left edge, out of the way of a scratch in the middle; dragged a little past the edge.
+        let placed = Item { w: 60.0, d: 40.0, pin: Some(0), colours: vec![0], at: Some((DVec2::new(20.0, 128.0), false)) };
+        let other = Item { w: 100.0, d: 100.0, pin: None, colours: vec![1], at: None };
+        let (t, s) = pack(&[placed, other], 0, bed, true, 0);
+        assert_eq!(t.len(), 1);
+        assert!(t[0], "the tower keeps its corner");
+        assert_eq!(s[0].center, DVec2::new(EDGE + 30.0, 128.0));
+        assert!(s[0].on_plate && s[1].on_plate && s[1].plate == 0);
+        // The other one is packed round it, not over it, nor into the tower's corner.
+        let gap = (s[1].center.x - 50.0) - (s[0].center.x + 30.0);
+        let apart_y = (s[1].center.y - s[0].center.y).abs() >= 70.0 - 1e-6;
+        assert!(gap >= OBJECT_GAP - 1e-6 || apart_y, "{s:?}");
+        // Put over the tower's corner: the plate gives the corner up.
+        let [tx, ty, tw, td] = tower_rect(bed);
+        let over =
+            Item { w: 30.0, d: 30.0, pin: Some(0), colours: vec![0, 1], at: Some((DVec2::new(tx + tw * 0.5, ty + td * 0.5), false)) };
+        let (t, _) = pack(&[over], 0, bed, true, 0);
+        assert!(!t[0]);
+    }
+
+    #[test]
+    fn outlines_tell_overlapping_objects_from_neighbours() {
+        let sq = |x: f64, y: f64, s: f64| {
+            hull(
+                [DVec2::new(x, y), DVec2::new(x + s, y), DVec2::new(x + s, y + s), DVec2::new(x, y + s), DVec2::new(x + 1.0, y + 1.0)]
+                    .into_iter(),
+            )
+        };
+        assert_eq!(sq(0.0, 0.0, 10.0).len(), 4);
+        assert!(hulls_overlap(&sq(0.0, 0.0, 10.0), &sq(5.0, 5.0, 10.0), 0.5));
+        assert!(!hulls_overlap(&sq(0.0, 0.0, 10.0), &sq(10.2, 0.0, 10.0), 0.5));
+        // A round thing's box corner over a square's corner, with room between the two.
+        let round: Vec<DVec2> = (0..32).map(|k| DVec2::from_angle(k as f64 / 32.0 * std::f64::consts::TAU) * 10.0).collect();
+        assert!(!hulls_overlap(&hull(round.into_iter()), &sq(8.0, 8.0, 10.0), 0.5));
     }
 
     #[test]

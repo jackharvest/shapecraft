@@ -17,6 +17,9 @@ impl Workspace {
     pub(super) fn handle_clicks(&mut self, ui: &Ui, resp: &egui::Response) {
         // The Print workspace: clicks pick whole bodies (or the face to lay one on); nothing is edited here.
         if self.printing {
+            if self.print_drags(ui, resp) {
+                return;
+            }
             let Some(c) = self.cursor else { return };
             if resp.secondary_clicked() {
                 let under = self.pick_at(c).and_then(|(p, _)| p.body()).filter(|b| !crate::workspace::print::is_plate(*b));

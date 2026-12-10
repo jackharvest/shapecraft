@@ -20,12 +20,23 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
 - **Send to Bambu Studio** opens as a ready project on your Bambu Lab printer: its own printer, process and Bambu
   PLA Basic presets, every plate with its name, one filament per colour (painted faces included), each plate's prime
   tower in its corner and purge amounts worked out from the colours. Tested on the H2S, H2D, X2D, P1S and A1 mini.
+- **Put objects where you want them:** drag an object across the plate (or onto another plate) and it stays there,
+  inside the plate's edge, so you can keep clear of a worn spot on your bed. Everything else stays where it is; a
+  blue outline shows where it lands, red when it would land on another object. Arrange All Plates Again lets
+  everything go back to the automatic layout. Slicer exports keep your placement.
+- **Objects on Top of Each Other** is flagged in Checks.
 ### Changed
+- **Fits Between Parts** (was Tight Fits) names each pair of parts printed apart that are too snug to go together
+  ("Back half · Wheel: overlap by 0.40 mm", "no gap at all"), explains what to leave, and lets you mark a fit you
+  designed on purpose (a snap or press fit) as Meant, so it stops counting as something to check. Click a pair to
+  select both.
 - Checks on an object made of parts see it as one piece: a part resting in its pocket isn't counted as needing
   support, starting in mid-air or overlapping.
 - Objects sit towards the middle of their plate instead of in its corners, clear of the prime tower.
 - On beds smaller than 300 mm the prime tower's corner is right by the back corner, so big parts still fit beside it.
 ### Fixed
+- Clicking an object in the Plates list (or in the view) took seconds on a big project: every pick threw away the
+  checks and the layout and worked them out again. It's instant now.
 - A part only just smaller than the bed (inside the bed but not its edge margin) was left off every plate; it now
   gets a plate of its own.
 - When a plate has no room at all for a prime tower, the Bambu Studio project turns the tower off rather than

@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use glam::{DQuat, DVec3};
+use glam::{DQuat, DVec2, DVec3};
 use serde_json::json;
 use shapecraft_doc::{Appearance, Body, Decal, DecalImage, Document, ItemId, Pick};
 use shapecraft_engine::print::analysis::{self, Clearance, Findings, Limits, SpanKind};
@@ -76,6 +76,8 @@ pub struct PrintWs {
     pub poses: Option<(ItemId, u64, Vec<Pose>)>,
     /// A pose under the pointer in the list: shown on the plate until the pointer leaves.
     pub hover_pose: Option<(ItemId, DQuat)>,
+    /// An object being dragged across the plates by hand.
+    pub drag: Option<PlaceDrag>,
     /// The pop-down open in the panel and the row it hangs from.
     pub menu: Option<(PrintMenu, Rect)>,
     pub limits_open: bool,
@@ -95,6 +97,18 @@ pub struct PrintWs {
     pictures: HashMap<u64, Picture>,
     /// Where each body sits in the scene (its turn, then the shift onto the plate).
     placed: HashMap<ItemId, (DQuat, DVec3)>,
+}
+
+/// An object picked up in the view and slid along the plates.
+#[derive(Clone, Copy, Debug)]
+pub struct PlaceDrag {
+    /// The object's main body.
+    pub root: ItemId,
+    /// Where it was grabbed, and the height of the level it slides on.
+    from: DVec2,
+    z: f64,
+    /// How far it has moved.
+    pub offset: DVec2,
 }
 
 impl PrintWs {
@@ -353,7 +367,7 @@ impl Workspace {
         let clear = self.print_clearances();
         let doc = &self.session.doc;
         let key = hash_of((
-            self.session.revision,
+            self.session.content_revision,
             doc.bodies.iter().filter(|b| doc.item_shown(b.id)).map(|b| (b.id.0, Arc::as_ptr(&b.mesh) as usize)).collect::<Vec<_>>(),
             pr.size.map(f64::to_bits),
             slots(&prefs),
@@ -377,7 +391,8 @@ impl Workspace {
 
     /// An object's turn and shift as shown: its own, or a previewed pose kept on the same spot of its plate.
     fn shown_place(&self, o: &Placed) -> (DQuat, DVec3) {
-        let Some((_, q)) = self.print.hover_pose.filter(|(r, _)| *r == o.object.root) else { return (o.turn, o.shift) };
+        let moved = self.print.drag.filter(|d| d.root == o.object.root).map_or(DVec3::ZERO, |d| d.offset.extend(0.0));
+        let Some((_, q)) = self.print.hover_pose.filter(|(r, _)| *r == o.object.root) else { return (o.turn, o.shift + moved) };
         let doc = &self.session.doc;
         let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
         let (mut lo0, mut hi0) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
@@ -407,6 +422,7 @@ impl Workspace {
         let key = hash_of((
             Arc::as_ptr(&layout) as usize,
             self.print.hover_pose.map(|(b, q)| (b.0, quat_key(q))),
+            self.print.drag.map(|d| (d.root.0, d.offset.x.to_bits(), d.offset.y.to_bits())),
             self.plate_shown(),
             prefs.brand,
         ));
@@ -537,7 +553,7 @@ impl Workspace {
     /// Gaps between bodies, in the model as designed (touching pairs included: they tell which bodies print as one).
     fn print_clearances(&mut self) -> Gaps {
         let gap = limits(&self.settings.print).gap.max(objects::TOUCH * 2.0);
-        let key = hash_of((self.session.revision, gap.to_bits()));
+        let key = hash_of((self.session.content_revision, gap.to_bits()));
         if let Some((k, c)) = &self.print.clearances
             && *k == key
         {
@@ -553,9 +569,9 @@ impl Workspace {
         c
     }
 
-    /// Tight fits worth a look: between different objects, under the limit (a part sits against its own object on
-    /// purpose).
-    fn tight_fits(&mut self) -> Vec<(ItemId, ItemId, Clearance)> {
+    /// Snug fits between parts printed apart: different objects closer than the limit, or running into each other
+    /// (a part sits against its own object on purpose). Fits marked as meant included.
+    fn snug_fits(&mut self) -> Vec<(ItemId, ItemId, Clearance)> {
         let gap = limits(&self.settings.print).gap;
         let clear = self.print_clearances();
         let layout = self.print_layout();
@@ -566,8 +582,15 @@ impl Workspace {
             .collect()
     }
 
+    /// The snug fits worth a warning: those not marked as meant.
+    fn tight_fits(&mut self) -> Vec<(ItemId, ItemId, Clearance)> {
+        let mut list = self.snug_fits();
+        list.retain(|(a, b, _)| !self.session.doc.print.fit_meant(*a, *b));
+        list
+    }
+
     fn side_hole_count(&mut self, id: ItemId) -> usize {
-        let key = (id, hash_of((self.session.revision, quat_key(self.session.doc.print.pose(id)))));
+        let key = (id, hash_of((self.session.content_revision, quat_key(self.session.doc.print.pose(id)))));
         if let Some(n) = self.print.holes.get(&key) {
             return *n;
         }
@@ -637,6 +660,26 @@ impl Workspace {
             }
         }
         let layout = self.print_layout();
+        // The object being dragged: its outline on the plate, red where it would land on another object.
+        if let Some(d) = self.print.drag
+            && let Some(o) = layout.placed(d.root)
+            && o.hull.len() >= 3
+        {
+            let moved: Vec<DVec2> = o.hull.iter().map(|p| *p + d.offset).collect();
+            // Over another object it's drawn on that one's top, where it can be seen.
+            let top = layout
+                .objects
+                .iter()
+                .filter(|x| x.object.root != d.root && x.on_plate && layout_mod::outlines_overlap(&moved, &x.hull))
+                .map(|x| x.size.z)
+                .reduce(f64::max);
+            let col = if top.is_some() { Rgba(255, 70, 60, 230) } else { Rgba(80, 150, 255, 220) };
+            let z = top.map_or(0.06, |t| t + 0.1);
+            for k in 0..moved.len() {
+                let (a, b) = (moved[k], moved[(k + 1) % moved.len()]);
+                out.push(Overlay::Edge { a: a.extend(z), b: b.extend(z), color: col, width: 2.0 });
+            }
+        }
         let [x, y, z] = layout.bed;
         for (i, pl) in layout.plates.iter().enumerate() {
             let o = DVec3::new(pl.origin.x, pl.origin.y, 0.0);
@@ -722,6 +765,75 @@ impl Workspace {
         } else {
             self.session.selection = picks;
         }
+    }
+
+    /// A press on an object and a drag slides it along the plates (onto another one, too); let go and it stays put
+    /// there. True while the drag is this one's.
+    pub(crate) fn print_drags(&mut self, ui: &Ui, resp: &egui::Response) -> bool {
+        let floor = |ws: &Self, at: egui::Pos2, z: f64| -> Option<DVec2> {
+            let (o, d) = ws.camera.ray(ws.local(at), ws.size());
+            (d.z.abs() > 1e-9)
+                .then(|| {
+                    let t = (z - o.z) / d.z;
+                    let p = o + d * t;
+                    DVec2::new(p.x, p.y)
+                })
+                .filter(|p| p.is_finite())
+        };
+        if self.print.drag.is_none()
+            && !self.print.lay_on_face
+            && resp.drag_started_by(egui::PointerButton::Primary)
+            && let Some(at) = ui.input(|i| i.pointer.press_origin())
+            && let Some((pick, hit)) = self.pick_at(at)
+            && let Some(body) = pick.body().filter(|b| !is_plate(*b))
+            && let Some(o) = self.print_layout().placed(body).cloned()
+            && let Some(from) = floor(self, at, hit.z)
+        {
+            self.select_object(o.object.root, false);
+            self.print.drag = Some(PlaceDrag { root: o.object.root, from, z: hit.z, offset: DVec2::ZERO });
+        }
+        let Some(mut d) = self.print.drag else { return false };
+        if let Some(at) = ui.input(|i| i.pointer.interact_pos())
+            && let Some(p) = floor(self, at, d.z)
+        {
+            d.offset = p - d.from;
+            self.print.drag = Some(d);
+        }
+        if resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
+            self.print.drag = None;
+            self.print.scene = None;
+            let layout = self.print_layout();
+            let Some(o) = layout.placed(d.root) else { return true };
+            if d.offset.length() < 0.5 {
+                return true;
+            }
+            let Some(here) = layout.plates.get(o.plate) else { return true };
+            let world = here.origin + o.center + d.offset;
+            // Let go beside the plates: the nearest one takes it (kept inside its edge).
+            let [bw, bd, _] = layout.bed;
+            let off = |pl: &layout_mod::PlateOut| {
+                let q = world - pl.origin;
+                DVec2::new((-q.x).max(q.x - bw).max(0.0), (-q.y).max(q.y - bd).max(0.0)).length()
+            };
+            let Some(k) = layout
+                .plate_at(world)
+                .or_else(|| (0..layout.plates.len()).min_by(|a, b| off(&layout.plates[*a]).total_cmp(&off(&layout.plates[*b]))))
+            else {
+                return true;
+            };
+            let at = world - layout.plates[k].origin;
+            let at = [(at.x * 10.0).round() / 10.0, (at.y * 10.0).round() / 10.0];
+            // Everything else on the plates it leaves and joins stays where it is now (as in a slicer).
+            let keep: Vec<serde_json::Value> = layout
+                .objects
+                .iter()
+                .filter(|x| x.object.root != d.root && x.on_plate && (x.plate == o.plate || x.plate == k))
+                .map(|x| json!({ "item": x.object.root.0, "plate": x.plate, "at": [x.center.x, x.center.y], "turned": x.turned }))
+                .collect();
+            let _ = self.run("print_place", json!({ "items": [d.root.0], "plate": k, "at": at, "turned": o.turned, "keep": keep }));
+            self.print.plate = k;
+        }
+        true
     }
 
     /// A click in the Print workspace: lays the object on the face when asked, else picks the whole object (or the
@@ -1373,10 +1485,11 @@ struct Summary {
     misfits: usize,
     small_base: usize,
     tight: usize,
-    overlaps: usize,
     /// Plates printing more colours than the filament slots, and plates with no room for a prime tower.
     over_slots: usize,
     no_tower: usize,
+    /// Pairs of objects put down on top of each other.
+    overlapping: usize,
     /// Per object (main body): something on it needs a look.
     flagged: Vec<ItemId>,
     /// Per object (main body): filament grams and minutes.
@@ -1396,6 +1509,7 @@ impl Summary {
             self.small_base > 0,
             self.over_slots > 0,
             self.no_tower > 0,
+            self.overlapping > 0,
         ]
         .iter()
         .filter(|b| **b)
@@ -1429,10 +1543,10 @@ fn summary(ws: &mut Workspace) -> Summary {
         s.est.insert(o.object.root, analysis::estimate(f, &lim, pp.density, pp.price, pp.infill, 2.0));
     }
     s.tight = tight.len();
-    s.overlaps = tight.iter().filter(|c| c.2.overlap).count();
     let n = slots(&pp);
     s.over_slots = layout.plates.iter().filter(|p| n > 0 && p.colours.len() > n).count();
     s.no_tower = layout.plates.iter().filter(|p| p.no_tower_room).count();
+    s.overlapping = layout.overlaps.len();
     s
 }
 
@@ -1667,6 +1781,8 @@ fn checks_section(ws: &mut Workspace, ui: &mut Ui, sum: &Summary) {
     }
     let lim = limits(&ws.settings.print);
     let n_slots = slots(&ws.settings.print);
+    let fits = ws.fit_rows();
+    let mut fit_action: Option<(ItemId, ItemId, FitAction)> = None;
     let p = &mut ws.settings.print;
     let limits_open = ws.print.limits_open;
     let toggled = card(ui, |ui| {
@@ -1694,16 +1810,35 @@ fn checks_section(ws: &mut Workspace, ui: &mut Ui, sum: &Summary) {
         if check_row(ui, Some(theme::c(0x28d2e6)), "Gaps That Close", &narrow_text, sum.narrow > 0, Some(p.gaps)) {
             p.gaps = !p.gaps;
         }
-        let clear_text = match (sum.tight, sum.overlaps) {
-            (0, _) => crate::i18n::tr_s("None"),
-            (n, 0) => crate::i18n::tr_s(format!("{n} under {} mm", trim(lim.gap))),
-            (n, o) => crate::i18n::tr_s(format!("{n} ({o} overlap)")),
+        let clear_text = match sum.tight {
+            0 if !fits.is_empty() => crate::i18n::tr_s("As Meant"),
+            0 => crate::i18n::tr_s("None"),
+            n => crate::i18n::tr_s(format!("{n} too snug")),
         };
-        if check_row(ui, Some(theme::c(0xff8000)), "Tight Fits", &clear_text, sum.tight > 0, Some(p.clearances)) {
+        if check_row(ui, Some(theme::c(0xff8000)), "Fits Between Parts", &clear_text, sum.tight > 0, Some(p.clearances)) {
             p.clearances = !p.clearances;
+        }
+        if p.clearances && !fits.is_empty() {
+            for f in &fits {
+                if let Some(a) = fit_row(ui, f) {
+                    fit_action = Some((f.a, f.b, a));
+                }
+            }
+            if sum.tight > 0 {
+                note(
+                    ui,
+                    &crate::i18n::tr_s(format!(
+                        "Parts printed apart come out a little bigger. Give parts that slide, turn or snap together about {} mm, or mark a fit you meant.",
+                        trim(lim.gap.max(0.2))
+                    )),
+                );
+            }
         }
         let fit_text = if sum.misfits == 0 { crate::i18n::tr_s("Fits") } else { crate::i18n::tr_s(format!("{} too big", sum.misfits)) };
         check_row(ui, None, "Plate", &fit_text, sum.misfits > 0, None);
+        if sum.overlapping > 0 {
+            check_row(ui, None, "Objects on Top of Each Other", &format!("{}", sum.overlapping), true, None);
+        }
         if sum.small_base > 0 {
             check_row(ui, None, "Small Footprint (Add a Brim)", &format!("{}", sum.small_base), true, None);
         }
@@ -1745,6 +1880,99 @@ fn checks_section(ws: &mut Workspace, ui: &mut Ui, sum: &Summary) {
     if toggled {
         ws.print.limits_open = !ws.print.limits_open;
     }
+    match fit_action {
+        Some((a, b, FitAction::Show)) => {
+            ws.select_object(a, false);
+            ws.select_object(b, true);
+        }
+        Some((a, b, FitAction::Meant(meant))) => {
+            let _ = ws.run("print_fit_meant", json!({ "items": [a.0, b.0], "meant": meant }));
+        }
+        None => {}
+    }
+}
+
+/// A snug fit as the Checks list shows it.
+struct FitRow {
+    a: ItemId,
+    b: ItemId,
+    names: String,
+    what: String,
+    meant: bool,
+}
+
+enum FitAction {
+    /// Select the two objects.
+    Show,
+    /// Mark the fit as meant (or warn about it again).
+    Meant(bool),
+}
+
+impl Workspace {
+    /// The snug fits in words: the two objects' names and how snug, worst first.
+    fn fit_rows(&mut self) -> Vec<FitRow> {
+        let list = self.snug_fits();
+        let layout = self.print_layout();
+        let doc = &self.session.doc;
+        let name = |id: ItemId| {
+            let root = layout.placed(id).map_or(id, |o| o.object.root);
+            doc.body(root).map(|b| b.name.clone()).unwrap_or_default()
+        };
+        let mut rows: Vec<(f64, FitRow)> = list
+            .iter()
+            .map(|(a, b, c)| {
+                let what = if c.overlap && c.depth >= 0.06 {
+                    crate::i18n::tr_s(format!("Overlap by {:.2} mm", c.depth))
+                } else if c.overlap || c.min < 0.01 {
+                    crate::i18n::tr_s("No gap at all")
+                } else {
+                    crate::i18n::tr_s(format!("Only {:.2} mm gap", c.min))
+                };
+                let worst = if c.overlap { -c.depth } else { c.min };
+                (worst, FitRow { a: *a, b: *b, names: format!("{} · {}", name(*a), name(*b)), what, meant: doc.print.fit_meant(*a, *b) })
+            })
+            .collect();
+        rows.sort_by(|x, y| x.1.meant.cmp(&y.1.meant).then(x.0.total_cmp(&y.0)));
+        rows.into_iter().map(|(_, r)| r).collect()
+    }
+}
+
+/// One snug fit: the two objects and how snug (click to select them), and a button to mark it as meant.
+fn fit_row(ui: &mut Ui, f: &FitRow) -> Option<FitAction> {
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+    let btn_label = crate::i18n::tr_s(if f.meant { "Warn" } else { "Meant" });
+    let bw = 58.0;
+    let btn = Rect::from_min_size(pos2(r.right() - bw - 4.0, r.center().y - 11.0), vec2(bw, 22.0));
+    let over_btn = resp.hovered() && ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| btn.contains(q));
+    let p = ui.painter();
+    if resp.hovered() && !over_btn {
+        p.rect_filled(r, radius(5), Tokens::row_hover());
+    }
+    let (ink, dim) = if f.meant { (Tokens::text_faint(), Tokens::text_faint()) } else { (Tokens::text(), theme::c(0xff8a65)) };
+    let left = r.left() + 24.0;
+    let max_w = (btn.left() - left - 6.0).max(20.0);
+    let clip = Rect::from_min_max(pos2(left, r.top()), pos2(left + max_w, r.bottom()));
+    let pc = p.with_clip_rect(clip);
+    pc.text(pos2(left, r.top() + 11.0), Align2::LEFT_CENTER, &f.names, theme::body(12.0), ink);
+    let what = if f.meant { crate::i18n::tr_s("Meant like this") } else { f.what.clone() };
+    pc.text(pos2(left, r.top() + 26.0), Align2::LEFT_CENTER, what, theme::body(11.0), dim);
+    p.rect_filled(btn, radius(6), if over_btn { Tokens::button_hover() } else { theme::c(0x3a393b) });
+    p.text(btn.center(), Align2::CENTER_CENTER, btn_label, theme::body(11.5), Tokens::text());
+    if resp.clicked() {
+        return Some(if over_btn { FitAction::Meant(!f.meant) } else { FitAction::Show });
+    }
+    None
+}
+
+/// A few lines of dim help, wrapped to the panel.
+fn note(ui: &mut Ui, text: &str) {
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(egui::RichText::new(text).font(theme::body(11.0)).color(Tokens::text_dim())).wrap());
+    });
+    ui.add_space(4.0);
 }
 
 /// The verdict over the checks: green when nothing needs a look, amber with how many do.
@@ -2036,6 +2264,25 @@ mod tests {
             let bright = (0..w).map(|x| px[((row * w + x) * 4) as usize]).max().unwrap();
             assert!(bright > 100, "{bright}");
         }
+    }
+
+    /// Picking an object (an undo step of its own) mustn't throw away what the checks worked out: on a big project
+    /// that was seconds per click on a plate's object list.
+    #[test]
+    fn picking_an_object_keeps_the_checks_worked_out() {
+        let session = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Picks");
+        let mut ws = Workspace::new(session, crate::settings::Settings::default());
+        for at in [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0]] {
+            ws.session.execute("primitive", &json!({"kind": "box", "at": at, "length": 20, "width": 10, "height": 5})).unwrap();
+        }
+        ws.toggle_print();
+        let (clear, layout) = (ws.print_clearances(), ws.print_layout());
+        let before = ws.session.selection.clone();
+        let first = ws.session.doc.bodies[0].id;
+        ws.select_object(first, false);
+        ws.session.record_selection(before, None);
+        assert!(Arc::ptr_eq(&clear, &ws.print_clearances()));
+        assert!(Arc::ptr_eq(&layout, &ws.print_layout()));
     }
 
     #[test]
