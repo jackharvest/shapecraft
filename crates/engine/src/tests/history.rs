@@ -510,3 +510,22 @@ fn an_older_sketch_opens_with_the_later_moves_applied() {
     s.execute("undo", &json!({})).unwrap();
     assert_eq!(y(&s).map(f64::round), Some(50.0), "undo back into the sketch keeps it moved too");
 }
+
+/// #110: a renamed sketch opened again (Edit Sketch) kept its name: the Items row and the sketch's header showed the
+/// name it was made with ("Sketch 01"), as if the rename hadn't happened, until the sketch was closed.
+#[test]
+fn a_renamed_sketch_keeps_its_name_while_it_is_edited() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 10]})).unwrap();
+    let sketch = s.active_sketch.unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("rename", &json!({"item": sketch.0, "name": "Piso-Debajo-Fondo"})).unwrap();
+    assert_eq!(s.doc.item_name(sketch), Some("Piso-Debajo-Fondo"));
+    s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
+    assert_eq!(s.active_sketch, Some(sketch));
+    assert_eq!(s.doc.item_name(sketch), Some("Piso-Debajo-Fondo"), "while the sketch is open");
+    s.execute("circle", &json!({"center": [10, 5], "radius": 2})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert_eq!(s.doc.item_name(sketch), Some("Piso-Debajo-Fondo"), "after it closes");
+}

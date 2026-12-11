@@ -799,19 +799,7 @@ fn rename(s: &mut Session, p: &Params) -> Result<Value> {
     if name.is_empty() || name.len() > 200 {
         return Err(EngineError::BadParams("name must be 1–200 characters".into()));
     }
-    if let Some(b) = s.doc.body_mut(id) {
-        b.name = name.to_string();
-    } else if let Some(sk) = s.doc.sketch_mut(id) {
-        sk.name = name.to_string();
-    } else if let Some(pl) = s.doc.plane_mut(id) {
-        pl.name = name.to_string();
-    } else if let Some(ax) = s.doc.axis_mut(id) {
-        ax.name = name.to_string();
-    } else if let Some(im) = s.doc.image_mut(id) {
-        im.name = name.to_string();
-    } else if let Some(f) = s.doc.folder_mut(id) {
-        f.name = name.to_string();
-    } else {
+    if !s.doc.set_item_name(id, name) {
         return Err(EngineError::BadParams(format!("no item {}", id.0)));
     }
     Ok(Value::Null)

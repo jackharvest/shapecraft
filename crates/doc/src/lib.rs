@@ -1225,6 +1225,38 @@ impl Document {
             .or_else(|| self.image(id).map(|i| i.name.as_str()))
     }
 
+    /// Every named item's name (bodies, sketches, planes, axes, images, folders).
+    pub fn item_names(&self) -> Vec<(ItemId, String)> {
+        let bodies = self.bodies.iter().map(|b| (b.id, b.name.clone()));
+        let sketches = self.sketches.iter().map(|s| (s.id, s.name.clone()));
+        let planes = self.planes.iter().map(|p| (p.id, p.name.clone()));
+        let axes = self.axes.iter().map(|a| (a.id, a.name.clone()));
+        let images = self.images.iter().map(|i| (i.id, i.name.clone()));
+        let folders = self.folders.iter().map(|f| (f.id, f.name.clone()));
+        bodies.chain(sketches).chain(planes).chain(axes).chain(images).chain(folders).collect()
+    }
+
+    /// Names the item `id`; false when there's no such item.
+    pub fn set_item_name(&mut self, id: ItemId, name: &str) -> bool {
+        let slot = if let Some(b) = self.body_mut(id) {
+            &mut b.name
+        } else if let Some(sk) = self.sketch_mut(id) {
+            &mut sk.name
+        } else if let Some(pl) = self.plane_mut(id) {
+            &mut pl.name
+        } else if let Some(ax) = self.axis_mut(id) {
+            &mut ax.name
+        } else if let Some(im) = self.image_mut(id) {
+            &mut im.name
+        } else if let Some(f) = self.folder_mut(id) {
+            &mut f.name
+        } else {
+            return false;
+        };
+        *slot = name.to_string();
+        true
+    }
+
     pub fn is_empty(&self) -> bool {
         self.bodies.is_empty() && self.sketches.is_empty() && self.planes.is_empty() && self.axes.is_empty() && self.images.is_empty()
     }

@@ -37,7 +37,7 @@ parts:
     plugin: dump
     source: '@DEB@'
     source-type: deb
-    stage-packages: [libvulkan1, libxkbcommon0]
+    stage-packages: [libvulkan1, libxkbcommon0, libx11-6, libfontconfig1, libfreetype6, libzstd1]
     override-build: |
       craftctl default
       # The snap, not the .deb's own update path, updates this copy (crates/update/src/install.rs reads $SNAP first).

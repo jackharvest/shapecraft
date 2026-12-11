@@ -254,6 +254,13 @@ pub fn touch_ui() -> bool {
     on_tablet() || TOUCH_SCREEN.load(Ordering::Relaxed)
 }
 
+/// This frame's click came from a finger. On a desktop's touch screen (a Linux or Windows convertible) egui-winit
+/// sends the touch itself beside the pointer events it makes up from the first finger, so a tap can be told from a
+/// mouse click and act as a tap does on a tablet (#110: a tap on a project card only picked it).
+pub fn finger_tap(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Touch { phase: egui::TouchPhase::End, .. })))
+}
+
 /// Whether to show keyboard shortcuts beside tools and menu items: always with a mouse and keyboard, on a touch
 /// screen only with a hardware keyboard.
 pub fn shows_shortcuts() -> bool {
@@ -525,6 +532,30 @@ fn lan_ip() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// #110: a finger's tap is told from a mouse click in the frame it ends.
+    #[test]
+    fn a_finger_tap_is_told_from_a_click() {
+        let ctx = egui::Context::default();
+        let at = egui::pos2(40.0, 40.0);
+        let frame = |events: Vec<egui::Event>| {
+            let mut tapped = false;
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| tapped = super::finger_tap(ui.ctx()));
+            out.textures_delta.clear();
+            tapped
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let touch = |phase| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(0), phase, pos: at, force: None };
+        assert!(!frame(vec![egui::Event::PointerMoved(at), button(true)]));
+        assert!(!frame(vec![button(false)]), "a mouse click");
+        assert!(!frame(vec![touch(egui::TouchPhase::Start), egui::Event::PointerMoved(at), button(true)]), "still down");
+        assert!(frame(vec![touch(egui::TouchPhase::End), button(false), egui::Event::PointerGone]), "a finger's tap");
+    }
+
     use super::*;
 
     #[test]

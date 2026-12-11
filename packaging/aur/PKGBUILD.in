@@ -10,10 +10,9 @@ pkgdesc='Local-first direct-modeling CAD for pen, touch and mouse (STEP, IGES, S
 arch=('x86_64')
 url='https://github.com/jackharvest/shapecraft'
 license=('MIT OR Apache-2.0')
-depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader')
+depends=('fontconfig' 'freetype2' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libx11' 'libxkbcommon' 'vulkan-icd-loader' 'xz' 'zlib' 'zstd')
 optdepends=(
   'wayland: native Wayland window'
-  'libx11: X11 window'
   'libxcursor: X11 cursors'
   'libxi: X11 pen and touch'
   'libxrandr: X11 displays'

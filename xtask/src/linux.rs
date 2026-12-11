@@ -310,6 +310,7 @@ pub fn packages() -> Result<()> {
     }
 
     let libc = glibc.map(|g| format!(" (>= {g})")).unwrap_or_default();
+    let (deb_depends, rpm_depends) = package_depends(&system_needed(&opt)?, &libc)?;
     let config = format!(
         r#"name: shapecraft
 arch: {deb_arch}
@@ -330,27 +331,23 @@ description: |-
 overrides:
   deb:
     depends:
-      - libc6{libc}
-      - libgcc-s1
-      - libxkbcommon0
-      - libvulkan1 | libegl1
+{deb_depends}
     recommends:
       - libwayland-client0
-      - libx11-6
       - libxcursor1
       - libxi6
       - libxrandr2
       - xdg-desktop-portal
   rpm:
+    # By library rather than package name: Fedora and openSUSE name the packages differently (vulkan-loader and
+    # libvulkan1, libxkbcommon and libxkbcommon0), and an unknown name can't be installed at all.
     depends:
-      - libxkbcommon
-      - (vulkan-loader or libglvnd-egl)
+{rpm_depends}
     recommends:
-      - libwayland-client
-      - libX11
-      - libXcursor
-      - libXi
-      - libXrandr
+      - libwayland-client.so.0()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libXrandr.so.2()(64bit)
       - xdg-desktop-portal
 contents:
   - src: {opt}/
@@ -368,6 +365,8 @@ contents:
 "#,
         opt = opt.display(),
         share = share.display(),
+        deb_depends = deb_depends.iter().map(|d| format!("      - {d}")).collect::<Vec<_>>().join("\n"),
+        rpm_depends = rpm_depends.iter().map(|d| format!("      - {d}")).collect::<Vec<_>>().join("\n"),
     );
     let yaml = bundle_dir.join("nfpm.yaml");
     std::fs::write(&yaml, config)?;
@@ -378,6 +377,94 @@ contents:
         println!("{} ({})", out.display(), mb(&out));
     }
     Ok(())
+}
+
+/// The Debian package for each library the programs or a bundled library link but the bundle leaves to the system
+/// (SYSTEM). The packages' Depends are made from what is actually linked (`system_needed`), so a new one can't be
+/// forgotten: 0.14.2's .deb and .rpm left out fontconfig, freetype, X11, lzma, zlib and zstd, and the CLI didn't
+/// start on a minimal Debian or Ubuntu.
+const DEBIAN_PACKAGES: [(&str, &str); 19] = [
+    ("libgcc_s.so.1", "libgcc-s1"),
+    ("libstdc++.so.6", "libstdc++6"),
+    ("libX11.so.6", "libx11-6"),
+    ("libxcb.so.1", "libxcb1"),
+    ("libfontconfig.so.1", "libfontconfig1"),
+    ("libfreetype.so.6", "libfreetype6"),
+    ("libexpat.so.1", "libexpat1"),
+    ("liblzma.so.5", "liblzma5"),
+    ("libz.so.1", "zlib1g"),
+    ("libzstd.so.1", "libzstd1"),
+    ("liblz4.so.1", "liblz4-1"),
+    ("libxkbcommon.so.0", "libxkbcommon0"),
+    ("libGL.so.1", "libgl1"),
+    ("libEGL.so.1", "libegl1"),
+    ("libvulkan.so.1", "libvulkan1"),
+    ("libwayland-client.so.0", "libwayland-client0"),
+    ("libdbus-1.so.3", "libdbus-1-3"),
+    ("libudev.so.1", "libudev1"),
+    ("libdrm.so.2", "libdrm2"),
+];
+/// glibc's own libraries: libc6 (and every rpm distribution's glibc) brings them.
+const GLIBC: [&str; 7] =
+    ["libc.so.6", "libm.so.6", "libdl.so.2", "librt.so.1", "libpthread.so.0", "ld-linux-x86-64.so.2", "ld-linux-aarch64.so.1"];
+
+/// Every library the folder's programs and libraries link that isn't inside it (patchelf --print-needed).
+fn system_needed(folder: &Path) -> Result<Vec<String>> {
+    let lib = folder.join("lib");
+    let bundled: BTreeSet<String> =
+        std::fs::read_dir(&lib)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder.join("bin"))?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    files.extend(bundled.iter().map(|n| lib.join(n)));
+    let mut needed = BTreeSet::new();
+    for f in files {
+        for n in output("patchelf", &["--print-needed", s(&f)])?.lines().map(str::trim).filter(|n| !n.is_empty()) {
+            if !bundled.contains(n) {
+                needed.insert(n.to_string());
+            }
+        }
+    }
+    Ok(needed.into_iter().collect())
+}
+
+/// The .deb's and the .rpm's Depends for these linked system libraries, plus what is opened at run time (Vulkan or
+/// EGL, xkbcommon). `libc` is the glibc version suffix (" (>= 2.35)"). A library DEBIAN_PACKAGES doesn't know stops
+/// the build.
+fn package_depends(needed: &[String], libc: &str) -> Result<(Vec<String>, Vec<String>)> {
+    let mut deb = vec![format!("libc6{libc}"), "libxkbcommon0".into(), "libvulkan1 | libegl1".into()];
+    let mut rpm = vec!["libxkbcommon.so.0()(64bit)".to_string(), "(libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))".into()];
+    let mut unknown = Vec::new();
+    for n in needed.iter().filter(|n| !GLIBC.contains(&n.as_str())) {
+        let Some((_, pkg)) = DEBIAN_PACKAGES.iter().find(|(so, _)| so == n) else {
+            unknown.push(n.clone());
+            continue;
+        };
+        if !deb.iter().any(|d| d == pkg) {
+            deb.push((*pkg).to_string());
+        }
+        let cap = format!("{n}()(64bit)");
+        if !rpm.contains(&cap) {
+            rpm.push(cap);
+        }
+    }
+    if !unknown.is_empty() {
+        bail!("no package known for {} (add it to DEBIAN_PACKAGES in xtask/src/linux.rs)", unknown.join(", "));
+    }
+    Ok((deb, rpm))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn linked_libraries_become_dependencies() {
+        let needed: Vec<String> = ["libc.so.6", "libX11.so.6", "libfontconfig.so.1", "libz.so.1"].map(String::from).to_vec();
+        let Ok((deb, rpm)) = super::package_depends(&needed, " (>= 2.35)") else { panic!("known libraries") };
+        for d in ["libc6 (>= 2.35)", "libx11-6", "libfontconfig1", "zlib1g", "libvulkan1 | libegl1"] {
+            assert!(deb.iter().any(|x| x == d), "{d} in {deb:?}");
+        }
+        assert!(rpm.iter().any(|d| d == "libfontconfig.so.1()(64bit)"), "{rpm:?}");
+        assert!(!rpm.iter().chain(&deb).any(|d| d.starts_with("libc.so")), "glibc's own come with libc6");
+        assert!(super::package_depends(&["libmystery.so.3".to_string()], "").is_err(), "an unknown library stops the build");
+    }
 }
 
 #[cfg(unix)]

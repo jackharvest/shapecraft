@@ -645,9 +645,14 @@ impl Session {
             held.append(&mut self.doc.future);
             // The models kept after the later steps stay kept: leaving the sketch unchanged finds them again.
             let kept = std::sync::Arc::clone(&self.replayed);
+            // Names aren't modeling steps: a rename made after the sketch still holds while it's open (#110).
+            let names = self.doc.item_names();
             self.replay(steps[..=index].to_vec())?;
             self.replayed = kept;
             self.doc.future = held;
+            for (id, name) in names {
+                self.doc.set_item_name(id, &name);
+            }
         }
         if let Some(sk) = self.doc.sketch_mut(sketch) {
             sk.visible = true;

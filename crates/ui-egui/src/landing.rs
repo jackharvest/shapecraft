@@ -1080,8 +1080,12 @@ impl Landing {
             if resp.secondary_clicked() {
                 self.menu = resp.interact_pointer_pos().map(|pos| (t.clone(), pos, now));
                 self.sort_menu = None;
-            } else if (resp.double_clicked() || resp.clicked() && crate::tablet::touch_ui()) && !editing && !trash {
-                // On a touch screen one tap opens it, as on iPad (Select picks cards there).
+            } else if (resp.double_clicked() || resp.clicked() && (crate::tablet::touch_ui() || crate::tablet::finger_tap(ui.ctx())))
+                && !editing
+                && !trash
+            {
+                // On a touch screen one tap opens it, as on iPad (Select picks cards there); a finger's tap on a
+                // desktop's touch screen too (#110).
                 match t {
                     Tile::Folder(d) => self.go_to(d.clone()),
                     Tile::Project(d) => action = self.open_tile(d.clone(), now),

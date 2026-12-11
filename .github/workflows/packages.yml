@@ -31,7 +31,22 @@ jobs:
           gh release download "$tag" -R "$GITHUB_REPOSITORY" -D dist -p '*-linux-x86_64.deb' -p '*-linux-x86_64.rpm' -p SHA256SUMS.txt
           (cd dist && grep -E 'linux-x86_64\.(deb|rpm)$' SHA256SUMS.txt | sha256sum -c -)
       - name: Tools
-        run: sudo apt-get update && sudo apt-get install -y apt-utils createrepo-c rpm gnupg
+        run: |
+          sudo apt-get update && sudo apt-get install -y apt-utils createrepo-c rpm gnupg patchelf
+          curl -fsSL -o "$RUNNER_TEMP/nfpm.deb" https://github.com/goreleaser/nfpm/releases/download/v2.48.0/nfpm_2.48.0_amd64.deb
+          echo "787af76e172dd5fc7cedf4d7c5a090a2f62be9001557a4db1103e270f90ddefd  $RUNNER_TEMP/nfpm.deb" | sha256sum -c -
+          sudo dpkg -i "$RUNNER_TEMP/nfpm.deb"
+      - name: Repack the release's programs with this branch's packaging (cargo xtask linux-packages)
+        run: |
+          stage="$RUNNER_TEMP/stage" && mkdir -p "$stage" target/bundle
+          dpkg-deb -x dist/*-linux-x86_64.deb "$RUNNER_TEMP/deb"
+          cp -a "$RUNNER_TEMP/deb/opt/shapecraft/." "$stage/"
+          echo "$stage" > target/bundle/STAGE
+          cargo xtask linux-packages
+          rm dist/*-linux-x86_64.deb dist/*-linux-x86_64.rpm
+          mv target/shapecraft-*-linux-x86_64.deb target/shapecraft-*-linux-x86_64.rpm dist/
+          dpkg-deb -f dist/*.deb Depends
+          rpm -qpR dist/*.rpm
       - name: Repositories, signed with a throwaway key
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
@@ -112,8 +127,13 @@ jobs:
           mkdir /build && chown builder /build
           sha=$(sha256sum /dist/*-linux-x86_64.deb | cut -d' ' -f1)
           bash packaging/aur/render.sh "$TAG" "$sha" > /build/PKGBUILD
+          # The source is the repacked .deb beside it, not the release's (same programs, this branch's packaging).
+          cp /dist/*-linux-x86_64.deb /build/ && chown builder /build/*.deb
           cat /build/PKGBUILD
-          su builder -c 'cd /build && makepkg --printsrcinfo > .SRCINFO && makepkg -f --noconfirm'
+          su builder -c 'cd /build && makepkg --printsrcinfo > .SRCINFO'
+          # What an AUR helper does first: the dependencies from the repositories.
+          pacman -S --noconfirm --needed $(sed -n 's/^\tdepends = //p' /build/.SRCINFO)
+          su builder -c 'cd /build && makepkg -f --noconfirm'
           cat /build/.SRCINFO
           pacman -U --noconfirm /build/shapecraft-bin-*.pkg.tar.zst
           test -f /opt/shapecraft/installed-by-pacman.txt && test ! -f /opt/shapecraft/installed-by-package.txt
