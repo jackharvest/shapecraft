@@ -2,6 +2,18 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.14.3-alpha
+**Linux packages that install anywhere, and touch fixes.**
+### Fixed
+- **Linux .deb and .rpm:** they now ask for every library ShapeCraft uses (fontconfig, FreeType, X11, xz, zlib, zstd);
+  on a minimal Debian or Ubuntu the programs didn't start. The .rpm installs on openSUSE too.
+- **Updates on Arch:** a .deb converted into a pacman package went looking for the .rpm to update itself. pacman
+  looks after that copy now. Thanks [@johanl19](https://github.com/johanl19) (#133).
+- **A renamed sketch opened again** showed the name it was made with in Items and above the tools until it was
+  closed. It keeps its name. Thanks [@johanl19](https://github.com/johanl19) (#110).
+- **A tap on a project** (Recent or All Projects) on a Linux or Windows touch screen only picked it. It opens it now,
+  as on a tablet. Thanks [@johanl19](https://github.com/johanl19) (#110).
+
 ## 0.14.2-alpha
 **Print projects with many parts: objects made of colour parts, several plates, best orientation for everything.**
 ### New
