@@ -8,7 +8,7 @@ https://jackharvest.github.io/shapecraft/.
 | Channel | Who it serves | Made from | Updated by | One-time setup |
 |---|---|---|---|---|
 | apt repository (GitHub Pages) | Debian 12+, Ubuntu 22.04+, Mint, Pop!_OS | the release's .deb | release.yml `linux-repos` | `setup-publishing.sh repos` |
-| rpm repository (GitHub Pages) | Fedora (dnf), openSUSE Tumbleweed and Leap 15.6 (zypper) | the release's .rpm | release.yml `linux-repos` | (same key) |
+| rpm repository (GitHub Pages) | Fedora (dnf), openSUSE Tumbleweed and Leap 16 (zypper) | the release's .rpm | release.yml `linux-repos` | (same key) |
 | AUR `shapecraft-bin` | Arch, CachyOS, EndeavourOS, Manjaro | the release's .deb | release.yml `aur` | `setup-publishing.sh aur` |
 | Snap Store `shapecraft` (beta, edge) | Ubuntu and any distribution with snapd | the release's .deb | release.yml `snap` | `setup-publishing.sh snap` |
 
