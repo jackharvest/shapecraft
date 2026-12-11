@@ -91,16 +91,23 @@ impl CurveDrag {
     pub(super) fn point_snap_base(&self) -> Option<(&[SketchEntity], Vec<usize>)> {
         let pm = self.point.as_ref().filter(|_| self.grab == Grab::Point)?;
         let size = pm.base.iter().flat_map(shapecraft_doc::constraints::points).fold(1.0f64, |m, q| m.max(q.length()));
-        let moving = (0..pm.base.len())
-            .filter(|&i| shapecraft_doc::constraints::points(&pm.base[i]).iter().any(|q| q.distance(pm.at) < 1e-7 * size))
-            .collect();
+        let moving = match pm.picked {
+            shapecraft_doc::Element::Center { lines } => lines.iter().map(|&k| k as usize).collect(),
+            _ => (0..pm.base.len())
+                .filter(|&i| shapecraft_doc::constraints::points(&pm.base[i]).iter().any(|q| q.distance(pm.at) < 1e-7 * size))
+                .collect(),
+        };
         Some((&pm.base, moving))
     }
 
     /// What shows as picked while dragging: the point (orange ring, as observed), else the curve.
     fn pick(&self) -> Pick {
         match (&self.point, self.grab) {
-            (Some(pm), Grab::Point) => Pick::SketchPoint { sketch: self.sketch, entity: pm.picked.0, index: pm.picked.1 },
+            (Some(pm), Grab::Point) => match pm.picked {
+                shapecraft_doc::Element::Point { entity, index } => Pick::SketchPoint { sketch: self.sketch, entity, index },
+                shapecraft_doc::Element::Center { lines } => Pick::SketchCenter { sketch: self.sketch, entity: lines[0] },
+                _ => Pick::SketchEntity { sketch: self.sketch, entity: self.entity },
+            },
             _ => Pick::SketchEntity { sketch: self.sketch, entity: self.entity },
         }
     }
@@ -181,7 +188,22 @@ impl Workspace {
                 plane: sk.plane,
                 base: sk.entities.clone(),
                 constraints: sk.constraints.clone(),
-                picked: (entity, index),
+                picked: shapecraft_doc::Element::Point { entity, index },
+            };
+            return Some(CurveDrag { start: at, point: Some(point), ..drag(entity, Grab::Point) });
+        }
+        // A rectangle's middle: the whole rectangle goes with it.
+        if let Some(pk @ Pick::SketchCenter { entity, .. }) = self.sketch_point_at(p)
+            && let Some(picked) = pk.point_element(sk)
+            && let Some(at) = shapecraft_doc::constraints::point_of(&sk.entities, picked)
+        {
+            let point = crate::workspace::tools::PointMove {
+                sketch: sk.id,
+                at,
+                plane: sk.plane,
+                base: sk.entities.clone(),
+                constraints: sk.constraints.clone(),
+                picked,
             };
             return Some(CurveDrag { start: at, point: Some(point), ..drag(entity, Grab::Point) });
         }
@@ -453,6 +475,27 @@ mod tests {
             ws.run("constrain", json!({"kind": "coincident"})).unwrap();
             let (w, h, m) = rect_of(&ws);
             assert!((w - 12.0).abs() < 1e-6 && (h - 8.0).abs() < 1e-6 && m.length() < 1e-6, "{w} × {h} at {m}");
+        }
+
+        /// A rectangle's middle drags the whole rectangle, which stays one; the middle shows picked meanwhile.
+        #[test]
+        fn dragging_a_rectangles_center_moves_the_rectangle() {
+            use shapecraft_doc::Pick;
+            let (mut ws, ctx) = sketch_with(&[json!(["rectangle", {"corner": [4, 4], "opposite": [16, 12]}])]);
+            let (from, to) = (screen(&ws, DVec2::new(10.0, 8.0)), screen(&ws, DVec2::new(14.3, 11.2)));
+            frame(&ctx, &mut ws, vec![Event::PointerMoved(from)]);
+            frame(&ctx, &mut ws, vec![button(from, true)]);
+            for k in 1..=8 {
+                frame(&ctx, &mut ws, vec![Event::PointerMoved(from + (to - from) * (k as f32 / 8.0))]);
+            }
+            assert!(matches!(ws.session.selection.as_slice(), [Pick::SketchCenter { entity: 0, .. }]), "{:?}", ws.session.selection);
+            frame(&ctx, &mut ws, vec![button(to, false)]);
+            frame(&ctx, &mut ws, Vec::new());
+            let (w, h, m) = rect_of(&ws);
+            assert!((w - 12.0).abs() < 1e-6 && (h - 8.0).abs() < 1e-6, "{w} × {h}");
+            // Under the pointer, or on the grid point beside it (as a dragged point snaps).
+            assert!(m.distance(DVec2::new(14.3, 11.2)) < 0.5, "middle at {m}");
+            assert!(m.distance(DVec2::new(10.0, 8.0)) > 4.0, "it moved: {m}");
         }
 
         /// A line drawn from the origin keeps its end grabbable there.

@@ -1025,8 +1025,9 @@ pub struct PointMove {
     pub plane: shapecraft_doc::SketchPlane,
     pub base: Vec<shapecraft_doc::SketchEntity>,
     pub constraints: Vec<shapecraft_doc::Constraint>,
-    /// The picked point (element and index), held where it's taken while the rest of the sketch follows.
-    pub picked: (u32, u32),
+    /// The picked point (a key point, or a rectangle's middle), held where it's taken while the rest of the sketch
+    /// follows.
+    pub picked: shapecraft_doc::Element,
 }
 
 impl PointMove {
@@ -1037,11 +1038,22 @@ impl PointMove {
         let to = self.at + local;
         let size = self.base.iter().flat_map(shapecraft_doc::constraints::points).fold(1.0f64, |m, q| m.max(q.length()));
         let mut moved = self.base.clone();
-        for e in &mut moved {
-            let pts = shapecraft_doc::constraints::points(e);
-            let Some(i) = pts.iter().position(|q| q.distance(self.at) < 1e-7 * size) else { continue };
-            if let Some(m) = shapecraft_doc::constraints::with_point(e, i, to) {
-                *e = m;
+        if let shapecraft_doc::Element::Center { lines } = self.picked {
+            // A rectangle's middle: its four lines go along.
+            let by = to - self.at;
+            for k in lines {
+                if let Some(shapecraft_doc::SketchEntity::Line { a, b }) = moved.get_mut(k as usize) {
+                    *a += by;
+                    *b += by;
+                }
+            }
+        } else {
+            for e in &mut moved {
+                let pts = shapecraft_doc::constraints::points(e);
+                let Some(i) = pts.iter().position(|q| q.distance(self.at) < 1e-7 * size) else { continue };
+                if let Some(m) = shapecraft_doc::constraints::with_point(e, i, to) {
+                    *e = m;
+                }
             }
         }
         // The point stays where it's put and the constraints bring the rest along (a rectangle's far corner follows
@@ -1049,9 +1061,8 @@ impl PointMove {
         if !self.constraints.is_empty() {
             use shapecraft_doc::constraints::{Constraint, Element};
             let mut cs = self.constraints.clone();
-            let (entity, index) = self.picked;
             cs.push(Constraint::Coincident {
-                a: Element::Point { entity, index },
+                a: self.picked,
                 b: Element::Origin { u: (to.x * 1e6).round() as i64, v: (to.y * 1e6).round() as i64 },
             });
             if let Some(solved) = shapecraft_doc::constraints::solve(&moved, &cs, &Default::default()) {
