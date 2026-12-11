@@ -1074,6 +1074,66 @@ fn origin_and_center_picks_go_with_what_they_name() {
     assert!(s.selection.is_empty(), "{:?}", s.selection);
 }
 
+/// Each rectangle remembers the point it was started from: a center rectangle its middle, a corner rectangle its
+/// first corner, a 3-point rectangle its first point.
+#[test]
+fn rectangles_record_where_they_were_started() {
+    use shapecraft_doc::{Element, constraints::point_of};
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"center": [30, 20], "size": [40, 30]})).unwrap();
+    assert_eq!(s.active_sketch().unwrap().starts, vec![Element::Center { lines: [0, 1, 2, 3] }]);
+    let last = |s: &Session| {
+        let sk = s.active_sketch().unwrap();
+        point_of(&sk.entities, *sk.starts.last().unwrap()).unwrap()
+    };
+    s.execute("rectangle", &json!({"corner": [20, 30], "opposite": [10, 10]})).unwrap();
+    assert_eq!(s.active_sketch().unwrap().starts.len(), 2);
+    assert!(last(&s).distance(glam::DVec2::new(20.0, 30.0)) < 1e-9, "{:?}", last(&s));
+    s.execute("rectangle", &json!({"points": [[50, 0], [60, 0], [60, 5]]})).unwrap();
+    assert_eq!(s.active_sketch().unwrap().starts.len(), 3);
+    assert!(last(&s).distance(glam::DVec2::new(50.0, 0.0)) < 1e-9, "{:?}", last(&s));
+}
+
+/// A shape started on the origin is held there unless `anchor` is off: a center rectangle by its middle.
+#[test]
+fn drawing_from_the_origin_anchors_only_with_anchor_on() {
+    use shapecraft_doc::{Constraint, Element};
+    let on_origin = |s: &Session| {
+        s.active_sketch()
+            .unwrap()
+            .constraints
+            .iter()
+            .filter(|c| matches!(c, Constraint::Coincident { b: Element::Origin { .. }, .. }))
+            .count()
+    };
+    let fresh = || {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s
+    };
+    let mut s = fresh();
+    s.execute("rectangle", &json!({"center": [0, 0], "size": [40, 30]})).unwrap();
+    assert!(
+        s.active_sketch()
+            .unwrap()
+            .constraints
+            .iter()
+            .any(|c| matches!(c, Constraint::Coincident { a: Element::Center { .. }, b: Element::Origin { .. } })),
+        "{:?}",
+        s.active_sketch().unwrap().constraints
+    );
+    let mut s = fresh();
+    s.execute("rectangle", &json!({"center": [0, 0], "size": [40, 30], "anchor": false})).unwrap();
+    assert_eq!(on_origin(&s), 0);
+    let mut s = fresh();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 10], "anchor": false})).unwrap();
+    assert_eq!(on_origin(&s), 0);
+    let mut s = fresh();
+    s.execute("line", &json!({"a": [0, 0], "b": [5, 5]})).unwrap();
+    assert_eq!(on_origin(&s), 1, "as today");
+}
+
 #[test]
 fn horizontal_on_a_joined_line_keeps_its_corners() {
     // #114: a closed chain drawn by clicks (ends share spots, no constraints); levelling one side moves its

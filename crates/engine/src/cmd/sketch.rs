@@ -90,7 +90,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Rectangle",
             shortcut: Some("R"),
             help: "Click one corner, then the opposite one",
-            params: r#"{"corner":[u,v], "opposite":[u,v]} | {"center":[u,v], "size":[w,h]} | {"points":[[u,v],[u,v],[u,v]]} (3 Points: one side, then the width; a turned rectangle is four lines)"#,
+            params: r#"{"corner":[u,v], "opposite":[u,v]} | {"center":[u,v], "size":[w,h]} | {"points":[[u,v],[u,v],[u,v]]} (3 Points: one side, then the width; a turned rectangle is four lines); "anchor": false: a point drawn on the origin isn't held there"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
@@ -105,13 +105,15 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     }
                     let corners = [a, b, b + n * w, a + n * w];
                     let out = add_lines(s, p, [0, 1, 2, 3].map(|i| SketchEntity::Line { a: corners[i], b: corners[(i + 1) % 4] }))?;
-                    return hold_rectangle(s, out, false);
+                    let out = hold_rectangle(s, out, false)?;
+                    return mark_start(s, p, out, Some(a));
                 }
-                let (a, b) = if p.has("center") {
+                let (a, b, start) = if p.has("center") {
                     let (c, size) = (p.vec2("center")?, p.vec2("size")?);
-                    (c - size.abs() / 2.0, c + size.abs() / 2.0)
+                    (c - size.abs() / 2.0, c + size.abs() / 2.0, None)
                 } else {
-                    (p.vec2("corner")?, p.vec2("opposite")?)
+                    let corner = p.vec2("corner")?;
+                    (corner, p.vec2("opposite")?, Some(corner))
                 };
                 let size = (b - a).abs();
                 if size.x < 1e-9 || size.y < 1e-9 {
@@ -119,7 +121,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 }
                 // Four lines, as the reference draws it: each side can be picked on its own.
                 let out = add_lines(s, p, SketchEntity::rectangle_lines(a, b))?;
-                hold_rectangle(s, out, true)
+                let out = hold_rectangle(s, out, true)?;
+                mark_start(s, p, out, start)
             },
         },
         CommandSpec {
@@ -1050,7 +1053,8 @@ fn add_entity(s: &mut Session, p: &Params, e: SketchEntity) -> Result<Value> {
     // the origin with its sizes typed is fully defined.
     let origin = sketch.plane.to_local(glam::DVec3::ZERO);
     let index = sketch.entities.len();
-    let anchor = shapecraft_doc::constraints::points(&e).iter().position(|p| p.distance(origin) < 1e-9);
+    let anchor =
+        shapecraft_doc::constraints::points(&e).iter().position(|p| p.distance(origin) < 1e-9).filter(|_| p.bool_or("anchor", true));
     if let (Some(at), Some(o)) = (anchor, shapecraft_doc::Element::origin_at(origin)) {
         let a = shapecraft_doc::Element::Point { entity: index as u32, index: at as u32 };
         sketch.constraints.push(Constraint::Coincident { a, b: o });
@@ -1058,6 +1062,36 @@ fn add_entity(s: &mut Session, p: &Params, e: SketchEntity) -> Result<Value> {
     sketch.entities.push(e);
     sketch.visible = true;
     Ok(json!({ "sketch": id.0, "entity": index }))
+}
+
+/// Records where a new rectangle (`out` from [`hold_rectangle`]) was started, for its mark: the corner at `corner`,
+/// else its middle, which a rectangle started on the origin is held at (unless `anchor` is off).
+fn mark_start(s: &mut Session, p: &Params, out: Value, corner: Option<glam::DVec2>) -> Result<Value> {
+    use shapecraft_doc::{Constraint as C, Element as El};
+    let (Some(id), Some(ents)) = (out["sketch"].as_u64(), out["entities"].as_array()) else { return Ok(out) };
+    let e: Vec<u32> = ents.iter().filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok())).collect();
+    let Ok(mut lines) = <[u32; 4]>::try_from(e) else { return Ok(out) };
+    lines.sort_unstable();
+    let anchor = p.bool_or("anchor", true);
+    let Some(sketch) = s.doc.sketch_mut(ItemId(id)) else { return Ok(out) };
+    let start = match corner {
+        Some(c) => lines.iter().find_map(|&k| {
+            let i = shapecraft_doc::constraints::points(sketch.entities.get(k as usize)?).iter().position(|q| q.distance(c) < 1e-9)?;
+            Some(El::Point { entity: k, index: i as u32 })
+        }),
+        None => Some(El::Center { lines }),
+    };
+    let Some(start) = start else { return Ok(out) };
+    sketch.starts.push(start);
+    let origin = sketch.plane.to_local(glam::DVec3::ZERO);
+    if anchor
+        && matches!(start, El::Center { .. })
+        && shapecraft_doc::constraints::point_of(&sketch.entities, start).is_some_and(|m| m.distance(origin) < 1e-9)
+        && let Some(o) = El::origin_at(origin)
+    {
+        sketch.constraints.push(C::Coincident { a: start, b: o });
+    }
+    Ok(out)
 }
 
 /// Keeps four new lines a rectangle when one of them is dimensioned or dragged: corners joined, sides level and
