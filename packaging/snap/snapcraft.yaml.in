@@ -30,10 +30,10 @@ apps:
     plugs: [home, removable-media, network, network-bind]
   cli:
     command: bin/shapecraft-launch $SNAP/opt/shapecraft/bin/shapecraft-cli
+    # The gnome extension's runtime holds X11 and the font libraries (it strips staged copies of them), so the CLI
+    # takes the extension too.
+    extensions: [gnome]
     plugs: [home, removable-media, network, network-bind]
-    # The window app gets its libraries from the gnome extension; the CLI from the staged ones (X11, fonts).
-    environment:
-      LD_LIBRARY_PATH: $SNAP/usr/lib/x86_64-linux-gnu:$SNAP/lib/x86_64-linux-gnu
 
 parts:
   shapecraft:
