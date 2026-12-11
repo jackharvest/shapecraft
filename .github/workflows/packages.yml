@@ -162,6 +162,8 @@ jobs:
         run: |
           sudo snap install --dangerous "$RUNNER_TEMP"/snap/shapecraft_*.snap
           snap connections shapecraft
+          grep -A3 'cli:' /snap/shapecraft/current/meta/snap.yaml
+          find /snap/shapecraft/current -name 'libX11.so*' -o -name 'libfontconfig.so*' | head
           SMOKE_DIR="$HOME/snap-smoke" bash packaging/linux/smoke.sh shapecraft.cli
       - uses: actions/upload-artifact@v4
         with: { name: snap, path: "${{ runner.temp }}/snap/*.snap" }
