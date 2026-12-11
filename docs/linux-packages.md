@@ -1,6 +1,6 @@
 # Linux package managers
 
-ShapeCraft ships to Linux as an AppImage, .deb, .rpm and tar.gz on every GitHub release. On top of those it is
+ShapeCraft ships to Linux as an AppImage, .deb and .rpm on every GitHub release. On top of those it is
 published to the package managers people use to install and update everything else (#133). Install instructions:
 [packaging/linux/repo/README.md](../packaging/linux/repo/README.md), also served at
 https://jackharvest.github.io/shapecraft/.

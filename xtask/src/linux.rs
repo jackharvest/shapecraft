@@ -3,7 +3,7 @@
 //! icons, and an installer; then, from that folder, an AppImage.
 //!
 //!   cargo build --release -p shapecraft -p shapecraft-cli && cargo xtask bundle-linux
-//!   → target/shapecraft-<version>-linux-<arch>.tar.gz
+//!   → the bundle folder (target/bundle/…; its path in target/bundle/STAGE) that the next two read
 //!   cargo xtask appimage   (APPIMAGETOOL=path, else appimagetool on PATH)
 //!   → target/shapecraft-<version>-linux-<arch>.AppImage
 //!   cargo xtask linux-packages   (nfpm on PATH)
@@ -178,10 +178,8 @@ pub fn bundle() -> Result<()> {
         bail!("unresolved libraries in the bundle:\n{}", missing.join("\n"));
     }
     let glibc = newest_glibc(&stage)?;
-    let tarball = target().join(format!("{name}.tar.gz"));
-    run("tar", &["-czf", s(&tarball), "-C", s(&bundle_dir), &folder])?;
     std::fs::write(bundle_dir.join("STAGE"), s(&stage))?;
-    println!("{} ({}), needs {} or newer", tarball.display(), mb(&tarball), glibc.as_deref().unwrap_or("an unknown glibc"));
+    println!("{} ({name}), needs {} or newer", stage.display(), glibc.as_deref().unwrap_or("an unknown glibc"));
     Ok(())
 }
 

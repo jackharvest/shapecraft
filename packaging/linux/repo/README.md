@@ -4,8 +4,8 @@
 > [releases page](https://github.com/jackharvest/shapecraft/releases).
 
 ShapeCraft has its own apt and dnf/zypper repositories, so it updates with the rest of your system. On Arch and
-its relatives (CachyOS, EndeavourOS, Manjaro) it's in the AUR as `shapecraft-bin`. The AppImage, .deb, .rpm and
-tar.gz stay on the [releases page](https://github.com/jackharvest/shapecraft/releases) as before.
+its relatives (CachyOS, EndeavourOS, Manjaro) it's in the AUR as `shapecraft-bin`. The AppImage, .deb and .rpm
+stay on the [releases page](https://github.com/jackharvest/shapecraft/releases) as before.
 
 A copy installed this way leaves updating to the package manager: ShapeCraft still tells you when a new version is
 out, then `apt upgrade` (or `dnf upgrade`, `zypper update`, your AUR helper) installs it.

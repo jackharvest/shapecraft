@@ -2,6 +2,14 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.14.5-alpha
+**Smaller releases: one download per platform kind.**
+### Changed
+- **The downloads are:** the Mac universal .dmg, the Windows .msi (x64 and Arm64), the Linux AppImage, .deb and .rpm,
+  the Android .apk and the iPhone .ipa. The Windows setup program, the portable zips, the Linux .tar.gz and the Mac
+  disk image's two extra copies are gone, so releases build faster. Copies on 0.14.4 already update from these files;
+  an older portable Windows copy or unpacked Linux folder offers the download page instead.
+
 ## 0.14.4-alpha
 **Getting ready for smaller releases: every copy now updates from the files that stay.**
 ### Changed

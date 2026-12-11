@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The ShapeCraft MSI (WiX v5), built by `cargo xtask bundle-windows` from the same folder as the portable zip and
-  the setup program. The Craft App Suite's launcher installs apps from their MSI, so this is the file it picks.
+  The ShapeCraft MSI (WiX v5), built by `cargo xtask bundle-windows`: Windows' only download. The Craft App Suite's launcher installs apps from their MSI, so this is the file it picks.
 
   Scope perUserOrMachine: a double-click installs for the current user (no administrator prompt), into
   %LOCALAPPDATA%\Programs\ShapeCraft; `msiexec /i … ALLUSERS=1` installs for everyone, into Program Files.
