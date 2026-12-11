@@ -22,6 +22,9 @@ pub enum Element {
     /// The origin as it lies in the sketch, in nanometres (whole numbers, so elements compare exactly): a point
     /// drawn onto it is held there, which is what makes a shape drawn from the origin fully defined.
     Origin { u: i64, v: i64 },
+    /// The middle of the rectangle a line makes with three others (see [`crate::rectangle_loop`]; `entity` is the
+    /// loop's lowest line). Moving it moves the rectangle; it is nothing once the lines no longer make one.
+    Center { entity: u32 },
 }
 
 /// What [`Element::entity`] gives for the origin, which belongs to no curve.
@@ -30,7 +33,9 @@ pub const NO_ENTITY: u32 = u32::MAX;
 impl Element {
     pub fn entity(self) -> u32 {
         match self {
-            Element::Point { entity, .. } | Element::Segment { entity, .. } | Element::Curve { entity } => entity,
+            Element::Point { entity, .. } | Element::Segment { entity, .. } | Element::Curve { entity } | Element::Center { entity } => {
+                entity
+            }
             Element::Origin { .. } => NO_ENTITY,
         }
     }
@@ -46,7 +51,16 @@ impl Element {
             Element::Point { index, .. } => Element::Point { entity: e, index },
             Element::Segment { index, .. } => Element::Segment { entity: e, index },
             Element::Curve { .. } => Element::Curve { entity: e },
+            Element::Center { .. } => Element::Center { entity: e },
             Element::Origin { .. } => self,
+        }
+    }
+
+    /// The same element on renumbered curves, or `None` when its curve is gone.
+    pub fn remapped(self, map: &dyn Fn(u32) -> Option<u32>) -> Option<Element> {
+        match self {
+            Element::Origin { .. } => Some(self),
+            _ => map(self.entity()).map(|n| self.with_entity(n)),
         }
     }
 }
@@ -219,10 +233,7 @@ impl Constraint {
 
     /// The same constraint on renumbered elements, or `None` when one of them is gone.
     pub fn remapped(&self, map: &dyn Fn(u32) -> Option<u32>) -> Option<Constraint> {
-        let m = |e: Element| match e {
-            Element::Origin { .. } => Some(e),
-            _ => map(e.entity()).map(|n| e.with_entity(n)),
-        };
+        let m = |e: Element| e.remapped(map);
         Some(match *self {
             Constraint::Horizontal { a } => Constraint::Horizontal { a: m(a)? },
             Constraint::Vertical { a } => Constraint::Vertical { a: m(a)? },
@@ -399,12 +410,17 @@ pub fn curve(e: &SketchEntity) -> Option<(DVec2, f64)> {
     }
 }
 
-fn point_of(es: &[SketchEntity], el: Element) -> Option<DVec2> {
+/// Where a point element lies (a segment's middle, a curve's center).
+pub fn point_of(es: &[SketchEntity], el: Element) -> Option<DVec2> {
     match el {
         Element::Point { entity, index } => points(es.get(entity as usize)?).get(index as usize).copied(),
         Element::Curve { entity } => curve(es.get(entity as usize)?).map(|c| c.0),
         Element::Segment { entity, index } => segments(es.get(entity as usize)?).get(index as usize).map(|s| (s.0 + s.1) / 2.0),
         Element::Origin { u, v } => Some(DVec2::new(u as f64 * 1e-6, v as f64 * 1e-6)),
+        Element::Center { entity } => {
+            let [p0, _, p2, _] = crate::rectangle_frame(es, crate::rectangle_loop(es, entity)?)?.corners();
+            Some((p0 + p2) / 2.0)
+        }
     }
 }
 
@@ -469,7 +485,7 @@ pub fn residuals(es: &[SketchEntity], c: &Constraint) -> Option<Vec<f64>> {
         Constraint::Coincident { a, b } => {
             let p = point_of(es, a)?;
             match b {
-                Element::Point { .. } | Element::Origin { .. } => {
+                Element::Point { .. } | Element::Origin { .. } | Element::Center { .. } => {
                     let q = point_of(es, b)?;
                     vec![p.x - q.x, p.y - q.y]
                 }

@@ -534,6 +534,8 @@ pub struct Sketch {
     pub on_body: Option<ItemId>,
     /// Constraints between its elements, kept by the solver.
     pub constraints: Vec<crate::Constraint>,
+    /// Where each rectangle was started (a corner's point or its middle): marked with a purple X, as observed.
+    pub starts: Vec<crate::Element>,
     /// Elements drawn as construction geometry: dashed, and no part of regions or profiles.
     pub construction: std::collections::BTreeSet<u32>,
     /// Linked patterns of its curves.
@@ -558,6 +560,7 @@ impl PartialEq for Sketch {
             && self.visible == o.visible
             && self.on_body == o.on_body
             && self.constraints == o.constraints
+            && self.starts == o.starts
             && self.construction == o.construction
             && self.patterns == o.patterns
             && self.bounds == o.bounds
@@ -574,6 +577,7 @@ impl Sketch {
             visible: true,
             on_body,
             constraints: Vec::new(),
+            starts: Vec::new(),
             construction: Default::default(),
             patterns: Vec::new(),
             bounds: Vec::new(),
@@ -581,6 +585,16 @@ impl Sketch {
             regions_for: 0,
             used: Vec::new(),
         }
+    }
+
+    /// Drops the constraints and starts naming a rectangle's middle whose lines no longer make a rectangle.
+    pub fn drop_broken(&mut self) {
+        let es = &self.entities;
+        let ok = |el: &crate::Element| {
+            !matches!(el, crate::Element::Center { .. }) || crate::constraints::point_of(es, *el).is_some()
+        };
+        self.constraints.retain(|c| c.elements().iter().all(ok));
+        self.starts.retain(ok);
     }
 
     pub fn regions(&self) -> &[Region] {

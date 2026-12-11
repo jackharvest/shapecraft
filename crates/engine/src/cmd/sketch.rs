@@ -949,6 +949,7 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
             matches!(sketch.entities.get(entity as usize), Some(SketchEntity::Circle { .. } | SketchEntity::Arc { .. }))
         }
         Element::Origin { .. } => true,
+        Element::Center { .. } => false,
     };
     let is_point = |e: &Element| matches!(e, Element::Point { .. } | Element::Origin { .. });
     let (a, b) = match els[..] {

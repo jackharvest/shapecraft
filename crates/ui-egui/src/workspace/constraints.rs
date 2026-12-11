@@ -171,6 +171,7 @@ impl Workspace {
                 Element::Segment { index, .. } => constraints::segments(e).get(index as usize).map(|s| (s.0 + s.1) / 2.0),
                 Element::Curve { .. } => constraints::curve(e).map(|(c, r)| c + DVec2::new(0.0, r)),
                 Element::Origin { .. } => None,
+                Element::Center { .. } => constraints::point_of(&sk.entities, el),
             };
             let Some(at) = anchor.and_then(to_screen) else { continue };
             let key = ((at.x / 12.0) as i32, (at.y / 12.0) as i32);
