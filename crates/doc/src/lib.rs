@@ -1518,7 +1518,8 @@ mod tests {
         sk.starts = vec![Element::Center { lines: [0, 1, 2, 3] }, Element::Point { entity: 0, index: 0 }];
         sk.drop_broken();
         assert_eq!(sk.constraints.len(), 1, "only the corner's stays: {:?}", sk.constraints);
-        assert_eq!(sk.starts, vec![Element::Point { entity: 0, index: 0 }]);
+        // A broken rectangle loses its start mark, whichever point it was started from.
+        assert_eq!(sk.starts, vec![]);
     }
 
     #[test]

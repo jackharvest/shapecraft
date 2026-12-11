@@ -61,7 +61,9 @@ impl Workspace {
             return Some(p);
         }
         let near = |q: DVec2| self.to_screen(sk.plane.to_world(q)).is_some_and(|sp| sp.distance(c) < 8.0);
-        let centers = (0..sk.entities.len() as u32).filter_map(|i| {
+        // ponytail: every line against every line, so big sketches skip it, as `rectangle_centers` does (400).
+        let few = sk.entities.len() <= 400;
+        let centers = (0..sk.entities.len() as u32).filter(|_| few).filter_map(|i| {
             let lp = shapecraft_doc::rectangle_loop(&sk.entities, i)?;
             (lp.iter().min() == Some(&i)).then_some(Pick::SketchCenter { sketch: sk.id, entity: i })
         });

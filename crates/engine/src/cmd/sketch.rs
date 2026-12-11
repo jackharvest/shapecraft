@@ -887,6 +887,12 @@ fn pinned_curves(
     hold.iter().flat_map(|e| e.curves()).filter(|e| !moves.contains(e)).collect()
 }
 
+/// A rectangle's middle and a corner or side of that same rectangle: tying them would flatten it.
+fn shares_rectangle(a: &shapecraft_doc::constraints::Element, b: &shapecraft_doc::constraints::Element) -> bool {
+    use shapecraft_doc::constraints::Element;
+    (matches!(a, Element::Center { .. }) || matches!(b, Element::Center { .. })) && a.curves().iter().any(|e| b.curves().contains(e))
+}
+
 /// Whether an element is a point that lies somewhere in the sketch (a key point, the origin, a rectangle's middle).
 fn is_point_of(es: &[SketchEntity], e: &shapecraft_doc::constraints::Element) -> bool {
     use shapecraft_doc::constraints::Element;
@@ -907,6 +913,9 @@ fn level_points(s: &mut Session, p: &Params) -> Result<Value> {
         [a, b] if a != b => (a, b),
         _ => return Err(EngineError::NotAvailable("pick two points".into())),
     };
+    if shares_rectangle(&a, &b) {
+        return Err(EngineError::NotAvailable("pick a point of another element".into()));
+    }
     let (Some(pa), Some(pb)) = (at(&a), at(&b)) else { return Err(EngineError::NotAvailable("pick two points".into())) };
     let d = pb - pa;
     let c = if d.x.abs() >= d.y.abs() { Constraint::HorizontalPoints { a, b } } else { Constraint::VerticalPoints { a, b } };
@@ -973,7 +982,7 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
         "midpoint" => return Err(EngineError::NotAvailable("pick a point and a line".into())),
         _ => Constraint::Coincident { a, b },
     };
-    if !is_point(&b) && a.entity() == b.entity() {
+    if (!is_point(&b) && a.entity() == b.entity()) || shares_rectangle(&a, &b) {
         return Err(EngineError::NotAvailable("pick a point of another element".into()));
     }
     if sketch.constraints.contains(&c) {

@@ -153,7 +153,7 @@ fn sketch_xform(s: &mut Session, (sketch, ents): (ItemId, Vec<u32>), maps: &[DAf
     } else {
         // Curves moved on purpose let go of the origin they were drawn from.
         sk.constraints.retain(
-            |c| !matches!(c, Constraint::Coincident { a, b: shapecraft_doc::Element::Origin { .. } } if ents.contains(&a.entity())),
+            |c| !matches!(c, Constraint::Coincident { a, b: shapecraft_doc::Element::Origin { .. } } if a.curves().iter().any(|e| ents.contains(e))),
         );
         let m = maps.first().copied().unwrap_or(DAffine2::IDENTITY);
         let mut list = Vec::with_capacity(sk.entities.len());

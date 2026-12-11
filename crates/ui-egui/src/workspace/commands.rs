@@ -85,7 +85,7 @@ impl Workspace {
         }
         // Auto-constraining off: what is drawn on the origin isn't held there.
         if !self.settings.auto_constrain
-            && DRAWS.contains(&id)
+            && (DRAWS.contains(&id) || id == "slot")
             && let Value::Object(map) = &mut params
         {
             map.insert("anchor".into(), Value::Bool(false));

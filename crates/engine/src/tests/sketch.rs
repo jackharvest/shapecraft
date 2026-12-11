@@ -1134,6 +1134,79 @@ fn drawing_from_the_origin_anchors_only_with_anchor_on() {
     assert_eq!(on_origin(&s), 1, "as today");
 }
 
+/// Review: trimming a side away renumbers the later curves; a later rectangle's start mark follows them.
+#[test]
+fn trimming_keeps_later_start_marks_on_their_rectangles() {
+    use shapecraft_doc::constraints::point_of;
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [10, 10]})).unwrap();
+    s.execute("rectangle", &json!({"corner": [30, 0], "opposite": [40, 10]})).unwrap();
+    s.execute("trim", &json!({"entity": 0, "at": [5, 0]})).unwrap();
+    let sk = s.active_sketch().unwrap();
+    let last = sk.starts.last().copied().unwrap();
+    assert_eq!(point_of(&sk.entities, last), Some(glam::DVec2::new(30.0, 0.0)), "{:?} {:?}", sk.starts, sk.entities);
+}
+
+/// Review: a corner rectangle that loses a side loses its start mark too (spec: a rectangle broken apart loses it).
+#[test]
+fn a_corner_rectangle_broken_apart_loses_its_mark() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [10, 10]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    // Line 2 runs from (10,10) to (0,10): it doesn't hold the start corner (0,0).
+    s.execute("select", &json!({"picks": [{"kind": "sketch_entity", "sketch": id.0, "entity": 2}]})).unwrap();
+    s.execute("delete", &json!({})).unwrap();
+    assert!(s.active_sketch().unwrap().starts.is_empty(), "{:?}", s.active_sketch().unwrap().starts);
+}
+
+/// Review: a rectangle's middle with its own corner or side would flatten it; refused.
+#[test]
+fn a_center_with_its_own_corner_or_side_is_refused() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [10, 3], "opposite": [40, 9]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    let c = Pick::SketchCenter { sketch: id, entity: 0 };
+    let before = s.active_sketch().unwrap().entities.clone();
+    for (picks, kind) in [
+        (vec![c, Pick::SketchPoint { sketch: id, entity: 2, index: 0 }], "horizontal_vertical"),
+        (vec![c, Pick::SketchPoint { sketch: id, entity: 2, index: 0 }], "coincident"),
+        (vec![c, Pick::SketchEntity { sketch: id, entity: 2 }], "midpoint"),
+        (vec![c, Pick::SketchEntity { sketch: id, entity: 2 }], "coincident"),
+    ] {
+        s.selection = picks;
+        assert!(s.execute("constrain", &json!({"kind": kind})).is_err(), "{kind}");
+        assert_eq!(s.active_sketch().unwrap().entities, before, "{kind}");
+    }
+}
+
+/// Review: moving any side of a rectangle held at the origin by its middle lets go of the origin, as moving the
+/// side it was numbered by does.
+#[test]
+fn moving_any_side_lets_a_center_go_of_the_origin() {
+    use shapecraft_doc::{Constraint, Element};
+    for side in [0u32, 2] {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"center": [0, 0], "size": [40, 30]})).unwrap();
+        let id = s.active_sketch.unwrap();
+        s.selection = (0..4)
+            .map(|entity| Pick::SketchEntity { sketch: id, entity })
+            .filter(|p| matches!(p, Pick::SketchEntity { entity, .. } if *entity == side))
+            .collect();
+        s.execute("translate", &json!({"by": [5, 0, 0]})).unwrap();
+        let held = s
+            .active_sketch()
+            .unwrap()
+            .constraints
+            .iter()
+            .any(|c| matches!(c, Constraint::Coincident { a: Element::Center { .. }, b: Element::Origin { .. } }));
+        assert!(!held, "side {side}: {:?}", s.active_sketch().unwrap().constraints);
+    }
+}
+
 #[test]
 fn horizontal_on_a_joined_line_keeps_its_corners() {
     // #114: a closed chain drawn by clicks (ends share spots, no constraints); levelling one side moves its

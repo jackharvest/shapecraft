@@ -498,6 +498,34 @@ mod tests {
             assert!(m.distance(DVec2::new(10.0, 8.0)) > 4.0, "it moved: {m}");
         }
 
+        /// Review: Auto-constraining off reaches the slot too (it draws through the same path).
+        #[test]
+        fn a_slot_from_the_origin_is_not_held_with_auto_constraining_off() {
+            let (mut ws, _ctx) = sketch_with(&[]);
+            ws.settings.auto_constrain = false;
+            ws.run("slot", json!({"a": [0, 0], "b": [20, 0], "radius": 3})).unwrap();
+            let sk = ws.session.active_sketch().unwrap();
+            assert!(
+                !sk.constraints.iter().any(|c| c.elements().iter().any(|e| matches!(e, shapecraft_doc::Element::Origin { .. }))),
+                "{:?}",
+                sk.constraints
+            );
+        }
+
+        /// Review: big sketches don't look for rectangle middles under the pointer (every line against every
+        /// line), as their middles' snaps don't (`rectangle_centers`).
+        #[test]
+        fn big_sketches_skip_the_rectangle_middle_hit_test() {
+            let mut shapes = vec![json!(["rectangle", {"corner": [4, 4], "opposite": [16, 12]}])];
+            for k in 0..400 {
+                shapes.push(json!(["line", {"a": [100 + k, 50], "b": [100 + k, 60]}]));
+            }
+            let (ws, _ctx) = sketch_with(&shapes);
+            assert!(ws.session.active_sketch().unwrap().entities.len() > 400);
+            let c = screen(&ws, DVec2::new(10.0, 8.0));
+            assert!(!matches!(ws.sketch_point_at(c), Some(shapecraft_doc::Pick::SketchCenter { .. })));
+        }
+
         /// A line drawn from the origin keeps its end grabbable there.
         #[test]
         fn a_point_on_the_origin_wins_the_click() {

@@ -225,25 +225,38 @@ pub fn rectangle_loop(entities: &[SketchEntity], i: u32) -> Option<[u32; 4]> {
         _ => None,
     };
     let (a0, b0) = line(i as usize)?;
-    let mut out = [i, 0, 0, 0];
-    let (mut end, mut dir) = (b0, b0 - a0);
-    for step in 1..4 {
-        let next = (0..entities.len()).filter(|k| !out[..step].contains(&(*k as u32))).find_map(|k| {
-            let (a, b) = line(k)?;
-            let far = if a.distance(end) < TOL * (1.0 + end.length()) {
+    let near = |p: DVec2, q: DVec2| p.distance(q) < TOL * (1.0 + q.length());
+    // Depth first: a corner shared with another shape offers more than one way on.
+    let mut stack = vec![([i, 0, 0, 0], 1, b0, b0 - a0)];
+    while let Some((out, step, end, dir)) = stack.pop() {
+        if step == 4 {
+            if near(end, a0) {
+                return Some(out);
+            }
+            continue;
+        }
+        // Lowest numbers tried first, as before.
+        for k in (0..entities.len()).rev() {
+            if out[..step].contains(&(k as u32)) {
+                continue;
+            }
+            let Some((a, b)) = line(k) else { continue };
+            let far = if near(a, end) {
                 b
-            } else if b.distance(end) < TOL * (1.0 + end.length()) {
+            } else if near(b, end) {
                 a
             } else {
-                return None;
+                continue;
             };
             let d = far - end;
-            (d.length() > TOL && dir.normalize_or_zero().dot(d.normalize_or_zero()).abs() < 1e-6).then_some((k, far, d))
-        })?;
-        out[step] = next.0 as u32;
-        (end, dir) = (next.1, next.2);
+            if d.length() > TOL && dir.normalize_or_zero().dot(d.normalize_or_zero()).abs() < 1e-6 {
+                let mut o = out;
+                o[step] = k as u32;
+                stack.push((o, step + 1, far, d));
+            }
+        }
     }
-    (end.distance(a0) < TOL * (1.0 + a0.length())).then_some(out)
+    None
 }
 
 /// The middle of every rectangle made of four lines (see [`rectangle_loop`]), once each, for snapping and its dot.
@@ -587,7 +600,8 @@ impl Sketch {
         }
     }
 
-    /// Drops the constraints and starts naming a rectangle's middle whose lines no longer make a rectangle.
+    /// Drops the constraints naming a rectangle's middle whose lines no longer make a rectangle, and the start marks
+    /// of rectangles broken apart.
     pub fn drop_broken(&mut self) {
         let es = &self.entities;
         let ok = |el: &crate::Element| match *el {
@@ -595,7 +609,8 @@ impl Sketch {
             _ => true,
         };
         self.constraints.retain(|c| c.elements().iter().all(ok));
-        self.starts.retain(ok);
+        self.starts
+            .retain(|el| ok(el) && (matches!(el, crate::Element::Center { .. }) || crate::rectangle_loop(es, el.entity()).is_some()));
     }
 
     pub fn regions(&self) -> &[Region] {
@@ -817,6 +832,19 @@ fn touches(e: &SketchEntity, p: DVec2, tol: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rectangle that shares a corner with another is still found: the walk tries each way on at that corner.
+    #[test]
+    fn a_rectangle_touching_another_at_a_corner_is_found() {
+        let v = DVec2::new;
+        let mut es = SketchEntity::rectangle_lines(v(10.0, 5.0), v(50.0, 35.0)).to_vec();
+        es.extend(SketchEntity::rectangle_lines(v(50.0, 0.0), v(60.0, 5.0)));
+        for i in 0..8u32 {
+            let mut got = rectangle_loop(&es, i).unwrap_or_else(|| panic!("line {i}"));
+            got.sort_unstable();
+            assert_eq!(got, if i < 4 { [0, 1, 2, 3] } else { [4, 5, 6, 7] }, "line {i}");
+        }
+    }
 
     #[test]
     fn open_ends_are_the_loose_ones() {

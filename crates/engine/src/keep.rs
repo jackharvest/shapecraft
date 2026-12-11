@@ -99,8 +99,9 @@ impl Session {
             if old.entities.len() != sk.entities.len() {
                 // Elements were added, removed or split: follow the unchanged ones, drop what depended on the rest.
                 // (Constraints added by this command already use the new numbering.)
-                // Rectangles' start marks follow too, unless this command set them itself.
-                if old.starts == sk.starts && renumbered != Some(sk.id) {
+                // Rectangles' start marks follow too, unless this command set them itself (Trim renumbers its own
+                // constraints but not these).
+                if old.starts == sk.starts {
                     let map = match_elements(&old.entities, &sk.entities);
                     let f = |e: u32| map.get(e as usize).copied().flatten();
                     sk.starts = old.starts.iter().filter_map(|e| e.remapped(&f)).collect();
