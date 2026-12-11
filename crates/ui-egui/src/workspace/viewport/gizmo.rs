@@ -113,22 +113,43 @@ impl Workspace {
             t.planar_start = t.planar;
         }
         if settled {
-            self.live_step = None;
-            // Copies are selected after a copying move; the next step moves those.
-            let copies: Vec<_> = self.session.selection.iter().filter_map(Pick::body).collect();
-            if let Tool::Move(t) = &mut self.tool
-                && t.copy
-                && !copies.is_empty()
-            {
-                t.items = copies;
-            }
-            // Moved faces or a moved edge carry on under the numbers they have now (the step re-picked them).
-            let sel = self.session.selection.clone();
-            if let Tool::Move(t) = &mut self.tool {
-                settle_picks(t, &sel);
-            }
+            self.settle_move();
         }
         carried
+    }
+
+    /// The live step is done: a copying move carries on with the copies, moved faces or a moved edge under the
+    /// numbers they have now.
+    fn settle_move(&mut self) {
+        self.live_step = None;
+        // Copies are selected after a copying move; the next step moves those.
+        let copies: Vec<_> = self.session.selection.iter().filter_map(Pick::body).collect();
+        if let Tool::Move(t) = &mut self.tool
+            && t.copy
+            && !copies.is_empty()
+        {
+            t.items = copies;
+        }
+        // Moved faces or a moved edge carry on under the numbers they have now (the step re-picked them).
+        let sel = self.session.selection.clone();
+        if let Tool::Move(t) = &mut self.tool {
+            settle_picks(t, &sel);
+        }
+    }
+
+    /// The Move gizmo's Copy pill switches copying for the next drag. What the last drag did stays: after a copy,
+    /// the next drag moves (or copies) that copy.
+    pub(super) fn press_move_copy(&mut self) {
+        let live = self.is_live();
+        let Tool::Move(t) = &mut self.tool else { return };
+        if live {
+            t.settle();
+            t.kept = true;
+            self.settle_move();
+        }
+        if let Tool::Move(t) = &mut self.tool {
+            t.copy = !t.copy;
+        }
     }
 
     /// A plain click on a running tool's handle (a gizmo arrow, plane tab or rotation handle, or a tool's single
@@ -527,5 +548,53 @@ fn settle_picks(t: &mut crate::workspace::tools::MoveTool, sel: &[Pick]) {
         && b == body
     {
         *edge = *e;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod copy_tests {
+    use super::*;
+    use crate::workspace::tools::Handle;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    /// Copy is a switch, and pressing it keeps what the last drag did: off after a copy, the next drag moves that
+    /// copy; on again, the next drag copies it (pressing it took the copy back: the move turned into a plain move).
+    #[test]
+    fn copy_switches_and_keeps_the_last_drag() {
+        let s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Copy");
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.session.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        ws.session.execute("rectangle", &json!({"corner": [0, 0], "opposite": [10, 10]})).unwrap();
+        ws.session.execute("extrude", &json!({"sketch": ws.session.active_sketch.unwrap().0, "region": 0, "distance": 5})).unwrap();
+        ws.session.active_sketch = None;
+        ws.session.selection = vec![Pick::Body { body: ws.session.doc.bodies[0].id }];
+        ws.start_tool(crate::workspace::toolbar::ToolKind::Move);
+        let pull = |ws: &mut Workspace| {
+            if let Tool::Move(t) = &mut ws.tool {
+                (t.handle, t.value) = (Handle::Arrow(0), 20.0);
+            }
+            ws.commit_tool();
+        };
+        let min_xs = |ws: &Workspace| -> Vec<f64> {
+            let mut xs: Vec<f64> =
+                ws.session.doc.bodies.iter().map(|b| ws.session.kernel.bounds(&b.shape).unwrap().min.x.round()).collect();
+            xs.sort_by(f64::total_cmp);
+            xs
+        };
+        ws.press_move_copy();
+        pull(&mut ws);
+        assert_eq!(min_xs(&ws), [0.0, 20.0], "one copy, 20 along");
+        ws.press_move_copy();
+        assert_eq!(min_xs(&ws), [0.0, 20.0], "the copy stays");
+        assert!(matches!(&ws.tool, Tool::Move(t) if !t.copy && t.kept), "Copy off, the pills on the handle");
+        pull(&mut ws);
+        assert_eq!(min_xs(&ws), [0.0, 40.0], "the copy moves on, no new one");
+        ws.press_move_copy();
+        assert_eq!(min_xs(&ws), [0.0, 40.0], "the move stays");
+        assert!(matches!(&ws.tool, Tool::Move(t) if t.copy), "Copy on again");
+        pull(&mut ws);
+        assert_eq!(min_xs(&ws), [0.0, 40.0, 60.0], "a new copy from the moved copy");
     }
 }

@@ -237,19 +237,13 @@ impl Workspace {
             }
             return;
         }
-        // The Move gizmo's Copy pill toggles copying.
+        // The Move gizmo's Copy pill.
         if let Tool::Move(t) = &self.tool
             && !t.items.is_empty()
             && let Some(pr) = ui.ctx().data(|d| d.get_temp::<Rect>(ui.scope_id().with("move-copy-pill")))
             && pr.expand(3.0).contains(c)
         {
-            if let Tool::Move(t) = &mut self.tool {
-                t.copy = !t.copy;
-            }
-            // A live move takes the change at once.
-            if self.is_live() {
-                self.commit_tool();
-            }
+            self.press_move_copy();
             return;
         }
         if let Tool::Align { items, from: Some((fb, ff)), to: Some(to), flip, edge } = &self.tool

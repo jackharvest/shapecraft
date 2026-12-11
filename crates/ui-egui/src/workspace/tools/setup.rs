@@ -524,6 +524,7 @@ impl MoveTool {
                 snapped: false,
                 copy: false,
                 unlinked: false,
+                kept: false,
             });
         }
         // One straight edge (nothing else picked): it moves or turns on its own, the gizmo at its middle.
@@ -550,6 +551,7 @@ impl MoveTool {
                 snapped: false,
                 copy: false,
                 unlinked: false,
+                kept: false,
                 point: None,
             });
         }
@@ -570,6 +572,7 @@ impl MoveTool {
                 snapped: false,
                 copy: false,
                 unlinked: false,
+                kept: false,
                 point: None,
             });
         }
@@ -601,6 +604,7 @@ impl MoveTool {
                 snapped: false,
                 copy: false,
                 unlinked: false,
+                kept: false,
                 point: None,
             });
         }
@@ -621,6 +625,7 @@ impl MoveTool {
                 snapped: false,
                 copy: false,
                 unlinked: false,
+                kept: false,
                 point: None,
             });
         }
@@ -658,6 +663,7 @@ impl MoveTool {
             snapped: false,
             copy: false,
             unlinked: false,
+            kept: false,
             point: None,
         })
     }

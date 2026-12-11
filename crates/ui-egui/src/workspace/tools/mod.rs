@@ -996,6 +996,8 @@ pub struct MoveTool {
     pub copy: bool,
     /// The Link badge turned off: copies keep their own geometry (an "Unlinked Copy" step).
     pub unlinked: bool,
+    /// Copy was pressed after a drag (which stays): the pills stay along the handle, at 0.
+    pub kept: bool,
     /// Bodies; empty when moving the selected sketch curves or faces.
     pub items: Vec<ItemId>,
     /// Picked faces of one body, moved on their own (the rest of the body follows); empty otherwise.
