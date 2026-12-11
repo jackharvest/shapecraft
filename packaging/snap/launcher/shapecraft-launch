@@ -1,0 +1,15 @@
+#!/bin/sh
+# Starts ShapeCraft inside its snap with the user's real home, so projects land in ~/Documents/ShapeCraft as they do
+# outside the snap. Settings, logs and caches stay in the snap's own folders (the home interface can't write hidden
+# folders such as ~/.config), and `dirs` learns where Documents is from a user-dirs.dirs of the snap's own.
+set -e
+real="${SNAP_REAL_HOME:-$HOME}"
+export XDG_CONFIG_HOME="$SNAP_USER_DATA/.config"
+export XDG_DATA_HOME="$SNAP_USER_DATA/.local/share"
+export XDG_CACHE_HOME="$SNAP_USER_COMMON/.cache"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+docs="$real/Documents"
+[ -d "$docs" ] || docs="$real"
+printf 'XDG_DOCUMENTS_DIR="%s"\n' "$docs" > "$XDG_CONFIG_HOME/user-dirs.dirs"
+export HOME="$real"
+exec "$@"

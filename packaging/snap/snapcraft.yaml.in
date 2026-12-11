@@ -1,0 +1,53 @@
+# ShapeCraft's snap, made from the release's .deb (packaging/snap/render.sh fills in the version and the file).
+# Strict confinement: the window and GPU come from the gnome extension (gpu-2404 for Mesa/Vulkan drivers), files from
+# the home and removable-media interfaces, the tablet page from network-bind. grade devel while ShapeCraft is an
+# alpha: the Snap Store then takes it on the beta and edge channels only.
+name: shapecraft
+title: ShapeCraft
+version: '@VERSION@'
+summary: Local-first direct-modeling CAD for pen, touch and mouse
+description: |
+  Sketch, push and pull, fillet and combine solids with a pencil, a touchscreen or a mouse.
+  Opens and writes STEP, IGES, STL, OBJ and 3MF, prepares prints for your slicer, and works
+  offline. Includes shapecraft-cli, a headless runner and MCP server.
+website: https://jackharvest.com/shapecraft/
+source-code: https://github.com/jackharvest/shapecraft
+issues: https://github.com/jackharvest/shapecraft/issues
+license: MIT OR Apache-2.0
+icon: snap/gui/shapecraft.png
+base: core24
+grade: devel
+confinement: strict
+platforms:
+  amd64:
+
+apps:
+  shapecraft:
+    command: bin/shapecraft-launch $SNAP/opt/shapecraft/bin/shapecraft
+    desktop: usr/share/applications/shapecraft.desktop
+    common-id: shapecraft
+    extensions: [gnome]
+    plugs: [home, removable-media, network, network-bind]
+  cli:
+    command: bin/shapecraft-launch $SNAP/opt/shapecraft/bin/shapecraft-cli
+    plugs: [home, removable-media, network, network-bind]
+
+parts:
+  shapecraft:
+    plugin: dump
+    source: '@DEB@'
+    source-type: deb
+    stage-packages: [libvulkan1, libxkbcommon0]
+    override-build: |
+      craftctl default
+      # The snap, not the .deb's own update path, updates this copy (crates/update/src/install.rs reads $SNAP first).
+      rm -f "$CRAFT_PART_INSTALL/opt/shapecraft/installed-by-package.txt"
+      # The menu entry starts the snap's command, with the snap's icon.
+      sed -i -e 's#^Exec=.*#Exec=shapecraft %F#' -e 's#^Icon=.*#Icon=${SNAP}/snap/gui/shapecraft.png#' \
+        "$CRAFT_PART_INSTALL/usr/share/applications/shapecraft.desktop"
+      rm -rf "$CRAFT_PART_INSTALL/usr/bin"
+  launcher:
+    plugin: dump
+    source: launcher
+    organize:
+      shapecraft-launch: bin/shapecraft-launch

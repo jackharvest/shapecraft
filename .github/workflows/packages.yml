@@ -1,0 +1,147 @@
+# Installs a release through every package manager ShapeCraft is published to, each in a clean container of its
+# distribution, and runs the installed CLI's kernel smoke test (packaging/linux/smoke.sh): the apt repository on
+# Debian and Ubuntu, the rpm repository with dnf on Fedora and zypper on openSUSE, the AUR PKGBUILD on Arch (makepkg +
+# pacman) and the snap. The repositories are built from scratch with a throwaway key, exactly as release.yml's
+# linux-repos job builds the real ones. Run it by hand, or push a branch named packaging/...; it never publishes.
+name: packages
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: 'Release tag to test (empty: the latest release)', required: false, default: '' }
+  push:
+    branches: ['packaging/**']
+permissions:
+  contents: read
+
+jobs:
+  repo:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.get.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the release's .deb and .rpm
+        id: get
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          tag=${TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D dist -p '*-linux-x86_64.deb' -p '*-linux-x86_64.rpm' -p SHA256SUMS.txt
+          (cd dist && grep -E 'linux-x86_64\.(deb|rpm)$' SHA256SUMS.txt | sha256sum -c -)
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y apt-utils createrepo-c rpm gnupg
+      - name: Repositories, signed with a throwaway key
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'ShapeCraft test <test@invalid>' rsa4096 sign 1d
+          key=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')
+          REPO_URL=file:///repo bash packaging/linux/repo/build-repo.sh dist site "$key"
+      - uses: actions/upload-artifact@v4
+        with: { name: repo, path: site, include-hidden-files: true }
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: dist }
+
+  apt:
+    needs: repo
+    strategy:
+      fail-fast: false
+      matrix: { image: ['debian:12', 'debian:13', 'ubuntu:22.04', 'ubuntu:24.04'] }
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: repo, path: /repo }
+      - name: Install the way packaging/linux/repo/README.md says (file:// instead of https://)
+        run: |
+          install -d -m 0755 /etc/apt/keyrings
+          cp /repo/shapecraft.asc /etc/apt/keyrings/shapecraft.asc
+          cp /repo/shapecraft.sources /etc/apt/sources.list.d/shapecraft.sources
+          apt-get update && apt-get install -y shapecraft
+          test -f /etc/apt/sources.list.d/shapecraft.sources
+      - run: bash packaging/linux/smoke.sh
+
+  rpm:
+    needs: repo
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'fedora:latest', tool: dnf }
+          - { image: 'opensuse/tumbleweed', tool: zypper }
+          - { image: 'opensuse/leap:15.6', tool: zypper }
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - name: tar for checkout
+        run: if command -v zypper > /dev/null; then zypper -n install tar gzip; else dnf -y install tar gzip; fi
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: repo, path: /repo }
+      - name: Install the way packaging/linux/repo/README.md says
+        run: |
+          if [ "${{ matrix.tool }}" = dnf ]; then
+            cp /repo/shapecraft.repo /etc/yum.repos.d/shapecraft.repo
+            dnf -y install shapecraft
+          else
+            zypper --non-interactive --gpg-auto-import-keys addrepo /repo/shapecraft.repo
+            zypper --non-interactive --gpg-auto-import-keys install shapecraft
+            test -f /etc/zypp/repos.d/shapecraft.repo
+          fi
+          # The package's own signature checks out against the imported key.
+          out=$(rpm -K /repo/rpm/*.rpm) && echo "$out"
+          ! echo "$out" | grep -qi 'not ok\|missing' && echo "$out" | grep -qi 'ok'
+      - run: bash packaging/linux/smoke.sh
+
+  aur:
+    needs: repo
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: /dist }
+      - name: makepkg, pacman -U (as the AUR helpers do)
+        env:
+          TAG: ${{ needs.repo.outputs.tag }}
+        run: |
+          pacman -Syu --noconfirm --needed git
+          useradd -m builder
+          mkdir /build && chown builder /build
+          sha=$(sha256sum /dist/*-linux-x86_64.deb | cut -d' ' -f1)
+          bash packaging/aur/render.sh "$TAG" "$sha" > /build/PKGBUILD
+          cat /build/PKGBUILD
+          su builder -c 'cd /build && makepkg --printsrcinfo > .SRCINFO && makepkg -f --noconfirm'
+          cat /build/.SRCINFO
+          pacman -U --noconfirm /build/shapecraft-bin-*.pkg.tar.zst
+          test -f /opt/shapecraft/installed-by-pacman.txt && test ! -f /opt/shapecraft/installed-by-package.txt
+          pacman -Qi shapecraft-bin
+      - run: bash packaging/linux/smoke.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: aur, path: "/build/PKGBUILD\n/build/.SRCINFO", include-hidden-files: true }
+
+  snap:
+    needs: repo
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - name: snapcraft pack
+        env:
+          TAG: ${{ needs.repo.outputs.tag }}
+        run: |
+          sudo snap install snapcraft --classic
+          ver=${TAG#v}
+          bash packaging/snap/render.sh "$ver" "$(ls dist/*-linux-x86_64.deb)" "$RUNNER_TEMP/snap"
+          cd "$RUNNER_TEMP/snap" && sudo snapcraft pack --destructive-mode
+          ls -la *.snap
+      - name: Install and run it confined
+        run: |
+          sudo snap install --dangerous "$RUNNER_TEMP"/snap/shapecraft_*.snap
+          snap connections shapecraft
+          SMOKE_DIR="$HOME/snap-smoke" bash packaging/linux/smoke.sh shapecraft.cli
+      - uses: actions/upload-artifact@v4
+        with: { name: snap, path: "${{ runner.temp }}/snap/*.snap" }

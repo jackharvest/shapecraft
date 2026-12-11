@@ -18,6 +18,13 @@ const MAX_MANAGER_NAME: usize = 64;
 const MSI_MARKER: &str = "installed-by-msi.txt";
 /// At the top of a copy installed from the .deb or .rpm (/opt/shapecraft), which the package manager owns.
 const PACKAGE_MARKER: &str = "installed-by-package.txt";
+/// At the top of a copy installed by the AUR package (packaging/aur/PKGBUILD): pacman updates it.
+const PACMAN_MARKER: &str = "installed-by-pacman.txt";
+/// Where `packaging/linux/repo.md`'s one-liners put ShapeCraft's package source: apt, dnf and zypper then update it.
+const REPO_SOURCES: [&str; 3] =
+    ["/etc/apt/sources.list.d/shapecraft.sources", "/etc/yum.repos.d/shapecraft.repo", "/etc/zypp/repos.d/shapecraft.repo"];
+/// Who updates a copy the system's package manager owns ("Update it in …").
+const PACKAGE_MANAGER: &str = "your package manager";
 /// A launcher's record file is a few KB.
 const MAX_RECORD_FILE: u64 = 1 << 20;
 
@@ -51,6 +58,7 @@ impl Install {
     pub fn label(&self) -> &'static str {
         match self {
             Install::Dev => "development build",
+            Install::Managed(by) if by == PACKAGE_MANAGER => "installed by the package manager",
             Install::Managed(_) => "managed by a launcher",
             Install::MacApp(_) => "macOS app",
             Install::WindowsInstalled(_) => "Windows installer",
@@ -147,6 +155,7 @@ pub fn detect(p: &Probe) -> Install {
                 Install::AppImage(PathBuf::from(image))
             } else {
                 match exe.parent().filter(|b| b.file_name().is_some_and(|n| n == "bin")).and_then(Path::parent) {
+                    Some(root) if (p.exists)(&root.join(PACMAN_MARKER)) => Install::Managed(PACKAGE_MANAGER.into()),
                     Some(root) if (p.exists)(&root.join(PACKAGE_MARKER)) => package(p, root),
                     Some(root) if (p.exists)(&root.join("lib")) && !root.starts_with("/usr") => Install::LinuxFolder(root.to_path_buf()),
                     _ => Install::Elsewhere("This copy of ShapeCraft was installed by something that updates it.".into()),
@@ -165,7 +174,18 @@ pub fn detect(p: &Probe) -> Install {
 /// is there to ask for the password the install needs.
 fn package(p: &Probe, root: &Path) -> Install {
     let any = |paths: &[&str]| paths.iter().any(|f| (p.exists)(Path::new(f)));
+    // Installed from ShapeCraft's apt / dnf / zypper repository: `apt upgrade` and the like bring the next one.
+    if any(&REPO_SOURCES) {
+        return Install::Managed(PACKAGE_MANAGER.into());
+    }
     let deb = any(&["/var/lib/dpkg/info/shapecraft.list"]);
+    // On Arch the .deb's files can arrive through a converted package (#133), and Arch's own `rpm` tool doesn't make
+    // it an .rpm copy: pacman owns it.
+    if !deb && any(&["/var/lib/pacman/local"]) {
+        return Install::Elsewhere(
+            "pacman installed this copy: update it with the AUR package shapecraft-bin, or use the AppImage.".into(),
+        );
+    }
     let rpm = any(&["/usr/bin/rpm", "/bin/rpm"]);
     if (deb || rpm) && any(&["/usr/bin/pkexec", "/bin/pkexec"]) {
         Install::LinuxPackage { root: root.to_path_buf(), deb }
@@ -356,6 +376,48 @@ mod tests {
             probe("linux", "/opt/shapecraft/bin/shapecraft", &[], &with(&["/var/lib/dpkg/info/shapecraft.list"]), None),
             Install::Elsewhere(_)
         ));
+    }
+
+    /// #133: a .deb turned into a pacman package on Arch (debtap) kept the .deb's marker; with no dpkg record and
+    /// Arch's `rpm` tool installed, the update went looking for the .rpm. pacman owns that copy: say so instead.
+    #[test]
+    fn a_converted_package_on_arch_is_left_to_pacman() {
+        let files =
+            ["/opt/shapecraft/lib", "/opt/shapecraft/installed-by-package.txt", "/usr/bin/rpm", "/usr/bin/pkexec", "/var/lib/pacman/local"];
+        let found = probe("linux", "/opt/shapecraft/bin/shapecraft", &[], &files, None);
+        assert!(matches!(&found, Install::Elsewhere(why) if why.contains("pacman")), "{found:?}");
+        // Fedora with its own rpm database is still an .rpm copy.
+        let fedora = ["/opt/shapecraft/lib", "/opt/shapecraft/installed-by-package.txt", "/usr/bin/rpm", "/usr/bin/pkexec"];
+        assert_eq!(
+            probe("linux", "/opt/shapecraft/bin/shapecraft", &[], &fedora, None),
+            Install::LinuxPackage { root: "/opt/shapecraft".into(), deb: false }
+        );
+    }
+
+    /// The AUR package (its own marker) and copies installed from the apt / dnf / zypper repositories are updated
+    /// by the system's package manager, like any other package there.
+    #[test]
+    fn package_manager_copies_are_left_to_it() {
+        let aur = ["/opt/shapecraft/lib", "/opt/shapecraft/installed-by-pacman.txt", "/var/lib/pacman/local"];
+        assert_eq!(probe("linux", "/opt/shapecraft/bin/shapecraft", &[], &aur, None), Install::Managed(PACKAGE_MANAGER.into()));
+        assert_eq!(Install::Managed(PACKAGE_MANAGER.into()).label(), "installed by the package manager");
+        for source in
+            ["/etc/apt/sources.list.d/shapecraft.sources", "/etc/yum.repos.d/shapecraft.repo", "/etc/zypp/repos.d/shapecraft.repo"]
+        {
+            let files = [
+                "/opt/shapecraft/lib",
+                "/opt/shapecraft/installed-by-package.txt",
+                "/var/lib/dpkg/info/shapecraft.list",
+                "/usr/bin/rpm",
+                "/usr/bin/pkexec",
+                source,
+            ];
+            assert_eq!(
+                probe("linux", "/opt/shapecraft/bin/shapecraft", &[], &files, None),
+                Install::Managed(PACKAGE_MANAGER.into()),
+                "{source}"
+            );
+        }
     }
 
     #[test]

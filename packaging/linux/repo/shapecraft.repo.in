@@ -1,0 +1,9 @@
+[shapecraft]
+name=ShapeCraft
+baseurl=@BASE@/rpm
+enabled=1
+type=rpm-md
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=@BASE@/shapecraft.asc
+autorefresh=1

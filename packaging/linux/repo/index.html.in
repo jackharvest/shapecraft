@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShapeCraft for Linux package managers</title>
+<style>
+  :root { color-scheme: light dark; --bg: #ffffff; --fg: #1d1d1f; --muted: #6e6e73; --code: #f2f2f4; --accent: #2f7cf6; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161618; --fg: #f2f2f4; --muted: #a1a1a6; --code: #232326; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 -apple-system, "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 24px 64px; }
+  h1 { font-size: 30px; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 34px 0 8px; }
+  p { color: var(--muted); margin: 0 0 12px; }
+  pre { background: var(--code); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font: 13.5px/1.5 ui-monospace, Menlo, monospace; margin: 0; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+<h1>ShapeCraft for Linux package managers</h1>
+<p>Install ShapeCraft from its own repository and it updates with the rest of your system. Downloads (AppImage, .deb,
+.rpm, tar.gz) are on the <a href="https://github.com/jackharvest/shapecraft/releases">releases page</a>.</p>
+
+<h2>Debian, Ubuntu, Linux Mint, Pop!_OS</h2>
+<pre>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL @BASE@/shapecraft.asc | sudo tee /etc/apt/keyrings/shapecraft.asc &gt; /dev/null
+curl -fsSL @BASE@/shapecraft.sources | sudo tee /etc/apt/sources.list.d/shapecraft.sources &gt; /dev/null
+sudo apt update &amp;&amp; sudo apt install shapecraft</pre>
+
+<h2>Fedora</h2>
+<pre>sudo curl -fsSLo /etc/yum.repos.d/shapecraft.repo @BASE@/shapecraft.repo
+sudo dnf install shapecraft</pre>
+
+<h2>openSUSE</h2>
+<pre>sudo zypper addrepo @BASE@/shapecraft.repo
+sudo zypper install shapecraft</pre>
+
+<h2>Arch, CachyOS, EndeavourOS, Manjaro</h2>
+<pre>yay -S shapecraft-bin</pre>
+
+<h2>Snap</h2>
+<pre>sudo snap install shapecraft --beta</pre>
+
+<p style="margin-top:34px">Signing key: <a href="@BASE@/shapecraft.asc">shapecraft.asc</a>.
+Source and issues: <a href="https://github.com/jackharvest/shapecraft">github.com/jackharvest/shapecraft</a>.</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,38 @@
+# Maintainer: ShapeCraft contributors <https://github.com/jackharvest/shapecraft/issues>
+#
+# Made from packaging/aur/PKGBUILD.in by the release workflow (packaging/aur/render.sh); edit that file, not the copy
+# in the AUR. It repackages the release's .deb: the same files the Debian/Ubuntu package installs, in /opt/shapecraft.
+pkgname=shapecraft-bin
+pkgver=@PKGVER@
+_tag=@TAG@
+pkgrel=1
+pkgdesc='Local-first direct-modeling CAD for pen, touch and mouse (STEP, IGES, STL, OBJ, 3MF)'
+arch=('x86_64')
+url='https://github.com/jackharvest/shapecraft'
+license=('MIT OR Apache-2.0')
+depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader')
+optdepends=(
+  'wayland: native Wayland window'
+  'libx11: X11 window'
+  'libxcursor: X11 cursors'
+  'libxi: X11 pen and touch'
+  'libxrandr: X11 displays'
+  'libglvnd: OpenGL when Vulkan is missing'
+  'xdg-desktop-portal: open and save dialogs'
+)
+provides=('shapecraft')
+conflicts=('shapecraft')
+options=('!strip' '!debug')
+source=("https://github.com/jackharvest/shapecraft/releases/download/${_tag}/shapecraft-${pkgver}-linux-x86_64.deb")
+sha256sums=('@SHA256@')
+
+package() {
+  bsdtar -xf data.tar.* -C "$pkgdir"
+  # pacman, not the .deb's own update path, updates this copy (crates/update/src/install.rs).
+  rm -f "$pkgdir/opt/shapecraft/installed-by-package.txt"
+  printf 'This copy of ShapeCraft was installed from the AUR package shapecraft-bin. Your package manager updates it.\n' \
+    > "$pkgdir/opt/shapecraft/installed-by-pacman.txt"
+  for f in LICENSE-MIT LICENSE-APACHE; do
+    install -Dm644 "$pkgdir/opt/shapecraft/$f" "$pkgdir/usr/share/licenses/$pkgname/$f"
+  done
+}

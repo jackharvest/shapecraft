@@ -9025,6 +9025,10 @@ msgstr "macOS 應用程式"
 msgid "managed by a launcher"
 msgstr "由啟動器管理"
 
+#: crates/update/src/install.rs
+msgid "installed by the package manager"
+msgstr "由套件管理員安裝"
+
 #: crates/ui-egui/src/app.rs
 msgid "no project open"
 msgstr "沒有開啟的專案"

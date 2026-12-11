@@ -9025,6 +9025,10 @@ msgstr "aplikácia macOS"
 msgid "managed by a launcher"
 msgstr "spravuje spúšťač"
 
+#: crates/update/src/install.rs
+msgid "installed by the package manager"
+msgstr "nainštalované správcom balíkov"
+
 #: crates/ui-egui/src/app.rs
 msgid "no project open"
 msgstr "nie je otvorený žiadny projekt"

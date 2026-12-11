@@ -9025,6 +9025,10 @@ msgstr "app macOS"
 msgid "managed by a launcher"
 msgstr "géré par un lanceur"
 
+#: crates/update/src/install.rs
+msgid "installed by the package manager"
+msgstr "installé par le gestionnaire de paquets"
+
 #: crates/ui-egui/src/app.rs
 msgid "no project open"
 msgstr "aucun projet ouvert"
