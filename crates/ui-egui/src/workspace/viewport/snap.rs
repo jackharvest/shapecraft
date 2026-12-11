@@ -432,6 +432,7 @@ impl Workspace {
             axes: [x, n.cross(x), n],
             planar: false,
             turns: true,
+            flips: None,
         })
     }
 }

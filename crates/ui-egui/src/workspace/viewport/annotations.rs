@@ -186,12 +186,12 @@ impl Workspace {
         let handle = self.arrow_handle();
         if let Tool::Move(t) = &self.tool {
             // As observed: white handles with a grey rim, blue under the pointer or while dragged.
-            let pivot = t.shown_pivot();
-            let hover = self.cursor.and_then(|c| self.gizmo_hit(pivot, t.frame, c));
+            let (pivot, frame) = (t.shown_pivot(), self.move_frame(t));
+            let hover = self.cursor.and_then(|c| self.gizmo_hit(pivot, frame, c));
             // The handle that moved the items stays blue while its step is live, as observed.
             let moved = t.dragging.is_some() || t.value.abs() > 1e-9 || t.planar.length() > 1e-9;
             let rim = theme::c(0x6e6e73);
-            for (h, pts) in self.gizmo_shapes(pivot, t.frame) {
+            for (h, pts) in self.gizmo_shapes(pivot, frame) {
                 let hot = hover == Some(h) || t.handle == h && moved;
                 let fill = if hot { Tokens::accent() } else { theme::c(0xf4f4f6) };
                 match (h, pts.as_slice()) {
@@ -242,7 +242,7 @@ impl Workspace {
             let center = self.to_screen(pivot);
             let arrow_tip = match t.handle {
                 Handle::Arrow(a) if active => {
-                    self.gizmo_shapes(pivot, t.frame).into_iter().find_map(|(h, pts)| (h == Handle::Arrow(a)).then_some(pts)).and_then(
+                    self.gizmo_shapes(pivot, frame).into_iter().find_map(|(h, pts)| (h == Handle::Arrow(a)).then_some(pts)).and_then(
                         |pts| match pts.as_slice() {
                             [a, b] => Some((*b, (*b - *a).normalized())),
                             _ => None,
@@ -251,7 +251,7 @@ impl Workspace {
                 }
                 // Turning, as observed (302): the pills run outward from the center through the dragged handle.
                 Handle::Ring(a) if active => self
-                    .gizmo_shapes(pivot, t.frame)
+                    .gizmo_shapes(pivot, frame)
                     .into_iter()
                     .find_map(|(h, pts)| (h == Handle::Ring(a)).then_some(pts))
                     .and_then(|pts| Some((*pts.get(pts.len() / 2)?, center?)))

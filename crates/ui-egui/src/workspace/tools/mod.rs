@@ -1070,15 +1070,18 @@ pub struct GizmoFrame {
     pub planar: bool,
     /// Turning rings shown (not for an edge, which only moves).
     pub turns: bool,
+    /// Which way each arrow points (+1 or −1), kept from before a live turn so the arrows go round with it; `None`:
+    /// toward the viewer.
+    pub flips: Option<[f64; 3]>,
 }
 
 impl GizmoFrame {
-    pub const WORLD: GizmoFrame = GizmoFrame { axes: AXES, planar: false, turns: true };
+    pub const WORLD: GizmoFrame = GizmoFrame { axes: AXES, planar: false, turns: true, flips: None };
 
     /// Sketch curves get the whole gizmo on the sketch's axes: the normal arrow and the turns about the in-plane axes
     /// carry them off the plane.
     pub fn sketch(plane: &shapecraft_doc::SketchPlane) -> Self {
-        Self { axes: [plane.x, plane.y, plane.normal()], planar: false, turns: true }
+        Self { axes: [plane.x, plane.y, plane.normal()], planar: false, turns: true, flips: None }
     }
 
     pub fn has(&self, h: Handle) -> bool {

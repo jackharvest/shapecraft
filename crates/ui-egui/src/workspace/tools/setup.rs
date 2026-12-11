@@ -1,6 +1,6 @@
 //! How each tool sets itself up from the selection, and the command it builds from its value.
 
-use glam::{DVec2, DVec3};
+use glam::{DQuat, DVec2, DVec3};
 use serde_json::json;
 use shapecraft_doc::{ItemId, Pick};
 use shapecraft_engine::Session;
@@ -513,7 +513,7 @@ impl MoveTool {
                     constraints: sk.constraints.clone(),
                     picked: (*entity, *index),
                 })),
-                frame: GizmoFrame { axes: [sk.plane.x, sk.plane.y, sk.plane.normal()], planar: true, turns: false },
+                frame: GizmoFrame { axes: [sk.plane.x, sk.plane.y, sk.plane.normal()], planar: true, turns: false, flips: None },
                 pivot: sk.plane.to_world(at),
                 dragging: None,
                 value: 0.0,
@@ -718,9 +718,17 @@ impl MoveTool {
         }
     }
 
+    /// The gizmo's axes: they turn with the items while a turn is live (`frame` is how they started), as observed.
+    pub fn shown_frame(&self) -> GizmoFrame {
+        let Handle::Ring(a) = self.handle else { return self.frame };
+        let turn = DQuat::from_axis_angle(self.frame.axes[a.min(2)].normalize_or_zero(), self.value.to_radians());
+        GizmoFrame { axes: self.frame.axes.map(|x| turn * x), ..self.frame }
+    }
+
     /// Starts over from where the items are now (the live step is done).
     pub fn settle(&mut self) {
         self.pivot = self.shown_pivot();
+        self.frame = self.shown_frame();
         self.value = 0.0;
         self.planar = DVec3::ZERO;
         self.planar_start = DVec3::ZERO;
