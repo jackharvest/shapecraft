@@ -1331,6 +1331,7 @@ impl Workspace {
             let fill = if self.side_drag.is_some() { Tokens::accent() } else { Color32::WHITE };
             double_arrow(&painter, c, ns, 11.0, fill, theme::c(0x1c1c1e));
         }
+        self.paint_origin_and_starts(&painter);
         self.paint_constraint_badges(&painter, self.cursor);
         self.paint_point_label(&painter);
         // Picked key points: orange dots with a white ring.
@@ -1341,6 +1342,37 @@ impl Workspace {
                     painter.circle_stroke(sp, 5.0, Stroke::new(1.5, Color32::WHITE));
                 }
             }
+        }
+    }
+
+    /// In the open sketch: the origin's green dot (bigger under the pointer), the purple X on the point each
+    /// rectangle was started from, and with no tool running a purple ring on the rectangle middle under the pointer
+    /// (as observed).
+    fn paint_origin_and_starts(&self, painter: &egui::Painter) {
+        let (Some(pl), Some(sk)) = (self.sketch_plane(), self.session.active_sketch()) else { return };
+        let hover = if matches!(self.tool, Tool::Idle) { self.cursor.and_then(|c| self.sketch_point_at(c)) } else { None };
+        if let Some(o) = self.to_screen(pl.to_world(pl.to_local(DVec3::ZERO))) {
+            let r = if matches!(hover, Some(Pick::SketchOrigin { .. })) { 4.5 } else { 3.5 };
+            painter.circle_filled(o, r, theme::c(0x1ac71d));
+        }
+        let x = Stroke::new(1.5, theme::c(0x572090));
+        for el in &sk.starts {
+            let Some(at) = shapecraft_doc::constraints::point_of(&sk.entities, *el).and_then(|q| self.to_screen(pl.to_world(q))) else {
+                continue;
+            };
+            painter.line_segment([at + vec2(-10.0, -10.0), at + vec2(10.0, 10.0)], x);
+            painter.line_segment([at + vec2(-10.0, 10.0), at + vec2(10.0, -10.0)], x);
+        }
+        if let Some(pk @ Pick::SketchCenter { .. }) = hover
+            && let Some(at) = pk
+                .point_element(sk)
+                .and_then(|el| shapecraft_doc::constraints::point_of(&sk.entities, el))
+                .and_then(|q| self.to_screen(pl.to_world(q)))
+        {
+            // The drawing tools' snap mark: a purple disc, a dark gap, a bright middle.
+            painter.circle_filled(at, 9.0, theme::c(0x7d4caf));
+            painter.circle_filled(at, 4.5, theme::c(0x1a1a1a));
+            painter.circle_filled(at, 2.5, theme::c(0xb266ff));
         }
     }
 
