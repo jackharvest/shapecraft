@@ -43,8 +43,10 @@ jobs:
           cp -a "$RUNNER_TEMP/deb/opt/shapecraft/." "$stage/"
           echo "$stage" > target/bundle/STAGE
           cargo xtask linux-packages
-          rm dist/*-linux-x86_64.deb dist/*-linux-x86_64.rpm
-          mv target/shapecraft-*-linux-x86_64.deb target/shapecraft-*-linux-x86_64.rpm dist/
+          # Under the release's own file names (the branch's version can be ahead of the release's).
+          deb=$(ls dist/*-linux-x86_64.deb) rpm=$(ls dist/*-linux-x86_64.rpm)
+          mv target/shapecraft-*-linux-x86_64.deb "$deb"
+          mv target/shapecraft-*-linux-x86_64.rpm "$rpm"
           dpkg-deb -f dist/*.deb Depends
           rpm -qpR dist/*.rpm
       - name: Repositories, signed with a throwaway key
@@ -91,7 +93,8 @@ jobs:
     container: ${{ matrix.image }}
     steps:
       - name: tar for checkout
-        run: if command -v zypper > /dev/null; then zypper -n install tar gzip; else dnf -y install tar gzip; fi
+        # zypper's 106: one of the image's own repositories was skipped (Leap's expire); what was asked still installed.
+        run: if command -v zypper > /dev/null; then zypper -n install tar gzip || [ $? -eq 106 ]; else dnf -y install tar gzip; fi
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: repo, path: /repo }
@@ -102,8 +105,8 @@ jobs:
             dnf -y install shapecraft
           else
             zypper --non-interactive --gpg-auto-import-keys addrepo /repo/shapecraft.repo
-            zypper --non-interactive --gpg-auto-import-keys install shapecraft
-            test -f /etc/zypp/repos.d/shapecraft.repo
+            zypper --non-interactive --gpg-auto-import-keys install shapecraft || [ $? -eq 106 ]
+            rpm -q shapecraft && test -f /etc/zypp/repos.d/shapecraft.repo
           fi
           # The package's own signature checks out against the imported key.
           out=$(rpm -K /repo/rpm/*.rpm) && echo "$out"
