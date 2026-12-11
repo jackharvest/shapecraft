@@ -78,7 +78,7 @@ pub fn stage(
     let ready = match install {
         Install::MacApp(_) => mac_app_from_dmg(&file, &here)?,
         Install::WindowsInstalled(_) | Install::WindowsMsi(_) => file,
-        Install::WindowsPortable(_) => unpack(&file, &here, "shapecraft.exe")?,
+        Install::WindowsPortable(_) => portable_from_msi(&file, &here)?,
         Install::AppImage(_) => {
             #[cfg(unix)]
             {
@@ -87,7 +87,7 @@ pub fn stage(
             }
             file
         }
-        Install::LinuxFolder(_) => unpack(&file, &here, "bin/shapecraft")?,
+        Install::LinuxFolder(root) => folder_from_deb(&file, &here, root)?,
         Install::LinuxPackage { .. } => file,
         _ => return Err("updates can't install themselves here".into()),
     };
@@ -124,32 +124,125 @@ fn mac_app_from_dmg(dmg: &Path, here: &Path) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-/// Unpacks a zip or `.tar.gz` with the system's `tar` (Windows 10 and later have one that reads zips) and returns the
-/// folder holding `marker`: the top, or the one folder the archive wraps everything in.
-fn unpack(archive: &Path, here: &Path, marker: &str) -> Result<PathBuf, String> {
+/// A portable copy's files out of the MSI: an administrative install (`msiexec /a`) only unpacks them into a folder,
+/// installing nothing and needing no administrator. The MSI's marker is left out, so the copy stays portable.
+fn portable_from_msi(msi: &Path, here: &Path) -> Result<PathBuf, String> {
     let to = here.join("unpacked");
     let _ = std::fs::remove_dir_all(&to);
     std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
-    let tar = if cfg!(windows) {
-        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("tar"), |r| PathBuf::from(r).join("System32").join("tar.exe"))
-    } else {
-        PathBuf::from("tar")
-    };
-    run(Command::new(tar).arg("-xf").arg(archive).arg("-C").arg(&to), "unpack the update")?;
-    if to.join(marker).exists() {
-        return Ok(to);
+    let mut cmd = Command::new("msiexec.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // msiexec reads its own command line: a property's value goes in double quotes after the `=`.
+        cmd.raw_arg(format!("/a \"{}\" /qn TARGETDIR=\"{}\"", msi.display(), to.display()));
     }
-    let dirs: Vec<PathBuf> =
-        std::fs::read_dir(&to).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-    match dirs.as_slice() {
-        [one] if one.join(marker).exists() => Ok(one.clone()),
-        _ => Err("the update's archive isn't laid out as expected".into()),
+    #[cfg(not(windows))]
+    cmd.arg("/a").arg(msi).arg("/qn").arg(format!("TARGETDIR={}", to.display()));
+    run(&mut cmd, "unpack the MSI (download it from the release page and install it instead)")?;
+    let dir = find_dir_holding(&to, "shapecraft.exe", 3).ok_or("the MSI didn't hold shapecraft.exe")?;
+    let _ = std::fs::remove_file(dir.join(crate::install::MSI_MARKER));
+    Ok(dir)
+}
+
+/// The first folder under `top` (itself included, `depth` levels down) that holds `file`.
+fn find_dir_holding(top: &Path, file: &str, depth: usize) -> Option<PathBuf> {
+    if top.join(file).is_file() {
+        return Some(top.to_path_buf());
     }
+    if depth == 0 {
+        return None;
+    }
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(top).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    dirs.sort();
+    dirs.iter().find_map(|d| find_dir_holding(d, file, depth - 1))
+}
+
+/// An unpacked Linux folder's files out of the .deb: its `data.tar.*` member holds `opt/shapecraft/`, laid out like
+/// the folder (`bin/`, `lib/`). The package's marker is left out, so the folder stays a folder, and what the folder
+/// has that the package doesn't (`share/`, `install.sh`, …) is carried over.
+fn folder_from_deb(deb: &Path, here: &Path, root: &Path) -> Result<PathBuf, String> {
+    let bytes = std::fs::read(deb).map_err(|e| format!("couldn't read the downloaded package: {e}"))?;
+    let (name, data) = ar_member(&bytes, "data.tar").ok_or("the .deb holds no data.tar")?;
+    let tarball = here.join(name);
+    std::fs::write(&tarball, data).map_err(|e| e.to_string())?;
+    let to = here.join("unpacked");
+    let _ = std::fs::remove_dir_all(&to);
+    std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    run(Command::new("tar").arg("-xf").arg(&tarball).arg("-C").arg(&to), "unpack the update")?;
+    let _ = std::fs::remove_file(&tarball);
+    let dir = to.join("opt").join("shapecraft");
+    if !dir.join("bin").join("shapecraft").exists() {
+        return Err("the .deb isn't laid out as expected".into());
+    }
+    let _ = std::fs::remove_file(dir.join(crate::install::PACKAGE_MARKER));
+    for e in std::fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
+        let into = dir.join(e.file_name());
+        if !into.exists() {
+            run(Command::new("cp").arg("-a").arg(e.path()).arg(&into), "keep the folder's own files")?;
+        }
+    }
+    Ok(dir)
+}
+
+/// The first member of a Unix `ar` archive (a .deb) whose name starts with `prefix`: its name and bytes.
+fn ar_member<'a>(bytes: &'a [u8], prefix: &str) -> Option<(String, &'a [u8])> {
+    let mut at = b"!<arch>\n".len();
+    if !bytes.starts_with(b"!<arch>\n") {
+        return None;
+    }
+    while at + 60 <= bytes.len() {
+        let head = &bytes[at..at + 60];
+        let name = std::str::from_utf8(&head[..16]).ok()?.trim_end().trim_end_matches('/').to_string();
+        let size: usize = std::str::from_utf8(&head[48..58]).ok()?.trim().parse().ok()?;
+        let start = at + 60;
+        let body = bytes.get(start..start.checked_add(size)?)?;
+        if name.starts_with(prefix) && !name.contains(['/', '\\']) && !name.contains("..") {
+            return Some((name, body));
+        }
+        at = start + size + size % 2;
+    }
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ar(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = b"!<arch>\n".to_vec();
+        for (name, body) in members {
+            out.extend(format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", format!("{name}/"), 0, 0, 0, 100644, body.len()).bytes());
+            out.extend(*body);
+            if body.len() % 2 == 1 {
+                out.push(b'\n');
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_debs_data_is_found_past_its_other_members() {
+        let deb = ar(&[("debian-binary", b"2.0\n"), ("control.tar.gz", b"odd"), ("data.tar.xz", b"the files")]);
+        assert_eq!(ar_member(&deb, "data.tar"), Some(("data.tar.xz".to_string(), &b"the files"[..])));
+        assert_eq!(ar_member(&deb, "nothing"), None);
+        assert_eq!(ar_member(b"not an archive", "data.tar"), None);
+        // A member claiming more than the file holds is not read past the end.
+        let mut cut = deb.clone();
+        cut.truncate(deb.len() - 3);
+        assert_eq!(ar_member(&cut, "data.tar"), None);
+    }
+
+    #[test]
+    fn the_unpacked_msi_folder_is_found_under_its_program_files_folder() {
+        let top = std::env::temp_dir().join(format!("sc-msi-{}", std::process::id()));
+        let dir = top.join("PFiles64").join("ShapeCraft");
+        std::fs::create_dir_all(&dir).unwrap_or_default();
+        std::fs::write(dir.join("shapecraft.exe"), b"").unwrap_or_default();
+        assert_eq!(find_dir_holding(&top, "shapecraft.exe", 3), Some(dir));
+        assert_eq!(find_dir_holding(&top, "shapecraft.exe", 1), None);
+        let _ = std::fs::remove_dir_all(&top);
+    }
 
     #[test]
     fn each_installation_has_its_own_folder() {

@@ -24,7 +24,8 @@ ShapeCraft keeps itself up to date. Nobody has to visit a download page.
    names the stage and isn't compared). Drafts, and any release page or file outside this repository, are ignored.
 2. **Download** in the background into `<cache>/ShapeCraft/updates/<version>/`: the one file this installation
    updates from, checked against the release's `SHA256SUMS.txt`. A file that doesn't match is deleted.
-3. **Unpack** there: the `.app` out of the disk image, the portable zip or Linux tarball into a folder.
+3. **Unpack** there: the `.app` out of the disk image, a portable copy's files out of the MSI (`msiexec /a`, which
+   installs nothing), or an unpacked Linux folder's files out of the .deb.
 4. **Install when ShapeCraft closes:** a small helper script waits for ShapeCraft to exit, swaps the new version
    in, and starts it again if asked. Its log is `<cache>/ShapeCraft/updates/update.log`.
 
@@ -33,18 +34,18 @@ ShapeCraft keeps itself up to date. Nobody has to visit a download page.
 | macOS `ShapeCraft.app` (anywhere writable, usually Applications) | `…-macos-universal.dmg` (up to 0.8.5: `…-macos-<arch>.dmg`, see below) | old bundle aside, new one in, old removed |
 | Windows MSI (`installed-by-msi.txt` beside the program) | `…-windows-x64.msi` | `msiexec /i` with a progress bar only (a major upgrade of the same product), into the same folder and for the same users (per-user or everyone, as Windows Installer reports for this copy) |
 | Windows, by the old setup program (up to 0.7.10) | `…-windows-x64.msi` | the MSI into the same folder, then the setup program's uninstaller, Apps & features entry and Start menu folder are removed |
-| Windows portable zip | `…-windows-x64-portable.zip` | new files copied over the folder |
-| Windows on Arm (native Arm64 build, MSI or portable) | `…-windows-arm64.msi` / `…-windows-arm64-portable.zip` | as above (an x64 copy running under emulation keeps updating from x64) |
+| Windows portable (unzipped, no installer) | `…-windows-x64.msi`, unpacked with `msiexec /a` (up to 0.14.3: the portable zip) | new files copied over the folder; it stays portable |
+| Windows on Arm (native Arm64 build, MSI or portable) | `…-windows-arm64.msi` | as above (an x64 copy running under emulation keeps updating from x64) |
 | Linux AppImage | `…-linux-x86_64.AppImage` | new file moved over the old one |
-| Linux download (`bin/`, `lib/`, unpacked or put in `~/.local/lib/shapecraft` by `install.sh`) | `…-linux-x86_64.tar.gz` | old folder aside, new one in, old removed |
+| Linux folder (`bin/`, `lib/`, unpacked from the old tarball or put in `~/.local/lib/shapecraft` by `install.sh`) | `…-linux-x86_64.deb`, its `opt/shapecraft` (up to 0.14.3: the tarball) | old folder aside, new one in (the folder's own extras, such as `share/`, kept), old removed |
 | Linux .deb (`/opt/shapecraft`, `installed-by-package.txt` there, dpkg lists the package) | `…-linux-x86_64.deb` | `pkexec apt-get install` (or `dpkg -i`) of the new package: the desktop asks for the password |
 | Linux .rpm (the same, without dpkg's list) | `…-linux-x86_64.rpm` | `pkexec dnf install` (or `zypper install`, or `rpm -U`) of the new package |
 
-Since 0.8.7 the Mac download is one universal disk image (Apple silicon and Intel). Copies up to 0.8.5 look for
-`-macos-arm64.dmg` or `-macos-x86_64.dmg`, so every release also carries that same image twice more, as
-`shapecraft-<version>-autoupdate-only-macos-arm64.dmg` and `…-autoupdate-only-macos-x86_64.dmg` (the website and
-release notes point people at the universal one). They update into the universal app and look for the universal name
-from then on. Drop the two extra files only once nobody can still be on 0.8.5 or older.
+**What a release carries** (from 0.14.5): the universal Mac `.dmg`, the x64 and Arm64 `.msi`, the AppImage, `.deb`
+and `.rpm`, the Android `.apk` and the iPhone `.ipa`, plus `SHA256SUMS.txt`. 0.14.4 was the bridge: it still carried
+the Windows setup program and portable zips, the Linux tarball and the Mac disk image's two extra per-chip names, and
+taught every copy to update from the files above. A copy older than 0.14.4 that skips it finds no file of its kind in
+0.14.5 and offers the download page instead.
 
 A copy that can't update in place says why and offers the download page instead: one running from its disk image
 or from App Translocation (macOS: move it to Applications), or a .deb or .rpm copy on a system without `pkexec` to

@@ -2,6 +2,18 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.14.4-alpha
+**Getting ready for smaller releases: every copy now updates from the files that stay.**
+### Changed
+- **Fewer downloads from 0.14.5 on:** one Mac disk image, an .msi each for Windows x64 and Arm64, and the AppImage,
+  .deb and .rpm for Linux (plus Android and iPhone). Releases build faster, and the downloads list is shorter.
+- **Portable Windows copies** now update from the .msi: ShapeCraft unpacks its files into your folder (nothing is
+  installed, no administrator needed), so the copy stays portable.
+- **Unpacked Linux folders** (the .tar.gz download) now update from the .deb's files, keeping the folder where it is.
+- **A portable Windows copy or an unpacked Linux folder that skips 0.14.4** (it is the bridge) won't find its download
+  in 0.14.5 and offers the download page instead. Updating once now is enough.
+- The website's Windows download is the .msi now.
+
 ## 0.14.3-alpha
 **Linux packages that install anywhere, and touch fixes.**
 ### Fixed

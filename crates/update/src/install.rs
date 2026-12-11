@@ -15,9 +15,9 @@ const LAUNCHER_APP_ID: &str = "shapecraft";
 /// The longest manager name shown (the variable is untrusted text).
 const MAX_MANAGER_NAME: usize = 64;
 /// Beside the program in a copy installed from the MSI (packaging/windows/shapecraft.wxs).
-const MSI_MARKER: &str = "installed-by-msi.txt";
+pub(crate) const MSI_MARKER: &str = "installed-by-msi.txt";
 /// At the top of a copy installed from the .deb or .rpm (/opt/shapecraft), which the package manager owns.
-const PACKAGE_MARKER: &str = "installed-by-package.txt";
+pub(crate) const PACKAGE_MARKER: &str = "installed-by-package.txt";
 /// At the top of a copy installed by the AUR package (packaging/aur/PKGBUILD): pacman updates it.
 const PACMAN_MARKER: &str = "installed-by-pacman.txt";
 /// Where `packaging/linux/repo.md`'s one-liners put ShapeCraft's package source: apt, dnf and zypper then update it.
@@ -98,14 +98,18 @@ impl Install {
             // One disk image for both chips since 0.8.7. Releases also carry it as `…-macos-arm64.dmg` and
             // `…-macos-x86_64.dmg`, the names copies up to 0.8.5 look for, so they keep updating.
             Install::MacApp(_) => Some("-macos-universal.dmg".into()),
-            // A copy from the old setup program moves to the MSI at its next update (apply.rs).
-            Install::WindowsInstalled(_) | Install::WindowsMsi(_) if arch == "x86_64" => Some("-windows-x64.msi".into()),
-            Install::WindowsPortable(_) if arch == "x86_64" => Some("-windows-x64-portable.zip".into()),
+            // Windows has only the MSI since 0.14.5. A copy from the old setup program moves to it at its next update,
+            // and a portable copy unpacks it into its own folder (stage.rs, apply.rs).
+            Install::WindowsInstalled(_) | Install::WindowsMsi(_) | Install::WindowsPortable(_) if arch == "x86_64" => {
+                Some("-windows-x64.msi".into())
+            }
             // Windows on Arm (#61). An x64 copy running there under emulation reports x86_64 and stays on x64.
-            Install::WindowsInstalled(_) | Install::WindowsMsi(_) if arch == "arm64" => Some("-windows-arm64.msi".into()),
-            Install::WindowsPortable(_) if arch == "arm64" => Some("-windows-arm64-portable.zip".into()),
+            Install::WindowsInstalled(_) | Install::WindowsMsi(_) | Install::WindowsPortable(_) if arch == "arm64" => {
+                Some("-windows-arm64.msi".into())
+            }
             Install::AppImage(_) => Some(format!("-linux-{}.AppImage", std::env::consts::ARCH)),
-            Install::LinuxFolder(_) => Some(format!("-linux-{}.tar.gz", std::env::consts::ARCH)),
+            // No .tar.gz since 0.14.5: an unpacked folder takes the .deb's files (stage.rs).
+            Install::LinuxFolder(_) => Some(format!("-linux-{}.deb", std::env::consts::ARCH)),
             Install::LinuxPackage { deb, .. } => Some(format!("-linux-{}.{}", std::env::consts::ARCH, if *deb { "deb" } else { "rpm" })),
             _ => None,
         }
@@ -294,6 +298,28 @@ pub fn this_install() -> Install {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_copy_updates_from_a_file_the_slim_releases_keep() {
+        // From 0.14.5 a release has: the universal dmg, the two MSIs, the AppImage, .deb, .rpm, the APK and the .ipa.
+        let kept = |s: &str| {
+            ["-macos-universal.dmg", "-windows-x64.msi", "-windows-arm64.msi", ".AppImage", ".deb", ".rpm"].iter().any(|k| s.ends_with(k))
+        };
+        for install in [
+            Install::MacApp("/Applications/ShapeCraft.app".into()),
+            Install::WindowsInstalled("C:/p".into()),
+            Install::WindowsMsi("C:/p".into()),
+            Install::WindowsPortable("C:/p".into()),
+            Install::AppImage("/a/S.AppImage".into()),
+            Install::LinuxFolder("/a/sc".into()),
+            Install::LinuxPackage { root: "/opt/shapecraft".into(), deb: true },
+            Install::LinuxPackage { root: "/opt/shapecraft".into(), deb: false },
+        ] {
+            if let Some(s) = install.asset_suffix() {
+                assert!(kept(&s), "{install:?} updates from {s}, which slim releases don't have");
+            }
+        }
+    }
 
     #[test]
     fn a_mac_app_updates_from_the_universal_disk_image() {
