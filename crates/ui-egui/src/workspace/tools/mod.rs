@@ -1475,10 +1475,12 @@ impl RotateAxisTool {
     pub fn set_axis(&mut self, s: &Session, p: Pick) -> bool {
         if self.items.is_empty() && self.faces.is_none() {
             let at = match p {
-                Pick::SketchPoint { sketch, entity, index } => s.doc.sketch(sketch).and_then(|sk| {
-                    let q = *shapecraft_doc::constraints::points(sk.entities.get(entity as usize)?).get(index as usize)?;
-                    Some((sk.plane.to_world(q), sk.plane.normal()))
-                }),
+                Pick::SketchPoint { sketch, .. } | Pick::SketchOrigin { sketch } | Pick::SketchCenter { sketch, .. } => {
+                    s.doc.sketch(sketch).and_then(|sk| {
+                        let q = shapecraft_doc::constraints::point_of(&sk.entities, p.point_element(sk)?)?;
+                        Some((sk.plane.to_world(q), sk.plane.normal()))
+                    })
+                }
                 _ => None,
             };
             let Some((o, d)) = at else { return false };

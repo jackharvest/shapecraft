@@ -20,7 +20,7 @@ pub(super) struct Snap {
     /// Inference lines: from the point we line up with, to the cursor.
     pub(super) guides: Vec<(DVec2, DVec2)>,
     /// What the point is ("Endpoint", "Midpoint", "Center"…), shown in a label while hovering it.
-    name: Option<&'static str>,
+    pub(super) name: Option<&'static str>,
     /// Snapped onto this curve of the sketch somewhere along it (not at one of its key points): it shows orange (#102).
     pub(super) curve: Option<u32>,
 }
@@ -166,7 +166,7 @@ impl Workspace {
             // A rectangle's middle (it is four lines, so no one curve has it): #86, as observed.
             for p in shapecraft_doc::rectangle_centers(entities) {
                 keys.push(p);
-                names.push("Center");
+                names.push("Sketch Center");
             }
             // Where curves cross (small sketches only: every pair is tried).
             if entities.len() <= 200 {

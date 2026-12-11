@@ -1074,7 +1074,7 @@ impl Workspace {
                         Some(a) => {
                             let p = self.rect_cursor(a, p);
                             let fixed = self.rect_width;
-                            self.add_rectangle(self.rect_corner(a, p), p);
+                            self.add_rectangle(a, p);
                             self.drive_rect(fixed, None);
                         }
                     }

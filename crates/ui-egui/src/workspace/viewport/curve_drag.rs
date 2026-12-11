@@ -415,6 +415,82 @@ mod tests {
             ws.to_screen(plane.to_world(p)).unwrap()
         }
 
+        /// The rectangle line 0 belongs to: its width, height and middle.
+        fn rect_of(ws: &Workspace) -> (f64, f64, DVec2) {
+            let es = &ws.session.active_sketch().unwrap().entities;
+            let f = shapecraft_doc::rectangle_frame(es, shapecraft_doc::rectangle_loop(es, 0).unwrap()).unwrap();
+            let [p0, _, p2, _] = f.corners();
+            (f.width, f.height, (p0 + p2) / 2.0)
+        }
+
+        /// The origin and a rectangle's middle are picked by a click (⇧ adds), and Coincident joins them.
+        #[test]
+        fn clicking_the_origin_or_a_center_picks_it() {
+            use shapecraft_doc::Pick;
+            let (mut ws, ctx) = sketch_with(&[json!(["rectangle", {"center": [10, 8], "size": [12, 8]}])]);
+            let at = screen(&ws, DVec2::ZERO);
+            tap(&ctx, &mut ws, at);
+            assert!(matches!(ws.session.selection.as_slice(), [Pick::SketchOrigin { .. }]), "{:?}", ws.session.selection);
+            // Half a second on (egui steps 1/60 s a frame here), so this isn't a double-click; ⇧ held.
+            for _ in 0..30 {
+                frame(&ctx, &mut ws, Vec::new());
+            }
+            let c = screen(&ws, DVec2::new(10.0, 8.0));
+            let shift = egui::Modifiers::SHIFT;
+            for events in [
+                vec![Event::ModifiersChanged(shift), Event::PointerMoved(c)],
+                vec![Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed: true, modifiers: shift }],
+                vec![Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed: false, modifiers: shift }],
+                vec![Event::ModifiersChanged(egui::Modifiers::NONE)],
+            ] {
+                frame(&ctx, &mut ws, events);
+            }
+            assert!(
+                matches!(ws.session.selection.as_slice(), [Pick::SketchOrigin { .. }, Pick::SketchCenter { entity: 0, .. }]),
+                "{:?}",
+                ws.session.selection
+            );
+            ws.run("constrain", json!({"kind": "coincident"})).unwrap();
+            let (w, h, m) = rect_of(&ws);
+            assert!((w - 12.0).abs() < 1e-6 && (h - 8.0).abs() < 1e-6 && m.length() < 1e-6, "{w} × {h} at {m}");
+        }
+
+        /// A line drawn from the origin keeps its end grabbable there.
+        #[test]
+        fn a_point_on_the_origin_wins_the_click() {
+            use shapecraft_doc::Pick;
+            let (mut ws, ctx) = sketch_with(&[json!(["line", {"a": [0, 0], "b": [10, 0]}])]);
+            let at = screen(&ws, DVec2::ZERO);
+            tap(&ctx, &mut ws, at);
+            assert!(
+                matches!(ws.session.selection.as_slice(), [Pick::SketchPoint { entity: 0, index: 0, .. }]),
+                "{:?}",
+                ws.session.selection
+            );
+        }
+
+        /// A center rectangle started on the origin is held there by its middle, unless Auto-constraining is off.
+        /// Its first click is its middle (the Center variant passes it on as such).
+        #[test]
+        fn a_center_rectangle_drawn_from_the_origin_is_anchored_unless_auto_constraining_is_off() {
+            use shapecraft_doc::{Constraint, Element};
+            for auto in [true, false] {
+                let (mut ws, _ctx) = sketch_with(&[]);
+                ws.settings.auto_constrain = auto;
+                ws.variants.insert("Rectangle".into(), 0);
+                // The tool's second click (the field beside the cursor takes raw test clicks).
+                ws.add_rectangle(DVec2::ZERO, DVec2::new(20.0, 15.0));
+                let sk = ws.session.active_sketch().unwrap();
+                assert_eq!(sk.entities.len(), 4, "{:?}", sk.entities);
+                let held = sk
+                    .constraints
+                    .iter()
+                    .any(|c| matches!(c, Constraint::Coincident { a: Element::Center { .. }, b: Element::Origin { .. } }));
+                let any_origin = sk.constraints.iter().any(|c| c.elements().iter().any(|e| matches!(e, Element::Origin { .. })));
+                assert_eq!((held, any_origin), (auto, auto), "auto {auto}: {:?}", sk.constraints);
+            }
+        }
+
         /// #87: a press on a circle's rim and a drag outward makes it bigger, in one step, with no selection box.
         #[test]
         fn dragging_a_circles_rim_resizes_it() {
@@ -589,7 +665,7 @@ mod tests {
             assert!((radius - 25.0).abs() < 1e-6, "diameter 50 applied: radius {radius}");
         }
 
-        /// #86: a rectangle's middle snaps, named Center.
+        /// #86: a rectangle's middle snaps, named Sketch Center (as observed).
         #[test]
         fn a_rectangles_middle_snaps() {
             let (mut ws, ctx) = sketch_with(&[json!(["rectangle", {"corner": [0, 0], "opposite": [20, 10]}])]);
@@ -597,6 +673,7 @@ mod tests {
             frame(&ctx, &mut ws, vec![Event::PointerMoved(near)]);
             let snap = ws.sketch_snap().unwrap();
             assert!(snap.point && snap.p.distance(DVec2::new(10.0, 5.0)) < 1e-9, "{:?}", snap.p);
+            assert_eq!(snap.name, Some("Sketch Center"));
         }
 
         /// #102: near a curve but away from its key points, the point lands on the curve itself (a side, a circle);

@@ -45,7 +45,13 @@ impl Workspace {
     /// How many points of the active sketch are picked.
     fn picked_sketch_points(&self) -> usize {
         let Some(id) = self.session.active_sketch else { return 0 };
-        self.session.selection.iter().filter(|p| matches!(p, Pick::SketchPoint { sketch, .. } if *sketch == id)).count()
+        self.session
+            .selection
+            .iter()
+            .filter(|p| {
+                matches!(p, Pick::SketchPoint { sketch, .. } | Pick::SketchOrigin { sketch } | Pick::SketchCenter { sketch, .. } if *sketch == id)
+            })
+            .count()
     }
 
     /// Every picked element is locked (Lock then reads Unlock).
