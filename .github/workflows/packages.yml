@@ -88,7 +88,7 @@ jobs:
         include:
           - { image: 'fedora:latest', tool: dnf }
           - { image: 'opensuse/tumbleweed', tool: zypper }
-          - { image: 'opensuse/leap:15.6', tool: zypper }
+          - { image: 'opensuse/leap:16.0', tool: zypper }
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     steps:
