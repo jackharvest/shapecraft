@@ -31,6 +31,9 @@ apps:
   cli:
     command: bin/shapecraft-launch $SNAP/opt/shapecraft/bin/shapecraft-cli
     plugs: [home, removable-media, network, network-bind]
+    # The window app gets its libraries from the gnome extension; the CLI from the staged ones (X11, fonts).
+    environment:
+      LD_LIBRARY_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR
 
 parts:
   shapecraft:
