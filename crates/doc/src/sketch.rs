@@ -590,8 +590,9 @@ impl Sketch {
     /// Drops the constraints and starts naming a rectangle's middle whose lines no longer make a rectangle.
     pub fn drop_broken(&mut self) {
         let es = &self.entities;
-        let ok = |el: &crate::Element| {
-            !matches!(el, crate::Element::Center { .. }) || crate::constraints::point_of(es, *el).is_some()
+        let ok = |el: &crate::Element| match *el {
+            crate::Element::Center { lines } => crate::constraints::center_holds(es, lines),
+            _ => true,
         };
         self.constraints.retain(|c| c.elements().iter().all(ok));
         self.starts.retain(ok);

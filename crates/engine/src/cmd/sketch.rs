@@ -871,29 +871,35 @@ fn constrain(s: &mut Session, p: &Params) -> Result<Value> {
 /// The picked points of the target sketch, in selection order.
 fn picked_points(s: &Session, p: &Params) -> Result<Vec<shapecraft_doc::constraints::Element>> {
     let id = target_sketch(s, p)?;
-    Ok(s.selection
-        .iter()
-        .filter_map(|pk| match *pk {
-            Pick::SketchPoint { sketch, entity, index } if sketch == id => {
-                Some(shapecraft_doc::constraints::Element::Point { entity, index })
-            }
-            _ => None,
-        })
-        .collect())
+    let Some(sk) = s.doc.sketch(id) else { return Ok(Vec::new()) };
+    Ok(s.selection.iter().filter_map(|pk| pk.point_element(sk)).collect())
+}
+
+/// The curves that hold while the others move: `hold`'s, less any of `moving`'s.
+fn pinned_curves(
+    hold: &[shapecraft_doc::constraints::Element],
+    moving: &[shapecraft_doc::constraints::Element],
+) -> std::collections::BTreeSet<u32> {
+    let moves: std::collections::BTreeSet<u32> = moving.iter().flat_map(|e| e.curves()).collect();
+    hold.iter().flat_map(|e| e.curves()).filter(|e| !moves.contains(e)).collect()
+}
+
+/// Whether an element is a point that lies somewhere in the sketch (a key point, the origin, a rectangle's middle).
+fn is_point_of(es: &[SketchEntity], e: &shapecraft_doc::constraints::Element) -> bool {
+    use shapecraft_doc::constraints::Element;
+    matches!(e, Element::Point { .. } | Element::Origin { .. } | Element::Center { .. })
+        && shapecraft_doc::constraints::point_of(es, *e).is_some()
 }
 
 /// Horizontal/Vertical on two points: they line up across the sketch, level when they're more side by side
 /// than one above the other, else one above the other. The first holds still. Points come from `elements` or the
 /// picked points.
 fn level_points(s: &mut Session, p: &Params) -> Result<Value> {
-    use shapecraft_doc::constraints::{Element, points};
+    use shapecraft_doc::constraints::Element;
     let id = target_sketch(s, p)?;
     let els: Vec<Element> = if p.has("elements") { p.parse("elements")? } else { picked_points(s, p)? };
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
-    let at = |e: &Element| match *e {
-        Element::Point { entity, index } => sketch.entities.get(entity as usize).and_then(|x| points(x).get(index as usize).copied()),
-        _ => None,
-    };
+    let at = |e: &Element| is_point_of(&sketch.entities, e).then(|| shapecraft_doc::constraints::point_of(&sketch.entities, *e)).flatten();
     let (a, b) = match els[..] {
         [a, b] if a != b => (a, b),
         _ => return Err(EngineError::NotAvailable("pick two points".into())),
@@ -906,7 +912,7 @@ fn level_points(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let mut all = sketch.constraints.clone();
     all.push(c.clone());
-    let pinned: std::collections::BTreeSet<u32> = [a.entity()].into_iter().filter(|e| *e != b.entity()).collect();
+    let pinned = pinned_curves(&[a], &[b]);
     let solved = shapecraft_doc::constraints::solve(&sketch.entities, &all, &pinned)
         .or_else(|| shapecraft_doc::constraints::solve(&sketch.entities, &all, &Default::default()))
         .ok_or_else(|| {
@@ -949,10 +955,12 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
             matches!(sketch.entities.get(entity as usize), Some(SketchEntity::Circle { .. } | SketchEntity::Arc { .. }))
         }
         Element::Origin { .. } => true,
-        Element::Center { .. } => false,
+        Element::Center { .. } => shapecraft_doc::constraints::point_of(&sketch.entities, *e).is_some(),
     };
-    let is_point = |e: &Element| matches!(e, Element::Point { .. } | Element::Origin { .. });
+    let is_point = |e: &Element| matches!(e, Element::Point { .. } | Element::Origin { .. } | Element::Center { .. });
     let (a, b) = match els[..] {
+        // The origin holds: it goes second, as a point drawn onto it is kept (`add_entity`).
+        [o @ Element::Origin { .. }, b] if b != o && ok(&b) && is_point(&b) => (b, o),
         [a, b] if a != b && ok(&a) && ok(&b) && is_point(&a) => (a, b),
         [a, b] if a != b && ok(&a) && ok(&b) && is_point(&b) => (b, a),
         _ => return Err(EngineError::NotAvailable("pick two points, or a point and a line or curve".into())),
@@ -970,10 +978,12 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
     }
     let mut all = sketch.constraints.clone();
     all.push(c.clone());
-    // The line or curve (or the first point) holds; the picked point moves onto it.
-    let hold = if is_point(&b) { a.entity() } else { b.entity() };
-    let moving = if is_point(&b) { b.entity() } else { a.entity() };
-    let pinned: std::collections::BTreeSet<u32> = [hold].into_iter().filter(|e| *e != moving).collect();
+    // The line or curve (or the first point) holds; the picked point moves onto it. The origin never moves.
+    let pinned = match b {
+        Element::Origin { .. } => Default::default(),
+        _ if is_point(&b) => pinned_curves(&[a], &[b]),
+        _ => pinned_curves(&[b], &[a]),
+    };
     let solved = shapecraft_doc::constraints::solve(&sketch.entities, &all, &pinned)
         .or_else(|| shapecraft_doc::constraints::solve(&sketch.entities, &all, &Default::default()))
         .ok_or_else(|| {
@@ -988,7 +998,7 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
 /// elements come from `elements` or the selection (picked points, then a picked line); the second one moves to meet
 /// the value, the first holds still.
 fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
-    use shapecraft_doc::constraints::{Element, points};
+    use shapecraft_doc::constraints::Element;
     let id = target_sketch(s, p)?;
     let value = p.f64("value")?;
     if !(value.is_finite() && value > 1e-9 && value < 1e9) {
@@ -997,10 +1007,7 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
     let els: Vec<Element> = if p.has("elements") {
         p.parse("elements")?
     } else {
-        let pts = s.selection.iter().filter_map(|pk| match *pk {
-            Pick::SketchPoint { sketch, entity, index } if sketch == id => Some(Element::Point { entity, index }),
-            _ => None,
-        });
+        let pts = picked_points(s, p)?.into_iter();
         let lines = s.selection.iter().filter_map(|pk| match *pk {
             Pick::SketchEntity { sketch, entity } if sketch == id => Some(Element::Segment { entity, index: 0 }),
             _ => None,
@@ -1008,7 +1015,7 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
         pts.chain(lines).collect()
     };
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
-    let ok_point = |e: &Element| matches!(*e, Element::Point { entity, index } if sketch.entities.get(entity as usize).is_some_and(|x| (index as usize) < points(x).len()));
+    let ok_point = |e: &Element| is_point_of(&sketch.entities, e);
     let ok_line = |e: &Element| matches!(*e, Element::Segment { entity, index } if index == 0 && matches!(sketch.entities.get(entity as usize), Some(SketchEntity::Line { .. })));
     let (a, b) = match els[..] {
         [a, b] if ok_point(&a) && (ok_point(&b) || ok_line(&b)) && a != b => (a, b),
@@ -1020,7 +1027,7 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
         .retain(|o| !matches!(o, Constraint::PointDistance { a: x, b: y, .. } if (*x == a && *y == b) || (*x == b && *y == a)));
     let mut all = sketch.constraints.clone();
     all.push(c);
-    let pinned: std::collections::BTreeSet<u32> = [a.entity()].into_iter().filter(|e| *e != b.entity()).collect();
+    let pinned = pinned_curves(&[a], &[b]);
     let solved = shapecraft_doc::constraints::solve(&sketch.entities, &all, &pinned)
         .or_else(|| shapecraft_doc::constraints::solve(&sketch.entities, &all, &Default::default()))
         .ok_or_else(|| EngineError::NotAvailable("Distance can't be added: it conflicts with the sketch's other constraints".into()))?;

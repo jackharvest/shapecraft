@@ -942,6 +942,138 @@ fn coincident_and_midpoint_take_picked_points() {
     assert!((pt(&s, 4, 1) - mid).length() < 1e-6, "{:?} vs {mid:?}", pt(&s, 4, 1));
 }
 
+/// The rectangle line 0 belongs to: its width, height and middle.
+fn rect_of(s: &Session) -> (f64, f64, glam::DVec2) {
+    let es = &s.active_sketch().unwrap().entities;
+    let f = shapecraft_doc::rectangle_frame(es, shapecraft_doc::rectangle_loop(es, 0).unwrap()).unwrap();
+    let [p0, _, p2, _] = f.corners();
+    (f.width, f.height, (p0 + p2) / 2.0)
+}
+
+/// The origin picked with a rectangle's middle, in either order: Coincident brings the rectangle onto the origin,
+/// whole, and keeps the origin as the side that holds.
+#[test]
+fn coincident_with_the_picked_origin_and_a_center() {
+    use shapecraft_doc::{Constraint, Element};
+    for origin_first in [true, false] {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"center": [30, 20], "size": [40, 30]})).unwrap();
+        let id = s.active_sketch.unwrap();
+        let (o, c) = (Pick::SketchOrigin { sketch: id }, Pick::SketchCenter { sketch: id, entity: 0 });
+        s.selection = if origin_first { vec![o, c] } else { vec![c, o] };
+        s.execute("constrain", &json!({"kind": "coincident"})).unwrap();
+        let (w, h, m) = rect_of(&s);
+        assert!((w - 40.0).abs() < 1e-6 && (h - 30.0).abs() < 1e-6 && m.length() < 1e-6, "{w} × {h} at {m}");
+        assert!(
+            matches!(
+                s.active_sketch().unwrap().constraints.last(),
+                Some(Constraint::Coincident { a: Element::Center { .. }, b: Element::Origin { .. } })
+            ),
+            "{:?}",
+            s.active_sketch().unwrap().constraints.last()
+        );
+    }
+}
+
+/// Four lines drawn one by one make a rectangle too; its middle moved onto the origin, it stays one.
+#[test]
+fn four_loose_lines_stay_a_rectangle_when_their_center_moves() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    for (a, b) in [([10, 5], [30, 5]), ([30, 5], [30, 15]), ([30, 15], [10, 15]), ([10, 15], [10, 5])] {
+        s.execute("line", &json!({"a": a, "b": b})).unwrap();
+    }
+    let id = s.active_sketch.unwrap();
+    s.selection = vec![Pick::SketchCenter { sketch: id, entity: 0 }, Pick::SketchOrigin { sketch: id }];
+    s.execute("constrain", &json!({"kind": "coincident"})).unwrap();
+    let (w, h, m) = rect_of(&s);
+    assert!((w - 20.0).abs() < 1e-6 && (h - 10.0).abs() < 1e-6 && m.length() < 1e-6, "{w} × {h} at {m}");
+}
+
+#[test]
+fn midpoint_horizontal_and_distance_with_the_origin_and_a_center() {
+    let pt = |s: &Session, e: usize, i: usize| shapecraft_doc::constraints::points(&s.active_sketch().unwrap().entities[e])[i];
+    // A line's middle onto the origin.
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("line", &json!({"a": [10, 5], "b": [30, 5]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    s.selection = vec![Pick::SketchOrigin { sketch: id }, Pick::SketchEntity { sketch: id, entity: 0 }];
+    s.execute("constrain", &json!({"kind": "midpoint"})).unwrap();
+    assert!(((pt(&s, 0, 0) + pt(&s, 0, 1)) / 2.0).length() < 1e-6, "{:?}", s.active_sketch().unwrap().entities);
+    // A point level with the origin, then 25 from it.
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("line", &json!({"a": [10, 1], "b": [20, 9]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    s.selection = vec![Pick::SketchOrigin { sketch: id }, Pick::SketchPoint { sketch: id, entity: 0, index: 0 }];
+    s.execute("constrain", &json!({"kind": "horizontal_vertical"})).unwrap();
+    assert!(pt(&s, 0, 0).y.abs() < 1e-6, "{:?}", pt(&s, 0, 0));
+    s.execute("constrain", &json!({"kind": "point_distance", "value": 25})).unwrap();
+    assert!((pt(&s, 0, 0).length() - 25.0).abs() < 1e-6, "{:?}", pt(&s, 0, 0));
+    // A rectangle's middle level with the origin.
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [10, 3], "opposite": [40, 9]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    s.selection = vec![Pick::SketchOrigin { sketch: id }, Pick::SketchCenter { sketch: id, entity: 0 }];
+    s.execute("constrain", &json!({"kind": "horizontal_vertical"})).unwrap();
+    let (w, h, m) = rect_of(&s);
+    assert!(m.y.abs() < 1e-6 && (w - 30.0).abs() < 1e-6 && (h - 6.0).abs() < 1e-6, "{w} × {h} at {m}");
+}
+
+#[test]
+fn the_origin_alone_or_twice_is_refused() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("line", &json!({"a": [10, 1], "b": [20, 9]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    let before = s.active_sketch().unwrap().constraints.clone();
+    let o = Pick::SketchOrigin { sketch: id };
+    s.selection = vec![o];
+    assert!(s.execute("constrain", &json!({"kind": "coincident"})).is_err());
+    s.selection = vec![o, o];
+    for p in [json!({"kind": "coincident"}), json!({"kind": "horizontal_vertical"}), json!({"kind": "point_distance", "value": 5})] {
+        assert!(s.execute("constrain", &p).is_err(), "{p}");
+    }
+    assert_eq!(s.active_sketch().unwrap().constraints, before);
+}
+
+/// Deleting a side of a rectangle whose middle is constrained or marked drops both.
+#[test]
+fn deleting_a_side_drops_its_center_constraint_and_start() {
+    use shapecraft_doc::Element;
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"center": [30, 20], "size": [40, 30]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    s.selection = vec![Pick::SketchOrigin { sketch: id }, Pick::SketchCenter { sketch: id, entity: 0 }];
+    s.execute("constrain", &json!({"kind": "coincident"})).unwrap();
+    s.doc.sketch_mut(id).unwrap().starts = vec![Element::Center { lines: [0, 1, 2, 3] }];
+    s.execute("select", &json!({"picks": [{"kind": "sketch_entity", "sketch": id.0, "entity": 2}]})).unwrap();
+    s.execute("delete", &json!({})).unwrap();
+    let sk = s.active_sketch().unwrap();
+    assert!(!sk.constraints.iter().any(|c| c.elements().iter().any(|e| matches!(e, Element::Center { .. }))), "{:?}", sk.constraints);
+    assert!(sk.starts.is_empty(), "{:?}", sk.starts);
+}
+
+#[test]
+fn origin_and_center_picks_go_with_what_they_name() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"center": [30, 20], "size": [40, 30]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    // The rectangle taken back with the selection kept: its middle goes from the selection, the origin stays.
+    s.selection = vec![Pick::SketchCenter { sketch: id, entity: 0 }, Pick::SketchOrigin { sketch: id }];
+    assert!(s.drop_last_step());
+    assert_eq!(s.selection, vec![Pick::SketchOrigin { sketch: id }]);
+    // The sketch taken back: the origin goes too.
+    assert!(s.drop_last_step());
+    assert!(s.doc.sketch(id).is_none());
+    assert!(s.selection.is_empty(), "{:?}", s.selection);
+}
+
 #[test]
 fn horizontal_on_a_joined_line_keeps_its_corners() {
     // #114: a closed chain drawn by clicks (ends share spots, no constraints); levelling one side moves its

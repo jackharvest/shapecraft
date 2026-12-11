@@ -890,7 +890,11 @@ impl Pick {
                 ((index as usize) < constraints::points(e).len()).then_some(Element::Point { entity, index })?
             }
             Pick::SketchOrigin { sketch } if sketch == sk.id => return Element::origin_at(sk.plane.to_local(DVec3::ZERO)),
-            Pick::SketchCenter { sketch, entity } if sketch == sk.id => Element::Center { entity },
+            Pick::SketchCenter { sketch, entity } if sketch == sk.id => {
+                let mut lines = rectangle_loop(&sk.entities, entity)?;
+                lines.sort_unstable();
+                Element::Center { lines }
+            }
             _ => return None,
         };
         constraints::point_of(&sk.entities, el).map(|_| el)
@@ -1489,8 +1493,8 @@ mod tests {
         let sk = offset_sketch();
         assert_eq!(Pick::SketchOrigin { sketch: ItemId(1) }.point_element(&sk), Element::origin_at(DVec2::new(-5.0, -7.0)));
         let c = Pick::SketchCenter { sketch: ItemId(1), entity: 0 }.point_element(&sk);
-        assert_eq!(c, Some(Element::Center { entity: 0 }));
-        assert_eq!(point_of(&sk.entities, Element::Center { entity: 0 }), Some(DVec2::new(10.0, 5.0)));
+        assert_eq!(c, Some(Element::Center { lines: [0, 1, 2, 3] }));
+        assert_eq!(point_of(&sk.entities, Element::Center { lines: [0, 1, 2, 3] }), Some(DVec2::new(10.0, 5.0)));
         assert_eq!(
             Pick::SketchPoint { sketch: ItemId(1), entity: 0, index: 1 }.point_element(&sk),
             Some(Element::Point { entity: 0, index: 1 })
@@ -1504,14 +1508,14 @@ mod tests {
     fn a_center_of_lines_that_are_no_longer_a_rectangle_is_nothing() {
         let mut sk = offset_sketch();
         sk.entities.remove(2);
-        assert_eq!(point_of(&sk.entities, Element::Center { entity: 0 }), None);
+        assert!(!crate::constraints::center_holds(&sk.entities, [0, 1, 2, 3]));
         assert_eq!(Pick::SketchCenter { sketch: ItemId(1), entity: 0 }.point_element(&sk), None);
         let origin = Element::origin_at(DVec2::ZERO).unwrap();
         sk.constraints = vec![
-            crate::Constraint::Coincident { a: Element::Center { entity: 0 }, b: origin },
+            crate::Constraint::Coincident { a: Element::Center { lines: [0, 1, 2, 3] }, b: origin },
             crate::Constraint::Coincident { a: Element::Point { entity: 0, index: 0 }, b: origin },
         ];
-        sk.starts = vec![Element::Center { entity: 0 }, Element::Point { entity: 0, index: 0 }];
+        sk.starts = vec![Element::Center { lines: [0, 1, 2, 3] }, Element::Point { entity: 0, index: 0 }];
         sk.drop_broken();
         assert_eq!(sk.constraints.len(), 1, "only the corner's stays: {:?}", sk.constraints);
         assert_eq!(sk.starts, vec![Element::Point { entity: 0, index: 0 }]);

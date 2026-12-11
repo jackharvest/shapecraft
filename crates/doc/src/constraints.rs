@@ -22,9 +22,9 @@ pub enum Element {
     /// The origin as it lies in the sketch, in nanometres (whole numbers, so elements compare exactly): a point
     /// drawn onto it is held there, which is what makes a shape drawn from the origin fully defined.
     Origin { u: i64, v: i64 },
-    /// The middle of the rectangle a line makes with three others (see [`crate::rectangle_loop`]; `entity` is the
-    /// loop's lowest line). Moving it moves the rectangle; it is nothing once the lines no longer make one.
-    Center { entity: u32 },
+    /// The middle of a rectangle of four lines (see [`crate::rectangle_loop`]), in ascending order: where their ends
+    /// average, so it moves smoothly with them while the solver works. Moving it moves the rectangle.
+    Center { lines: [u32; 4] },
 }
 
 /// What [`Element::entity`] gives for the origin, which belongs to no curve.
@@ -33,9 +33,8 @@ pub const NO_ENTITY: u32 = u32::MAX;
 impl Element {
     pub fn entity(self) -> u32 {
         match self {
-            Element::Point { entity, .. } | Element::Segment { entity, .. } | Element::Curve { entity } | Element::Center { entity } => {
-                entity
-            }
+            Element::Point { entity, .. } | Element::Segment { entity, .. } | Element::Curve { entity } => entity,
+            Element::Center { lines } => lines[0],
             Element::Origin { .. } => NO_ENTITY,
         }
     }
@@ -51,8 +50,16 @@ impl Element {
             Element::Point { index, .. } => Element::Point { entity: e, index },
             Element::Segment { index, .. } => Element::Segment { entity: e, index },
             Element::Curve { .. } => Element::Curve { entity: e },
-            Element::Center { .. } => Element::Center { entity: e },
-            Element::Origin { .. } => self,
+            Element::Center { .. } | Element::Origin { .. } => self,
+        }
+    }
+
+    /// The curves it belongs to: its own, a rectangle's four for its middle, none for the origin.
+    pub fn curves(self) -> Vec<u32> {
+        match self {
+            Element::Origin { .. } => Vec::new(),
+            Element::Center { lines } => lines.to_vec(),
+            _ => vec![self.entity()],
         }
     }
 
@@ -60,6 +67,11 @@ impl Element {
     pub fn remapped(self, map: &dyn Fn(u32) -> Option<u32>) -> Option<Element> {
         match self {
             Element::Origin { .. } => Some(self),
+            Element::Center { lines } => {
+                let mut l = [map(lines[0])?, map(lines[1])?, map(lines[2])?, map(lines[3])?];
+                l.sort_unstable();
+                Some(Element::Center { lines: l })
+            }
             _ => map(self.entity()).map(|n| self.with_entity(n)),
         }
     }
@@ -204,7 +216,7 @@ impl Constraint {
     }
 
     pub fn entities(&self) -> BTreeSet<u32> {
-        self.elements().iter().map(|e| e.entity()).filter(|e| *e != NO_ENTITY).collect()
+        self.elements().iter().flat_map(|e| e.curves()).collect()
     }
 
     /// The same constraint on other elements, given in the order of [`Constraint::elements`].
@@ -410,6 +422,14 @@ pub fn curve(e: &SketchEntity) -> Option<(DVec2, f64)> {
     }
 }
 
+/// Whether the lines of a rectangle's middle still make that rectangle.
+pub fn center_holds(es: &[SketchEntity], lines: [u32; 4]) -> bool {
+    crate::rectangle_loop(es, lines[0]).is_some_and(|mut lp| {
+        lp.sort_unstable();
+        lp == lines
+    })
+}
+
 /// Where a point element lies (a segment's middle, a curve's center).
 pub fn point_of(es: &[SketchEntity], el: Element) -> Option<DVec2> {
     match el {
@@ -417,9 +437,13 @@ pub fn point_of(es: &[SketchEntity], el: Element) -> Option<DVec2> {
         Element::Curve { entity } => curve(es.get(entity as usize)?).map(|c| c.0),
         Element::Segment { entity, index } => segments(es.get(entity as usize)?).get(index as usize).map(|s| (s.0 + s.1) / 2.0),
         Element::Origin { u, v } => Some(DVec2::new(u as f64 * 1e-6, v as f64 * 1e-6)),
-        Element::Center { entity } => {
-            let [p0, _, p2, _] = crate::rectangle_frame(es, crate::rectangle_loop(es, entity)?)?.corners();
-            Some((p0 + p2) / 2.0)
+        Element::Center { lines } => {
+            let mut sum = DVec2::ZERO;
+            for k in lines {
+                let Some(SketchEntity::Line { a, b }) = es.get(k as usize) else { return None };
+                sum += *a + *b;
+            }
+            Some(sum / 8.0)
         }
     }
 }
