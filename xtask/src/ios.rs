@@ -179,7 +179,7 @@ pub fn app(rest: &[String]) -> Result<PathBuf> {
 const SIDELOAD_BUNDLE: &str = "com.jackharvest.shapecraft";
 
 /// An .ipa for sideloading (AltStore, Sideloadly and the like): the phone build with an ad-hoc signature, which the
-/// tool replaces with the user's own Apple account's. → target/shapecraft-<version>-ios-arm64.ipa
+/// tool replaces with the user's own Apple account's. → target/shapecraft-<version>-iphone-ipad-arm64.ipa
 pub fn ipa(_rest: &[String]) -> Result<PathBuf> {
     let k = kind(&[])?;
     let bundle = std::env::var("SHAPECRAFT_IOS_BUNDLE").unwrap_or_else(|_| SIDELOAD_BUNDLE.to_string());
@@ -187,7 +187,7 @@ pub fn ipa(_rest: &[String]) -> Result<PathBuf> {
     let stage = target().join("ios").join("ipa");
     clear(&stage)?;
     run("ditto", &[s(&app), s(&stage.join("Payload/ShapeCraft.app"))])?;
-    let out = target().join(format!("shapecraft-{}-ios-arm64.ipa", crate::util::version()?));
+    let out = target().join(format!("shapecraft-{}-iphone-ipad-arm64.ipa", crate::util::version()?));
     let _ = std::fs::remove_file(&out);
     // An .ipa is a zip of Payload/; ditto keeps the bundle's symlinks and permissions as iOS expects.
     let status = std::process::Command::new("ditto")

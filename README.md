@@ -69,9 +69,9 @@ Then move it, copy it, pattern it, and send it to your printer.
    - **Linux:** allow the AppImage to run as a program (Properties, or `chmod +x`), then double-click it.
 3. Make something. 🎉
 
-**On iPhone:** download the `-ios-arm64.ipa` from the same page and sideload it with AltStore, Sideloadly or a similar
-tool, signed with your own Apple account (a free one works). An iPhone Duo gets the whole modeler; other iPhones open
-projects and files to view, screenshot and export. Details and building it yourself: [docs/ios.md](docs/ios.md).
+**On iPhone and iPad:** download the `-iphone-ipad-arm64.ipa` from the same page and sideload it with AltStore,
+Sideloadly or a similar tool, signed with your own Apple account (a free one works). An iPhone Duo or an iPad gets the
+whole modeler; other iPhones open projects and files to view, screenshot and export. Details and building it yourself: [docs/ios.md](docs/ios.md).
 
 **On Android:** download the `-android-arm64.apk` and open it (Android 8.0 or newer, phones and tablets). Later
 versions install over it.

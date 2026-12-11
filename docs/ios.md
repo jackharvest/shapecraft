@@ -1,14 +1,15 @@
 # ShapeCraft on iPhone (in testing)
 
-ShapeCraft runs as a native app on iPhone. On the **iPhone Duo** it's the full modeler: the same OpenCASCADE kernel
-and the same interface as on a computer, laid out for the phone opened up. **Other iPhones** are a viewer: projects
-and files open to turn, look at in any display mode, screenshot and export; modeling waits for a computer or a Duo.
+ShapeCraft runs as a native app on iPhone and iPad, from one .ipa. On the **iPhone Duo** and on **iPad** it's the
+full modeler: the same OpenCASCADE kernel and the same interface as on a computer. **Other iPhones** are a viewer:
+projects and files open to turn, look at in any display mode, screenshot and export; modeling waits for a computer, a
+Duo or an iPad. iPad is newer and less tested than the Duo: reports welcome.
 
 It needs iOS or iPadOS 15.0 or newer. There's no App Store or TestFlight build. Put it on your own phone one of two ways:
 
 ## The easy way: sideload the .ipa
 
-1. Download `shapecraft-<version>-ios-arm64.ipa` from the [latest release](https://github.com/jackharvest/shapecraft/releases/latest).
+1. Download `shapecraft-<version>-iphone-ipad-arm64.ipa` from the [latest release](https://github.com/jackharvest/shapecraft/releases/latest).
 2. Open it with the sideloading tool you like ([AltStore](https://altstore.io), [Sideloadly](https://sideloadly.io)
    or similar) and install it with your own Apple account. A free account works.
 3. The first time, iOS asks you to trust the developer: Settings ▸ General ▸ VPN & Device Management ▸ your Apple ID ▸
@@ -56,7 +57,7 @@ cargo xtask ios-run device <UDID>
 # or, in a booted simulator:
 cargo xtask ios-run sim <SIMULATOR-UDID>
 
-# The release's sideload .ipa (ad-hoc signed; no team needed): target/shapecraft-<version>-ios-arm64.ipa
+# The release's sideload .ipa (ad-hoc signed; no team needed): target/shapecraft-<version>-iphone-ipad-arm64.ipa
 cargo xtask ios-ipa
 ```
 

@@ -10,7 +10,7 @@
 //!   cargo xtask ios-provision UDID     a signing profile naming the device (SHAPECRAFT_IOS_TEAM/BUNDLE)
 //!   cargo xtask ios-app [device|sim]   ShapeCraft.app, signed (target/ios/<kind>)
 //!   cargo xtask ios-run device|sim UDID  builds, installs and starts it
-//!   cargo xtask ios-ipa                an .ipa for sideloading tools to sign (target/shapecraft-<v>-ios-arm64.ipa)
+//!   cargo xtask ios-ipa                an .ipa for sideloading tools to sign (target/shapecraft-<v>-iphone-ipad-arm64.ipa)
 //!   cargo xtask ios-stage              that .ipa into the draft release ipa-<v>, for release.yml (Xcode 27.1+ here)
 //!   cargo xtask android-occt [ABI]  OpenCASCADE for Android with the NDK (ANDROID_NDK_HOME, OCCT_SRC)
 //!   cargo xtask android-cli [ABI]   shapecraft-cli for Android (arm64 or x86_64), checked for 16 KB pages

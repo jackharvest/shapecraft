@@ -228,16 +228,16 @@ jobs:
         if: steps.xcode.outputs.build
         run: |
           cargo xtask ios-ipa
-          mkdir -p dist && cp target/shapecraft-*-ios-arm64.ipa dist/
+          mkdir -p dist && cp target/shapecraft-*-iphone-ipad-arm64.ipa dist/
       - name: The .ipa staged from a Mac
         if: ${{ !steps.xcode.outputs.build }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          gh release download "ipa-$version" -p "shapecraft-$version-ios-arm64.ipa" -D dist
+          gh release download "ipa-$version" -p "shapecraft-$version-iphone-ipad-arm64.ipa" -D dist
       - name: Check the .ipa (version, SDK 27.1 or newer, arm64)
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          ipa="dist/shapecraft-$version-ios-arm64.ipa"
+          ipa="dist/shapecraft-$version-iphone-ipad-arm64.ipa"
           mkdir -p "$RUNNER_TEMP/ipa" && unzip -q "$ipa" -d "$RUNNER_TEMP/ipa"
           app="$RUNNER_TEMP/ipa/Payload/ShapeCraft.app"
           v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")
@@ -363,7 +363,7 @@ jobs:
             echo "or install the .deb (Debian, Ubuntu) or .rpm (Fedora, openSUSE) package."
             echo "Android (test build, arm64, Android 8.0+): open the APK on the device and allow installs from that app."
             echo "A copy installed from an earlier test build (debug-signed) has to be uninstalled once first."
-            echo "iPhone (test build, iOS 17+, iPhone Duo included): sideload the \`-ios-arm64.ipa\` with AltStore,"
+            echo "iPhone and iPad (test build, iOS/iPadOS 15+): sideload the \`-iphone-ipad-arm64.ipa\` with AltStore,"
             echo "Sideloadly or a similar tool, signed with your own Apple account (a free one re-signs every 7 days)."
             echo "Or build it from source: docs/ios.md."
             echo
