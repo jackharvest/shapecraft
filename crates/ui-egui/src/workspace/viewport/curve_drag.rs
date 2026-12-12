@@ -659,6 +659,31 @@ mod tests {
             assert!(matches!(ws.hover, Some(Pick::Region { .. })), "let go: {:?}", ws.hover);
         }
 
+        /// A click whose pointer slips a little on the way up picks what was lit, not what it slipped onto.
+        #[test]
+        fn a_click_that_slips_picks_what_was_lit() {
+            // (The left side and a left corner: the right ones lie under the right column's labels here.)
+            for (what, on, to) in
+                [("side", DVec2::new(4.0, 6.0), DVec2::new(10.0, 6.0)), ("corner", DVec2::new(4.0, 4.0), DVec2::new(10.0, 10.0))]
+            {
+                let (mut ws, ctx, _) = rect_and_right_side();
+                ws.settings.animate_camera = false;
+                ws.standard_view(shapecraft_render::StandardView::Top);
+                frame(&ctx, &mut ws, Vec::new());
+                let a = screen(&ws, on);
+                let n = (screen(&ws, to) - a).normalized();
+                let (at, up) = (a + n * 5.0, a + n * 10.0);
+                frame(&ctx, &mut ws, vec![Event::PointerMoved(at)]);
+                let lit = ws.hover.unwrap();
+                assert_ne!(ws.pick_at(up).map(|(p, _)| p), Some(lit), "{what}: something else is there");
+                assert_eq!(ws.line_end_of(lit).is_some(), what == "corner", "{what}: {lit:?}");
+                frame(&ctx, &mut ws, vec![button(at, true)]);
+                frame(&ctx, &mut ws, vec![Event::PointerMoved(up)]);
+                frame(&ctx, &mut ws, vec![button(up, false)]);
+                assert_eq!(ws.session.selection, [lit], "{what}");
+            }
+        }
+
         /// A press and release with no drag picks as before, and the hover goes on after it.
         #[test]
         fn a_click_still_picks_the_side_under_it() {

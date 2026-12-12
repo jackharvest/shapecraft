@@ -171,6 +171,9 @@ impl Workspace {
     /// it would test the pointer against the last frame's shape and flash the face or the curve beside.
     pub(super) fn track_hover(&mut self, ui: &Ui, resp: &egui::Response) {
         let editing = self.session.active_sketch.is_some() && matches!(self.tool, Tool::Idle);
+        if ui.input(|i| i.pointer.primary_pressed()) {
+            self.press_at = self.cursor;
+        }
         // (A curve's drag is still on in the frame that ends it, when the pointer isn't dragging any more.)
         if self.curve_drag.is_some() || self.side_drag.is_some() || editing && resp.dragged_by(egui::PointerButton::Primary) {
             self.hover = None;
