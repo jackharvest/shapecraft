@@ -12,19 +12,25 @@ Status: design (2026-12-11), not built yet. It replaces the plugin list in every
 - Anyone can host plugins. ShapeCraft recognizes a repository by its list file, shows each plugin's icon,
   description and permissions, and installs and updates them like its own.
 
-## What makes a file fit an app
+## What a repository ships: source-built `.wasm`, compiled on your device
 
-A `.scplugin` holds precompiled code for wasmtime's Pulley interpreter (no compiler inside the app). It loads only in
-an app with the same **runtime**: the same wasmtime version and engine settings, and the same plugin API
-(`api = "0.1"`). Two parts tell which runtime a build is for:
+Today a `.scplugin` holds code precompiled for wasmtime's Pulley interpreter. Loading precompiled code is the one
+`unsafe` step in the plugin host (`runtime::load`): wasmtime can check that a file came from the same wasmtime, but not
+that it's harmless. That's fine while only ShapeCraft's own CI (or the person, on purpose, from a file) makes them. It
+is not fine for files from repositories anyone runs.
 
-- `api`: the plugin API version (`manifest::API`, now 0.1).
-- `runtime`: 16 hex digits, a fingerprint of the engine (wasmtime's `Engine::precompile_compatibility_hash`,
-  hashed). It changes only when ShapeCraft moves to another wasmtime or changes engine settings, not with every
-  release. Preferences ▸ Plugins shows it, and `cargo xtask plugin runtime` prints it.
+So repositories ship the plugin's **WebAssembly component** (`.wasm`), and ShapeCraft compiles it to Pulley bytecode
+itself when installing, then caches the result. wasmtime validates a `.wasm` fully before compiling it, so nothing in a
+repository's file reaches the `unsafe` step. This also means:
 
-A repository lists one build per runtime it supports. The app takes the build whose `runtime` and `api` match its own,
-and says "not built for this version of ShapeCraft yet" when none does.
+- A build doesn't depend on ShapeCraft's wasmtime version, only on the plugin API (`api = "0.1"`). Repository owners
+  rebuild when the API changes, not when ShapeCraft updates.
+- The app carries wasmtime's compiler (Cranelift, Pulley target only). It produces bytecode for the interpreter, not
+  machine code, so it works on iOS too. Its size cost has to be measured before this ships; the alternative of
+  keeping precompiled files would limit repositories to ones ShapeCraft's own CI builds.
+
+A repository lists one build per API version it supports. The app takes the build whose `api` matches its own, and
+says "not built for this version of ShapeCraft yet" when none does.
 
 ## The list file
 
@@ -48,8 +54,8 @@ must be under the same folder (no other host, no `..`).
       "source": "https://github.com/jackharvest/ShapeCraft-OfficialPlugins/tree/main/generative-render",
       "icon": "generative-render/icon.png",
       "builds": [
-        { "api": "0.1", "runtime": "3f9c0a41d2b7e856", "file": "generative-render/0.1.0/3f9c0a41d2b7e856.scplugin",
-          "size": 812345, "sha256": "…64 hex…" }
+        { "api": "0.1", "file": "generative-render/0.1.0/generative-render.scplugin", "size": 812345,
+          "sha256": "…64 hex…" }
       ]
     }
   ]
@@ -58,6 +64,7 @@ must be under the same folder (no other host, no `..`).
 
 - `shapecraft-plugin-repository` is the format version. That key is how ShapeCraft recognizes the file; anything
   without it is refused ("this isn't a ShapeCraft plugin repository").
+- A build's `.scplugin` holds `plugin.toml`, `plugin.wasm` and the README, and no precompiled code.
 - `icon`: PNG, square, at most 256 px and 64 KB. Missing or bad, the plugin gets its manifest's built-in icon.
 - Text is shown as plain text (no HTML or markdown), trimmed to set lengths: name 40 characters, description 300.
 - The list itself is capped at 1 MB and 500 plugins.
@@ -68,7 +75,7 @@ must be under the same folder (no other host, no `..`).
    same `id` and `version` as the list, or the file is refused.
 2. The permissions in that `plugin.toml` (network hosts, local network, capture, sign-in) are shown before anything
    is installed, as now. The user confirms.
-3. Updates: each repository is re-read when Plugins opens and once a day. A higher `version` for this runtime is
+3. Updates: each repository is re-read when Plugins opens and once a day. A higher `version` with a build for this API is
    offered as an update; new permissions are shown again before it installs.
 
 ## Trust
@@ -88,8 +95,7 @@ must be under the same folder (no other host, no `..`).
 
 - One folder per plugin (source, `plugin.toml`, `README.md`, `icon.png`). The generative-render plugin moves there
   from `plugins/official`, and `plugins/community` moves there as well.
-- CI builds every plugin for each runtime the current app releases use. It uses the plugin SDK and
-  `cargo xtask plugin build` from the ShapeCraft tag that defines the runtime. It then publishes
+- CI builds every plugin's `.wasm` from source with the plugin SDK for each supported API version, then publishes
   `shapecraft-plugins.json` and the files on GitHub Pages
   (`https://jackharvest.github.io/ShapeCraft-OfficialPlugins/shapecraft-plugins.json`).
 - A template repository with the same workflow lets anyone publish their own repository in a few clicks.
