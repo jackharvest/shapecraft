@@ -547,7 +547,8 @@ pub struct Sketch {
     pub on_body: Option<ItemId>,
     /// Constraints between its elements, kept by the solver.
     pub constraints: Vec<crate::Constraint>,
-    /// Where each rectangle was started (a corner's point or its middle): marked with a purple X, as observed.
+    /// Where each rectangle was started (a corner's point or its middle): a purple X marks it while
+    /// the rectangle is dragged by its middle, as observed.
     pub starts: Vec<crate::Element>,
     /// Elements drawn as construction geometry: dashed, and no part of regions or profiles.
     pub construction: std::collections::BTreeSet<u32>,

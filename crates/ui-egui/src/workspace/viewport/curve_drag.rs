@@ -100,6 +100,14 @@ impl CurveDrag {
         Some((&pm.base, moving))
     }
 
+    /// The four lines of the rectangle being dragged by its middle.
+    pub(super) fn center(&self) -> Option<[u32; 4]> {
+        match self.point.as_ref().filter(|_| self.grab == Grab::Point)?.picked {
+            shapecraft_doc::Element::Center { lines } => Some(lines),
+            _ => None,
+        }
+    }
+
     /// What shows as picked while dragging: the point (orange ring, as observed), else the curve.
     fn pick(&self) -> Pick {
         match (&self.point, self.grab) {
@@ -524,6 +532,64 @@ mod tests {
             assert!(ws.session.active_sketch().unwrap().entities.len() > 400);
             let c = screen(&ws, DVec2::new(10.0, 8.0));
             assert!(!matches!(ws.sketch_point_at(c), Some(shapecraft_doc::Pick::SketchCenter { .. })));
+        }
+
+        /// The start's X shows from a rectangle's first click until it's finished or given up, and not after.
+        #[test]
+        fn the_start_mark_shows_while_a_rectangle_is_drawn() {
+            use crate::workspace::tools::Tool;
+            let (mut ws, _ctx) = sketch_with(&[json!(["rectangle", {"corner": [4, 4], "opposite": [16, 12]}])]);
+            let p = DVec2::new(-8.0, -6.0);
+            assert_eq!(ws.start_mark(), None, "a finished rectangle has none");
+            ws.tool = Tool::Rectangle { first: None };
+            assert_eq!(ws.start_mark(), None);
+            ws.tool = Tool::Rectangle { first: Some(p) };
+            assert_eq!(ws.start_mark(), Some(p));
+            ws.add_rectangle(p, DVec2::new(-2.0, -1.0));
+            assert_eq!(ws.start_mark(), None, "finished");
+            for b in [None, Some(DVec2::ZERO)] {
+                ws.tool = Tool::Rect3 { a: Some(p), b };
+                assert_eq!(ws.start_mark(), Some(p));
+            }
+            ws.tool = Tool::Idle;
+            assert_eq!(ws.start_mark(), None, "given up");
+        }
+
+        /// Dragging a rectangle's center shows that rectangle's start, moving along; a side or a corner shows none.
+        #[test]
+        fn the_start_mark_shows_while_a_rectangles_center_is_dragged() {
+            // (where it's grabbed, whether the X shows, whether the starts are kept)
+            for (grab, shows, recorded) in [
+                (DVec2::new(10.0, 8.0), true, true),
+                (DVec2::new(10.0, 8.0), false, false), // saved before starts were recorded
+                (DVec2::new(16.0, 6.0), false, true),  // a side, off its middle
+                (DVec2::new(16.0, 12.0), false, true), // a corner
+            ] {
+                let (mut ws, ctx) = sketch_with(&[
+                    json!(["rectangle", {"center": [-10, -8], "size": [8, 6]}]),
+                    json!(["rectangle", {"corner": [4, 4], "opposite": [16, 12]}]),
+                ]);
+                if !recorded {
+                    let id = ws.session.active_sketch.unwrap();
+                    ws.session.doc.sketch_mut(id).unwrap().starts.clear();
+                }
+                let (from, to) = (screen(&ws, grab), screen(&ws, grab + DVec2::new(4.0, 3.0)));
+                frame(&ctx, &mut ws, vec![Event::PointerMoved(from)]);
+                frame(&ctx, &mut ws, vec![button(from, true)]);
+                for k in 1..=8 {
+                    frame(&ctx, &mut ws, vec![Event::PointerMoved(from + (to - from) * (k as f32 / 8.0))]);
+                }
+                assert!(ws.curve_drag.is_some(), "{grab} is being dragged");
+                let mark = ws.start_mark();
+                assert_eq!(mark.is_some(), shows, "{grab}, recorded {recorded}: {mark:?}");
+                if let Some(m) = mark {
+                    // The second rectangle's first corner, carried along with it.
+                    assert!(m.distance(DVec2::new(8.0, 7.0)) < 0.5, "{m}");
+                }
+                frame(&ctx, &mut ws, vec![button(to, false)]);
+                frame(&ctx, &mut ws, Vec::new());
+                assert_eq!(ws.start_mark(), None, "let go");
+            }
         }
 
         /// A line drawn from the origin keeps its end grabbable there.

@@ -1345,8 +1345,19 @@ impl Workspace {
         }
     }
 
-    /// In the open sketch: the origin's green dot (bigger under the pointer), the purple X on the point each
-    /// rectangle was started from, and with no tool running a purple ring on the rectangle middle under the pointer
+    /// Where a rectangle was started, while it's being drawn or dragged by its middle (as observed: no X otherwise).
+    pub(super) fn start_mark(&self) -> Option<DVec2> {
+        if let Tool::Rectangle { first: Some(p) } | Tool::Rect3 { a: Some(p), .. } = self.tool {
+            return Some(p);
+        }
+        let lines = self.curve_drag.as_ref()?.center()?;
+        let sk = self.session.active_sketch()?;
+        let start = sk.starts.iter().find(|el| lines.contains(&el.entity()))?;
+        shapecraft_doc::constraints::point_of(&sk.entities, *start)
+    }
+
+    /// In the open sketch: the origin's green dot (bigger under the pointer), the purple X of [`Self::start_mark`],
+    /// and with no tool running a purple ring on the rectangle middle under the pointer
     /// (as observed).
     fn paint_origin_and_starts(&self, painter: &egui::Painter) {
         let (Some(pl), Some(sk)) = (self.sketch_plane(), self.session.active_sketch()) else { return };
@@ -1356,10 +1367,7 @@ impl Workspace {
             painter.circle_filled(o, r, theme::c(0x1ac71d));
         }
         let x = Stroke::new(1.5, theme::c(0x572090));
-        for el in &sk.starts {
-            let Some(at) = shapecraft_doc::constraints::point_of(&sk.entities, *el).and_then(|q| self.to_screen(pl.to_world(q))) else {
-                continue;
-            };
+        if let Some(at) = self.start_mark().and_then(|q| self.to_screen(pl.to_world(q))) {
             painter.line_segment([at + vec2(-10.0, -10.0), at + vec2(10.0, 10.0)], x);
             painter.line_segment([at + vec2(-10.0, 10.0), at + vec2(10.0, -10.0)], x);
         }
