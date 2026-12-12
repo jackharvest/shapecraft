@@ -244,6 +244,8 @@ impl Workspace {
                 self.hover = None;
             }
             t if t.is_sketch_tool() => self.hover = None,
+            // A line's end (a rectangle's corner) lights up itself, as a click or a drag there takes it (as observed).
+            Tool::Idle => self.hover = self.line_end_at(c).or_else(|| self.pick_at(c).map(|(p, _)| p)),
             _ => self.hover = self.pick_at(c).map(|(p, _)| p),
         }
     }
