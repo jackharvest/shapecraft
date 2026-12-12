@@ -592,6 +592,32 @@ mod tests {
             }
         }
 
+        /// The orange ring marks a rectangle's middle under the pointer; while it's dragged the start's X shows there.
+        #[test]
+        fn the_center_ring_gives_way_to_the_start_mark_in_a_drag() {
+            let (mut ws, ctx) = sketch_with(&[json!(["rectangle", {"center": [10, 8], "size": [12, 8]}])]);
+            let rings = |ws: &mut Workspace, events: Vec<Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| ws.ui(ui, None));
+                out.textures_delta.clear();
+                let orange = crate::theme::c(0xfaa84b);
+                out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 9.0 && c.fill == orange)).count()
+            };
+            let at = screen(&ws, DVec2::new(10.0, 8.0));
+            rings(&mut ws, vec![Event::PointerMoved(at)]);
+            assert_eq!(rings(&mut ws, Vec::new()), 1, "hovered");
+            rings(&mut ws, vec![button(at, true)]);
+            for k in 1..=8 {
+                rings(&mut ws, vec![Event::PointerMoved(at + vec2(8.0, 5.0) * k as f32)]);
+            }
+            assert!(ws.start_mark().is_some(), "dragged");
+            assert_eq!(rings(&mut ws, Vec::new()), 0, "the ring would cover the X");
+        }
+
         /// A line drawn from the origin keeps its end grabbable there.
         #[test]
         fn a_point_on_the_origin_wins_the_click() {

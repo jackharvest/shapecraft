@@ -1370,7 +1370,9 @@ impl Workspace {
             painter.line_segment([at + vec2(-10.0, -10.0), at + vec2(10.0, 10.0)], x);
             painter.line_segment([at + vec2(-10.0, 10.0), at + vec2(10.0, -10.0)], x);
         }
-        if let Some(pk @ Pick::SketchCenter { .. }) = hover
+        // Not while it's dragged: the ring would cover an X at the middle.
+        if self.curve_drag.is_none()
+            && let Some(pk @ Pick::SketchCenter { .. }) = hover
             && let Some(at) = pk
                 .point_element(sk)
                 .and_then(|el| shapecraft_doc::constraints::point_of(&sk.entities, el))
