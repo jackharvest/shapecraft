@@ -158,7 +158,57 @@ fn corner_moved(base: &[SketchEntity], lines: [u32; 4], k: usize, at: DVec2) -> 
         .collect()
 }
 
+/// A side's or corner's `edits` for a rectangle (`lines`) whose middle stays put: each of its corners also moves
+/// against what the corner across from it does, so what is dragged stays under the pointer.
+fn mirrored(base: &[SketchEntity], lines: [u32; 4], edits: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    let line = |k: u32| match base.get(k as usize) {
+        Some(SketchEntity::Line { a, b }) => Some((*a, *b)),
+        _ => None,
+    };
+    let Some(f) = shapecraft_doc::rectangle_frame(base, lines) else { return edits };
+    let old = f.corners();
+    let corner = |p: DVec2| (0..4).min_by(|&i, &j| old[i].distance(p).total_cmp(&old[j].distance(p))).unwrap_or(0);
+    let mut by = [DVec2::ZERO; 4];
+    let mut out = Vec::new();
+    for e in edits {
+        let Some(k) = e[0].as_u64().and_then(|k| u32::try_from(k).ok()).filter(|k| lines.contains(k)) else {
+            out.push(e);
+            continue;
+        };
+        if let (Some((a, b)), Ok(SketchEntity::Line { a: p, b: q })) = (line(k), serde_json::from_value(e[1].clone())) {
+            by[corner(a)] = p - a;
+            by[corner(b)] = q - b;
+        }
+    }
+    let moved = |p: DVec2| p + by[corner(p)] - by[(corner(p) + 2) % 4];
+    for k in lines {
+        let Some((a, b)) = line(k).map(|(a, b)| (moved(a), moved(b))) else { continue };
+        // Dragged onto the middle: no rectangle left.
+        if a.distance(b) < 1e-6 {
+            return Vec::new();
+        }
+        out.push(json!([k, SketchEntity::Line { a, b }]));
+    }
+    out
+}
+
 impl Workspace {
+    /// The `edits` that move `line` (or a corner at its end), kept about the origin when its rectangle's middle is
+    /// held there.
+    pub(super) fn about_held_center(&self, base: &[SketchEntity], line: u32, edits: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+        use shapecraft_doc::{Constraint, Element};
+        let held = self.session.active_sketch().and_then(|sk| {
+            sk.constraints.iter().find_map(|c| match *c {
+                Constraint::Coincident { a: Element::Center { lines }, b: Element::Origin { .. } } if lines.contains(&line) => Some(lines),
+                _ => None,
+            })
+        });
+        match held {
+            Some(lines) if !edits.is_empty() => mirrored(base, lines, edits),
+            _ => edits,
+        }
+    }
+
     /// Where a screen point lands on the sketch being edited.
     fn on_sketch(&self, p: Pos2) -> Option<DVec2> {
         let plane = self.sketch_plane()?;
@@ -253,7 +303,10 @@ impl Workspace {
         if let Some(at) = ui.input(|i| i.pointer.interact_pos()).and_then(|p| self.on_sketch(p)) {
             // A point goes where the sketch's snaps put it (key points, curves, guide lines, the grid).
             let at = if drag.grab == Grab::Point { self.sketch_cursor().unwrap_or(at) } else { self.grid_snapped(at) };
-            let edits = drag.edits(at);
+            let mut edits = drag.edits(at);
+            if matches!(drag.grab, Grab::Side | Grab::Corner(..)) {
+                edits = self.about_held_center(&drag.base, drag.entity, edits);
+            }
             let nothing = edits.is_empty();
             self.run_live("set_entity", json!({ "sketch": drag.sketch.0, "entities": edits }), nothing);
             self.session.selection = vec![drag.pick()];
@@ -616,6 +669,41 @@ mod tests {
             }
             assert!(ws.start_mark().is_some(), "dragged");
             assert_eq!(rings(&mut ws, Vec::new()), 0, "the ring would cover the X");
+        }
+
+        /// A rectangle held at the origin by its middle grows both ways: what is dragged stays under the pointer.
+        #[test]
+        fn a_rectangle_centered_on_the_origin_follows_the_pointer() {
+            let centered = || sketch_with(&[json!(["rectangle", {"center": [0, 0], "size": [20, 12]}])]);
+            let check = |ws: &Workspace, size: DVec2, what: &str| {
+                let (w, h, m) = rect_of(ws);
+                assert!((w - size.x).abs() < 0.5 && (h - size.y).abs() < 0.5 && m.length() < 1e-6, "{what}: {w} × {h} at {m}");
+            };
+            for (what, from, to, size) in [
+                ("side", DVec2::new(10.0, 3.0), DVec2::new(16.0, 3.0), DVec2::new(32.0, 12.0)),
+                ("corner", DVec2::new(10.0, 6.0), DVec2::new(16.0, 11.0), DVec2::new(32.0, 22.0)),
+            ] {
+                let (mut ws, ctx) = centered();
+                let (from, to) = (screen(&ws, from), screen(&ws, to));
+                drag(&ctx, &mut ws, from, to);
+                check(&ws, size, what);
+            }
+            // The picked side's own arrow: that side goes as far as on a rectangle nothing holds.
+            let right_side = |anchor: bool| {
+                let (mut ws, ctx) = sketch_with(&[json!(["rectangle", {"center": [0, 0], "size": [20, 12], "anchor": anchor}])]);
+                let sk = ws.session.active_sketch().unwrap();
+                let k = sk.entities.iter().position(|e| matches!(e, SketchEntity::Line { a, b } if a.x > 9.0 && b.x > 9.0)).unwrap();
+                ws.session.selection = vec![shapecraft_doc::Pick::SketchEntity { sketch: sk.id, entity: k as u32 }];
+                frame(&ctx, &mut ws, Vec::new());
+                let arrow = ws.side_handle().unwrap().2;
+                let by = screen(&ws, DVec2::new(6.0, 0.0)) - screen(&ws, DVec2::ZERO);
+                drag(&ctx, &mut ws, arrow, arrow + by);
+                let (w, _, m) = rect_of(&ws);
+                (m.x + w / 2.0, m)
+            };
+            let ((free, _), (held, m)) = (right_side(false), right_side(true));
+            assert!(free > 14.0, "the arrow was dragged: {free}");
+            assert!((held - free).abs() < 1e-6 && m.length() < 1e-6, "arrow: {held} held, {free} free, middle {m}");
         }
 
         /// A line drawn from the origin keeps its end grabbable there.
