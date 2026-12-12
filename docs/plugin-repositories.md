@@ -25,9 +25,13 @@ repository's file reaches the `unsafe` step. This also means:
 
 - A build doesn't depend on ShapeCraft's wasmtime version, only on the plugin API (`api = "0.1"`). Repository owners
   rebuild when the API changes, not when ShapeCraft updates.
-- The app carries wasmtime's compiler (Cranelift, Pulley target only). It produces bytecode for the interpreter, not
-  machine code, so it works on iOS too. Its size cost has to be measured before this ships; the alternative of
-  keeping precompiled files would limit repositories to ones ShapeCraft's own CI builds.
+- The app carries wasmtime's compiler (Cranelift). It produces bytecode for the interpreter, not machine code, so it
+  works on iOS too. Measured with wasmtime 51 (stripped, thin LTO): +9.4 MB uncompressed, **+3.3 MB compressed** per
+  architecture, so about +3 MB on each download and +6 MB on the universal dmg (two architectures). The compiler
+  also builds in the host's machine-code backend, which plugins never use; trimming it is a later saving, not a
+  blocker.
+- Compiling happens once per install or update and per app update (the cache is keyed by the engine's
+  compatibility hash), not on every start.
 
 A repository lists one build per API version it supports. The app takes the build whose `api` matches its own, and
 says "not built for this version of ShapeCraft yet" when none does.
