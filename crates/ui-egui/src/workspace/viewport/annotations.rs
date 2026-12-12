@@ -6,8 +6,9 @@ use shapecraft_doc::{Pick, SketchEntity, SketchPlane, format_length};
 
 use super::handles::{SECTION_FLIP, SECTION_PILL, SECTION_TURN};
 use super::paint::{
-    DASHED_RADIUS, DIAMETER, PILL_INK, RADIAL, axis_pill, axis_pill_ex, copy_pill, dashed_radius, diameter_dim, double_arrow, face_arrow,
-    lead_drop, leader_dim, link_pill, padlock, pill, radius_dim, screen_dim, sketch_dimension, target_badge, value_box, value_field,
+    DASHED_RADIUS, DIAMETER, PILL_INK, RADIAL, axis_copy_pill, axis_pill, axis_pill_ex, copy_pill, dashed_radius, diameter_dim,
+    double_arrow, face_arrow, lead_drop, leader_dim, link_pill, padlock, pill, radius_dim, screen_dim, sketch_dimension, target_badge,
+    value_box, value_field,
 };
 use super::snap::{ellipse_minor, slot_end, slot_ends, slot_radius};
 use crate::theme::{self, Tokens, radius};
@@ -185,12 +186,12 @@ impl Workspace {
         let handle = self.arrow_handle();
         if let Tool::Move(t) = &self.tool {
             // As observed: white handles with a grey rim, blue under the pointer or while dragged.
-            let pivot = t.shown_pivot();
-            let hover = self.cursor.and_then(|c| self.gizmo_hit(pivot, t.frame, c));
+            let (pivot, frame) = (t.shown_pivot(), self.move_frame(t));
+            let hover = self.cursor.and_then(|c| self.gizmo_hit(pivot, frame, c));
             // The handle that moved the items stays blue while its step is live, as observed.
             let moved = t.dragging.is_some() || t.value.abs() > 1e-9 || t.planar.length() > 1e-9;
             let rim = theme::c(0x6e6e73);
-            for (h, pts) in self.gizmo_shapes(pivot, t.frame) {
+            for (h, pts) in self.gizmo_shapes(pivot, frame) {
                 let hot = hover == Some(h) || t.handle == h && moved;
                 let fill = if hot { Tokens::accent() } else { theme::c(0xf4f4f6) };
                 match (h, pts.as_slice()) {
@@ -237,11 +238,11 @@ impl Workspace {
                     }
                 }
             }
-            let active = t.value.abs() > 1e-9 || t.dragging.is_some() || typed.is_some();
+            let active = t.value.abs() > 1e-9 || t.dragging.is_some() || typed.is_some() || t.kept;
             let center = self.to_screen(pivot);
             let arrow_tip = match t.handle {
                 Handle::Arrow(a) if active => {
-                    self.gizmo_shapes(pivot, t.frame).into_iter().find_map(|(h, pts)| (h == Handle::Arrow(a)).then_some(pts)).and_then(
+                    self.gizmo_shapes(pivot, frame).into_iter().find_map(|(h, pts)| (h == Handle::Arrow(a)).then_some(pts)).and_then(
                         |pts| match pts.as_slice() {
                             [a, b] => Some((*b, (*b - *a).normalized())),
                             _ => None,
@@ -250,7 +251,7 @@ impl Workspace {
                 }
                 // Turning, as observed (302): the pills run outward from the center through the dragged handle.
                 Handle::Ring(a) if active => self
-                    .gizmo_shapes(pivot, t.frame)
+                    .gizmo_shapes(pivot, frame)
                     .into_iter()
                     .find_map(|(h, pts)| (h == Handle::Ring(a)).then_some(pts))
                     .and_then(|pts| Some((*pts.get(pts.len() / 2)?, center?)))
@@ -321,7 +322,7 @@ impl Workspace {
                         Some(_) => (124.0 / dir.x.abs().max(1e-3)).min(26.0 / dir.y.abs().max(1e-3)) + 18.0,
                     };
                     if !t.items.is_empty() {
-                        let pr = axis_pill(&painter, tip + dir * (30.0 + step), dir, "Copy", t.copy);
+                        let pr = axis_copy_pill(&painter, tip + dir * (30.0 + step), dir, t.copy);
                         ui.ctx().data_mut(|d| d.insert_temp(ui.scope_id().with("move-copy-pill"), pr));
                         // The Link badge rides along the arrow after Copy (s29-023).
                         if t.copy {
@@ -399,7 +400,7 @@ impl Workspace {
                 };
                 let step = cap.width().max(cap.height()) / 2.0 + 30.0;
                 let pr = if shown.abs() > 1e-9 {
-                    axis_pill(&painter, handle + out * (34.0 + step), out, "Copy", t.copy)
+                    axis_copy_pill(&painter, handle + out * (34.0 + step), out, t.copy)
                 } else {
                     // Before turning, Copy waits beside the handle (340).
                     copy_pill(&painter, handle + vec2(-38.0, 0.0), t.copy)
@@ -653,7 +654,7 @@ impl Workspace {
                             typed.map(|n| format!("{n}×")).unwrap_or_else(|| format!("{}×", factor_text(typed_f.unwrap_or(t.factor))));
                         let r = axis_pill(&painter, far + dir * 30.0, dir, &text, true);
                         let step = r.width().max(r.height()) / 2.0 + 26.0;
-                        let pr = axis_pill(&painter, far + dir * (30.0 + step), dir, "Copy", t.copy);
+                        let pr = axis_copy_pill(&painter, far + dir * (30.0 + step), dir, t.copy);
                         ui.ctx().data_mut(|d| d.insert_temp(ui.scope_id().with("scale-copy-pill"), pr));
                         // Scale Mode's badge follows Copy.
                         let after = pr.width().max(pr.height()) / 2.0 + 17.0;

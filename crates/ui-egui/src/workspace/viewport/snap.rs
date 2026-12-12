@@ -391,10 +391,18 @@ impl Workspace {
         best.map(|(_, _, p)| p)
     }
 
-    /// Where a dragged gizmo center lands: on the model under the pointer, snapping to a face's center when near
-    /// it (`true`).
+    /// Where a dragged gizmo center lands: on the world origin when near it (`true`, to turn or copy around it), on
+    /// the model under the pointer, snapping to a face's center when near it (`true`), else on the ground.
     pub(super) fn relocation_target(&self, p: Pos2) -> Option<(DVec3, bool)> {
-        let (pick, hit) = self.pick_at(p)?;
+        if self.to_screen(DVec3::ZERO).is_some_and(|s| (s - p).length() < 12.0) {
+            return Some((DVec3::ZERO, true));
+        }
+        let Some((pick, hit)) = self.pick_at(p) else {
+            // Off the model: where the pointer's ray meets the ground, in front of the camera only.
+            let (o, d) = self.camera.ray(self.local(p), self.size());
+            let t = -o.z / d.z;
+            return (t.is_finite() && t > 0.0).then(|| (o + d * t, false));
+        };
         let center = match pick {
             Pick::Face { body, face } => self
                 .session
@@ -424,6 +432,7 @@ impl Workspace {
             axes: [x, n.cross(x), n],
             planar: false,
             turns: true,
+            flips: None,
         })
     }
 }
@@ -592,6 +601,31 @@ mod plane_point_tests {
         assert!(Arc::ptr_eq(&first, &ws.body_points_on(&top)), "kept while nothing changes");
         let other = SketchPlane { origin: DVec3::new(0.0, 0.0, 7.0), x: DVec3::X, y: DVec3::Y };
         assert!(ws.body_points_on(&other).is_empty(), "nothing lies on a plane above the block");
+    }
+
+    /// A dragged gizmo center leaves the model: near the world origin it lands on it (to turn or copy around it),
+    /// elsewhere off the model it slides on the ground.
+    #[test]
+    fn a_gizmo_center_reaches_the_origin_and_the_ground() {
+        let mut s = Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Relocate");
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [20, 20], "opposite": [30, 30]})).unwrap();
+        s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": 5})).unwrap();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let frame = |ws: &mut Workspace| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| ws.ui(ui, None));
+            out.textures_delta.clear();
+        };
+        frame(&mut ws);
+        ws.camera = shapecraft_render::Camera::standard(shapecraft_render::StandardView::Top, DVec3::new(15.0, 15.0, 0.0), 120.0);
+        frame(&mut ws);
+        let near_origin = ws.to_screen(DVec3::ZERO).unwrap() + egui::vec2(4.0, 3.0);
+        assert_eq!(ws.relocation_target(near_origin), Some((DVec3::ZERO, true)));
+        let ground = DVec3::new(-10.0, 40.0, 0.0);
+        let (at, snapped) = ws.relocation_target(ws.to_screen(ground).unwrap()).unwrap();
+        assert!(at.distance(ground) < 0.1 && !snapped, "{at}");
     }
 
     /// A block 20.6 high: the corners of its side face are 20.6 exactly, not the 20.6000004 its display mesh

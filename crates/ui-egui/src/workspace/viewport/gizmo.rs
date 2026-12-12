@@ -18,7 +18,10 @@ impl Workspace {
     /// plane near the middle (a closed polyline).
     pub(in crate::workspace) fn gizmo_shapes(&self, pivot: DVec3, frame: GizmoFrame) -> Vec<(Handle, Vec<Pos2>)> {
         let wpp = self.camera.world_per_pixel(self.size().y);
-        let axes = frame.axes.map(|ax| ax * self.toward_viewer(ax));
+        let axes = match frame.flips {
+            Some(s) => [0, 1, 2].map(|k| frame.axes[k] * s[k]),
+            None => frame.axes.map(|ax| ax * self.toward_viewer(ax)),
+        };
         // A turning arc or plane tab whose plane is seen edge-on (its axis lies across the view, as for X and Y
         // looking straight down from Top) folds onto the arrows, so it's left out (#51).
         let back = self.camera.back();
@@ -55,10 +58,28 @@ impl Workspace {
         out
     }
 
+    /// The Move gizmo as drawn and picked: turning, its arrows go round with the items from the way they pointed
+    /// before (facing the viewer again would flip them back, so a quarter turn looked like none).
+    pub(in crate::workspace) fn move_frame(&self, t: &crate::workspace::tools::MoveTool) -> GizmoFrame {
+        let mut f = t.shown_frame();
+        if matches!(t.handle, Handle::Ring(_)) {
+            f.flips = Some(t.frame.flips.unwrap_or_else(|| t.frame.axes.map(|ax| self.toward_viewer(ax))));
+        }
+        f
+    }
+
+    /// The Move gizmo as drawn now, to keep once its live step settles (the arrows stay as they are).
+    fn drawn_move_frame(&self) -> Option<GizmoFrame> {
+        match &self.tool {
+            Tool::Move(t) => Some(self.move_frame(t)),
+            _ => None,
+        }
+    }
+
     /// +1 or −1: which way along `ax` faces the camera (the reference's gizmo arrows always face you).
     /// Which way a Move arrow points along its frame axis as drawn (+1 or −1): values are read along the arrow.
     pub(in crate::workspace) fn arrow_sign(&self, frame: &super::super::tools::GizmoFrame, a: usize) -> f64 {
-        self.toward_viewer(frame.axes[a.min(2)])
+        frame.flips.map_or_else(|| self.toward_viewer(frame.axes[a.min(2)]), |s| s[a.min(2)])
     }
 
     pub(in crate::workspace) fn toward_viewer(&self, ax: DVec3) -> f64 {
@@ -98,11 +119,13 @@ impl Workspace {
         let live = self.is_live();
         let mut settled = false;
         let mut carried = false;
+        let drawn = self.drawn_move_frame();
         if let Tool::Move(t) = &mut self.tool {
             carried = t.handle == h && live;
             if !carried {
                 if live {
                     t.settle();
+                    t.frame = drawn.unwrap_or(t.frame);
                     settled = true;
                 } else {
                     t.value = 0.0;
@@ -113,22 +136,45 @@ impl Workspace {
             t.planar_start = t.planar;
         }
         if settled {
-            self.live_step = None;
-            // Copies are selected after a copying move; the next step moves those.
-            let copies: Vec<_> = self.session.selection.iter().filter_map(Pick::body).collect();
-            if let Tool::Move(t) = &mut self.tool
-                && t.copy
-                && !copies.is_empty()
-            {
-                t.items = copies;
-            }
-            // Moved faces or a moved edge carry on under the numbers they have now (the step re-picked them).
-            let sel = self.session.selection.clone();
-            if let Tool::Move(t) = &mut self.tool {
-                settle_picks(t, &sel);
-            }
+            self.settle_move();
         }
         carried
+    }
+
+    /// The live step is done: a copying move carries on with the copies, moved faces or a moved edge under the
+    /// numbers they have now.
+    fn settle_move(&mut self) {
+        self.live_step = None;
+        // Copies are selected after a copying move; the next step moves those.
+        let copies: Vec<_> = self.session.selection.iter().filter_map(Pick::body).collect();
+        if let Tool::Move(t) = &mut self.tool
+            && t.copy
+            && !copies.is_empty()
+        {
+            t.items = copies;
+        }
+        // Moved faces or a moved edge carry on under the numbers they have now (the step re-picked them).
+        let sel = self.session.selection.clone();
+        if let Tool::Move(t) = &mut self.tool {
+            settle_picks(t, &sel);
+        }
+    }
+
+    /// The Move gizmo's Copy pill switches copying for the next drag. What the last drag did stays: after a copy,
+    /// the next drag moves (or copies) that copy.
+    pub(super) fn press_move_copy(&mut self) {
+        let live = self.is_live();
+        let drawn = self.drawn_move_frame();
+        let Tool::Move(t) = &mut self.tool else { return };
+        if live {
+            t.settle();
+            t.frame = drawn.unwrap_or(t.frame);
+            t.kept = true;
+            self.settle_move();
+        }
+        if let Tool::Move(t) = &mut self.tool {
+            t.copy = !t.copy;
+        }
     }
 
     /// A plain click on a running tool's handle (a gizmo arrow, plane tab or rotation handle, or a tool's single
@@ -141,7 +187,7 @@ impl Workspace {
             Tool::Move(t) => {
                 let shown = t.shown_pivot();
                 let center = self.to_screen(shown).is_some_and(|s| (s - c).length() < 9.0);
-                match self.gizmo_hit(shown, t.frame, c) {
+                match self.gizmo_hit(shown, self.move_frame(t), c) {
                     Some(h) => {
                         let carried = self.take_move_handle(h);
                         Some(if carried { pill(ui) } else { None }.unwrap_or_else(|| "0".into()))
@@ -224,7 +270,7 @@ impl Workspace {
     pub(super) fn move_drags(&mut self, ui: &Ui, resp: &egui::Response) {
         let Tool::Move(t) = &self.tool else { return };
         let pointer = ui.input(|i| i.pointer.interact_pos());
-        let (shown, frame) = (t.shown_pivot(), t.frame);
+        let (shown, frame) = (t.shown_pivot(), self.move_frame(t));
         let live = self.is_live();
         if self.relocate_gizmo(ui, resp, shown, live) {
             return;
@@ -321,9 +367,11 @@ impl Workspace {
             && (p - c).length() < 9.0
         {
             let sel = self.session.selection.clone();
+            let drawn = self.drawn_move_frame();
             if let Tool::Move(t) = &mut self.tool {
                 if live {
                     t.settle();
+                    t.frame = drawn.unwrap_or(t.frame);
                     settle_picks(t, &sel);
                 } else {
                     t.value = 0.0;
@@ -527,5 +575,122 @@ fn settle_picks(t: &mut crate::workspace::tools::MoveTool, sel: &[Pick]) {
         && b == body
     {
         *edge = *e;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod copy_tests {
+    use super::*;
+    use crate::workspace::tools::Handle;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    /// Copy is a switch, and pressing it keeps what the last drag did: off after a copy, the next drag moves that
+    /// copy; on again, the next drag copies it (pressing it took the copy back: the move turned into a plain move).
+    #[test]
+    fn copy_switches_and_keeps_the_last_drag() {
+        let s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Copy");
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.session.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        ws.session.execute("rectangle", &json!({"corner": [0, 0], "opposite": [10, 10]})).unwrap();
+        ws.session.execute("extrude", &json!({"sketch": ws.session.active_sketch.unwrap().0, "region": 0, "distance": 5})).unwrap();
+        ws.session.active_sketch = None;
+        ws.session.selection = vec![Pick::Body { body: ws.session.doc.bodies[0].id }];
+        ws.start_tool(crate::workspace::toolbar::ToolKind::Move);
+        let pull = |ws: &mut Workspace| {
+            if let Tool::Move(t) = &mut ws.tool {
+                (t.handle, t.value) = (Handle::Arrow(0), 20.0);
+            }
+            ws.commit_tool();
+        };
+        let min_xs = |ws: &Workspace| -> Vec<f64> {
+            let mut xs: Vec<f64> =
+                ws.session.doc.bodies.iter().map(|b| ws.session.kernel.bounds(&b.shape).unwrap().min.x.round()).collect();
+            xs.sort_by(f64::total_cmp);
+            xs
+        };
+        ws.press_move_copy();
+        pull(&mut ws);
+        assert_eq!(min_xs(&ws), [0.0, 20.0], "one copy, 20 along");
+        ws.press_move_copy();
+        assert_eq!(min_xs(&ws), [0.0, 20.0], "the copy stays");
+        assert!(matches!(&ws.tool, Tool::Move(t) if !t.copy && t.kept), "Copy off, the pills on the handle");
+        pull(&mut ws);
+        assert_eq!(min_xs(&ws), [0.0, 40.0], "the copy moves on, no new one");
+        ws.press_move_copy();
+        assert_eq!(min_xs(&ws), [0.0, 40.0], "the move stays");
+        assert!(matches!(&ws.tool, Tool::Move(t) if t.copy), "Copy on again");
+        pull(&mut ws);
+        assert_eq!(min_xs(&ws), [0.0, 40.0, 60.0], "a new copy from the moved copy");
+    }
+    /// The gizmo turns with the items, as observed: its axes go round by the live angle and stay turned once
+    /// another handle is taken.
+    #[test]
+    fn the_gizmo_turns_with_the_items() {
+        let s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Turn");
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.session.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        ws.session.execute("rectangle", &json!({"corner": [20, 0], "opposite": [30, 10]})).unwrap();
+        ws.session.execute("extrude", &json!({"sketch": ws.session.active_sketch.unwrap().0, "region": 0, "distance": 5})).unwrap();
+        ws.session.active_sketch = None;
+        ws.session.selection = vec![Pick::Body { body: ws.session.doc.bodies[0].id }];
+        ws.start_tool(crate::workspace::toolbar::ToolKind::Move);
+        if let Tool::Move(t) = &mut ws.tool {
+            (t.pivot, t.handle, t.value) = (DVec3::ZERO, Handle::Ring(2), 90.0);
+        }
+        ws.commit_tool();
+        let b = ws.session.kernel.bounds(&ws.session.doc.bodies[0].shape).unwrap();
+        let center = (b.min + b.max) / 2.0;
+        let Tool::Move(t) = &ws.tool else { return };
+        let f = t.shown_frame();
+        let carried = f.axes[0] * 25.0 + f.axes[1] * 5.0 + f.axes[2] * 2.5;
+        assert!(carried.distance(center) < 1e-6, "the axes turn as the body did: {carried} vs {center}");
+        ws.take_move_handle(Handle::Arrow(0));
+        let Tool::Move(t) = &ws.tool else { return };
+        assert!((0..3).all(|k| t.frame.axes[k].distance(f.axes[k]) < 1e-9), "settled turned: {:?}", t.frame);
+    }
+    /// Turned a quarter, the gizmo shows its arrows a quarter round, not flipped back to face right and up (which
+    /// drew it as it started: the turn seemed to go back to 0), and keeps them so once Copy settles the turn.
+    #[test]
+    fn a_quarter_turn_draws_the_arrows_a_quarter_round() {
+        let s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Quarter");
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.session.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        ws.session.execute("rectangle", &json!({"corner": [0, 0], "opposite": [10, 10]})).unwrap();
+        ws.session.execute("extrude", &json!({"sketch": ws.session.active_sketch.unwrap().0, "region": 0, "distance": 5})).unwrap();
+        ws.session.active_sketch = None;
+        ws.session.selection = vec![Pick::Body { body: ws.session.doc.bodies[0].id }];
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let frame = |ws: &mut Workspace| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| ws.ui(ui, None));
+            out.textures_delta.clear();
+        };
+        frame(&mut ws);
+        ws.camera = shapecraft_render::Camera::standard(shapecraft_render::StandardView::Top, DVec3::new(5.0, 5.0, 0.0), 120.0);
+        ws.start_tool(crate::workspace::toolbar::ToolKind::Move);
+        frame(&mut ws);
+        let arrows = |ws: &Workspace, turn: f64| -> Vec<egui::Vec2> {
+            let Tool::Move(t) = &ws.tool else { return Vec::new() };
+            let mut t = t.clone();
+            (t.handle, t.value) = (Handle::Ring(2), turn);
+            let shapes = ws.gizmo_shapes(t.shown_pivot(), ws.move_frame(&t));
+            (0..2).filter_map(|a| shapes.iter().find(|(h, _)| *h == Handle::Arrow(a)).map(|(_, p)| (p[1] - p[0]).normalized())).collect()
+        };
+        let (start, quarter) = (arrows(&ws, 0.0), arrows(&ws, 90.0));
+        assert_eq!((start.len(), quarter.len()), (2, 2));
+        for a in 0..2 {
+            let turned = egui::vec2(start[a].y, -start[a].x);
+            assert!((quarter[a] - turned).length() < 1e-3, "arrow {a}: {:?} -> {:?}", start[a], quarter[a]);
+        }
+        // Copy pressed after the turn keeps the gizmo as it is (facing the viewer again flipped it back).
+        if let Tool::Move(t) = &mut ws.tool {
+            (t.handle, t.value) = (Handle::Ring(2), 90.0);
+        }
+        ws.commit_tool();
+        ws.press_move_copy();
+        let kept = arrows(&ws, 0.0);
+        assert!((0..2).all(|a| (kept[a] - quarter[a]).length() < 1e-3), "{kept:?} vs {quarter:?}");
     }
 }

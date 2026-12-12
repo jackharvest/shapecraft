@@ -452,12 +452,20 @@ pub(super) fn keep_row_in(area: Rect, a: Pos2, b: Pos2, tip: Pos2) -> egui::Vec2
 /// [`axis_pill`], saying whether a click on it opens the tool's value field (`value`) apart from its blue edge.
 pub(super) fn axis_pill_ex(painter: &egui::Painter, center: Pos2, dir: egui::Vec2, text: &str, blue_edge: bool, value: bool) -> Rect {
     let from = crate::motion::pop_begin(painter);
-    let r = axis_pill_drawn(painter, center, dir, text, blue_edge, value);
+    let r = axis_pill_drawn(painter, center, dir, text, blue_edge, value, false);
     crate::motion::pop_end(painter, "axis-pill", from, center);
     r
 }
 
-fn axis_pill_drawn(painter: &egui::Painter, center: Pos2, dir: egui::Vec2, text: &str, blue_edge: bool, value: bool) -> Rect {
+/// The "Copy" pill along a handle: white, or blue with white letters while on (as `copy_pill`).
+pub(super) fn axis_copy_pill(painter: &egui::Painter, center: Pos2, dir: egui::Vec2, on: bool) -> Rect {
+    let from = crate::motion::pop_begin(painter);
+    let r = axis_pill_drawn(painter, center, dir, crate::i18n::tr("Copy"), false, false, on);
+    crate::motion::pop_end(painter, "axis-pill", from, center);
+    r
+}
+
+fn axis_pill_drawn(painter: &egui::Painter, center: Pos2, dir: egui::Vec2, text: &str, blue_edge: bool, value: bool, lit: bool) -> Rect {
     // Keep text upright; near-vertical text reads upwards, as in the reference.
     let mut angle = dir.y.atan2(dir.x);
     let q = std::f32::consts::FRAC_PI_2;
@@ -466,7 +474,7 @@ fn axis_pill_drawn(painter: &egui::Painter, center: Pos2, dir: egui::Vec2, text:
     } else if angle < -q - 0.05 {
         angle += std::f32::consts::PI;
     }
-    let ink = PILL_INK;
+    let ink = if lit { Color32::WHITE } else { PILL_INK };
     let galley = painter.layout_no_wrap(text.to_string(), theme::strong(10.0), ink);
     let (w, h) = (galley.size().x + 12.0, 17.0);
     let (ax, ay) = (vec2(angle.cos(), angle.sin()), vec2(-angle.sin(), angle.cos()));
@@ -485,7 +493,7 @@ fn axis_pill_drawn(painter: &egui::Painter, center: Pos2, dir: egui::Vec2, text:
     if blue_edge {
         capsule(h / 2.0 + 1.8, Tokens::accent());
     }
-    capsule(h / 2.0, Color32::WHITE);
+    capsule(h / 2.0, if lit { Tokens::accent() } else { Color32::WHITE });
     let size = galley.size();
     let top_left = center - ax * (size.x / 2.0) - ay * (size.y / 2.0);
     painter.add(egui::epaint::TextShape::new(top_left, galley, ink).with_angle(angle));
