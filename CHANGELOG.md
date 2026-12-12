@@ -9,6 +9,10 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
   the Android .apk and the iPhone .ipa. The Windows setup program, the portable zips, the Linux .tar.gz and the Mac
   disk image's two extra copies are gone, so releases build faster. Copies on 0.14.4 already update from these files;
   an older portable Windows copy or unpacked Linux folder offers the download page instead.
+- **Move/Rotate:** the gizmo's center can be dragged onto the origin, and off the model it slides along the ground.
+  Copy is a switch for the next drag and keeps the last one (pressing it after a move no longer turns that move into
+  a copy), and its pill turns solid blue when on. While turning, the arrows and handles turn with the items, past a
+  quarter turn too. Thanks [@jmtscaff](https://github.com/jmtscaff) (#134).
 - **The iPhone download is now `-iphone-ipad-arm64.ipa`:** it always ran on iPad too, as the full modeler (only
   ordinary iPhones are view-only). The website and docs say so now.
 
