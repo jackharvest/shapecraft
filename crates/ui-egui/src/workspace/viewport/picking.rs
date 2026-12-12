@@ -89,15 +89,30 @@ impl Workspace {
         best.map(|(_, p)| p)
     }
 
-    /// The picked points of the open sketch (in sketch coordinates), for painting them.
-    pub(super) fn picked_points(&self) -> Vec<DVec2> {
+    /// Where `pick` is, if it's an end of a line of the open sketch (a rectangle's corner is one).
+    pub(super) fn line_end_of(&self, pick: Pick) -> Option<DVec2> {
+        let sk = self.session.active_sketch()?;
+        let Pick::SketchPoint { sketch, entity, index } = pick else { return None };
+        let e = sk.entities.get(entity as usize).filter(|e| sketch == sk.id && matches!(e, SketchEntity::Line { .. }))?;
+        shapecraft_doc::constraints::points(e).get(index as usize).copied()
+    }
+
+    /// The end of a line of the open sketch under the cursor, as a pick.
+    pub(super) fn line_end_at(&self, c: Pos2) -> Option<Pick> {
+        self.sketch_point_at(c).filter(|p| self.line_end_of(*p).is_some())
+    }
+
+    /// The picked points of the open sketch (in sketch coordinates) and whether each is a line's end, for painting them.
+    pub(super) fn picked_points(&self) -> Vec<(DVec2, bool)> {
         let Some(sk) = self.session.active_sketch() else { return Vec::new() };
         self.session
             .selection
             .iter()
             .filter_map(|p| match *p {
                 Pick::SketchPoint { sketch, entity, index } if sketch == sk.id => {
-                    sk.entities.get(entity as usize).and_then(|e| shapecraft_doc::constraints::points(e).get(index as usize).copied())
+                    let e = sk.entities.get(entity as usize)?;
+                    let at = shapecraft_doc::constraints::points(e).get(index as usize).copied()?;
+                    Some((at, matches!(e, SketchEntity::Line { .. })))
                 }
                 _ => None,
             })
