@@ -394,6 +394,18 @@ mod tests {
             frame(ctx, ws, Vec::new());
         }
 
+        /// Press at `from` and drag to `to` in eight moves; `see` looks at every frame from the first move to the release.
+        fn watch(ctx: &egui::Context, ws: &mut Workspace, from: Pos2, to: Pos2, mut see: impl FnMut(&Workspace, &str)) {
+            frame(ctx, ws, vec![Event::PointerMoved(from)]);
+            frame(ctx, ws, vec![button(from, true)]);
+            for k in 1..=8 {
+                frame(ctx, ws, vec![Event::PointerMoved(from + (to - from) * (k as f32 / 8.0))]);
+                see(ws, &format!("move {k}"));
+            }
+            frame(ctx, ws, vec![button(to, false)]);
+            see(ws, "release");
+        }
+
         fn sketch_with(shapes: &[serde_json::Value]) -> (Workspace, egui::Context) {
             let session = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Drag");
             let mut ws = Workspace::new(session, crate::settings::Settings::default());
@@ -555,6 +567,119 @@ mod tests {
             assert_eq!(es.len(), 3, "{es:?}");
             assert!(matches!(ws.tool, crate::workspace::tools::Tool::Trim { .. }), "Trim keeps running");
             assert_eq!(ws.session.undo_depth(), depth + 1, "one undo step");
+        }
+
+        /// Nothing else lights up while a curve is dragged, whichever way it goes.
+        #[test]
+        fn nothing_is_hovered_while_a_curve_is_dragged() {
+            let rect = json!(["rectangle", {"corner": [4, 4], "opposite": [16, 12]}]);
+            let circle = json!(["circle", {"center": [10, 8], "radius": 6}]);
+            for (what, shape, from, to) in [
+                ("side in", &rect, DVec2::new(16.0, 6.0), DVec2::new(9.0, 6.0)),
+                ("side out", &rect, DVec2::new(16.0, 6.0), DVec2::new(24.0, 6.0)),
+                ("corner in", &rect, DVec2::new(16.0, 12.0), DVec2::new(9.0, 8.0)),
+                ("corner out", &rect, DVec2::new(16.0, 12.0), DVec2::new(24.0, 18.0)),
+                ("rim in", &circle, DVec2::new(16.0, 8.0), DVec2::new(13.0, 8.0)),
+            ] {
+                let (mut ws, ctx) = sketch_with(std::slice::from_ref(shape));
+                let (from, to) = (screen(&ws, from), screen(&ws, to));
+                let mut dragged = 0;
+                watch(&ctx, &mut ws, from, to, |ws, when| {
+                    if ws.curve_drag.is_some() || when == "release" {
+                        dragged += 1;
+                        assert_eq!(ws.hover, None, "{what}, {when}");
+                    }
+                });
+                assert!(dragged > 5, "{what} was dragged: {dragged}");
+            }
+        }
+
+        /// The rectangle (4, 4) to (16, 12) with nothing picked, and its right side (x = 16).
+        fn rect_and_right_side() -> (Workspace, egui::Context, shapecraft_doc::Pick) {
+            let (ws, ctx) = sketch_with(&[json!(["rectangle", {"corner": [4, 4], "opposite": [16, 12]}])]);
+            let sk = ws.session.active_sketch().unwrap();
+            let k = sk.entities.iter().position(|e| matches!(e, SketchEntity::Line { a, b } if a.x > 15.0 && b.x > 15.0)).unwrap();
+            let side = shapecraft_doc::Pick::SketchEntity { sketch: sk.id, entity: k as u32 };
+            (ws, ctx, side)
+        }
+
+        /// Nor while a picked side is pushed by its arrow.
+        #[test]
+        fn nothing_is_hovered_while_a_sides_arrow_is_dragged() {
+            let (mut ws, ctx, side) = rect_and_right_side();
+            ws.session.selection = vec![side];
+            frame(&ctx, &mut ws, Vec::new());
+            let arrow = ws.side_handle().unwrap().2;
+            let by = screen(&ws, DVec2::new(-7.0, 0.0)) - screen(&ws, DVec2::ZERO);
+            let mut dragged = 0;
+            watch(&ctx, &mut ws, arrow, arrow + by, |ws, when| {
+                if ws.side_drag.is_some() || when == "release" {
+                    dragged += 1;
+                    assert_eq!(ws.hover, None, "{when}");
+                }
+            });
+            assert!(dragged > 5, "the arrow was dragged: {dragged}");
+        }
+
+        /// What is lit at the press stays lit until the press turns into a drag or ends.
+        #[test]
+        fn a_press_holds_what_is_lit() {
+            use shapecraft_doc::Pick;
+            let (mut ws, ctx, side) = rect_and_right_side();
+            // Straight into the rectangle from its right side, on screen.
+            let (a, b) = (screen(&ws, DVec2::new(16.0, 6.0)), screen(&ws, DVec2::new(16.0, 7.0)));
+            let n = vec2(-(b - a).y, (b - a).x).normalized();
+            let n = if n.dot(screen(&ws, DVec2::new(10.0, 6.0)) - a) < 0.0 { -n } else { n };
+            let (at, on) = (a + n * 5.0, a + n * 9.0);
+            frame(&ctx, &mut ws, vec![Event::PointerMoved(at)]);
+            assert_eq!(ws.hover, Some(side), "lit 5 px off");
+            frame(&ctx, &mut ws, vec![button(at, true)]);
+            frame(&ctx, &mut ws, vec![Event::PointerMoved(on)]);
+            assert!(ws.curve_drag.is_none(), "4 px is no drag yet");
+            assert_eq!(ws.hover, Some(side), "still lit 9 px off");
+            frame(&ctx, &mut ws, vec![button(on, false)]);
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(matches!(ws.hover, Some(Pick::Region { .. })), "let go: {:?}", ws.hover);
+        }
+
+        /// A press and release with no drag picks as before, and the hover goes on after it.
+        #[test]
+        fn a_click_still_picks_the_side_under_it() {
+            use shapecraft_doc::Pick;
+            let (mut ws, ctx, _) = rect_and_right_side();
+            // The left side: the right one lies under the right column's labels here, which take the click.
+            let (at, inside) = (screen(&ws, DVec2::new(4.0, 6.0)), screen(&ws, DVec2::new(8.0, 6.0)));
+            let (side, _) = ws.pick_at(at).unwrap();
+            assert!(matches!(side, Pick::SketchEntity { .. }), "{side:?}");
+            tap(&ctx, &mut ws, at);
+            assert_eq!(ws.session.selection, [side]);
+            frame(&ctx, &mut ws, vec![Event::PointerMoved(inside)]);
+            assert!(matches!(ws.hover, Some(Pick::Region { .. })), "{:?}", ws.hover);
+        }
+
+        /// "Endpoint" names the corner under the pointer, but not while it's dragged (as observed).
+        #[test]
+        fn the_point_label_hides_during_a_drag() {
+            let (mut ws, ctx, _) = rect_and_right_side();
+            let labels = |ws: &mut Workspace, events: Vec<Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| ws.ui(ui, None));
+                out.textures_delta.clear();
+                out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Endpoint")).count()
+            };
+            let at = screen(&ws, DVec2::new(16.0, 12.0));
+            labels(&mut ws, vec![Event::PointerMoved(at)]);
+            assert_eq!(labels(&mut ws, Vec::new()), 1, "hovered");
+            labels(&mut ws, vec![button(at, true)]);
+            for k in 1..=8 {
+                labels(&mut ws, vec![Event::PointerMoved(at + vec2(5.0, 3.0) * k as f32)]);
+            }
+            assert!(ws.curve_drag.is_some());
+            assert_eq!(labels(&mut ws, Vec::new()), 0, "dragged");
         }
 
         /// #87: a drag that starts on nothing still draws the selection box.

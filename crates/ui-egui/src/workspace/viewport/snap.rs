@@ -312,8 +312,13 @@ impl Workspace {
 
     /// The hovered key point's name in a small dark label just above it.
     pub(super) fn paint_point_label(&self, painter: &egui::Painter) {
-        // 26.200: only without a tool running; a drawing tool shows its purple snap mark instead (s11-033/034).
-        if !(matches!(self.tool, Tool::Idle) && self.session.active_sketch.is_some()) || self.sketch_drag.is_some() {
+        // 26.200: only without a tool running; a drawing tool shows its purple snap mark instead (s11-033/034). Nor
+        // while a curve is dragged.
+        if !(matches!(self.tool, Tool::Idle) && self.session.active_sketch.is_some())
+            || self.sketch_drag.is_some()
+            || self.curve_drag.is_some()
+            || self.side_drag.is_some()
+        {
             return;
         }
         let Some(snap) = self.sketch_snap() else { return };

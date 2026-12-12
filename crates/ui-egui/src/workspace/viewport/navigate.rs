@@ -166,6 +166,19 @@ impl Workspace {
             || matches!(&self.tool, Tool::OffsetPlane(t) if t.dragging.is_some())
     }
 
+    /// The hover for this frame. In an open sketch with no tool running, a press holds what is lit until it turns
+    /// into a drag, and nothing is lit during one (as observed): the hover comes before the drag moves the shape, so
+    /// it would test the pointer against the last frame's shape and flash the face or the curve beside.
+    pub(super) fn track_hover(&mut self, ui: &Ui, resp: &egui::Response) {
+        let editing = self.session.active_sketch.is_some() && matches!(self.tool, Tool::Idle);
+        // (A curve's drag is still on in the frame that ends it, when the pointer isn't dragging any more.)
+        if self.curve_drag.is_some() || self.side_drag.is_some() || editing && resp.dragged_by(egui::PointerButton::Primary) {
+            self.hover = None;
+        } else if !(editing && ui.input(|i| i.pointer.primary_down() && !i.pointer.primary_pressed())) {
+            self.update_hover();
+        }
+    }
+
     pub(super) fn update_hover(&mut self) {
         let Some(c) = self.cursor.filter(|_| self.anim.is_none()) else {
             self.hover = None;
