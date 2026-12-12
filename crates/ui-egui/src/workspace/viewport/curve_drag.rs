@@ -797,6 +797,45 @@ mod tests {
             assert_eq!(discs(&mut ws, Vec::new()), 1, "let go, the pointer still on it");
         }
 
+        /// A picked corner shows the width and the height along the two sides meeting there, outside the rectangle, from
+        /// above and from below.
+        #[test]
+        fn a_picked_corner_shows_the_sizes_beside_it() {
+            use crate::workspace::viewport::dimensions::DimKind;
+            use shapecraft_render::StandardView;
+            let (lo, hi) = (DVec2::new(4.0, 4.0), DVec2::new(16.0, 12.0));
+            for view in [StandardView::Top, StandardView::Bottom] {
+                for corner in [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)] {
+                    let (mut ws, ctx) = sketch_with(&[json!(["rectangle", {"corner": [4, 4], "opposite": [16, 12]}])]);
+                    ws.settings.animate_camera = false;
+                    ws.standard_view(view);
+                    frame(&ctx, &mut ws, Vec::new());
+                    let (at, middle) = (screen(&ws, corner), screen(&ws, (lo + hi) / 2.0));
+                    ws.session.selection = vec![ws.line_end_at(at).unwrap()];
+                    let dims = ws.entity_dims();
+                    assert_eq!(dims.len(), 2, "{view:?} {corner}: the width and the height");
+                    for (kind, value) in [(DimKind::Width, 12.0), (DimKind::Height, 8.0)] {
+                        let d = dims.iter().find(|d| d.kind == kind).unwrap();
+                        let (a, b, _) = d.line.unwrap();
+                        let side = a + (b - a) * 0.5;
+                        assert!((d.value - value).abs() < 1e-9);
+                        assert!(a.distance(at) < 0.5 || b.distance(at) < 0.5, "{view:?} {corner} {kind:?}: on a side meeting there");
+                        assert!(d.label.distance(middle) > side.distance(middle) + 60.0, "{view:?} {corner} {kind:?}: outside");
+                    }
+                }
+            }
+        }
+
+        /// Two corners picked: their distance shows, not the rectangle's sizes too.
+        #[test]
+        fn two_picked_points_show_no_rectangle_sizes() {
+            let (mut ws, _, _) = rect_and_right_side();
+            let pick = |p| ws.line_end_at(screen(&ws, p)).unwrap();
+            let picks = vec![pick(DVec2::new(4.0, 4.0)), pick(DVec2::new(16.0, 12.0))];
+            ws.session.selection = picks;
+            assert!(ws.entity_dims().is_empty());
+        }
+
         /// #87: a drag that starts on nothing still draws the selection box.
         #[test]
         fn a_drag_on_nothing_still_boxes() {
