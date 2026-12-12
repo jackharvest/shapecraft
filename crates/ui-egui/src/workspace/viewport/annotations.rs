@@ -1357,8 +1357,7 @@ impl Workspace {
     }
 
     /// In the open sketch: the origin's green dot (bigger under the pointer), the purple X of [`Self::start_mark`],
-    /// and with no tool running a purple ring on the rectangle middle under the pointer
-    /// (as observed).
+    /// and with no tool running an orange ring on the rectangle middle under the pointer (as observed).
     fn paint_origin_and_starts(&self, painter: &egui::Painter) {
         let (Some(pl), Some(sk)) = (self.sketch_plane(), self.session.active_sketch()) else { return };
         let hover = if matches!(self.tool, Tool::Idle) { self.cursor.and_then(|c| self.sketch_point_at(c)) } else { None };
@@ -1377,10 +1376,10 @@ impl Workspace {
                 .and_then(|el| shapecraft_doc::constraints::point_of(&sk.entities, el))
                 .and_then(|q| self.to_screen(pl.to_world(q)))
         {
-            // The drawing tools' snap mark: a purple disc, a dark gap, a bright middle.
-            painter.circle_filled(at, 9.0, theme::c(0x7d4caf));
+            // An orange disc, a dark gap, the key point's blue dot.
+            painter.circle_filled(at, 9.0, theme::c(0xfaa84b));
             painter.circle_filled(at, 4.5, theme::c(0x1a1a1a));
-            painter.circle_filled(at, 2.5, theme::c(0xb266ff));
+            painter.circle_filled(at, 2.5, theme::c(0x2e68ff));
         }
     }
 
