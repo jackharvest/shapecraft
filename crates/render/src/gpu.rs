@@ -468,11 +468,16 @@ struct PipelineSpec<'a> {
 impl Renderer {
     /// Uses a device the host (the app's window) already has.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, adapter: &wgpu::Adapter) -> Self {
+        Self::with_shader(device, queue, adapter, include_str!("shader.wgsl"))
+    }
+
+    /// [`Renderer::new`] with another copy of the shader (tests try variants of it on each device).
+    pub(crate) fn with_shader(device: wgpu::Device, queue: wgpu::Queue, adapter: &wgpu::Adapter, source: &str) -> Self {
         // wgpu panics on a validation error unless it has a handler; a bad effect must not take the app down.
         device.on_uncaptured_error(std::sync::Arc::new(|e| eprintln!("graphics error: {e}")));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shapecraft shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(source.to_owned().into()),
         });
         let globals_layout = globals_layout(&device);
         let body_layout = uniform_layout(&device, "body", wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT);
@@ -2131,6 +2136,28 @@ mod picked_face_tests {
 
     /// Every graphics device this machine offers, the software one included (Windows' WARP, Mesa's llvmpipe).
     fn renderers() -> Vec<(String, crate::Renderer)> {
+        renderers_with(include_str!("shader.wgsl"))
+    }
+
+    /// Variants of face_selected, to tell which part a device gets wrong.
+    const VARIANTS: [(&str, &str); 4] = [
+        (
+            "scalar",
+            "fn face_selected(face: u32) -> bool {\n    let n = min(b.flags.z, 16u);\n    return (n > 0u && b.sel[0].x == face) || (n > 1u && b.sel[0].y == face) || (n > 2u && b.sel[0].z == face) || (n > 3u && b.sel[0].w == face);\n}",
+        ),
+        ("face-is-1", "fn face_selected(face: u32) -> bool {\n    return face == 1u;\n}"),
+        ("count", "fn face_selected(face: u32) -> bool {\n    return b.flags.z > 0u;\n}"),
+        ("sel0x-is-1", "fn face_selected(face: u32) -> bool {\n    return b.sel[0].x == 1u;\n}"),
+    ];
+
+    fn variant(body: &str) -> String {
+        let src = include_str!("shader.wgsl");
+        let start = src.find("fn face_selected(").unwrap();
+        let end = start + src[start..].find("\n}\n").unwrap() + 2;
+        format!("{}{}{}", &src[..start], body, &src[end..])
+    }
+
+    fn renderers_with(source: &str) -> Vec<(String, crate::Renderer)> {
         let mut out = Vec::new();
         for backends in [wgpu::Backends::DX12, wgpu::Backends::VULKAN, wgpu::Backends::METAL, wgpu::Backends::GL] {
             for fallback in [false, true] {
@@ -2157,10 +2184,100 @@ mod picked_face_tests {
                 })) else {
                     continue;
                 };
-                out.push((name, crate::Renderer::new(device, queue, &adapter)));
+                out.push((name, crate::Renderer::with_shader(device, queue, &adapter, source)));
             }
         }
         out
+    }
+
+    /// Diagnostics for #126: what each shader variant and pick kind shows on each device (never fails).
+    #[test]
+    fn picked_face_variants_report() {
+        let mut runs: Vec<(String, String)> = vec![("current".into(), include_str!("shader.wgsl").into())];
+        runs.extend(VARIANTS.iter().map(|(n, b)| ((*n).to_string(), variant(b))));
+        for (vname, src) in runs {
+            for (name, mut r) in renderers_with(&src) {
+                let (id, doc) = three_squares();
+                let camera = crate::Camera::standard(crate::StandardView::Front, glam::DVec3::ZERO, 120.0);
+                let mut look = |selection: &[Pick], hover: Option<Pick>| -> String {
+                    let scene = scene_of(&doc, selection, hover);
+                    r.render(&scene, &camera, (300, 300)).expect("render");
+                    let (w, h, px) = r.read_pixels().expect("pixels");
+                    let y = h / 2;
+                    let at = |x: u32| {
+                        let i = ((y * w + x) * 4) as usize;
+                        format!("{:02x}{:02x}{:02x}", px[i], px[i + 1], px[i + 2])
+                    };
+                    let drawn = (0..w)
+                        .filter(|x| {
+                            let i = ((y * w + x) * 4) as usize;
+                            px[i] > 0x30
+                        })
+                        .count();
+                    format!("drawn {drawn} px@60 {} @150 {} @240 {}", at(60), at(150), at(240))
+                };
+                let face = |face| Pick::Face { body: id, face };
+                eprintln!("[{vname}] {name}");
+                eprintln!("   none      {}", look(&[], None));
+                eprintln!("   face1     {}", look(&[face(1)], None));
+                eprintln!("   faces0,2  {}", look(&[face(0), face(2)], None));
+                eprintln!("   body      {}", look(&[Pick::Body { body: id }], None));
+                eprintln!("   hover1    {}", look(&[], Some(face(1))));
+            }
+        }
+    }
+
+    fn three_squares() -> (shapecraft_doc::ItemId, shapecraft_doc::Document) {
+        let mut doc = shapecraft_doc::Document::new("t");
+        let mut mesh = Mesh::default();
+        for f in 0..3u32 {
+            let x0 = -30.0 + 20.0 * f as f32;
+            let base = mesh.positions.len() as u32;
+            mesh.positions.extend([[x0, 0.0, -10.0], [x0 + 18.0, 0.0, -10.0], [x0 + 18.0, 0.0, 10.0], [x0, 0.0, 10.0]]);
+            mesh.indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+            mesh.triangle_faces.extend([f, f]);
+        }
+        mesh.normals = vec![[0.0, -1.0, 0.0]; mesh.positions.len()];
+        let id = doc.alloc_id();
+        doc.bodies.push(shapecraft_doc::Body {
+            id,
+            name: "b".into(),
+            shape: shapecraft_kernel::Shape::new(NoShape),
+            mesh: Arc::new(mesh),
+            visible: true,
+            appearance: None,
+            face_colors: Vec::new(),
+            facets: None,
+        });
+        (id, doc)
+    }
+
+    fn scene_of<'a>(doc: &'a shapecraft_doc::Document, selection: &'a [Pick], hover: Option<Pick>) -> crate::SceneInput<'a> {
+        crate::SceneInput {
+            doc,
+            selection,
+            hover,
+            active_sketch: None,
+            plane_tiles: &[],
+            overlays: &[],
+            colors: crate::SceneColors::default(),
+            show_axes: false,
+            show_edges: false,
+            show_hidden_edges: false,
+            show_decals: false,
+            grid: None,
+            display: Default::default(),
+            section: None,
+            presentation: false,
+            backdrop: crate::Rgba::hex(0x101010),
+            shadow: 0.0,
+            ghosts: &[],
+            tints: &[],
+            drawn: &[],
+            defined: &[],
+            boxing: false,
+            bare: false,
+        }
     }
 
     /// Picked faces fill with the selection colour, every one of them and only them, on every device here (#126: on
