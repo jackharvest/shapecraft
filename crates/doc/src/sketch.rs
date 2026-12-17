@@ -905,7 +905,8 @@ impl Sketch {
 
 /// Indices of the closed loop starting at the first curve, in connection order.
 pub fn closed_loop_from_first(curves: &[&SketchEntity]) -> Option<Vec<usize>> {
-    const JOIN_TOL: f64 = 1e-4;
+    // Solved arc ends can sit just over 1e-4 mm from the line they meet, and the kernel still closes the region.
+    const JOIN_TOL: f64 = 1e-3;
     let joins = |a: DVec2, b: DVec2| a.distance(b) <= JOIN_TOL;
     let first = *curves.first()?;
     if matches!(

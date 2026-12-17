@@ -3107,7 +3107,7 @@ mod offset_edge_tests {
         let mut setup: Vec<_> =
             corners.iter().zip(corners.iter().cycle().skip(1)).map(|(a, b)| ("line", json!({"a": a, "b": b}))).collect();
         setup.extend([
-            ("arc", json!({"a": [13.0, 26.99995], "mid": [0, 40], "b": [-13, 27]})),
+            ("arc", json!({"a": [13.0, 26.99989], "mid": [0, 40], "b": [-13, 27]})),
             ("line", json!({"a": [0, 0], "b": [0, 27]})),
             ("make_construction", json!({"entities": [11]})),
             ("rectangle", json!({"corner": [20, 0], "opposite": [30, 10]})),
