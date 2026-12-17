@@ -1553,7 +1553,7 @@ impl SweepTool {
 impl OffsetEdgeTool {
     /// The picked curves or region, with the arrow at `at` when that's on one of their curves (where it was clicked),
     /// on the side nearest `at` when that's inside the region, else in the middle of the first.
-    pub fn from_selection(s: &Session, at: Option<DVec3>) -> Option<Self> {
+    pub fn from_selection(s: &Session, at: Option<DVec3>, closed_chain: bool) -> Option<Self> {
         let mut sketch = None;
         let mut entities = Vec::new();
         let mut region = None;
@@ -1587,7 +1587,7 @@ impl OffsetEdgeTool {
         let sketch = sketch?;
         let sk = s.doc.sketch(sketch)?;
         // Where a 1 mm offset lands next to the curve: that's the arrow's direction.
-        let probe = shapecraft_engine::offset_entities(s, sketch, &entities, region, 1.0).ok()?;
+        let probe = shapecraft_engine::offset_entities(s, sketch, &entities, region, 1.0, closed_chain).ok()?;
         let curves = region.map_or_else(|| entities.clone(), |r| sk.region_entities(r));
         let (p0, to) = if let Some((p, n)) = at.and_then(|at| clicked_on(sk, &curves, region, at)) {
             let gap = |q: DVec2| nearest_on(&probe, q).map_or(f64::INFINITY, |c| c.distance(q));
@@ -1603,7 +1603,19 @@ impl OffsetEdgeTool {
         let w0 = sk.plane.to_world(p0);
         let dir = (sk.plane.to_world(to) - w0).try_normalize()?;
         let picked = entities.clone();
-        Some(Self { sketch, entities, region, face: None, edges: Vec::new(), distance: 0.0, anchor: w0, dir, dragging: None, picked })
+        Some(Self {
+            sketch,
+            entities,
+            closed_chain,
+            region,
+            face: None,
+            edges: Vec::new(),
+            distance: 0.0,
+            anchor: w0,
+            dir,
+            dragging: None,
+            picked,
+        })
     }
 
     /// Edges of bodies on the open sketch's plane: the arrow on the first one, where a 1 mm offset lands.
@@ -1619,6 +1631,7 @@ impl OffsetEdgeTool {
         Some(Self {
             sketch,
             entities: Vec::new(),
+            closed_chain: false,
             region: None,
             face: None,
             edges,
@@ -1644,6 +1657,7 @@ impl OffsetEdgeTool {
         Some(Self {
             sketch: ItemId(0),
             entities: Vec::new(),
+            closed_chain: false,
             region: None,
             face: Some((*body, *face)),
             edges: Vec::new(),
@@ -1665,6 +1679,9 @@ impl OffsetEdgeTool {
             return ("offset_edge", json!({ "sketch": self.sketch.0, "edges": edges, "distance": distance }));
         }
         let mut params = json!({ "sketch": self.sketch.0, "distance": distance, "dimension": true });
+        if self.closed_chain {
+            params["closed_chain"] = json!(true);
+        }
         if let Some(sk) = s.doc.sketch(self.sketch) {
             params["at"] = json!(sk.plane.to_local(self.anchor).to_array());
         }

@@ -678,10 +678,8 @@ impl Workspace {
                         _ => None,
                     })
                     .collect();
-                if self.variant("Offset Edge") == 1 {
-                    self.select_chains();
-                }
-                match tools::OffsetEdgeTool::from_selection(&self.session, self.last_hit)
+                let closed_chain = self.variant("Offset Edge") == 1 && self.select_offset_chain();
+                match tools::OffsetEdgeTool::from_selection(&self.session, self.last_hit, closed_chain)
                     .or_else(|| tools::OffsetEdgeTool::from_face(&self.session))
                 {
                     Some(mut t) => {

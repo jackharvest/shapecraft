@@ -801,6 +801,43 @@ impl Sketch {
             .collect()
     }
 
+    /// The exterior loop containing a picked curve, excluding construction curves and shared region edges.
+    pub fn exterior_loop_entities(&self, seed: u32) -> Option<Vec<u32>> {
+        let boundaries: Vec<_> = self.regions().iter().flat_map(|region| self.region_boundary(region)).collect();
+        let mut candidates: Vec<_> = self
+            .entities
+            .iter()
+            .enumerate()
+            .filter(|(i, curve)| {
+                if self.construction.contains(&(*i as u32)) {
+                    return false;
+                }
+                let outline = curve.outline();
+                let length: f64 = outline.windows(2).map(|p| p[0].distance(p[1])).sum();
+                let size = outline.iter().fold(1.0_f64, |m, p| m.max(p.abs().max_element()));
+                let tol = (size * 1e-7).max(1e-4);
+                let chord_tol = if matches!(curve, SketchEntity::Arc { .. } | SketchEntity::Circle { .. }) {
+                    tol + crate::project::deflection()
+                } else {
+                    tol
+                };
+                // Mesh vertices lie on the curve. Chords can stray by the mesh deflection, and an
+                // interior divider contributes length from both of its neighboring regions.
+                let covered: f64 = boundaries
+                    .iter()
+                    .flat_map(|edge| edge.windows(2))
+                    .filter(|p| touches(curve, p[0], tol) && touches(curve, p[1], tol) && touches(curve, p[0].midpoint(p[1]), chord_tol))
+                    .map(|p| p[0].distance(p[1]))
+                    .sum();
+                covered > length * 0.75 && covered < length * 1.25
+            })
+            .collect();
+        let first = candidates.iter().position(|(i, _)| *i == seed as usize)?;
+        candidates.swap(0, first);
+        let curves: Vec<_> = candidates.iter().map(|(_, curve)| *curve).collect();
+        Some(closed_loop_from_first(&curves)?.into_iter().map(|i| candidates[i].0 as u32).collect())
+    }
+
     pub fn outline_points(&self) -> impl Iterator<Item = DVec3> + '_ {
         self.entities.iter().flat_map(|e| e.outlines().into_iter().flatten().map(|p| self.plane.to_world(p)))
     }
@@ -841,6 +878,34 @@ impl Sketch {
         }
         out
     }
+}
+
+/// Indices of the closed loop starting at the first curve, in connection order.
+pub fn closed_loop_from_first(curves: &[&SketchEntity]) -> Option<Vec<usize>> {
+    const JOIN_TOL: f64 = 1e-4;
+    let joins = |a: DVec2, b: DVec2| a.distance(b) <= JOIN_TOL;
+    let first = *curves.first()?;
+    if matches!(
+        first,
+        SketchEntity::Circle { .. } | SketchEntity::Ellipse { .. } | SketchEntity::Rectangle { .. } | SketchEntity::Polygon { .. }
+    ) {
+        return Some(vec![0]);
+    }
+    let [start, mut end] = first.ends().try_into().ok()?;
+    let mut order = vec![0];
+    let mut unused: Vec<_> =
+        curves.iter().enumerate().skip(1).filter_map(|(i, e)| <[DVec2; 2]>::try_from(e.ends()).ok().map(|ends| (i, ends))).collect();
+    while !joins(end, start) {
+        let mut next = unused.iter().enumerate().filter(|(_, (_, [a, b]))| joins(end, *a) || joins(end, *b));
+        let (pos, _) = next.next()?;
+        if next.next().is_some() {
+            return None;
+        }
+        let (i, [a, b]) = unused.swap_remove(pos);
+        end = if joins(end, a) { b } else { a };
+        order.push(i);
+    }
+    (!unused.iter().any(|(_, [a, b])| joins(start, *a) || joins(start, *b))).then_some(order)
 }
 
 /// Whether `p` lies on the element (within `tol`): its ends, or anywhere along it.

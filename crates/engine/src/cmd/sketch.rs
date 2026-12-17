@@ -349,7 +349,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Offset Edge/Single",
             shortcut: Some("O"),
             help: "Draw a parallel copy of the selected sketch curves",
-            params: r#"{"distance": mm, "entities": [n]? | "region": n | "edges": [{"body": id, "edge": n}], "sketch": id?, "dimension": true? (curves and regions: one dimension holds the whole offset), "at": [u, v]? (where on the source it goes) | "body": id, "face": n}  (default: the selected curves or region; connected curves offset as one chain; positive is outwards, or left of a line; edges of bodies on the sketch's plane add only their offset; a flat body face's outline goes into a new sketch on it)"#,
+            params: r#"{"distance": mm, "entities": [n]? | "region": n | "edges": [{"body": id, "edge": n}], "sketch": id?, "closed_chain": true? (require one closed loop from the picked sketch curves), "dimension": true? (curves and regions: one dimension holds the whole offset), "at": [u, v]? (where on the source it goes) | "body": id, "face": n}  (default: the selected curves or region; connected curves offset as one chain; positive is outwards, or left of a line; edges of bodies on the sketch's plane add only their offset; a flat body face's outline goes into a new sketch on it)"#,
             modifies: true,
             enabled: |s| {
                 s.active_sketch.is_some()
@@ -2029,7 +2029,7 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let dimension = p.bool_or("dimension", false);
     let at = if dimension && p.has("at") { Some(p.vec2("at")?) } else { None };
-    let added = offset_entities(s, id, &entities, region, distance)?;
+    let added = offset_entities(s, id, &entities, region, distance, p.bool_or("closed_chain", false))?;
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     if sketch.entities.len() + added.len() > 100_000 {
         return Err(EngineError::BadParams("too many curves".into()));
@@ -2306,12 +2306,19 @@ fn face_outline(s: &Session, sketch: ItemId, body: ItemId, face: u32) -> Vec<Ske
 /// Offset Edge on body edges lying on the sketch's plane: their offset, connected ones offset as one chain.
 pub fn offset_body_edges(s: &Session, sketch: ItemId, edges: &[(ItemId, u32)], distance: f64) -> Result<Vec<SketchEntity>> {
     let sk = s.doc.sketch(sketch).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", sketch.0)))?;
-    offset_curves_of(s, sk, body_edge_entities(s, sketch, edges)?, distance)
+    offset_curves_of(s, sk, body_edge_entities(s, sketch, edges)?, distance, false)
 }
 
 /// What Offset Edge adds to a sketch: a region's outline offset as a whole, a connected chain of curves with
 /// joined corners, or each curve on its own. Positive is outwards (or to the left of a lone line).
-pub fn offset_entities(s: &Session, sketch: ItemId, entities: &[u32], region: Option<u32>, distance: f64) -> Result<Vec<SketchEntity>> {
+pub fn offset_entities(
+    s: &Session,
+    sketch: ItemId,
+    entities: &[u32],
+    region: Option<u32>,
+    distance: f64,
+    closed_chain: bool,
+) -> Result<Vec<SketchEntity>> {
     let sk = s.doc.sketch(sketch).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", sketch.0)))?;
     if let Some(r) = region {
         let face = &sk.region(r).ok_or_else(|| EngineError::BadParams(format!("no region {r}")))?.face;
@@ -2321,20 +2328,33 @@ pub fn offset_entities(s: &Session, sketch: ItemId, entities: &[u32], region: Op
         .iter()
         .map(|&i| sk.entities.get(i as usize).cloned().ok_or_else(|| EngineError::BadParams(format!("no sketch curve {i}"))))
         .collect::<Result<_>>()?;
-    offset_curves_of(s, sk, picked, distance)
+    let out = offset_curves_of(s, sk, picked, distance, closed_chain)?;
+    if closed_chain {
+        let curves: Vec<_> = out.iter().collect();
+        if shapecraft_doc::closed_loop_from_first(&curves).is_none_or(|loop_order| loop_order.len() != curves.len()) {
+            return Err(EngineError::NotAvailable("this distance doesn't make one closed offset".into()));
+        }
+    }
+    Ok(out)
 }
 
-/// Curves in `sk`'s plane offset: connected ones as one chain with joined corners, else each on its own.
-fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distance: f64) -> Result<Vec<SketchEntity>> {
+/// Curves in `sk`'s plane offset as one chain, with individual offsets allowed for picks outside a closed chain.
+fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distance: f64, closed_chain: bool) -> Result<Vec<SketchEntity>> {
     if picked.len() >= 2 {
         let mut one = sk.clone();
         one.entities = picked.clone();
         one.construction.clear();
+        if closed_chain {
+            join_offset_sources(&mut one.entities)?;
+        }
         if let Ok(shape) = s.kernel.offset_curves(sk.frame(), &one.curves(), distance) {
             let out = shape_entities(s, &sk.plane, &shape)?;
             if !out.is_empty() {
                 return Ok(out);
             }
+        }
+        if closed_chain {
+            return Err(EngineError::NotAvailable("this distance doesn't make one closed offset".into()));
         }
     }
     picked
@@ -2344,6 +2364,40 @@ fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distanc
                 .ok_or_else(|| EngineError::NotAvailable("that offset would collapse the curve (or it's an ellipse)".into()))
         })
         .collect()
+}
+
+/// Close tolerated gaps on the kernel input so a closed wire keeps its signed offset direction.
+fn join_offset_sources(curves: &mut [SketchEntity]) -> Result<()> {
+    let list: Vec<_> = curves.iter().collect();
+    let order = shapecraft_doc::closed_loop_from_first(&list)
+        .filter(|indices| indices.len() == list.len())
+        .ok_or_else(|| EngineError::NotAvailable("select one closed chain to offset".into()))?;
+    let ends = curves
+        .iter()
+        .map(|e| <[DVec2; 2]>::try_from(e.ends()))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|_| EngineError::NotAvailable("select one closed chain to offset".into()))?;
+    for (a, b) in order.iter().copied().zip(order.iter().copied().cycle().skip(1)) {
+        let Some((i, j)) = (0..2)
+            .flat_map(|i| (0..2).map(move |j| (i, j)))
+            .min_by(|&(i, j), &(k, l)| ends[a][i].distance_squared(ends[b][j]).total_cmp(&ends[a][k].distance_squared(ends[b][l])))
+        else {
+            continue;
+        };
+        // Move the line's end at a line-to-arc join, keeping the source arc's radius.
+        let (curve, end, point) =
+            if matches!(curves[a], SketchEntity::Line { .. }) { (&mut curves[a], i, ends[b][j]) } else { (&mut curves[b], j, ends[a][i]) };
+        match curve {
+            SketchEntity::Line { a, b } | SketchEntity::Arc { a, b, .. } => *if end == 0 { a } else { b } = point,
+            SketchEntity::Spline { points } | SketchEntity::ControlSpline { poles: points } => {
+                if let Some(at) = if end == 0 { points.first_mut() } else { points.last_mut() } {
+                    *at = point;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Points along the 3D arc a → mid → b.

@@ -3102,6 +3102,63 @@ mod offset_edge_tests {
     }
 
     #[test]
+    fn chain_offset_from_arc_uses_complete_exterior() {
+        let corners = [[0, 0], [-8, 0], [-8, 4], [-13, 4], [-13, 27], [0, 27], [13, 27], [13, 4], [8, 4], [8, 0]];
+        let mut setup: Vec<_> =
+            corners.iter().zip(corners.iter().cycle().skip(1)).map(|(a, b)| ("line", json!({"a": a, "b": b}))).collect();
+        setup.extend([
+            ("arc", json!({"a": [13.0, 26.99995], "mid": [0, 40], "b": [-13, 27]})),
+            ("line", json!({"a": [0, 0], "b": [0, 27]})),
+            ("make_construction", json!({"entities": [11]})),
+            ("rectangle", json!({"corner": [20, 0], "opposite": [30, 10]})),
+        ]);
+        let mut ws = sketching(&setup);
+        ws.variants.insert("Offset Edge".into(), 1);
+        ws.start_tool(ToolKind::OffsetEdge);
+        click(&mut ws, -6.5, 38.25833);
+        let mut sources = running(&ws).entities.clone();
+        sources.sort_unstable();
+        assert_eq!(sources, [0, 1, 2, 3, 6, 7, 8, 9, 10]);
+        assert_eq!(ws.session.selection.len(), sources.len());
+        let (command, params) = running(&ws).request(&ws.session, -1.3);
+        let sketch = ws.session.active_sketch.unwrap();
+        let sk = ws.session.doc.sketch(sketch).unwrap();
+        let start = sk.entities.len();
+        assert!(sk.exterior_loop_entities(4).is_none());
+        let mut separate = sk.exterior_loop_entities(12).unwrap();
+        separate.sort_unstable();
+        assert_eq!(separate, [12, 13, 14, 15]);
+        let (_, outward) = running(&ws).request(&ws.session, 1.3);
+        let outer = ws.session.preview(command, &outward).unwrap();
+        let radius = outer.sketch(sketch).unwrap().entities[start..]
+            .iter()
+            .find_map(|e| match e {
+                shapecraft_doc::SketchEntity::Arc { a, mid, b } => shapecraft_doc::circle_through(*a, *mid, *b).map(|(_, r)| r),
+                _ => None,
+            })
+            .unwrap();
+        assert!((radius - 14.3).abs() < 1e-4, "{radius}");
+        let preview = ws.session.preview(command, &params).unwrap();
+        let curves = &preview.sketch(sketch).unwrap().entities[start..];
+        assert_eq!(curves.len(), 9);
+        assert_eq!(curves.iter().filter(|e| matches!(e, shapecraft_doc::SketchEntity::Arc { .. })).count(), 1);
+        let ends: Vec<_> = curves
+            .iter()
+            .flat_map(|e| {
+                let points = e.outline();
+                [points[0], *points.last().unwrap()]
+            })
+            .collect();
+        for (i, end) in ends.iter().enumerate() {
+            assert_eq!(ends.iter().enumerate().filter(|(j, other)| i / 2 != j / 2 && end.distance(**other) < 1e-4).count(), 1);
+        }
+        ws.session.execute(command, &params).unwrap();
+        assert_eq!(&ws.session.doc.sketch(sketch).unwrap().entities[start..], curves);
+        ws.badge_pick(Badge::OffsetType, 0);
+        assert_eq!(running(&ws).entities, [10]);
+    }
+
+    #[test]
     fn offset_edge_starts_where_the_curve_was_clicked() {
         let mut ws = with_circle();
         ws.start_tool(ToolKind::OffsetEdge);

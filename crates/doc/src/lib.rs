@@ -19,7 +19,7 @@ pub use constraints::{Along, Constraint, EdgeShape, Element, LineSpot, OffsetPai
 pub use expr::{VarKind, Variable};
 pub use sketch::{
     FaceAxes, RectFrame, Region, Sketch, SketchEntity, SketchPattern, SketchPlane, arc_points, bspline_points, circle_through,
-    rectangle_centers, rectangle_frame, rectangle_loop, region_nesting, spline_points,
+    closed_loop_from_first, rectangle_centers, rectangle_frame, rectangle_loop, region_nesting, spline_points,
 };
 
 mod facets;

@@ -353,6 +353,23 @@ fn offset_chain_keeps_picks_whose_place_matches_a_construction_curve() {
 }
 
 #[test]
+fn closed_chain_offset_refuses_collapsed_result() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 12]})).unwrap();
+    let before = s.active_sketch().unwrap().entities.clone();
+    let steps = s.doc.history.len();
+    let mut params = json!({"entities": [0, 1, 2, 3], "distance": -7, "closed_chain": true});
+    assert!(s.preview("offset_edge", &params).is_err());
+    assert!(s.execute("offset_edge", &params).is_err());
+    assert_eq!(s.active_sketch().unwrap().entities, before);
+    assert_eq!(s.doc.history.len(), steps);
+    params["distance"] = json!(-2);
+    s.execute("offset_edge", &params).unwrap();
+    assert_eq!(s.active_sketch().unwrap().entities.len(), before.len() + 4);
+}
+
+#[test]
 fn chain_and_region_offsets() {
     use shapecraft_doc::SketchEntity;
     let mut s = session();

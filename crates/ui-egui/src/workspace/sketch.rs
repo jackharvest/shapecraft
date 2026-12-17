@@ -11,6 +11,20 @@ use super::toolbar::ToolKind;
 use super::tools::Tool;
 
 impl Workspace {
+    /// Prefer the outside loop of the picked sketch curve when starting Offset Edge in Chain mode.
+    pub(super) fn select_offset_chain(&mut self) -> bool {
+        if let [Pick::SketchEntity { sketch, entity }] = self.session.selection.as_slice()
+            && let Some(outline) = self.session.doc.sketch(*sketch).and_then(|sk| sk.exterior_loop_entities(*entity))
+        {
+            let sketch = *sketch;
+            self.session.selection = outline.into_iter().map(|entity| Pick::SketchEntity { sketch, entity }).collect();
+            self.chain_picked = Some(self.session.selection.clone());
+            return true;
+        }
+        self.select_chains();
+        false
+    }
+
     /// Offset Edge, Chain: grows the picked sketch curves to every curve joined to them end to end.
     pub(super) fn select_chains(&mut self) {
         // In a sketch, picked edges of bodies on its plane grow to the outlines they're part of.
@@ -432,7 +446,7 @@ mod edge_chain_tests {
         ws.session.selection = vec![Pick::Edge { body, edge: m.edge_ids[k] }];
         ws.select_chains();
         assert_eq!(ws.session.selection.len(), 4, "{:?}", ws.session.selection);
-        let t = crate::workspace::tools::OffsetEdgeTool::from_selection(&ws.session, None).unwrap();
+        let t = crate::workspace::tools::OffsetEdgeTool::from_selection(&ws.session, None, false).unwrap();
         assert_eq!(t.edges.len(), 4);
         let (id, params) = t.request(&ws.session, -1.0);
         assert_eq!(id, "offset_edge");

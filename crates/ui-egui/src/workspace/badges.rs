@@ -550,7 +550,7 @@ impl Workspace {
                 t.symmetric = i == 1;
                 t.two = (i == 2).then(|| t.two.unwrap_or_else(|| t.distance.abs().max(1.0)));
             }
-            // Chain takes in every curve connected to the picked ones; Single goes back to what was picked. Remembered.
+            // Chain expands the original pick. Single returns to that pick.
             (Badge::OffsetType, Tool::OffsetEdge(t)) => {
                 let (sketch, distance, picked, at) = (t.sketch, t.distance, t.picked.clone(), t.anchor);
                 self.variants.insert("Offset Edge".into(), i);
@@ -558,10 +558,8 @@ impl Workspace {
                     return;
                 }
                 self.session.selection = picked.iter().map(|&entity| shapecraft_doc::Pick::SketchEntity { sketch, entity }).collect();
-                if i == 1 {
-                    self.select_chains();
-                }
-                if let Some(mut n) = crate::workspace::tools::OffsetEdgeTool::from_selection(&self.session, Some(at)) {
+                let closed_chain = i == 1 && self.select_offset_chain();
+                if let Some(mut n) = crate::workspace::tools::OffsetEdgeTool::from_selection(&self.session, Some(at), closed_chain) {
                     n.distance = distance;
                     n.picked = picked;
                     self.tool = Tool::OffsetEdge(n);

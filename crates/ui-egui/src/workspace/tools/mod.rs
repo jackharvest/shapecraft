@@ -803,6 +803,7 @@ impl OffsetPlaneTool {
 pub struct OffsetEdgeTool {
     pub sketch: ItemId,
     pub entities: Vec<u32>,
+    closed_chain: bool,
     /// A region whose whole outline is offset, instead of picked curves.
     pub region: Option<u32>,
     /// A flat body face whose outline is offset into a new sketch on it (no sketch yet).
