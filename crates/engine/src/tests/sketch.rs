@@ -370,6 +370,27 @@ fn closed_chain_offset_refuses_collapsed_result() {
 }
 
 #[test]
+fn exterior_loop_takes_in_splines_and_ellipses() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    for (a, b) in [([0, 0], [20, 0]), ([20, 0], [20, 10]), ([0, 10], [0, 0])] {
+        s.execute("line", &json!({"a": a, "b": b})).unwrap();
+    }
+    s.execute("spline", &json!({"points": [[20, 10], [14, 15], [6, 13], [0, 10]]})).unwrap();
+    for (a, b) in [([40, 0], [60, 0]), ([60, 0], [60, 10]), ([40, 10], [40, 0])] {
+        s.execute("line", &json!({"a": a, "b": b})).unwrap();
+    }
+    s.execute("spline", &json!({"points": [[60, 10], [56, 18], [46, 4], [40, 10]], "control": true})).unwrap();
+    s.execute("ellipse", &json!({"center": [30, 40], "rx": 12, "ry": 5, "angle": 20})).unwrap();
+    let sk = s.active_sketch().unwrap();
+    for (seed, want) in [(3, vec![0, 1, 2, 3]), (0, vec![0, 1, 2, 3]), (7, vec![4, 5, 6, 7]), (8, vec![8])] {
+        let mut got = sk.exterior_loop_entities(seed).unwrap_or_else(|| panic!("seed {seed}"));
+        got.sort_unstable();
+        assert_eq!(got, want, "seed {seed}");
+    }
+}
+
+#[test]
 fn chain_and_region_offsets() {
     use shapecraft_doc::SketchEntity;
     let mut s = session();

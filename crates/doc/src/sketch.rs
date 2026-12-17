@@ -803,7 +803,11 @@ impl Sketch {
 
     /// The exterior loop containing a picked curve, excluding construction curves and shared region edges.
     pub fn exterior_loop_entities(&self, seed: u32) -> Option<Vec<u32>> {
+        // Boundary segments sorted by their first point's u, so each curve only tests those near it.
         let boundaries: Vec<_> = self.regions().iter().flat_map(|region| self.region_boundary(region)).collect();
+        let mut segments: Vec<(DVec2, DVec2)> = boundaries.iter().flat_map(|edge| edge.windows(2).map(|p| (p[0], p[1]))).collect();
+        segments.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        let deflection = crate::project::deflection();
         let mut candidates: Vec<_> = self
             .entities
             .iter()
@@ -816,18 +820,37 @@ impl Sketch {
                 let length: f64 = outline.windows(2).map(|p| p[0].distance(p[1])).sum();
                 let size = outline.iter().fold(1.0_f64, |m, p| m.max(p.abs().max_element()));
                 let tol = (size * 1e-7).max(1e-4);
-                let chord_tol = if matches!(curve, SketchEntity::Arc { .. } | SketchEntity::Circle { .. }) {
-                    tol + crate::project::deflection()
-                } else {
-                    tol
+                // Mesh vertices lie on the curve and chords can stray by the mesh deflection. Splines and ellipses
+                // are tested against their own sampled outline, which strays from the curve by about
+                // step * turn / 8 at each sample; twice that is allowed.
+                let stray =
+                    if matches!(curve, SketchEntity::Spline { .. } | SketchEntity::ControlSpline { .. } | SketchEntity::Ellipse { .. }) {
+                        outline
+                            .windows(3)
+                            .map(|w| (w[1] - w[0]).angle_to(w[2] - w[1]).abs() * w[0].distance(w[1]).max(w[1].distance(w[2])) / 4.0)
+                            .fold(0.0, f64::max)
+                    } else {
+                        0.0
+                    };
+                let point_tol = tol + stray;
+                let chord_tol = match curve {
+                    SketchEntity::Line { .. } | SketchEntity::Rectangle { .. } | SketchEntity::Polygon { .. } => point_tol,
+                    _ => point_tol + deflection,
                 };
-                // Mesh vertices lie on the curve. Chords can stray by the mesh deflection, and an
-                // interior divider contributes length from both of its neighboring regions.
-                let covered: f64 = boundaries
+                // The sampled outline can sit inside the curve by less than one of its own steps.
+                let step = outline.windows(2).fold(0.0_f64, |m, p| m.max(p[0].distance(p[1])));
+                let margin = DVec2::splat(chord_tol + step);
+                let (lo, hi) = outline.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+                let (lo, hi) = (lo - margin, hi + margin);
+                let near = &segments[segments.partition_point(|s| s.0.x < lo.x)..segments.partition_point(|s| s.0.x <= hi.x)];
+                // An interior divider contributes length from both of its neighboring regions.
+                let covered: f64 = near
                     .iter()
-                    .flat_map(|edge| edge.windows(2))
-                    .filter(|p| touches(curve, p[0], tol) && touches(curve, p[1], tol) && touches(curve, p[0].midpoint(p[1]), chord_tol))
-                    .map(|p| p[0].distance(p[1]))
+                    .filter(|(a, _)| a.y >= lo.y && a.y <= hi.y)
+                    .filter(|(a, b)| {
+                        touches(curve, *a, point_tol) && touches(curve, *b, point_tol) && touches(curve, a.midpoint(*b), chord_tol)
+                    })
+                    .map(|(a, b)| a.distance(*b))
                     .sum();
                 covered > length * 0.75 && covered < length * 1.25
             })
