@@ -435,6 +435,10 @@ impl Workspace {
                     // The preview reads the typed text, so put it back for the call.
                     self.numeric = typed.map(|v| v.to_string());
                     let arc = self.arc_preview(a, b, cursor);
+                    // Without its end placed, the arc ends at the pointer.
+                    if b.is_none() {
+                        self.note_side(cursor, false);
+                    }
                     self.numeric = None;
                     if let Some((p, mid, q)) = arc {
                         self.add_arc(p, mid, q);
@@ -835,11 +839,40 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn add_arc(&mut self, a: DVec2, mid: DVec2, b: DVec2) {
-        if let Some(v) =
-            self.run("arc", json!({ "a": [a.x, a.y], "mid": [mid.x, mid.y], "b": [b.x, b.y], "hold": self.settings.auto_constrain }))
-        {
+        let linked = self.link_sides_under(&[a, b]);
+        let drawn =
+            self.run("arc", json!({ "a": [a.x, a.y], "mid": [mid.x, mid.y], "b": [b.x, b.y], "hold": self.settings.auto_constrain }));
+        self.join_linked(linked, drawn.is_some());
+        if let Some(v) = drawn {
             self.select_new_entity(&v);
             self.tool = Tool::Arc { a: None, b: None };
+        }
+    }
+
+    /// With Auto-constraining on, brings in the bodies' edges off the plane that `ends` are drawn on as linked lines (see
+    /// [`Self::link_side_under`]), before the shape, so they have the lower numbers. Gives the steps that took.
+    fn link_sides_under(&mut self, ends: &[DVec2]) -> usize {
+        let Some(sketch) = self.session.active_sketch.filter(|_| self.settings.auto_constrain) else { return 0 };
+        self.forget_stale_sides();
+        let mut steps = 0;
+        for at in ends {
+            // (A step goes up the revision; the undo list's length stays the same once it's full.)
+            let revision = self.session.revision;
+            if self.link_side_under(sketch, *at).is_some() && self.session.revision > revision {
+                steps += 1;
+            }
+        }
+        steps
+    }
+
+    /// One undo takes the shape just drawn with the `linked` steps before it; when it wasn't drawn, they go.
+    fn join_linked(&mut self, linked: usize, drawn: bool) {
+        for _ in 0..linked {
+            if drawn {
+                self.session.join_last_step();
+            } else {
+                self.session.drop_last_step();
+            }
         }
     }
 
@@ -917,7 +950,10 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn add_line(&mut self, a: DVec2, b: DVec2) -> bool {
-        match self.run("line", json!({ "a": [a.x, a.y], "b": [b.x, b.y], "hold": self.settings.auto_constrain })) {
+        let linked = self.link_sides_under(&[a, b]);
+        let drawn = self.run("line", json!({ "a": [a.x, a.y], "b": [b.x, b.y], "hold": self.settings.auto_constrain }));
+        self.join_linked(linked, drawn.is_some());
+        match drawn {
             Some(v) => {
                 self.select_new_entity(&v);
                 true

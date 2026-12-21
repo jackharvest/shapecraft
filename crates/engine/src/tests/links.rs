@@ -4473,3 +4473,102 @@ fn a_sample_on_the_plane_between_two_below_is_one_crossing() {
     let found = crate::links::crossings_of(&shapecraft_kernel::EdgeCurve::Other { points }, &plane);
     assert_eq!(found, [DVec2::new(1.0, 0.0)]);
 }
+
+/// `project` with "linked" for the board's left side.
+fn project_linked(s: &mut Session, edge: u32) -> crate::Result<crate::Outcome> {
+    let body = s.doc.bodies[0].id;
+    s.execute("project", &json!({"edges": [{"body": body.0, "edge": edge}], "linked": true}))
+}
+
+#[test]
+fn project_linked_brings_a_side_in_once() {
+    let mut s = session();
+    sketch_across(&mut s);
+    let edge = left_edge(&s);
+    for _ in 0..2 {
+        assert_eq!(project_linked(&mut s, edge).unwrap().value["entity"], 0);
+    }
+    assert_eq!((s.active_sketch().unwrap().entities.len(), linked(&s)), (1, vec![0]));
+    let [a, b] = span(&s, 0);
+    assert!(a.x == b.x && (a.x + 200.0).abs() < 1e-6 && (a.y.min(b.y), a.y.max(b.y)) == (0.0, 20.0), "{a} {b}");
+    grow(&mut s);
+    no_errors(&s);
+    assert_eq!(linked(&s), vec![0]);
+    assert!(span(&s, 0).iter().all(|p| (p.x + 250.0).abs() < 1e-6), "{:?}", span(&s, 0));
+    // Without "linked": a free copy.
+    let body = s.doc.bodies[0].id;
+    s.execute("project", &json!({"edges": [{"body": body.0, "edge": left_edge(&s)}]})).unwrap();
+    assert_eq!((s.active_sketch().unwrap().entities.len(), linked(&s)), (2, vec![0]));
+    // Refused: a face, two edges, an edge seen end-on.
+    let face = top_face(&mut s);
+    assert!(s.execute("project", &json!({"faces": [{"body": body.0, "face": face}], "linked": true})).is_err());
+    let two = json!([{"body": body.0, "edge": left_edge(&s)}, {"body": body.0, "edge": front_edge(&s, 0.0)}]);
+    assert!(s.execute("project", &json!({"edges": two, "linked": true})).is_err());
+    let end_on = edges_where(&s, 0, |p| p[0] < -199.0 && (p[2] - 20.0).abs() < 1e-3)[0];
+    assert!(project_linked(&mut s, end_on).is_err());
+    assert_eq!(s.active_sketch().unwrap().entities.len(), 2);
+}
+
+#[test]
+fn project_linked_refuses_an_edge_on_the_plane() {
+    let mut s = session();
+    board(&mut s);
+    let on = top_left_edge(&s);
+    assert!(project_linked(&mut s, on).is_err());
+    assert!(s.active_sketch().unwrap().entities.is_empty());
+}
+
+#[test]
+fn an_end_drawn_on_a_linked_side_slides_along_it() {
+    let mut s = session();
+    let sketch = sketch_across(&mut s);
+    let edge = left_edge(&s);
+    project_linked(&mut s, edge).unwrap();
+    s.execute("line", &json!({"a": [-200, 5], "b": [-150, 40], "hold": true})).unwrap();
+    let held = |s: &Session| {
+        let sk = s.active_sketch().unwrap();
+        sk.constraints.iter().any(|c| c.elements().contains(&Element::Point { entity: 1, index: 0 }) && c.entities().contains(&0))
+    };
+    assert!(held(&s));
+    // Pulled away from the side, it slides along it.
+    let line = json!({"type": "line", "a": [-190, 12], "b": [-150, 40]});
+    s.execute("set_entity", &json!({"sketch": sketch.0, "entity": 1, "value": line})).unwrap();
+    let a = end_uv(&s, 1, 0);
+    assert!((a.x + 200.0).abs() < 1e-6 && (a.y - 5.0).abs() > 1.0, "{a}");
+    // The board gets thicker, then longer: the end keeps to the side.
+    edit_first_step(&mut s, json!({"height": 30}));
+    assert!(held(&s));
+    let [p, q] = span(&s, 0);
+    assert!((p.y.min(q.y), p.y.max(q.y)) == (0.0, 30.0), "{p} {q}");
+    assert!((end_uv(&s, 1, 0).x + 200.0).abs() < 1e-6, "{}", end_uv(&s, 1, 0));
+    grow(&mut s);
+    assert!(held(&s));
+    assert!((end_uv(&s, 1, 0).x + 250.0).abs() < 1e-6, "{}", end_uv(&s, 1, 0));
+}
+
+/// An end dropped on a side off the plane, as the app sends it: the side comes in, the end is dropped there with "hold"
+/// and held on the linked line. A rebuild keeps it on the side.
+#[test]
+fn an_end_dropped_on_a_linked_side_stays_on_it_when_rebuilt() {
+    let mut s = session();
+    let sketch = sketch_across(&mut s);
+    s.execute("line", &json!({"a": [-150, 8], "b": [-120, 30]})).unwrap();
+    let edge = left_edge(&s);
+    assert_eq!(project_linked(&mut s, edge).unwrap().value["entity"], 1);
+    let line = json!({"type": "line", "a": [-200, 8], "b": [-120, 30]});
+    s.execute("set_entity", &json!({"sketch": sketch.0, "entities": [[0, line]], "keep_sizes": true, "hold": [0, 0]})).unwrap();
+    let on = [Element::Point { entity: 0, index: 0 }, Element::Segment { entity: 1, index: 0 }];
+    s.execute("constrain", &json!({"sketch": sketch.0, "kind": "coincident", "elements": on})).unwrap();
+    let held = |s: &Session| {
+        let sk = s.active_sketch().unwrap();
+        sk.constraints.iter().any(|c| c.elements().contains(&on[0]) && c.entities().contains(&1))
+    };
+    assert!(held(&s));
+    assert_uv(&s, 0, 0, -200.0, 8.0);
+    edit_first_step(&mut s, json!({"height": 30}));
+    assert!(held(&s) && linked(&s) == vec![1]);
+    assert!((end_uv(&s, 0, 0).x + 200.0).abs() < 1e-6, "{}", end_uv(&s, 0, 0));
+    grow(&mut s);
+    assert!(held(&s) && linked(&s) == vec![1]);
+    assert!((end_uv(&s, 0, 0).x + 250.0).abs() < 1e-6, "{}", end_uv(&s, 0, 0));
+}

@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use egui::{Color32, Pos2, Rect, Stroke, vec2};
 use glam::{DVec2, DVec3};
-use shapecraft_doc::{Pick, SketchEntity, SketchPlane};
+use serde_json::json;
+use shapecraft_doc::{ItemId, Pick, SketchEntity, SketchPlane};
 
 use crate::theme;
 use crate::workspace::Workspace;
@@ -26,6 +27,8 @@ pub(super) struct Snap {
     /// Snapped onto this curve of the sketch somewhere along it (not at one of its key points): it shows orange (#102).
     pub(super) curve: Option<u32>,
     pub(super) body_edge: Option<SketchEntity>,
+    /// Snapped onto this body's edge off the plane, seen square as the line `body_edge`.
+    pub(super) off_plane: Option<(ItemId, u32)>,
 }
 
 impl Workspace {
@@ -115,6 +118,71 @@ impl Workspace {
         let points = Arc::new(points);
         *self.plane_sketch_points.borrow_mut() = Some((key, points.clone()));
         points
+    }
+
+    /// The visible bodies' edges off the sketch plane that show on it as lines, each with how far it lies along the
+    /// plane's normal, kept as [`Self::body_edges_on`] keeps its answer.
+    pub(super) fn projected_edges_on(&self, plane: &SketchPlane) -> crate::workspace::PlaneSides {
+        let key = self.plane_snap_key(plane);
+        if let Some((was, sides)) = self.plane_sides.borrow().as_ref()
+            && *was == key
+        {
+            return sides.clone();
+        }
+        let doc = &self.session.doc;
+        let n = plane.normal();
+        let found = shapecraft_engine::links::projected_edges_on(&self.session, &doc.bodies, plane);
+        // Each body's mesh edges by number, for the bodies that have a side.
+        let mut lines: std::collections::HashMap<ItemId, std::collections::HashMap<u32, &[[f32; 3]]>> = Default::default();
+        for e in &found {
+            if let (std::collections::hash_map::Entry::Vacant(v), Some(b)) = (lines.entry(e.body), doc.body(e.body)) {
+                v.insert(b.mesh.edge_ids.iter().copied().zip(b.mesh.edges.iter().map(Vec::as_slice)).collect());
+            }
+        }
+        let offsets: Vec<f64> = found
+            .iter()
+            .map(|e| {
+                let pts = lines.get(&e.body).and_then(|l| l.get(&e.edge)).copied().unwrap_or_default();
+                pts.iter().map(|p| (DVec3::from(p.map(f64::from)) - plane.origin).dot(n)).sum::<f64>() / pts.len().max(1) as f64
+            })
+            .collect();
+        let sides = Arc::new(found.into_iter().zip(offsets).collect::<Vec<_>>());
+        *self.plane_sides.borrow_mut() = Some((key, sides.clone()));
+        sides
+    }
+
+    /// Keeps the side off the plane that the point `p` just placed was snapped to, if it was (see [`Snap::off_plane`]), for
+    /// when the shape is made. `first`: a new shape starts, and what was kept for the last one goes.
+    pub(in crate::workspace) fn note_side(&mut self, p: DVec2, first: bool) {
+        if first {
+            self.snapped_sides.1.clear();
+        }
+        self.forget_stale_sides();
+        if let Some(side) = self.sketch_snap().filter(|s| s.p == p).and_then(|s| s.off_plane) {
+            self.snapped_sides.1.push((p, side));
+        }
+    }
+
+    /// Forgets the sides kept when the document has changed since (a script, a rebuild): an edge's number may name
+    /// another edge by now.
+    pub(in crate::workspace) fn forget_stale_sides(&mut self) {
+        let now = self.session.content_revision;
+        if self.snapped_sides.0 != now {
+            self.snapped_sides = (now, Vec::new());
+        }
+    }
+
+    /// With the point `at` of the sketch placed on a body's edge off its plane (see [`Self::note_side`]), brings that edge
+    /// in as a linked line, or finds the one there is: its number. Called for each end of a line or an arc just before
+    /// it's drawn or dropped there, so the end is held on the line.
+    pub(in crate::workspace) fn link_side_under(&mut self, sketch: ItemId, at: DVec2) -> Option<u32> {
+        let (body, edge) = self.snapped_sides.1.iter().find(|(p, _)| *p == at).map(|(_, side)| *side)?;
+        if crate::tablet::view_only() || self.importing.is_some() || self.working.is_some() {
+            return None;
+        }
+        let params = json!({ "sketch": sketch.0, "edges": [{ "body": body.0, "edge": edge }], "linked": true });
+        let line = self.session.execute("project", &params).ok()?.value["entity"].as_u64()?;
+        u32::try_from(line).ok()
     }
 
     fn find_body_points_on(&self, plane: &SketchPlane) -> Vec<PlanePoint> {
@@ -307,7 +375,7 @@ impl Workspace {
             && self.snap_opts.guide_points
         {
             let name = names.get(i).copied().filter(|_| i < named).or(Some("Point"));
-            return Some(Snap { p, point: true, guides: Vec::new(), name, curve: None, body_edge: None });
+            return Some(Snap { p, point: true, guides: Vec::new(), name, curve: None, body_edge: None, off_plane: None });
         }
         // Anywhere along a curve of the sketch: the nearest point on it (#102). Key points above win; a curve being
         // dragged would only catch itself (a dragged point snaps to the curves that stay).
@@ -351,7 +419,7 @@ impl Workspace {
                 }
                 let (p, guides) = guide.map_or((p, Vec::new()), |(_, q, k)| (q, vec![(k, q)]));
                 let i = orig.get(i as usize).map_or(i, |&k| k as u32);
-                return Some(Snap { p, point: true, guides, name: Some("Edge"), curve: Some(i), body_edge: None });
+                return Some(Snap { p, point: true, guides, name: Some("Edge"), curve: Some(i), body_edge: None, off_plane: None });
             }
         }
         if self.snap_opts.guide_points && (self.curve_drag.is_none() || dragged.is_some()) {
@@ -365,11 +433,61 @@ impl Workspace {
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((_, p, edge)) = on {
-                return Some(Snap { p, point: true, guides: Vec::new(), name: None, curve: None, body_edge: Some(edge.curve.clone()) });
+                return Some(Snap {
+                    p,
+                    point: true,
+                    guides: Vec::new(),
+                    name: None,
+                    curve: None,
+                    body_edge: Some(edge.curve.clone()),
+                    off_plane: None,
+                });
+            }
+            // Seen square, the edges off the plane that show as lines: their ends and middle, else anywhere along them.
+            // Of those behind each other, the front one.
+            if self.looks_square_at(&plane) {
+                let sides = self.projected_edges_on(&plane);
+                let front = plane.normal().dot(self.camera.back());
+                let pick = |found| front_most(found, front);
+                let marks = sides
+                    .iter()
+                    .flat_map(|side| {
+                        let SketchEntity::Line { a, b } = side.0.curve else { return Vec::new() };
+                        [a, b, (a + b) / 2.0].into_iter().filter_map(|q| Some((screen_dist(q)?, q, side))).collect()
+                    })
+                    .filter(|(d, ..)| *d < snap_px)
+                    .collect();
+                let along = || {
+                    let near = sides.iter().filter_map(|side| {
+                        let q = nearest_on(&side.0.curve, local)?;
+                        Some((screen_dist(q)?, q, side)).filter(|(d, ..)| *d < snap_px * 0.8)
+                    });
+                    pick(near.collect())
+                };
+                if let Some((_, p, (side, _))) = pick(marks).or_else(along) {
+                    let off_plane = Some((side.body, side.edge));
+                    return Some(Snap {
+                        p,
+                        point: true,
+                        guides: Vec::new(),
+                        name: None,
+                        curve: None,
+                        body_edge: Some(side.curve.clone()),
+                        off_plane,
+                    });
+                }
             }
         }
         if !self.snap_opts.guide_lines {
-            return Some(Snap { p: self.grid_snapped(local), point: false, guides: Vec::new(), name: None, curve: None, body_edge: None });
+            return Some(Snap {
+                p: self.grid_snapped(local),
+                point: false,
+                guides: Vec::new(),
+                name: None,
+                curve: None,
+                body_edge: None,
+                off_plane: None,
+            });
         }
         // Line up with a key point: same u (vertical guide) and/or same v (horizontal guide).
         let mut vertical: Option<(f64, DVec2)> = None;
@@ -396,7 +514,7 @@ impl Workspace {
             p.y = k.y;
         }
         let guides = vertical.into_iter().chain(horizontal).map(|(_, k)| (k, p)).collect();
-        Some(Snap { p, point: false, guides, name: None, curve: None, body_edge: None })
+        Some(Snap { p, point: false, guides, name: None, curve: None, body_edge: None, off_plane: None })
     }
 
     /// The arc being drawn as (start, a point on it, end). With only the start placed, it runs to the pointer with
@@ -1167,4 +1285,15 @@ mod other_sketch_tests {
 /// The shortest decimal that rounds to `v` in single precision, as a double: 10.3_f32 gives 10.3, not 10.3000004.
 fn exact(v: f32) -> f64 {
     v.to_string().parse().unwrap_or(v as f64)
+}
+
+/// A side off the sketch plane found at a screen distance, at a point on the sketch, with how far it lies along the
+/// plane's normal.
+type SideFound<'a> = (f64, DVec2, &'a (shapecraft_engine::links::BodyEdgeOn, f64));
+
+/// Of the sides found, the nearest on screen; of those within half a pixel of it, the one most in `front` (the plane's
+/// normal against the way the view looks back).
+fn front_most(found: Vec<SideFound<'_>>, front: f64) -> Option<SideFound<'_>> {
+    let nearest = found.iter().map(|f| f.0).fold(f64::INFINITY, f64::min);
+    found.into_iter().filter(|f| f.0 <= nearest + 0.5).max_by(|a, b| (a.2.1 * front).total_cmp(&(b.2.1 * front)))
 }

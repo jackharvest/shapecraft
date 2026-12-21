@@ -31,6 +31,31 @@ pub fn body_edges_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<B
     bodies.iter().flat_map(|b| edges_of(s, b, plane, None)).collect()
 }
 
+/// The edges of the shown `bodies` off `plane` that show on it as a line (see [`projected_edge`]), `curve` holding that
+/// line. An edge whose mesh points don't make a line on the plane is passed over before the kernel is asked for its curve.
+pub fn projected_edges_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<BodyEdgeOn> {
+    let shows_as_line = |line: &[[f32; 3]]| {
+        let world: Vec<DVec3> = line.iter().map(|p| DVec3::from(p.map(f64::from))).collect();
+        let on: Vec<DVec2> = world.iter().map(|p| plane.to_local(*p)).collect();
+        let (Some(&a), Some(w)) = (on.first(), world.first()) else { return false };
+        let Some(&b) = on.iter().max_by(|p, q| p.distance(a).total_cmp(&q.distance(a))) else { return false };
+        let (reach, along) = (reach(*w), (b - a).normalize_or_zero());
+        a.distance(b) > reach && on.iter().all(|p| (*p - a).perp_dot(along).abs() < reach)
+    };
+    let mut out = Vec::new();
+    for b in bodies.iter().filter(|b| !b.is_mesh() && s.doc.item_shown(b.id)) {
+        let off = b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, _)| !line.is_empty() && !plane.contains_mesh_edge(line));
+        for (_, &edge) in off.filter(|(line, _)| shows_as_line(line)) {
+            if refs::beside(b, edge).is_some()
+                && let Some(shape) = projected_edge(s, b, edge, plane)
+            {
+                out.push(BodyEdgeOn { body: b.id, edge, curve: shape.entity() });
+            }
+        }
+    }
+    out
+}
+
 /// The edges of one body on the plane; with `near` (a world point and a reach), only those whose polyline's box, grown
 /// by its own diagonal and the reach, holds the point, so the kernel isn't asked for the others' curves.
 fn edges_of(s: &Session, b: &Body, plane: &SketchPlane, near: Option<(DVec3, f64)>) -> Vec<BodyEdgeOn> {
@@ -310,6 +335,18 @@ pub(crate) fn record_side(s: &mut Session, p: &Params, sketch: ItemId, a: Elemen
         Element::Segment { entity, .. } => record_linked(s, p, sketch, a, entity),
         _ => record_dimension(s, p, a, side),
     }
+    record_where(s, sketch);
+}
+
+/// Records the side that a `project` with "linked" brought in as the linked line `line`, and that line's number.
+pub(crate) fn record_projected(s: &mut Session, p: &Params, sketch: ItemId, line: u32) {
+    let Some(side) = s.doc.sketch(sketch).and_then(|sk| linked_sides(sk).find(|(n, _)| *n == line)).map(|(_, side)| side) else { return };
+    log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([side])), ("line".into(), json!(line))]));
+    record_where(s, sketch);
+}
+
+/// Has the step just logged with a linked line or an angle keep where its side is now (see [`follow_side`]).
+fn record_where(s: &mut Session, sketch: ItemId) {
     let logged = s.log_params.as_ref().filter(|p| p["line"].is_u64() || p["kind"] == "angle");
     let now = logged.and_then(|p| recorded_edge(p.get("holds"))).and_then(|(body, edge, _)| {
         let plane = s.doc.sketch(sketch)?.plane;
@@ -419,11 +456,11 @@ fn ends_in_space(curve: &EdgeCurve) -> Option<[DVec3; 2]> {
     (ends[0].distance(ends[1]) >= 1e-6).then_some(ends)
 }
 
-/// Has a recorded constraint to a body's side keep where the side is now. Which end is which shows in space and from one
-/// rebuild to the next, not on a sketch that can turn too, nor over all that the side turned since the step was made. The
-/// link lets go when it doesn't show.
+/// Has a recorded constraint to a body's side, or a linked `project`, keep where the side is now. Which end is which shows
+/// in space and from one rebuild to the next, not on a sketch that can turn too, nor over all that the side turned since
+/// the step was made. The link lets go when it doesn't show.
 pub(crate) fn follow_side(s: &mut Session, e: &mut LogEntry) {
-    if e.command != "constrain" || !(e.params["line"].is_u64() || e.params["kind"] == "angle") {
+    if !matches!(e.command.as_str(), "constrain" | "project") || !(e.params["line"].is_u64() || e.params["kind"] == "angle") {
         return;
     }
     let Some((body, edge, shape)) = recorded_edge(e.params.get("holds")) else { return };

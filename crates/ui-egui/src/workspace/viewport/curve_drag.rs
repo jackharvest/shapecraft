@@ -11,7 +11,7 @@ use glam::DVec2;
 use serde_json::json;
 use std::collections::BTreeSet;
 
-use shapecraft_doc::{Constraint, ItemId, Pick, SketchEntity};
+use shapecraft_doc::{Constraint, Element, ItemId, Pick, SketchEntity};
 
 use super::clicks::moved_side;
 use super::snap::to_d;
@@ -516,6 +516,7 @@ impl Workspace {
             let nothing = edits.is_empty();
             let mut params = json!({ "sketch": drag.sketch.0, "entities": edits, "keep_sizes": true });
             let picked = drag.pick();
+            let mut linked = None;
             if resp.drag_stopped()
                 && self.settings.auto_constrain
                 && !nothing
@@ -524,8 +525,36 @@ impl Workspace {
                 && matches!(drag.base.get(entity as usize), Some(SketchEntity::Line { .. } | SketchEntity::Arc { .. }))
             {
                 params["hold"] = json!([entity, index]);
+                // Dropped on a body's edge off the plane, as the snap shows it: it comes in as a linked line, the drop is
+                // held on it, and one undo takes all of the drag.
+                self.note_side(at, true);
+                // (A step goes up the revision; the undo list's length stays the same once it's full.)
+                let (live, revision) = (self.is_live(), self.session.revision);
+                linked = self.link_side_under(drag.sketch, at).filter(|_| self.session.revision > revision).map(|line| (line, live));
             }
-            self.run_live("set_entity", params, nothing);
+            let revision = self.session.revision;
+            let dropped = self.run_live("set_entity", params, nothing);
+            if let (Some((line, live)), Pick::SketchPoint { entity, index, .. }) = (linked, picked) {
+                if dropped {
+                    // (The drag may have left the end there already: then the drop changes nothing.)
+                    if self.session.revision > revision {
+                        self.session.join_last_step();
+                    }
+                    if live {
+                        self.session.join_last_step();
+                    }
+                    self.live_step = None;
+                    let on = [Element::Point { entity, index }, Element::Segment { entity: line, index: 0 }];
+                    let revision = self.session.revision;
+                    let held = json!({ "sketch": drag.sketch.0, "kind": "coincident", "elements": on });
+                    if self.session.execute("constrain", &held).is_ok() && self.session.revision > revision {
+                        self.session.join_last_step();
+                    }
+                } else {
+                    // The drag stays where it last was.
+                    self.session.drop_last_step();
+                }
+            }
             let held = !nothing && self.session.doc.sketch(drag.sketch).is_none_or(|sk| unmoved(&drag.base, &sk.entities));
             self.held_note = held.then_some(self.session.revision);
             if drag.grab != Grab::Group {
@@ -3174,6 +3203,361 @@ mod tests {
             let (from, to) = (screen(&ws, top), screen(&ws, top + DVec2::new(-10.0, 10.0)));
             drag(&ctx, &mut ws, from, to);
             assert_eq!(ws.session.active_sketch().unwrap().entities, was);
+        }
+
+        /// Where the pointer snaps `by` pixels from the point `at` of the sketch.
+        fn snap_near(ws: &mut Workspace, ctx: &egui::Context, at: DVec2, by: egui::Vec2) -> super::super::super::snap::Snap {
+            frame(ctx, ws, vec![Event::PointerMoved(screen(ws, at) + by)]);
+            ws.sketch_snap().unwrap()
+        }
+
+        /// A tap `by` pixels from the point `at` of the sketch.
+        fn tap_at(ctx: &egui::Context, ws: &mut Workspace, at: DVec2, by: egui::Vec2) {
+            let to = screen(ws, at) + by;
+            tap(ctx, ws, to);
+        }
+
+        fn edge_of(side: Pick) -> (shapecraft_doc::ItemId, u32) {
+            let Pick::Edge { body, edge } = side else { panic!("{side:?}") };
+            (body, edge)
+        }
+
+        /// Whether end `index` of curve `entity` is held on curve `on`.
+        fn held_on(ws: &Workspace, entity: u32, index: u32, on: u32) -> bool {
+            let end = shapecraft_doc::Element::Point { entity, index };
+            ws.session.active_sketch().unwrap().constraints.iter().any(|c| c.elements().contains(&end) && c.entities().contains(&on))
+        }
+
+        #[test]
+        fn a_side_off_the_plane_snaps_when_seen_square() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            let at = DVec2::new(20.0, 8.0);
+            let snap = snap_near(&mut ws, &ctx, at, vec2(3.0, 0.0));
+            assert!(snap.point && snap.p.distance(at) < 1e-4, "{:?}", snap.p);
+            assert_eq!(snap.off_plane, Some(edge_of(side)));
+            assert!(snap.body_edge.is_some() && snap.curve.is_none());
+            ws.camera.orbit(20f64.to_radians() / 0.008, 0.0);
+            let snap = snap_near(&mut ws, &ctx, at, vec2(3.0, 0.0));
+            assert_eq!(snap.off_plane, None);
+        }
+
+        #[test]
+        fn the_ends_and_middle_of_a_side_off_the_plane_win_over_the_rest_of_it() {
+            let (mut ws, ctx, _) = before_a_box(false);
+            for (at, by) in [(DVec2::new(20.0, 15.0), vec2(3.0, 4.0)), (DVec2::new(20.0, 30.0), vec2(2.0, 5.0))] {
+                let snap = snap_near(&mut ws, &ctx, at, by);
+                assert!(snap.p.distance(at) < 1e-9 && snap.off_plane.is_some(), "{at}: {:?}", snap.p);
+            }
+            // Away from them, the nearest point along it.
+            let snap = snap_near(&mut ws, &ctx, DVec2::new(20.0, 8.0), vec2(3.0, 4.0));
+            assert!((snap.p.x - 20.0).abs() < 1e-9 && (snap.p.y - 8.0).abs() > 1e-3 && snap.off_plane.is_some(), "{:?}", snap.p);
+        }
+
+        #[test]
+        fn nearer_things_win_over_a_side_off_the_plane() {
+            // On the box's front face, its back edge shows where the face's own edge is.
+            let (mut ws, ctx, side) = before_a_box(true);
+            let corner = DVec2::new(20.0, 0.0);
+            let snap = snap_near(&mut ws, &ctx, corner, vec2(3.0, -3.0));
+            assert!(snap.p.distance(corner) < 1e-6 && snap.off_plane.is_none(), "{:?}", snap.p);
+            assert!(ws.body_points_on(&ws.sketch_plane().unwrap()).iter().any(|(p, ..)| p.distance(corner) < 1e-6));
+            let snap = snap_near(&mut ws, &ctx, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+            assert!(snap.body_edge.is_some() && snap.off_plane.is_none());
+            let plane = ws.sketch_plane().unwrap();
+            assert!(ws.projected_edges_on(&plane).iter().any(|(e, _)| (e.body, e.edge) != edge_of(side)), "the back edge is there");
+            // A sketch line across the side, in front of the box.
+            let (mut ws, ctx, _) = before_a_box(false);
+            ws.session.execute("line", &json!({"a": [12, 8], "b": [36, 14]})).unwrap();
+            ws.session.selection.clear();
+            let snap = snap_near(&mut ws, &ctx, DVec2::new(20.0, 10.0), vec2(3.0, 0.0));
+            assert!(snap.curve == Some(0) && snap.off_plane.is_none(), "{:?}", snap.p);
+        }
+
+        #[test]
+        fn of_two_sides_behind_each_other_the_front_one_snaps() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            let plane = ws.sketch_plane().unwrap();
+            let sides = ws.projected_edges_on(&plane);
+            let behind: Vec<_> = sides
+                .iter()
+                .filter(|(e, _)| matches!(e.curve, SketchEntity::Line { a, b } if (a.x - 20.0).abs() < 1e-6 && (b.x - 20.0).abs() < 1e-6))
+                .map(|(e, _)| (e.body, e.edge))
+                .collect();
+            assert_eq!(behind.len(), 2, "{behind:?}");
+            for at in [DVec2::new(20.0, 8.0), DVec2::new(20.0, 15.0)] {
+                assert_eq!(snap_near(&mut ws, &ctx, at, vec2(3.0, 1.0)).off_plane, Some(edge_of(side)), "{at}");
+            }
+            // Seen from behind, the other one.
+            ws.camera =
+                shapecraft_render::Camera::standard(shapecraft_render::StandardView::Back, glam::DVec3::new(0.0, -50.0, 15.0), 200.0);
+            let snap = snap_near(&mut ws, &ctx, DVec2::new(20.0, 8.0), vec2(0.0, 2.0));
+            let back = behind.into_iter().find(|e| *e != edge_of(side));
+            assert!(snap.off_plane.is_some() && snap.off_plane == back, "{:?}", snap.off_plane);
+        }
+
+        #[test]
+        fn the_sides_off_the_plane_are_kept_from_frame_to_frame() {
+            let (mut ws, ctx, _) = before_a_box(false);
+            let plane = ws.sketch_plane().unwrap();
+            let first = ws.projected_edges_on(&plane);
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(std::sync::Arc::ptr_eq(&first, &ws.projected_edges_on(&plane)));
+        }
+
+        #[test]
+        fn a_line_drawn_onto_a_side_off_the_plane_links() {
+            use crate::workspace::tools::Tool;
+            for enabled in [false, true] {
+                let (mut ws, ctx, _) = before_a_box(false);
+                ws.settings.auto_constrain = enabled;
+                ws.tool = Tool::Line { first: None, last: None };
+                let on = snap_near(&mut ws, &ctx, DVec2::new(20.0, 8.0), vec2(3.0, 0.0)).p;
+                tap_at(&ctx, &mut ws, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+                tap_at(&ctx, &mut ws, DVec2::new(45.0, 21.0), vec2(0.0, 0.0));
+                let sk = ws.session.active_sketch().unwrap();
+                if enabled {
+                    assert_eq!((sk.entities.len(), linked_lines(&ws)), (2, 1));
+                    assert!(held_on(&ws, 1, 0, 0), "{:?}", sk.constraints);
+                } else {
+                    assert_eq!((sk.entities.len(), linked_lines(&ws)), (1, 0));
+                    assert!(shapecraft_doc::constraints::points(&sk.entities[0])[0].distance(on) < 1e-9);
+                }
+                ws.session.execute("undo", &json!({})).unwrap();
+                assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "{enabled}: one undo");
+            }
+        }
+
+        /// The side that the open sketch's linked line `line` is held on.
+        fn linked_side(ws: &Workspace, line: u32) -> Option<(shapecraft_doc::ItemId, u32)> {
+            ws.session.active_sketch().unwrap().constraints.iter().find_map(|c| match *c {
+                shapecraft_doc::Constraint::Projected {
+                    a: shapecraft_doc::Element::Segment { entity, .. },
+                    b: shapecraft_doc::Element::BodyEdge { body, edge, .. },
+                } if entity == line => Some((body, edge)),
+                _ => None,
+            })
+        }
+
+        #[test]
+        fn a_grid_snapped_or_typed_end_on_a_side_links_nothing() {
+            use crate::workspace::tools::Tool;
+            for guide_points in [false, true] {
+                // On the grid, with point snapping off: the end lands on the side, no side was shown.
+                if !guide_points {
+                    let (mut ws, ctx, _) = before_a_box(false);
+                    ws.snap_opts.guide_points = false;
+                    ws.snap_opts.grid = true;
+                    ws.tool = Tool::Line { first: None, last: None };
+                    let at = snap_near(&mut ws, &ctx, DVec2::new(20.0, 10.0), vec2(1.0, 1.0));
+                    assert!(at.p == DVec2::new(20.0, 10.0) && at.off_plane.is_none(), "{:?}", at.p);
+                    tap_at(&ctx, &mut ws, DVec2::new(20.0, 10.0), vec2(1.0, 1.0));
+                    tap_at(&ctx, &mut ws, DVec2::new(45.0, 21.0), vec2(0.0, 0.0));
+                    let sk = ws.session.active_sketch().unwrap();
+                    assert_eq!((sk.entities.len(), linked_lines(&ws)), (1, 0), "grid");
+                    assert_eq!(shapecraft_doc::constraints::points(&sk.entities[0])[0], DVec2::new(20.0, 10.0));
+                }
+                // A typed length that ends the line on the side.
+                let (mut ws, ctx, _) = before_a_box(false);
+                ws.snap_opts.guide_points = guide_points;
+                let l = DVec2::new(40.0, 8.0);
+                ws.tool = Tool::Line { first: Some(l), last: Some(l) };
+                ws.line_len = Some(20.0);
+                tap_at(&ctx, &mut ws, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+                let sk = ws.session.active_sketch().unwrap();
+                assert_eq!((sk.entities.len(), linked_lines(&ws)), (1, 0), "typed, {guide_points}");
+                let end = shapecraft_doc::constraints::points(&sk.entities[0])[1];
+                assert!((end.x - 20.0).abs() < 1e-6, "{end}");
+            }
+        }
+
+        /// The box of [`before_a_box`] and a lower one set back behind it on the right: x 20 to 40, y 12 to 32, 10 high.
+        /// Seen from the front, the back box's left upright ends at (20, 10), halfway up the front box's right one.
+        fn before_a_step() -> (Workspace, egui::Context, Pick) {
+            let (mut ws, ctx, side) = before_a_box(false);
+            ws.session.execute("exit_sketching", &json!({})).unwrap();
+            ws.session.execute("primitive", &json!({"kind": "box", "at": [30, 22, 0], "length": 20, "width": 20, "height": 10})).unwrap();
+            ws.session.execute("sketch", &json!({"origin": [0, -50, 0], "normal": [0, -1, 0], "x_dir": [1, 0, 0]})).unwrap();
+            ws.session.selection.clear();
+            ws.anim = None;
+            ws.camera =
+                shapecraft_render::Camera::standard(shapecraft_render::StandardView::Front, glam::DVec3::new(0.0, -50.0, 15.0), 200.0);
+            frame(&ctx, &mut ws, Vec::new());
+            (ws, ctx, side)
+        }
+
+        #[test]
+        fn at_a_t_junction_the_line_links_the_side_shown() {
+            use crate::workspace::tools::Tool;
+            let (mut ws, ctx, front) = before_a_step();
+            ws.tool = Tool::Line { first: None, last: None };
+            let shown = snap_near(&mut ws, &ctx, DVec2::new(20.0, 10.0), vec2(1.0, 1.0));
+            assert!(shown.p.distance(DVec2::new(20.0, 10.0)) < 1e-9, "{:?}", shown.p);
+            let shown = shown.off_plane.unwrap();
+            assert_ne!(shown, edge_of(front), "the back box's edge shows");
+            tap_at(&ctx, &mut ws, DVec2::new(20.0, 10.0), vec2(1.0, 1.0));
+            tap_at(&ctx, &mut ws, DVec2::new(26.0, 24.0), vec2(0.0, 0.0));
+            assert_eq!(linked_lines(&ws), 1);
+            assert_eq!(linked_side(&ws, 0), Some(shown));
+        }
+
+        #[test]
+        fn a_view_turned_round_between_the_clicks_links_the_side_first_shown() {
+            use crate::workspace::tools::Tool;
+            let (mut ws, ctx, front) = before_a_box(false);
+            ws.tool = Tool::Line { first: None, last: None };
+            assert_eq!(snap_near(&mut ws, &ctx, DVec2::new(20.0, 8.0), vec2(3.0, 0.0)).off_plane, Some(edge_of(front)));
+            tap_at(&ctx, &mut ws, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+            ws.camera =
+                shapecraft_render::Camera::standard(shapecraft_render::StandardView::Back, glam::DVec3::new(0.0, -50.0, 15.0), 200.0);
+            frame(&ctx, &mut ws, Vec::new());
+            tap_at(&ctx, &mut ws, DVec2::new(26.0, 24.0), vec2(0.0, 0.0));
+            assert_eq!(ws.session.active_sketch().unwrap().entities.len(), 2);
+            assert_eq!(linked_side(&ws, 0), Some(edge_of(front)));
+        }
+
+        #[test]
+        fn a_shape_that_fails_after_its_side_came_in_leaves_nothing() {
+            use crate::workspace::tools::Tool;
+            for arc in [false, true] {
+                let (mut ws, ctx, _) = before_a_box(false);
+                ws.tool = if arc { Tool::Arc { a: None, b: None } } else { Tool::Line { first: None, last: None } };
+                let depth = ws.session.undo_depth();
+                tap_at(&ctx, &mut ws, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+                let on = match ws.tool {
+                    Tool::Arc { a: Some(a), .. } => a,
+                    Tool::Line { first: Some(f), .. } => f,
+                    _ => panic!("{arc}: no first point"),
+                };
+                assert!(ws.snapped_sides.1.iter().any(|(p, _)| *p == on), "{arc}: the first click kept its side");
+                let revision = ws.session.revision;
+                if arc {
+                    ws.add_arc(on, DVec2::new(30.0, 20.0), on);
+                } else {
+                    assert!(!ws.add_line(on, on));
+                }
+                // The side came in (a step) and went again (another), and nothing is left of it.
+                assert_eq!(ws.session.revision, revision + 2, "{arc}");
+                assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "{arc}");
+                assert_eq!(ws.session.undo_depth(), depth, "{arc}");
+                assert!(!ws.session.can_redo(), "{arc}");
+            }
+        }
+
+        /// Fills the undo list to its limit with moves of a line far off to the left.
+        fn undo_full(ws: &mut Workspace) {
+            let sketch = ws.session.active_sketch.unwrap().0;
+            ws.session.execute("line", &json!({"a": [-150, 0], "b": [-150, 10]})).unwrap();
+            let k = ws.session.active_sketch().unwrap().entities.len() - 1;
+            for i in 0..210 {
+                let line = json!({"type": "line", "a": [-150, 0], "b": [-150.0 - f64::from(i % 2), 10]});
+                ws.session.execute("set_entity", &json!({"sketch": sketch, "entity": k, "value": line})).unwrap();
+            }
+            assert_eq!(ws.session.undo_depth(), 200);
+            ws.session.selection.clear();
+        }
+
+        #[test]
+        fn at_the_undo_limit_a_side_still_comes_in_with_its_shape() {
+            use crate::workspace::tools::Tool;
+            // Drawn.
+            let (mut ws, ctx, _) = before_a_box(false);
+            undo_full(&mut ws);
+            let was = ws.session.active_sketch().unwrap().entities.clone();
+            ws.tool = Tool::Line { first: None, last: None };
+            tap_at(&ctx, &mut ws, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+            tap_at(&ctx, &mut ws, DVec2::new(26.0, 24.0), vec2(0.0, 0.0));
+            assert_eq!(linked_lines(&ws), 1);
+            assert!(held_on(&ws, 2, 0, 1));
+            ws.session.execute("undo", &json!({})).unwrap();
+            assert_eq!(ws.session.active_sketch().unwrap().entities, was, "drawn: one undo");
+            // Failing.
+            ws.tool = Tool::Line { first: None, last: None };
+            tap_at(&ctx, &mut ws, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+            let Tool::Line { first: Some(on), .. } = ws.tool else { panic!("no first point") };
+            assert!(!ws.add_line(on, on));
+            assert_eq!(ws.session.active_sketch().unwrap().entities, was, "failed: nothing left");
+            // Dropped.
+            let (mut ws, ctx, _) = before_a_box(false);
+            let (a, b) = (DVec2::new(40.0, 8.0), DVec2::new(45.0, 20.0));
+            ws.session.execute("line", &json!({"a": a.to_array(), "b": b.to_array()})).unwrap();
+            undo_full(&mut ws);
+            let was = ws.session.active_sketch().unwrap().entities.clone();
+            frame(&ctx, &mut ws, Vec::new());
+            let (from, to) = (screen(&ws, a), screen(&ws, DVec2::new(20.0, 8.0)) + vec2(3.0, 0.0));
+            drag(&ctx, &mut ws, from, to);
+            assert_eq!(linked_lines(&ws), 1);
+            assert!(held_on(&ws, 0, 0, 2));
+            ws.session.execute("undo", &json!({})).unwrap();
+            assert_eq!(ws.session.active_sketch().unwrap().entities, was, "dropped: one undo");
+        }
+
+        #[test]
+        fn a_change_to_the_model_between_the_clicks_forgets_the_side() {
+            use crate::workspace::tools::Tool;
+            let (mut ws, ctx, _) = before_a_box(false);
+            ws.tool = Tool::Line { first: None, last: None };
+            tap_at(&ctx, &mut ws, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+            // As a script would, not undone.
+            ws.session.execute("circle", &json!({"center": [-100, 50], "radius": 3})).unwrap();
+            tap_at(&ctx, &mut ws, DVec2::new(26.0, 24.0), vec2(0.0, 0.0));
+            assert_eq!((ws.session.active_sketch().unwrap().entities.len(), linked_lines(&ws)), (2, 0));
+        }
+
+        #[test]
+        fn an_arc_ended_by_a_typed_sweep_links_the_side_under_the_pointer() {
+            use crate::workspace::tools::Tool;
+            let (mut ws, ctx, _) = before_a_box(false);
+            ws.tool = Tool::Arc { a: None, b: None };
+            tap_at(&ctx, &mut ws, DVec2::new(26.0, 24.0), vec2(0.0, 0.0));
+            snap_near(&mut ws, &ctx, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+            ws.numeric = Some("90".into());
+            ws.commit_tool();
+            let sk = ws.session.active_sketch().unwrap();
+            assert_eq!((sk.entities.len(), linked_lines(&ws)), (2, 1), "{:?}", sk.entities);
+            assert!(held_on(&ws, 1, 1, 0), "{:?}", sk.constraints);
+        }
+
+        #[test]
+        fn an_end_dropped_on_a_side_off_the_plane_links() {
+            for enabled in [false, true] {
+                let (mut ws, ctx, _) = before_a_box(false);
+                ws.settings.auto_constrain = enabled;
+                let (a, b) = (DVec2::new(40.0, 8.0), DVec2::new(45.0, 20.0));
+                ws.session.execute("line", &json!({"a": a.to_array(), "b": b.to_array()})).unwrap();
+                ws.session.selection.clear();
+                frame(&ctx, &mut ws, Vec::new());
+                let (from, to) = (screen(&ws, a), screen(&ws, DVec2::new(20.0, 8.0)) + vec2(3.0, 0.0));
+                drag(&ctx, &mut ws, from, to);
+                let sk = ws.session.active_sketch().unwrap();
+                let end = shapecraft_doc::constraints::points(&sk.entities[0])[0];
+                assert!((end.x - 20.0).abs() < 1e-6, "{enabled}: {end}");
+                assert_eq!((sk.entities.len(), linked_lines(&ws)), (1 + usize::from(enabled), usize::from(enabled)));
+                assert_eq!(held_on(&ws, 0, 0, 1), enabled, "{:?}", sk.constraints);
+                ws.session.execute("undo", &json!({})).unwrap();
+                assert_eq!(ws.session.active_sketch().unwrap().entities, [SketchEntity::Line { a, b }], "{enabled}: one undo");
+                // Dropped elsewhere: nothing comes in.
+                frame(&ctx, &mut ws, Vec::new());
+                let elsewhere = screen(&ws, DVec2::new(60.0, 25.0));
+                drag(&ctx, &mut ws, from, elsewhere);
+                assert_eq!((ws.session.active_sketch().unwrap().entities.len(), linked_lines(&ws)), (1, 0));
+            }
+        }
+
+        #[test]
+        fn hovering_a_side_adds_nothing() {
+            use crate::workspace::tools::Tool;
+            for tool in [Tool::Idle, Tool::Line { first: None, last: None }, Tool::Line { first: Some(DVec2::new(45.0, 20.0)), last: None }]
+            {
+                let (mut ws, ctx, _) = before_a_box(false);
+                ws.tool = tool;
+                let (was, depth) = (ws.session.active_sketch().unwrap().clone(), ws.session.undo_depth());
+                for by in [vec2(3.0, 0.0), vec2(1.0, 2.0), vec2(0.0, 0.0)] {
+                    let snap = snap_near(&mut ws, &ctx, DVec2::new(20.0, 8.0), by);
+                    assert!(snap.off_plane.is_some());
+                }
+                assert_eq!(ws.session.active_sketch().unwrap(), &was);
+                assert_eq!(ws.session.undo_depth(), depth);
+            }
         }
     }
 }

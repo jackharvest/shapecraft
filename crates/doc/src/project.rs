@@ -253,6 +253,10 @@ fn on_body_edge(c: &crate::Constraint) -> bool {
 /// [`on_body_edge`] for a recorded step. Its `holds` are the constraints a drawn line keeps, or the elements a
 /// `constrain` step was given (its `kind` names the constraint).
 fn holds_on_body_edge(e: &crate::LogEntry) -> bool {
+    // (A linked `project` brings a side in as a line held on it.)
+    if e.command == "project" && e.params["linked"] == true {
+        return true;
+    }
     let Some(holds) = e.params["holds"].as_array() else { return false };
     let on = |kind: &str, els: &[&serde_json::Value]| {
         let edge = els.iter().any(|v| v["kind"] == "body_edge");
@@ -1835,6 +1839,8 @@ mod file_ops_tests {
             ("constrain", serde_json::json!({"kind": "angle", "value": 30, "holds": [line, edge]}), 9),
             ("constrain", serde_json::json!({"kind": "parallel", "holds": [line, edge]}), 2),
             ("constrain", serde_json::json!({"kind": "projected", "value": 1}), 2),
+            ("project", serde_json::json!({"edges": [{"body": 1, "edge": 4}], "linked": true, "holds": [edge], "line": 0}), 9),
+            ("project", serde_json::json!({"edges": [{"body": 1, "edge": 4}]}), 2),
         ];
         for (command, params, version) in cases {
             let mut doc = point_locked_doc();

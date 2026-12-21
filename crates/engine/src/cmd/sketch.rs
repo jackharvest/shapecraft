@@ -423,7 +423,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Project",
             shortcut: Some("P"),
             help: "Copy body edges, a face's outline or another sketch's curves into the sketch, flattened onto its plane",
-            params: r#"{"edges": [{"body": id, "edge": n}]?, "faces": [{"body": id, "face": n}]?, "curves": [{"sketch": id, "entity": n} | {"sketch": id, "entities": [n]} | {"sketch": id} (all of them)]? (of other sketches), "sketch": id?}  (default: the selected edges, faces and curves)"#,
+            params: r#"{"edges": [{"body": id, "edge": n}]?, "faces": [{"body": id, "face": n}]?, "curves": [{"sketch": id, "entity": n} | {"sketch": id, "entities": [n]} | {"sketch": id} (all of them)]? (of other sketches), "sketch": id?, "linked": true? (one edge off the plane that shows as a line comes in as a line that follows it, or the one there is is given), "holds", "line", "side" (what a replay uses)}  (default: the selected edges, faces and curves)"#,
             modifies: true,
             enabled: in_sketch,
             run: project,
@@ -2803,6 +2803,9 @@ fn curves_named(s: &Session, v: &Value, out: &mut Vec<(ItemId, u32)>) -> Result<
 
 fn project(s: &mut Session, p: &Params) -> Result<Value> {
     let id = target_sketch(s, p)?;
+    if p.bool_or("linked", false) {
+        return project_linked(s, p, id);
+    }
     let mut edges: Vec<(ItemId, u32)> = Vec::new();
     let mut faces: Vec<(ItemId, u32)> = Vec::new();
     let mut curves: Vec<(ItemId, u32)> = Vec::new();
@@ -2899,4 +2902,27 @@ fn project(s: &mut Session, p: &Params) -> Result<Value> {
         s.log_params = Some(Value::Object(logged));
     }
     Ok(json!({ "sketch": id.0, "entities": entities }))
+}
+
+/// A body's side off the sketch's plane brought in as a linked line, or the one there is: its number.
+fn project_linked(s: &mut Session, p: &Params, id: ItemId) -> Result<Value> {
+    let refuse = |why: &str| EngineError::NotAvailable(why.into());
+    if p.parse::<Vec<Value>>("faces").is_ok_and(|f| !f.is_empty()) {
+        return Err(refuse("a linked projection takes one edge, not a face"));
+    }
+    let edges: Vec<Value> = p.parse("edges")?;
+    let [edge] = edges.as_slice() else { return Err(refuse("a linked projection takes one edge")) };
+    let e = Params::new(edge);
+    let (body, edge) = (e.id("body")?, e.f64("edge")?);
+    // (A whole number from 0 up, so the cast keeps it.)
+    let whole = Some(edge).filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0 && *n < 1e15).map(|n| n as u64);
+    let edge = whole.and_then(|n| u32::try_from(n).ok()).ok_or_else(|| EngineError::BadParams("'edge' must be an edge number".into()))?;
+    if !s.replaying && !crate::links::off_plane(s, id, body, edge) {
+        return Err(refuse("pick a body edge off the sketch's plane"));
+    }
+    let line = crate::links::linked_line(s, p, id, body, edge, None)?;
+    if !s.replaying {
+        crate::links::record_projected(s, p, id, line);
+    }
+    Ok(json!({ "sketch": id.0, "entity": line }))
 }

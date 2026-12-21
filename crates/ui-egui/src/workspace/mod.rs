@@ -190,6 +190,12 @@ pub(crate) const AUTO_ORIENT: &str = "Move Auto-orientation";
 /// The line each body edge shows as on a sketch plane, or none.
 type SideShapes = std::collections::HashMap<(ItemId, u32), Option<shapecraft_doc::EdgeShape>>;
 
+/// The bodies' edges off a sketch plane that show on it as lines, each with how far it lies along the plane's normal.
+pub(crate) type PlaneSides = std::sync::Arc<Vec<(shapecraft_engine::links::BodyEdgeOn, f64)>>;
+
+/// Points of a shape being drawn, each with the body's edge off the sketch plane it was snapped to.
+type SnappedSides = Vec<(glam::DVec2, (ItemId, u32))>;
+
 pub struct Workspace {
     pub session: Session,
     /// The Drawings workspace: the sheet (or why there isn't one) and the history length it was made for.
@@ -329,6 +335,12 @@ pub struct Workspace {
     plane_edges: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<shapecraft_engine::links::BodyEdgeOn>>)>>,
     /// The other shown sketches' key points on it, likewise ([`Workspace::sketch_points_on`]).
     plane_sketch_points: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<viewport::PlanePoint>>)>>,
+    /// The bodies' edges off a sketch plane that show on it as lines, each with how far it lies along the plane's normal,
+    /// and what they were found for ([`Workspace::projected_edges_on`]).
+    plane_sides: std::cell::RefCell<Option<(u64, PlaneSides)>>,
+    /// The points of the shape being drawn that were snapped to a body's edge off the sketch plane, with that edge, and the
+    /// document's content revision they go with ([`Workspace::note_side`]).
+    pub(crate) snapped_sides: (u64, SnappedSides),
     /// The lines that bodies' edges show as on a sketch plane, as far as they were asked for, with what they were found
     /// for ([`Workspace::side_seen`]).
     side_shapes: std::cell::RefCell<(u64, SideShapes)>,
@@ -1030,6 +1042,8 @@ impl Workspace {
             plane_points: Default::default(),
             plane_edges: Default::default(),
             plane_sketch_points: Default::default(),
+            plane_sides: Default::default(),
+            snapped_sides: (0, Vec::new()),
             side_shapes: Default::default(),
             align_dots: Default::default(),
             align_hover: None,

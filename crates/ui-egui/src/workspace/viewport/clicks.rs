@@ -1738,8 +1738,14 @@ impl Workspace {
             Tool::Arc { a, b } => {
                 if let Some(p) = self.sketch_cursor() {
                     match (a, b) {
-                        (None, _) => self.tool = Tool::Arc { a: Some(p), b: None },
-                        (Some(a), None) if a.distance(p) > 1e-6 => self.tool = Tool::Arc { a: Some(a), b: Some(p) },
+                        (None, _) => {
+                            self.note_side(p, true);
+                            self.tool = Tool::Arc { a: Some(p), b: None };
+                        }
+                        (Some(a), None) if a.distance(p) > 1e-6 => {
+                            self.note_side(p, false);
+                            self.tool = Tool::Arc { a: Some(a), b: Some(p) };
+                        }
                         (Some(a), Some(b)) => {
                             if let Some((a, mid, b)) = self.arc_preview(a, Some(b), p) {
                                 self.add_arc(a, mid, b);
@@ -1763,8 +1769,15 @@ impl Workspace {
                     let p = last.map_or(p, |l| self.line_end(l, p));
                     let fixed = self.line_len.take();
                     match last {
-                        None => self.tool = Tool::Line { first: Some(p), last: Some(p) },
+                        None => {
+                            self.note_side(p, true);
+                            self.tool = Tool::Line { first: Some(p), last: Some(p) };
+                        }
                         Some(l) if l.distance(p) > 1e-9 => {
+                            // (An end placed by a typed length is where it lands, not where it was snapped.)
+                            if fixed.is_none() {
+                                self.note_side(p, false);
+                            }
                             if self.add_line(l, p) {
                                 if let Some(len) = fixed {
                                     self.drive("distance", len, |_| 0.0);
