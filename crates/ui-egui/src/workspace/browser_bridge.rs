@@ -66,6 +66,8 @@ struct Local {
     written: Option<PathBuf>,
     /// The project name last told to the bridge.
     told: Option<Option<String>>,
+    /// The pairing request last brought to the person's attention.
+    noticed: Option<u64>,
 }
 
 /// Every frame, at the app's level (a project open or not): runs the bridge while `on`, asks about pairing,
@@ -97,6 +99,10 @@ pub(crate) fn frame(ui: &mut Ui, on: bool, now: f64, mut ws: Option<&mut Workspa
 
     // A browser asking to pair.
     if let Some(ask) = bridge(Bridge::pair_asks).and_then(|v| v.into_iter().next()) {
+        if local(|l| l.noticed.replace(ask.id) != Some(ask.id)) {
+            // The code is to be checked here: come forward (where the system won't allow it, the taskbar button asks).
+            attention(ui.ctx());
+        }
         match pair_card(ui, &ask) {
             Some(true) => {
                 if let Some(Err(e)) = bridge(|b| b.answer(ask.id, true)) {
@@ -183,7 +189,7 @@ pub(crate) fn frame(ui: &mut Ui, on: bool, now: f64, mut ws: Option<&mut Workspa
         let project = w.session.doc.name.clone();
         bridge(|b| b.set_status(sent.id, Status::Done { project: Some(project), title: entry.kept.title.clone() }));
         // The person sent it from the browser to see it here.
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+        attention(ui.ctx());
     } else if ws.is_none() {
         // The project closed while it was copying: it stays in the library.
         for (sent, entry) in local(|l| std::mem::take(&mut l.ready)) {
@@ -191,6 +197,13 @@ pub(crate) fn frame(ui: &mut Ui, on: bool, now: f64, mut ws: Option<&mut Workspa
         }
     }
     toasts
+}
+
+/// Brings the window forward; where the system doesn't let a background app do that (Windows), its taskbar button
+/// flashes instead.
+fn attention(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
 }
 
 fn start(ctx: &egui::Context, now: f64) {
@@ -203,6 +216,12 @@ fn start(ctx: &egui::Context, now: f64) {
         Ok(b) => {
             if local(|l| l.setting_up) {
                 b.open_pairing();
+            }
+            // Refresh the extension's folder, so a browser that loaded it gets this version's files when it restarts
+            // (a few small files: quick enough here).
+            match write_extension() {
+                Ok(dir) => local(|l| l.written = Some(dir)),
+                Err(e) => log::warn!("{e}"),
             }
             if let Ok(mut slot) = BRIDGE.lock() {
                 *slot = Some(b);
@@ -378,6 +397,8 @@ pub(crate) fn control(params: &serde_json::Value) -> Result<serde_json::Value, S
     if params.get("setup").and_then(Value::as_bool) == Some(true) {
         local(|l| l.setting_up = true);
         bridge(Bridge::open_pairing);
+        let dir = write_extension()?;
+        local(|l| l.written = Some(dir));
     }
     if params.get("off").and_then(Value::as_bool) == Some(true) {
         if let Some(Err(e)) = bridge(Bridge::forget_all) {
@@ -407,6 +428,7 @@ pub(crate) fn control(params: &serde_json::Value) -> Result<serde_json::Value, S
         "copying": local(|l| l.copying.len()),
         "waiting": local(|l| l.ready.len()),
         "error": local(|l| l.failed.as_ref().map(|(_, e)| e.clone())),
+        "folder": local(|l| l.written.as_ref().map(|d| d.display().to_string())),
     }))
 }
 
@@ -477,7 +499,7 @@ pub(super) fn section(ws: &mut Workspace, ui: &mut Ui, x: f32, w: f32, mut top: 
                     super::warehouse::reveal_path(&dir);
                     local(|l| l.written = Some(dir));
                 }
-                Err(e) => ws.toast(e),
+                Err(e) => ws.toast(crate::i18n::tr_s(&e)),
             }
         }
         text(&mut y, "2. In Chrome or Edge, open this page (copy it into the address bar):", 12.0, false, Tokens::text());
