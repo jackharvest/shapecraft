@@ -235,10 +235,15 @@ fn import_file(s: &mut Session, p: &Params) -> Result<Value> {
             out["units"] = json!("m");
         }
     }
+    // (A ZIP's units are for the files taken from it.)
+    let kind = out["kind"].as_str().map_or(ext.clone(), str::to_string);
+    // glTF is metres by its spec, but some sites (museum scans) write millimetres in it: units given say so.
+    if matches!(kind.as_str(), "glb" | "gltf") && p.opt_str("units").is_some() {
+        factor /= 1000.0;
+    }
     if factor != 1.0 {
-        let ext = path_param(p, "path")?.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        if !matches!(ext.as_str(), "stl" | "obj") {
-            return Err(EngineError::NotAvailable("only STL and OBJ files take import units (the others carry their own)".into()));
+        if !matches!(kind.as_str(), "stl" | "obj" | "glb" | "gltf") {
+            return Err(EngineError::NotAvailable("only STL, OBJ and glTF files take import units (the others carry their own)".into()));
         }
         let new: Vec<ItemId> = s.doc.bodies.iter().map(|b| b.id).filter(|id| !before.contains(id)).collect();
         for id in new {
@@ -396,6 +401,13 @@ fn import_any(s: &mut Session, p: &Params) -> Result<Value> {
             s.selection.clear();
             Ok(json!({ "bodies": ids.iter().map(|i| i.0).collect::<Vec<_>>(), "folder": folder, "mesh": true }))
         }
+        "glb" | "gltf" => {
+            s.stage("Reading the glTF file…", 0);
+            let bytes = read_capped(&path)?;
+            let parts = formats::read_gltf(&bytes, path.parent()).map_err(bad)?;
+            mesh_parts(s, &path, parts)
+        }
+        "zip" => import_zip(s, p, &path),
         "3mf" => {
             s.stage("Reading the 3MF file…", 0);
             let bytes = read_capped(&path)?;
@@ -663,8 +675,113 @@ fn file_folder(s: &mut Session, path: &std::path::Path, items: &[shapecraft_doc:
 
 const KNOWN_IMPORTS: &[&str] = &[
     "step", "stp", "shapr", "x_t", "x_b", "xmt_txt", "xmt_bin", "sldprt", "prt", "par", "psm", "pwd", "jt", "iges", "igs", "stl", "obj",
-    "3mf", "dxf", "svg",
+    "3mf", "dxf", "svg", "glb", "gltf", "zip",
 ];
+
+/// What's taken from a ZIP, best first: one kind only (all files of the best kind inside, as a download of an
+/// assembly's parts holds them), so a STEP part with an STL copy of it beside it comes in once.
+const ZIP_ORDER: &[&[&str]] =
+    &[&["step", "stp"], &["x_t", "x_b"], &["sldprt"], &["iges", "igs"], &["3mf"], &["glb", "gltf"], &["obj"], &["stl"], &["dxf", "svg"]];
+
+/// Most files taken from one ZIP, and most bytes unpacked from it.
+const ZIP_MOST_FILES: usize = 200;
+const ZIP_MOST_BYTES: u64 = 4 << 30;
+
+/// A ZIP of models (as model sites hand them out): unpacked into a folder of its own under the temporary folder
+/// (the file itself is never written), then every file of the best kind inside is imported.
+fn import_zip(s: &mut Session, p: &Params, path: &std::path::Path) -> Result<Value> {
+    s.stage("Unpacking the ZIP file…", 0);
+    let bad = |e: String| EngineError::BadParams(e);
+    let file = File::open(path).map_err(|e| bad(format!("couldn't read {}: {e}", path.display())))?;
+    let mut zip =
+        zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|_| bad("that isn't a ZIP file ShapeCraft can open".into()))?;
+    let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = std::env::temp_dir().join("shapecraft-unzipped").join(format!("{stamp}"));
+    let mut found: Vec<(usize, std::path::PathBuf)> = Vec::new();
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let Ok(mut entry) = zip.by_index(i) else { continue };
+        // (Only names that stay inside the folder: no "../", no absolute paths.)
+        let Some(rel) = entry.enclosed_name() else { continue };
+        if entry.is_dir() || rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with("__MACOSX")) {
+            continue;
+        }
+        let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        // A glTF's buffers and textures come along with it.
+        let rank = ZIP_ORDER.iter().position(|k| k.contains(&ext.as_str()));
+        if rank.is_none() && !matches!(ext.as_str(), "bin" | "mtl") {
+            continue;
+        }
+        total = total.saturating_add(entry.size());
+        if total > ZIP_MOST_BYTES {
+            return Err(bad(format!("{stem} unpacks to more than 4 GB")));
+        }
+        let out = dir.join(&rel);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| bad(format!("couldn't unpack {stem}: {e}")))?;
+        }
+        let mut f = File::create(&out).map_err(|e| bad(format!("couldn't unpack {stem}: {e}")))?;
+        std::io::copy(&mut std::io::Read::take(&mut entry, ZIP_MOST_BYTES), &mut f)
+            .map_err(|e| bad(format!("couldn't unpack {stem}: {e}")))?;
+        if let Some(r) = rank {
+            found.push((r, out));
+        }
+    }
+    let Some(best) = found.iter().map(|(r, _)| *r).min() else {
+        return Err(EngineError::NotAvailable(format!("{stem} holds no files ShapeCraft can import")));
+    };
+    let mut files: Vec<std::path::PathBuf> = found.into_iter().filter(|(r, _)| *r == best).map(|(_, f)| f).collect();
+    files.sort();
+    files.truncate(ZIP_MOST_FILES);
+    let mut bodies = Vec::new();
+    let mut sketches = Vec::new();
+    let mut folders = Vec::new();
+    let mut errors = Vec::new();
+    let mut mesh = false;
+    for f in &files {
+        let mut params = p.all().clone();
+        params["path"] = json!(f.to_string_lossy());
+        match import_any(s, &Params::new(&params)) {
+            Ok(v) => {
+                bodies.extend(v["bodies"].as_array().into_iter().flatten().cloned());
+                sketches.extend(v["sketch"].as_u64());
+                folders.extend(v["folder"].as_u64());
+                mesh |= v["mesh"].as_bool().unwrap_or(false);
+            }
+            Err(e) => errors.push(format!("{}: {e}", f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
+        }
+    }
+    if bodies.is_empty() && sketches.is_empty() {
+        return Err(bad(errors.into_iter().next().unwrap_or_else(|| format!("nothing in {stem} could be imported"))));
+    }
+    let kind = files.first().and_then(|f| f.extension()).map(|e| e.to_string_lossy().to_ascii_lowercase());
+    Ok(json!({ "bodies": bodies, "folder": folders.first(), "folders": folders, "sketches": sketches, "mesh": mesh,
+               "files": files.len(), "failed": errors, "kind": kind }))
+}
+
+/// Mesh parts as mesh bodies in a folder named after the file, each named and coloured as the file has it.
+fn mesh_parts(s: &mut Session, path: &std::path::Path, parts: Vec<formats::Part>) -> Result<Value> {
+    s.stage("Adding the parts…", parts.len() as u64);
+    let mut ids = Vec::new();
+    for part in parts {
+        s.progress_step();
+        let (pts, idx) = formats::weld(&part.points, &part.triangles);
+        let Some(facets) = shapecraft_doc::Facets::new(pts, &idx) else { continue };
+        let name = part.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("Mesh body {:02}", ids.len() + 1));
+        let id = crate::cmd::model::add_mesh_body(s, facets, name)?;
+        if let (Some(color), Some(b)) = (part.color, s.doc.body_mut(id)) {
+            b.appearance = Some(shapecraft_doc::Appearance { name: "Imported Color".into(), color, ..Default::default() });
+        }
+        ids.push(id);
+    }
+    if ids.is_empty() {
+        return Err(EngineError::BadParams(format!("{} has no usable triangles", path.display())));
+    }
+    let folder = file_folder(s, path, &ids);
+    s.selection.clear();
+    Ok(json!({ "bodies": ids.iter().map(|i| i.0).collect::<Vec<_>>(), "folder": folder, "mesh": true }))
+}
 
 /// The import kind of a file from its first bytes: a Shapr3D project (a ZIP holding `workspace`), Parasolid
 /// (binary "PS", or the text header), STEP or IGES.

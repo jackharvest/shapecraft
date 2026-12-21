@@ -320,3 +320,55 @@ fn a_mesh_moved_by_its_folder_stays_put_when_a_later_sketch_opens() {
         s.doc.history.iter().map(|h| (&h.label, &h.error)).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_zip_brings_in_every_file_of_its_best_kind() {
+    use std::io::Write;
+    let d = dir("zip");
+    let a = std::fs::read(cube_stl(&d, "a.stl", [0.0; 3])).unwrap();
+    let b = std::fs::read(cube_stl(&d, "b.stl", [20.0, 0.0, 0.0])).unwrap();
+    let path = d.join("parts.zip");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, bytes) in [("parts/a.stl", &a[..]), ("parts/b.stl", &b[..]), ("README.txt", b"hello"), ("../evil.stl", &a[..])] {
+        z.start_file(name, opts).unwrap();
+        z.write_all(bytes).unwrap();
+    }
+    z.finish().unwrap();
+    let mut s = session();
+    let before = s.doc.bodies.len();
+    let out = s.execute("import_file", &json!({"path": path.to_string_lossy()})).unwrap().value;
+    // The two parts inside (the one naming a place outside the folder is skipped), the zip itself untouched.
+    assert_eq!(out["files"], 2, "{out}");
+    assert_eq!(s.doc.bodies.len(), before + 2);
+    assert!(std::fs::metadata(&path).unwrap().len() > 0);
+    assert!(!d.parent().unwrap().join("evil.stl").exists());
+}
+
+/// Real downloads (SHAPECRAFT_REAL_MODELS = a folder of them): each imports and says what it made.
+#[test]
+#[ignore]
+fn real_model_downloads_import() {
+    let Ok(dir) = std::env::var("SHAPECRAFT_REAL_MODELS") else { return };
+    for f in std::fs::read_dir(dir).unwrap().flatten() {
+        let mut s = session();
+        let t = std::time::Instant::now();
+        let out = s.execute("import_file", &json!({"path": f.path().to_string_lossy()}));
+        let boxed = s
+            .doc
+            .bodies
+            .iter()
+            .filter_map(|b| crate::cmd::model::body_box(&s, b).ok())
+            .fold(None, |acc: Option<(glam::DVec3, glam::DVec3)>, bx| {
+                Some(acc.map_or((bx.min, bx.max), |(l, h)| (l.min(bx.min), h.max(bx.max))))
+            });
+        println!(
+            "{:?}: {:?} bodies={} box={:?} {:.1}s",
+            f.file_name(),
+            out.as_ref().map(|o| o.value.get("files").cloned()).map_err(|e| e.to_string()),
+            s.doc.bodies.len(),
+            boxed.map(|(l, h)| h - l),
+            t.elapsed().as_secs_f32()
+        );
+    }
+}
