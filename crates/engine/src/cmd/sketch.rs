@@ -219,7 +219,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Tie the selected sketch elements together; the sketch keeps it from then on",
-            params: r#"{"kind": "parallel"|"perpendicular"|"tangent"|"coincident"|"midpoint"|"concentric"|"horizontal_vertical"|"equal"|"symmetry"|"lock"|"distance"|"radius"|"angle"|"point_distance"|"offset", "sketch": id?, "entities": [n]? (default: the selected elements, in selection order; symmetry takes two elements and then the axis line; with one selected body edge on the sketch plane and one sketch element, concentric, tangent, equal, parallel, perpendicular and coincident hold that edge still), "value": n? (dimensions; offset: the new distance of the offset that "entities" is a copy in), "along": "absolute"|"horizontal"|"vertical"? (distance), "elements": [{"kind": "point", "entity", "index"}, {"kind": "point"|"segment", …}]? (point_distance; default: the picked points, then a picked line; or two parallel lines, which it keeps parallel; horizontal_vertical with two points lines them up; lock: "elements" gives the points to hold where they are, besides the curves in "entities", which default to the selected ones)}"#,
+            params: r#"{"kind": "parallel"|"perpendicular"|"tangent"|"coincident"|"midpoint"|"concentric"|"horizontal_vertical"|"equal"|"symmetry"|"lock"|"distance"|"radius"|"angle"|"point_distance"|"offset", "sketch": id?, "entities": [n]? (default: the selected elements, in selection order; symmetry takes two elements and then the axis line; with one selected body edge on the sketch plane and one sketch element, concentric, tangent, equal, parallel, perpendicular and coincident hold that edge still), "value": n? (dimensions; offset: the new distance of the offset that "entities" is a copy in), "along": "absolute"|"horizontal"|"vertical"? (distance), "elements": [{"kind": "point", "entity", "index"}, {"kind": "point"|"segment", …}]? (point_distance; default: the picked points, then a picked line; or two parallel lines, which it keeps parallel; one of the two can be a body edge that shows as a line on the sketch plane: one off the plane comes in as a line that follows it; horizontal_vertical with two points lines them up; lock: "elements" gives the points to hold where they are, besides the curves in "entities", which default to the selected ones)}"#,
             modifies: true,
             enabled: in_sketch,
             run: constrain,
@@ -839,15 +839,22 @@ fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
 
 fn constrain(s: &mut Session, p: &Params) -> Result<Value> {
     let id = target_sketch(s, p)?;
+    crate::links::line_again(s, p, id)?;
+    let was = s.doc.sketch(id).filter(|_| s.replaying).cloned();
+    s.adding = None;
     let before = crate::links::start_where_left(s, p, id);
     let added = add_constraint(s, p);
-    match before {
+    let added = match before {
         // It may not fit any more from where the curves were left, but from where they are now.
         Some(entities) if added.is_err() => {
             s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?.entities = entities;
             add_constraint(s, p)
         }
         _ => added,
+    };
+    match was {
+        Some(was) => crate::links::settled(s, p, was, added),
+        None => added,
     }
 }
 
@@ -1303,10 +1310,12 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
 }
 
 /// A driving distance from a point: to another point (aligned) or square to a straight line; or
-/// between two parallel lines, kept parallel from then on. The elements come from `elements` or the selection (picked
+/// between two parallel lines, kept parallel from then on. One of the two can be a body's edge that shows as a line on the
+/// sketch's plane: one off the plane comes in as a linked line. The elements come from `elements` or the selection (picked
 /// points, then picked lines); the second one moves to meet the value, the first holds still.
 fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
-    use shapecraft_doc::constraints::{Element, keeps_gap, line_gap};
+    use shapecraft_doc::EdgeShape;
+    use shapecraft_doc::constraints::{Element, keeps_gap, line_gap, projected_lines, segment_of, solve};
     let id = target_sketch(s, p)?;
     let value = p.f64("value")?;
     if !(value.is_finite() && value > 1e-9 && value < 1e9) {
@@ -1321,30 +1330,44 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
         let pts = picked_points(s, p)?.into_iter();
         let lines = s.selection.iter().filter_map(|pk| match *pk {
             Pick::SketchEntity { sketch, entity } if sketch == id => Some(Element::Segment { entity, index: 0 }),
-            Pick::Edge { body, edge } => crate::links::dimension_edge(s, id, body, edge),
+            // (Its shape is read below.)
+            Pick::Edge { body, edge } => Some(Element::BodyEdge { body, edge, shape: EdgeShape::Line([0; 4]) }),
             _ => None,
         });
         pts.chain(lines).collect()
     };
+    let is_point = |e: &Element| matches!(e, Element::Point { .. } | Element::Origin { .. } | Element::Center { .. });
+    let kept = |s: &Session, a, b| {
+        s.doc
+            .sketch(id)
+            .is_some_and(|sk| sk.constraints.iter().any(|c| matches!(*c, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b))))
+    };
+    // A side off the plane: the distance runs to its linked line, which holds still.
+    let (els, linked) = match els[..] {
+        [a, b @ Element::BodyEdge { body, edge, .. }] | [b @ Element::BodyEdge { body, edge, .. }, a]
+            if if recorded { p.has("line") } else { !kept(s, a, b) && crate::links::off_plane(s, id, body, edge) } =>
+        {
+            let line = crate::links::linked_line(s, p, id, body, edge, Some(a))?;
+            let side = Element::Segment { entity: line, index: 0 };
+            (if is_point(&a) { vec![a, side] } else { vec![side, a] }, Some((a, line)))
+        }
+        _ => (els, None),
+    };
     let body_distance = match els[..] {
-        [a @ Element::Segment { .. }, b @ Element::BodyEdge { body, edge, .. }]
-        | [b @ Element::BodyEdge { body, edge, .. }, a @ Element::Segment { .. }] => {
-            let kept = || {
-                s.doc.sketch(id).is_some_and(|sk| {
-                    sk.constraints.iter().any(|c| matches!(*c, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b)))
-                })
-            };
+        [a, b @ Element::BodyEdge { body, edge, .. }] | [b @ Element::BodyEdge { body, edge, .. }, a]
+            if is_point(&a) || matches!(a, Element::Segment { .. }) =>
+        {
             let current = if recorded {
                 (!s.links_off).then(|| crate::links::now(s, id, b)).flatten()
-            } else if p.has("elements") && !kept() {
+            } else if !kept(s, a, b) {
                 crate::links::dimension_edge(s, id, body, edge)
             } else {
                 Some(b)
             };
             match current {
-                Some(b @ Element::BodyEdge { shape: shapecraft_doc::EdgeShape::Line(_), .. }) => Some((a, b)),
+                Some(b @ Element::BodyEdge { shape: EdgeShape::Line(_), .. }) => Some((a, b)),
                 _ if recorded => return Ok(json!({ "kind": "Distance" })),
-                _ => return Err(EngineError::NotAvailable("pick a straight body edge on the sketch plane".into())),
+                _ => return Err(EngineError::NotAvailable("pick a straight body edge".into())),
             }
         }
         _ => None,
@@ -1355,7 +1378,9 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
     let same = |o: &Constraint, a, b| matches!(*o, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b) || (x, y) == (b, a));
     let is_kept = |a, b| sketch.constraints.iter().any(|o| same(o, a, b));
     let (a, b) = match (body_distance, els.as_slice()) {
-        (Some((a, b)), _) if ok_line(&a) && (recorded || line_gap(&sketch.entities, a, b).is_some() || is_kept(a, b)) => (a, b),
+        (Some((a, b)), _) if ok_point(&a) || (ok_line(&a) && (recorded || line_gap(&sketch.entities, a, b).is_some() || is_kept(a, b))) => {
+            (a, b)
+        }
         (None, &[a, b]) if ok_point(&a) && (ok_point(&b) || ok_line(&b)) && a != b => (a, b),
         // A distance kept between two lines can be typed again even if they have turned: it makes them parallel.
         (None, &[a, b]) if ok_line(&a) && ok_line(&b) && a != b && (line_gap(&sketch.entities, a, b).is_some() || is_kept(a, b)) => (a, b),
@@ -1363,6 +1388,7 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
     };
     let between_sketch_lines = ok_line(&a) && ok_line(&b);
     let c = keep_place(sketch, Constraint::PointDistance { a, b, value, spot: None });
+    s.adding = Some(c.clone());
     sketch.constraints.retain(|o| !same(o, a, b));
     let mut all = sketch.constraints.clone();
     if between_sketch_lines {
@@ -1373,14 +1399,31 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
         }
     }
     all.push(c);
-    let pinned = if b.on_body() { BTreeSet::new() } else { pinned_curves(&[a], &[b]) };
-    let solved = solve_added(&sketch.entities, &all, &pinned)
+    // A linked line holds still, whichever of the two it is.
+    let mut on_side = projected_lines(&all);
+    on_side.extend(linked.map(|(_, line)| line));
+    on_side.retain(|line| [a, b].iter().any(|e| e.curves().contains(line)));
+    let to_side = b.on_body() || !on_side.is_empty();
+    let pinned = if to_side { on_side } else { pinned_curves(&[a], &[b]) };
+    // An arc goes to a side as it is, for as long as nothing else holds it.
+    let whole_arc = || {
+        let moved = crate::links::arc_moved(sketch, a, segment_of(&sketch.entities, b)?, value)?;
+        solve(&moved, &all, &pinned.iter().copied().chain(a.curves()).collect())
+    };
+    let solved = to_side
+        .then(whole_arc)
+        .flatten()
+        .or_else(|| solve_added(&sketch.entities, &all, &pinned))
         .ok_or_else(|| EngineError::NotAvailable("Distance can't be added: it conflicts with the sketch's other constraints".into()))?;
     sketch.entities = solved;
     sketch.constraints = all;
     let index = sketch.constraints.len() - 1;
-    if b.on_body() && !s.replaying {
-        crate::links::record_dimension(s, p, a, b);
+    if !s.replaying {
+        match linked {
+            Some((a, line)) => crate::links::record_linked(s, p, id, a, line),
+            None if b.on_body() => crate::links::record_dimension(s, p, a, b),
+            None => {}
+        }
     }
     Ok(json!({ "constraint": index, "kind": "Distance" }))
 }
@@ -1520,19 +1563,30 @@ fn delete_constraint(s: &mut Session, p: &Params) -> Result<Value> {
         None
     };
     let no_sketch = || EngineError::BadParams(format!("no sketch {}", id.0));
-    let index = if let Some(dimension) = dimension {
+    if s.replaying {
+        let was = p.raw("was").and_then(|was| serde_json::from_value(was.clone()).ok());
+        if let Some(gone) = dimension.as_ref().or(was.as_ref()) {
+            crate::links::settle(s, id, gone);
+        }
+    }
+    let on_edge = dimension.as_ref().is_some_and(Constraint::on_body);
+    let index = if s.replaying && on_edge && (p.has("holds") || p.has("was")) {
+        // Found by its edge, wherever that is now.
+        crate::links::to_delete(s, p, id, -1.0)?
+    } else if let Some(dimension) = dimension {
         match s.doc.sketch(id).ok_or_else(no_sketch)?.constraints.iter().position(|c| c.same_dimension(&dimension)) {
-            Some(index) => index,
+            Some(index) if on_edge => crate::links::to_delete(s, p, id, index as f64)?,
+            Some(index) => Some(index),
             None if s.replaying => return Ok(json!({})),
             None => return Err(EngineError::BadParams("there's no such dimension".into())),
         }
     } else {
         // By its place in the list; a link to a body is found again by its end on a rebuild.
         let index = p.f64("index")?;
-        match crate::links::to_delete(s, p, id, index)? {
-            Some(index) => index,
-            None => return Ok(json!({"constraints": s.doc.sketch(id).ok_or_else(no_sketch)?.constraints.len()})),
-        }
+        crate::links::to_delete(s, p, id, index)?
+    };
+    let Some(index) = index else {
+        return Ok(json!({"constraints": s.doc.sketch(id).ok_or_else(no_sketch)?.constraints.len()}));
     };
     let sketch = s.doc.sketch_mut(id).ok_or_else(no_sketch)?;
     sketch.constraints.remove(index);
@@ -1908,6 +1962,7 @@ fn trim(s: &mut Session, p: &Params) -> Result<Value> {
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     let trimmed = shapecraft_doc::sketch_ops::trim(&sketch.entities, entity as usize, glam::DVec2::from_array(at))
         .map_err(|m| EngineError::NotAvailable(m.into()))?;
+    crate::links::renumber(&mut s.left_out, |c| trimmed.renamed(&sketch.entities, c));
     sketch.constraints = trimmed.constraints(&sketch.entities, &sketch.constraints);
     sketch.construction = trimmed.construction(&sketch.construction);
     let kept = trimmed.kept();

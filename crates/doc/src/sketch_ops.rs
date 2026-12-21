@@ -400,6 +400,12 @@ impl Trimmed {
         (!left.is_empty()).then(|| Constraint::Offset { pairs: left, value: *value, at: spot.unwrap_or_default() })
     }
 
+    /// A constraint on the old curves that doesn't hold, by its elements alone: `None` when one of them is cut away.
+    pub fn renamed(&self, old: &[SketchEntity], c: &Constraint) -> Option<Constraint> {
+        let now = |el| self.elements_now(self.element_in_whole(el, old)?).first().copied();
+        c.with_elements(&c.elements().into_iter().map(now).collect::<Option<Vec<_>>>()?)
+    }
+
     /// The constraints on the old curves, carried over to the new ones: every one that still holds on what is left.
     /// The ends that were cut away and the sizes the cut changed go; without this the solver would pull the
     /// neighbours after a cut end (#90).

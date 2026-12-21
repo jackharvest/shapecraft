@@ -376,6 +376,11 @@ pub enum Constraint {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spot: Option<LineSpot>,
     },
+    /// A sketch line (`a`) lying end on end on a body's straight edge (`b`), holding its projection on the plane.
+    Projected {
+        a: Element,
+        b: Element,
+    },
     /// A driving dimension: curves and their copies, all the same distance apart.
     Offset {
         pairs: Vec<OffsetPair>,
@@ -398,6 +403,7 @@ impl Constraint {
             | Constraint::Concentric { a, b }
             | Constraint::Tangent { a, b, .. }
             | Constraint::Angle { a, b, .. }
+            | Constraint::Projected { a, b }
             | Constraint::PointDistance { a, b, .. } => vec![a, b],
             Constraint::Symmetric { a, b, axis } => vec![a, b, axis],
             Constraint::Lock { entity } => vec![Element::Curve { entity }],
@@ -438,6 +444,7 @@ impl Constraint {
             Constraint::Radius { value, spot, .. } => Constraint::Radius { a: el(0)?, value, spot },
             Constraint::Angle { value, spot, .. } => Constraint::Angle { a: el(0)?, b: el(1)?, value, spot },
             Constraint::PointDistance { value, spot, .. } => Constraint::PointDistance { a: el(0)?, b: el(1)?, value, spot },
+            Constraint::Projected { .. } => Constraint::Projected { a: el(0)?, b: el(1)? },
             Constraint::Offset { ref pairs, value, at } => {
                 let moved = |(i, p): (usize, &OffsetPair)| Some(OffsetPair { source: el(2 * i)?, copy: el(2 * i + 1)?, ..*p });
                 Constraint::Offset { pairs: pairs.iter().enumerate().map(moved).collect::<Option<_>>()?, value, at }
@@ -468,6 +475,7 @@ impl Constraint {
             Constraint::Radius { a, value, spot } => Constraint::Radius { a: m(a)?, value, spot },
             Constraint::Angle { a, b, value, spot } => Constraint::Angle { a: m(a)?, b: m(b)?, value, spot },
             Constraint::PointDistance { a, b, value, spot } => Constraint::PointDistance { a: m(a)?, b: m(b)?, value, spot },
+            Constraint::Projected { a, b } => Constraint::Projected { a: m(a)?, b: m(b)? },
             Constraint::Offset { ref pairs, value, at } => {
                 let mut left = Vec::new();
                 let mut spot = OffsetSpot::default();
@@ -505,6 +513,7 @@ impl Constraint {
             Constraint::Angle { .. } => "Angle",
             Constraint::PointDistance { .. } => "Distance",
             Constraint::Offset { .. } => "Offset",
+            Constraint::Projected { .. } => "Projected",
         }
     }
 
@@ -1215,6 +1224,13 @@ pub fn keeps_gap(es: &[SketchEntity], c: &Constraint, a: Element, b: Element) ->
     lines && ((on(a) && to == b) || (on(b) && to == a))
 }
 
+/// The sketch lines held on a body's edge (see [`Constraint::Projected`]), by entity number.
+pub fn projected_lines(cs: &[Constraint]) -> BTreeSet<u32> {
+    cs.iter()
+        .filter_map(|c| if let Constraint::Projected { a: Element::Segment { entity, .. }, .. } = c { Some(*entity) } else { None })
+        .collect()
+}
+
 /// How far from holding a constraint is, as lengths (zero when it holds). `None` if its elements are missing.
 pub fn residuals(es: &[SketchEntity], c: &Constraint) -> Option<Vec<f64>> {
     Some(match *c {
@@ -1328,14 +1344,22 @@ pub fn residuals(es: &[SketchEntity], c: &Constraint) -> Option<Vec<f64>> {
             let p = point_of(es, a)?;
             match b {
                 Element::BodyEdge { .. } => {
-                    let (start, end) = segment_of(es, a)?;
                     let edge = segment_of(es, b)?;
-                    let (d0, d1) = (line_distance(start, edge), line_distance(end, edge));
-                    vec![((d0 + d1) / 2.0).abs() - value, d1 - d0]
+                    match segment_of(es, a) {
+                        Some((start, end)) => {
+                            let (d0, d1) = (line_distance(start, edge), line_distance(end, edge));
+                            vec![((d0 + d1) / 2.0).abs() - value, d1 - d0]
+                        }
+                        None => vec![line_distance(p, edge).abs() - value],
+                    }
                 }
                 Element::Segment { .. } => vec![line_distance(p, segment_of(es, b)?).abs() - value],
                 _ => vec![p.distance(point_of(es, b)?) - value],
             }
+        }
+        Constraint::Projected { a, b } => {
+            let (s, t) = (segment_of(es, a)?, segment_of(es, b)?);
+            vec![s.0.x - t.0.x, s.0.y - t.0.y, s.1.x - t.1.x, s.1.y - t.1.y]
         }
         Constraint::Offset { ref pairs, value, .. } => {
             let mut out = Vec::with_capacity(pairs.len() * 4);
@@ -3444,5 +3468,57 @@ mod lock_point_tests {
         let cs = vec![lock_point(&es, end(0, 0)).unwrap()];
         assert!(group_move(&es, &cs, &[0].into(), DVec2::new(1.0, 1.0)).is_none());
         assert!(group_move(&es, &cs, &[1].into(), DVec2::new(1.0, 1.0)).is_some());
+    }
+
+    fn x_axis_edge() -> Element {
+        let shape = EdgeShape::of(&SketchEntity::Line { a: DVec2::ZERO, b: DVec2::new(50.0, 0.0) }).unwrap();
+        Element::BodyEdge { body: ItemId(1), edge: 2, shape }
+    }
+
+    #[test]
+    fn a_projected_line_goes_where_its_edge_is() {
+        let es = vec![line((1.0, 2.0), (30.0, 5.0))];
+        let cs = vec![Constraint::Projected { a: side(0), b: x_axis_edge() }];
+        let out = solve(&es, &cs, &BTreeSet::new()).unwrap();
+        assert!(point_of(&out, end(0, 0)).unwrap().distance(DVec2::ZERO) < 1e-6);
+        assert!(point_of(&out, end(0, 1)).unwrap().distance(DVec2::new(50.0, 0.0)) < 1e-6);
+        assert_eq!(fully_defined(&es, &cs), [true]);
+        assert_eq!(cs[0].label(), "Projected");
+    }
+
+    #[test]
+    fn a_point_keeps_its_distance_from_a_body_edge() {
+        let es = vec![SketchEntity::Circle { center: DVec2::new(30.0, 7.0), radius: 3.0 }];
+        let c = Constraint::PointDistance { a: Element::Curve { entity: 0 }, b: x_axis_edge(), value: 12.0, spot: None };
+        let out = solve(&es, &[c], &BTreeSet::new()).unwrap();
+        let center = point_of(&out, Element::Curve { entity: 0 }).unwrap();
+        assert!((center.y - 12.0).abs() < 1e-6 && (center.x - 30.0).abs() < 1e-6, "{center:?}");
+        // A line's distance to an edge still has its two residuals.
+        let es = vec![line((0.0, 3.0), (10.0, 5.0))];
+        let c = Constraint::PointDistance { a: side(0), b: x_axis_edge(), value: 12.0, spot: None };
+        assert_eq!(residuals(&es, &c).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_projected_line_does_not_move() {
+        let es = vec![line((1.0, 2.0), (30.0, 5.0)), line((0.0, 20.0), (50.0, 20.0))];
+        let cs = vec![
+            Constraint::Projected { a: side(0), b: x_axis_edge() },
+            Constraint::PointDistance { a: side(1), b: side(0), value: 12.0, spot: None },
+        ];
+        let out = solve(&es, &cs, &BTreeSet::new()).unwrap();
+        assert!(point_of(&out, end(0, 0)).unwrap().distance(DVec2::ZERO) < 1e-6);
+        assert!(point_of(&out, end(0, 1)).unwrap().distance(DVec2::new(50.0, 0.0)) < 1e-6);
+        assert!((point_of(&out, end(1, 0)).unwrap().y.abs() - 12.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_projected_line_keeps_its_number_through_remapped() {
+        let c = Constraint::Projected { a: side(1), b: x_axis_edge() };
+        let after_delete = |e: u32| e.checked_sub(1);
+        assert_eq!(c.remapped(&after_delete), Some(Constraint::Projected { a: side(0), b: x_axis_edge() }));
+        assert_eq!(c.entities(), BTreeSet::from([1]));
+        assert!(c.remapped(&|e| (e != 1).then_some(e)).is_none(), "dropped with its line");
+        assert_eq!(projected_lines(&[c, Constraint::Horizontal { a: side(3) }]), BTreeSet::from([1]));
     }
 }

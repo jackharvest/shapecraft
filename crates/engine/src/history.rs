@@ -656,7 +656,7 @@ impl Session {
             .sketch
             .filter(|_| step.kind == "sketch")
             .ok_or_else(|| EngineError::BadParams(format!("{} isn't a sketch", step.label)))?;
-        if step.suppressed || step.error.is_some() {
+        if !step.in_model() {
             return Err(EngineError::NotAvailable(format!("{} isn't in the model (it's suppressed or failed)", step.label)));
         }
         if index + 1 < steps.len() {
@@ -789,7 +789,7 @@ impl Session {
             }
             _ => return None,
         };
-        let open = |h: &HistoryStep| h.kind == "sketch" && h.sketch == Some(sketch) && !h.suppressed && h.error.is_none();
+        let open = |h: &HistoryStep| h.kind == "sketch" && h.sketch == Some(sketch) && h.in_model();
         let step = self.all_steps().iter().position(open)?;
         (self.active_sketch != Some(sketch)).then_some((sketch, step))
     }
@@ -875,14 +875,15 @@ impl Session {
     /// step after an import then needn't read its file again).
     pub(crate) fn keep_replayed(&mut self) {
         let n = self.doc.history.len();
-        let Some(step) = self.doc.history.last() else { return };
+        // (A step that reports an error is run again by the next rebuild: the command may have settled it.)
+        let Some(step) = self.doc.history.last().filter(|h| h.error.is_none()) else { return };
         if self.editing_past() || n > REPLAYS_KEPT || self.replayed.len() + 1 < n {
             return;
         }
         let root = replay_root(&self.doc);
         let mut kept: Vec<Replayed> = self.replayed.iter().take(n - 1).cloned().collect();
         let key = step_key(kept.last().map_or(root, |r| r.key), step);
-        kept.push(Replayed { key, doc: self.doc.clone(), active_sketch: self.active_sketch, error: None, ids: step.ids });
+        kept.push(Replayed { key, doc: self.doc.clone(), active_sketch: self.active_sketch, error: None, partial: false, ids: step.ids });
         self.replayed = std::sync::Arc::new(kept);
     }
 
@@ -910,7 +911,7 @@ impl Session {
             if k != was.key {
                 break;
             }
-            step.error = was.error.clone();
+            (step.error, step.partial) = (was.error.clone(), was.partial);
             step.ids = was.ids;
             key = k;
             kept.push(was.clone());
@@ -923,11 +924,12 @@ impl Session {
         let mut high = fresh.doc.next_id();
         let mut names = fresh.doc.name_counters();
         for step in &mut steps[kept.len()..] {
-            step.error = None;
+            (step.error, step.partial) = (None, false);
             // (Unless an item made upstream took them meanwhile: then from the next free id, as usual.)
             let own = step.first_id > 0 && fresh.doc.ids_free(step.first_id, step.ids.max(step.first_id + 1));
             fresh.doc.set_next_id(if own { step.first_id } else { high });
             fresh.doc.set_name_counters(step.first_counters.filter(|_| own).unwrap_or(names));
+            let mut ran = false;
             if !step.suppressed {
                 // A sketch step on a face saved before it kept its plane (#112): take it from the sketch as it stands.
                 if let (Some(sk), Some(e)) = (step.sketch.and_then(|k| self.doc.sketch(k)), step.entries.first_mut())
@@ -939,17 +941,19 @@ impl Session {
                     let v = |d: glam::DVec3| [d.x, d.y, d.z];
                     obj.insert("at".into(), serde_json::json!({"origin": v(sk.plane.origin), "x": v(sk.plane.x), "y": v(sk.plane.y)}));
                 }
-                if let Err(err) = fresh.run_step(step) {
-                    step.error = Some(err.to_string());
-                }
+                let done = fresh.run_step(step);
+                ran = done.is_ok();
+                let left_out = std::mem::take(&mut fresh.left_out).into_iter().next();
+                step.partial = ran && left_out.is_some();
+                step.error = done.map_or_else(|e| Some(e.to_string()), |()| left_out.map(|l| l.why));
             }
-            if step.error.is_none() && !step.suppressed {
+            if ran {
                 step.ids = step.ids.max(fresh.doc.next_id());
             }
             fresh.doc.reserve_ids(step.ids);
             high = high.max(fresh.doc.next_id());
             let now = fresh.doc.name_counters();
-            if step.error.is_none() && !step.suppressed {
+            if ran {
                 step.counters = Some(now);
             }
             names = std::array::from_fn(|k| names[k].max(now[k]));
@@ -961,6 +965,7 @@ impl Session {
                     doc: fresh.doc.clone(),
                     active_sketch: fresh.active_sketch,
                     error: step.error.clone(),
+                    partial: step.partial,
                     ids: step.ids,
                 });
             }
@@ -1001,6 +1006,7 @@ pub(crate) struct Replayed {
     doc: shapecraft_doc::Document,
     active_sketch: Option<ItemId>,
     error: Option<String>,
+    partial: bool,
     ids: u64,
 }
 
@@ -1089,7 +1095,7 @@ impl Session {
             // By the display mesh, which every change makes anew (a mesh body's shape is empty and never changes).
             let before: std::collections::HashMap<ItemId, std::sync::Arc<shapecraft_kernel::Mesh>> =
                 fresh.doc.bodies.iter().map(|b| (b.id, b.mesh.clone())).collect();
-            if !step.suppressed && step.error.is_none() {
+            if step.in_model() {
                 // The steps were remapped by the replay that recorded them: only sketch links need finding again.
                 if has_links(step) {
                     fresh.run_step(&mut step.clone()).ok()?;
@@ -1202,6 +1208,7 @@ impl Session {
     fn run_entries(&mut self, step: &mut HistoryStep) -> Result<()> {
         // (What a feature uses a sketch for doesn't depend on the sketch's links.)
         let in_sketch = step.sketch.is_some() || feature(&step.kind).is_none();
+        self.left_out.clear();
         for e in &mut step.entries {
             // Faces and edges are numbered afresh by every change upstream: point the step at the ones that
             // look like what it picked, and remember them as they are now.

@@ -697,9 +697,12 @@ pub struct HistoryStep {
     /// Suppressed steps are skipped when the model is rebuilt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
-    /// Why the step failed the last time the model was rebuilt (it was skipped).
+    /// Why the step failed the last time the model was rebuilt (it was skipped, unless it's `partial`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The step is in the model all the same: `error` says why a constraint of its sketch was left out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     /// The document's next id once the step ran, so a skipped step leaves the ids of the steps after it alone.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ids: u64,
@@ -721,6 +724,13 @@ pub struct HistoryStep {
     pub counters: Option<[u32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_counters: Option<[u32; 4]>,
+}
+
+impl HistoryStep {
+    /// Whether what the step makes is in the model: it's not suppressed and didn't fail.
+    pub fn in_model(&self) -> bool {
+        !self.suppressed && (self.error.is_none() || self.partial)
+    }
 }
 
 /// A History group as its member steps carry it: every member holds the same id and name.

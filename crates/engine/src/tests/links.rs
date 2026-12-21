@@ -168,20 +168,47 @@ fn the_sketchs_own_body_wins() {
     assert_eq!(corners, [board], "{:?}", sk.constraints);
 }
 
-#[test]
-fn body_links_stay_out_of_shapr() {
-    let dir = std::env::temp_dir().join(format!("shapecraft-links-shapr-{}", std::process::id()));
+/// The sketch as a `.shapr` file holds it, without the History.
+fn exported(s: &mut Session, name: &str) -> shapecraft_shapr::Sketch {
+    let dir = std::env::temp_dir().join(format!("shapecraft-links-shapr-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut s = session();
-    board(&mut s);
-    draw(&mut s, [0.0, 100.0], [-200.0, -100.0]);
-    assert_eq!(links(&s), 2);
     s.execute("exit_sketching", &json!({})).unwrap();
     s.doc.history.clear();
     s.execute("export_shapr", &json!({"path": dir.join("a.shapr")})).unwrap();
-    let read = shapecraft_shapr::Project::read(&shapecraft_shapr::ShaprFile::read(&dir.join("a.shapr")).unwrap()).unwrap();
-    assert!(read.sketches[0].constraints.is_empty(), "{:?}", read.sketches[0].constraints);
+    let mut read = shapecraft_shapr::Project::read(&shapecraft_shapr::ShaprFile::read(&dir.join("a.shapr")).unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+    read.sketches.remove(0)
+}
+
+#[test]
+fn body_links_stay_out_of_shapr() {
+    let mut s = session();
+    board(&mut s);
+    draw(&mut s, [0.0, 100.0], [-200.0, -100.0]);
+    let c = uv(&s, -100.0, 40.0);
+    s.execute("circle", &json!({"center": c.to_array(), "radius": 8})).unwrap();
+    let left = top_left_edge(&s);
+    side_distance(&mut s, center_of(1), left, 30.0).unwrap();
+    assert_eq!(links(&s), 3);
+    let read = exported(&mut s, "on");
+    assert!(read.constraints.is_empty(), "{:?}", read.constraints);
+}
+
+/// A side off the plane goes out as the line it came in as, with an ordinary distance to it.
+#[test]
+fn a_linked_line_is_a_plain_line_in_shapr() {
+    let mut s = session();
+    circle_across(&mut s);
+    let top = front_edge(&s, 20.0);
+    side_distance(&mut s, center_of(0), top, 5.0).unwrap();
+    assert_eq!((links(&s), linked(&s)), (1, vec![1]));
+    let read = exported(&mut s, "off");
+    assert_eq!(read.curves.len(), 2, "{:?}", read.curves);
+    assert!(
+        matches!(read.constraints[..], [shapecraft_shapr::SketchConstraint::PointLine { value, .. }] if (value - 5.0).abs() < 1e-9),
+        "{:?}",
+        read.constraints
+    );
 }
 
 /// A line with "hold" from the world origin on the bottom face of a box at `at`.
@@ -2272,4 +2299,801 @@ fn lines_go_parallel_perpendicular_and_equal_to_straight_body_edges_and_follow_t
     let sk = s.active_sketch().unwrap();
     let [p, q] = points(&sk.entities[2])[..] else { panic!() };
     assert!((p.distance(q) - 260.0).abs() < 1e-5, "{}", p.distance(q));
+}
+
+/// The board with a sketch open on the plane y = 0, which cuts it in half: (u, v) is world (x, z).
+fn sketch_across(s: &mut Session) -> ItemId {
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20})).unwrap();
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    s.active_sketch.unwrap()
+}
+
+/// [`sketch_across`] with a circle in the middle of the board's height, at world x = -100.
+fn circle_across(s: &mut Session) {
+    sketch_across(s);
+    s.execute("circle", &json!({"center": [-100, 10], "radius": 3})).unwrap();
+}
+
+fn center_of(entity: u32) -> Element {
+    Element::Point { entity, index: 0 }
+}
+
+/// The left edge of the board's top.
+fn top_left_edge(s: &Session) -> u32 {
+    edges_where(s, 0, |p| (p[0] + 200.0).abs() < 1e-3 && (p[2] - 20.0).abs() < 1e-3)[0]
+}
+
+/// The board's upright edge at the left in front: across the board it shows as a line at x = -200.
+fn left_edge(s: &Session) -> u32 {
+    edges_where(s, 0, |p| p[0] < -199.0 && (p[1] + 100.0).abs() < 1e-3)[0]
+}
+
+/// The board's front edge at this height.
+fn front_edge(s: &Session, z: f32) -> u32 {
+    edges_where(s, 0, |p| (p[1] + 100.0).abs() < 1e-3 && (p[2] - z).abs() < 1e-3)[0]
+}
+
+/// Types a distance from `a` to an edge of the first body.
+fn side_distance(s: &mut Session, a: Element, edge: u32, value: f64) -> crate::Result<crate::Outcome> {
+    let side = Element::BodyEdge { body: s.doc.bodies[0].id, edge, shape: EdgeShape::Line([0, 0, 1, 1]) };
+    s.execute("constrain", &json!({"kind": "point_distance", "elements": [a, side], "value": value}))
+}
+
+/// The numbers of the open sketch's linked lines.
+fn linked(s: &Session) -> Vec<u32> {
+    shapecraft_doc::constraints::projected_lines(&s.active_sketch().unwrap().constraints).into_iter().collect()
+}
+
+fn distances(s: &Session) -> usize {
+    s.active_sketch().unwrap().constraints.iter().filter(|c| matches!(c, Constraint::PointDistance { .. })).count()
+}
+
+fn assert_uv(s: &Session, k: usize, index: usize, u: f64, v: f64) {
+    let e = end_uv(s, k, index);
+    assert!(e.distance(DVec2::new(u, v)) < 1e-5, "curve {k}, point {index}: {e:?}, not ({u}, {v})");
+}
+
+/// Deletes curve `entity` of the open sketch.
+fn delete_curve(s: &mut Session, entity: u32) {
+    s.selection = vec![shapecraft_doc::Pick::SketchEntity { sketch: s.active_sketch.unwrap(), entity }];
+    s.execute("delete", &json!({})).unwrap();
+}
+
+#[test]
+fn a_circle_is_placed_by_distances_to_two_sides() {
+    let mut s = session();
+    board(&mut s);
+    let c = uv(&s, -100.0, 40.0);
+    s.execute("circle", &json!({"center": [c.x, c.y], "radius": 8})).unwrap();
+    let (body, sketch) = (s.doc.bodies[0].id, s.active_sketch.unwrap());
+    let left = edges_where(&s, 0, |p| (p[0] + 200.0).abs() < 1e-3 && (p[2] - 20.0).abs() < 1e-3)[0];
+    let back = edges_where(&s, 0, |p| (p[1] - 100.0).abs() < 1e-3 && (p[2] - 20.0).abs() < 1e-3)[0];
+    for (edge, value) in [(left, 30), (back, 25)] {
+        let picks = [shapecraft_doc::Pick::SketchPoint { sketch, entity: 0, index: 0 }, shapecraft_doc::Pick::Edge { body, edge }];
+        s.execute("select", &json!({ "picks": picks })).unwrap();
+        s.execute("constrain", &json!({"kind": "point_distance", "value": value})).unwrap();
+    }
+    s.execute("constrain", &json!({"kind": "radius", "entities": [0], "value": 8})).unwrap();
+    assert_end(&s, 0, 0, -170.0, 75.0);
+    let sk = s.active_sketch().unwrap();
+    assert_eq!(sk.entities.len(), 1);
+    assert_eq!(fully_defined(&sk.entities, &sk.constraints), [true]);
+    grow(&mut s);
+    assert_end(&s, 0, 0, -220.0, 75.0);
+    assert_eq!(links(&s), 2);
+}
+
+#[test]
+fn every_kind_of_center_takes_a_distance_to_a_side() {
+    let shapes = [
+        ("ellipse", json!({"center": [-20, 10], "rx": 9, "ry": 5, "angle": 25}), center_of(0)),
+        ("polygon", json!({"center": [-20, 10], "radius": 9, "sides": 5}), center_of(0)),
+        ("arc", json!({"a": [-30, 10], "mid": [-22, 19], "b": [-11, 14]}), Element::Point { entity: 0, index: 2 }),
+        ("rectangle", json!({"corner": [-40, 0], "opposite": [-10, 20]}), Element::Center { lines: [0, 1, 2, 3] }),
+    ];
+    for (across, (command, params, center)) in [false, true].into_iter().flat_map(|on| shapes.clone().map(|s| (on, s))) {
+        let mut s = session();
+        let edge = if across {
+            sketch_across(&mut s);
+            left_edge(&s)
+        } else {
+            board(&mut s);
+            top_left_edge(&s)
+        };
+        s.execute(command, &params).unwrap();
+        let was = s.active_sketch().unwrap().clone();
+        side_distance(&mut s, center, edge, 30.0).unwrap();
+        // It moved over as it is, to 30 from the side.
+        let holds = |s: &Session, x: f64| {
+            let sk = s.active_sketch().unwrap();
+            let by = |k: usize| points(&sk.entities[k])[0] - points(&was.entities[k])[0];
+            for (k, w) in was.entities.iter().enumerate() {
+                let moved = points(w).into_iter().zip(points(&sk.entities[k])).all(|(p, q)| (p + by(0)).distance(q) < 1e-5);
+                assert!(moved, "{command} {across}: {:?}, was {w:?}", sk.entities[k]);
+            }
+            let at = sk.plane.to_world(shapecraft_doc::constraints::point_of(&sk.entities, center).unwrap());
+            assert!((at.x - x).abs() < 1e-5, "{command} {across}: {at:?}");
+        };
+        holds(&s, -170.0);
+        grow(&mut s);
+        holds(&s, -220.0);
+    }
+}
+
+/// An arc's joined line comes along when its center gets a distance to a side.
+#[test]
+fn a_line_joined_to_an_arc_stays_joined_when_its_center_moves() {
+    let mut s = session();
+    board(&mut s);
+    s.execute("arc", &json!({"a": [-30, 10], "mid": [-22, 19], "b": [-11, 14]})).unwrap();
+    s.execute("line", &json!({"a": [-11, 14], "b": [40, 14]})).unwrap();
+    let edge = top_left_edge(&s);
+    side_distance(&mut s, Element::Point { entity: 0, index: 2 }, edge, 30.0).unwrap();
+    assert_joined(&s, [0, 1], [1, 0]);
+}
+
+#[test]
+fn a_line_and_a_side_off_the_plane_go_parallel_at_a_distance() {
+    let mut s = session();
+    let sketch = sketch_across(&mut s);
+    s.execute("line", &json!({"a": [-150, 12], "b": [-50, 12]})).unwrap();
+    let (body, edge) = (s.doc.bodies[0].id, front_edge(&s, 20.0));
+    let picks = [shapecraft_doc::Pick::SketchEntity { sketch, entity: 0 }, shapecraft_doc::Pick::Edge { body, edge }];
+    s.execute("select", &json!({ "picks": picks })).unwrap();
+    s.execute("constrain", &json!({"kind": "point_distance", "value": 5})).unwrap();
+    let sk = s.active_sketch().unwrap();
+    assert_eq!((sk.entities.len(), linked(&s)), (2, vec![1]));
+    let count = |f: fn(&Constraint) -> bool| sk.constraints.iter().filter(|c| f(c)).count();
+    assert_eq!((count(|c| matches!(c, Constraint::Parallel { .. })), distances(&s)), (1, 1));
+    assert_uv(&s, 0, 0, -150.0, 15.0);
+    assert_uv(&s, 0, 1, -50.0, 15.0);
+    let ends = [end_uv(&s, 1, 0), end_uv(&s, 1, 1)];
+    assert!(ends.iter().all(|p| p.y == 20.0 && p.x.abs() == 200.0), "{ends:?}");
+
+    // On the board's top the edge itself holds the line.
+    let mut s = session();
+    let sketch = board(&mut s);
+    let (a, b) = (uv(&s, -150.0, -60.0), uv(&s, -50.0, -60.0));
+    s.execute("line", &json!({"a": a.to_array(), "b": b.to_array()})).unwrap();
+    let (body, edge) = (s.doc.bodies[0].id, front_edge(&s, 20.0));
+    let picks = [shapecraft_doc::Pick::SketchEntity { sketch, entity: 0 }, shapecraft_doc::Pick::Edge { body, edge }];
+    s.execute("select", &json!({ "picks": picks })).unwrap();
+    s.execute("constrain", &json!({"kind": "point_distance", "value": 5})).unwrap();
+    assert_eq!((s.active_sketch().unwrap().entities.len(), linked(&s), links(&s)), (1, vec![], 1));
+}
+
+/// A circle beside the board's left side, on its top or across it, and the side's edge there.
+fn circle_and_side(across: bool) -> (Session, u32) {
+    let mut s = session();
+    let edge = if across {
+        circle_across(&mut s);
+        left_edge(&s)
+    } else {
+        board(&mut s);
+        let c = uv(&s, -100.0, 40.0);
+        s.execute("circle", &json!({"center": c.to_array(), "radius": 8})).unwrap();
+        top_left_edge(&s)
+    };
+    (s, edge)
+}
+
+#[test]
+fn typing_a_distance_to_a_side_again_replaces_it() {
+    for across in [false, true] {
+        let (mut s, edge) = circle_and_side(across);
+        let (body, sketch) = (s.doc.bodies[0].id, s.active_sketch.unwrap());
+        side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+        // By the picks, and by the elements the dimension has.
+        let picks = [shapecraft_doc::Pick::Edge { body, edge }, shapecraft_doc::Pick::SketchPoint { sketch, entity: 0, index: 0 }];
+        s.execute("select", &json!({ "picks": picks })).unwrap();
+        s.execute("constrain", &json!({"kind": "point_distance", "value": 40})).unwrap();
+        assert_eq!((distances(&s), links(&s)), (1, 1), "{across}");
+        let kept =
+            s.active_sketch().unwrap().constraints.iter().find(|c| matches!(c, Constraint::PointDistance { .. })).unwrap().elements();
+        s.execute("constrain", &json!({"kind": "point_distance", "elements": kept, "value": 50})).unwrap();
+        assert_eq!((distances(&s), links(&s)), (1, 1), "{across}");
+        let x = |s: &Session| s.active_sketch().unwrap().plane.to_world(end_uv(s, 0, 0)).x;
+        assert!((x(&s) + 150.0).abs() < 1e-5, "{across}: {}", x(&s));
+        grow(&mut s);
+        assert!((x(&s) + 200.0).abs() < 1e-5, "{across}: {}", x(&s));
+        assert_eq!((distances(&s), links(&s)), (1, 1), "{across}");
+    }
+}
+
+#[test]
+fn a_removed_distance_to_a_side_stays_removed() {
+    for (across, by_index) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut s, edge) = circle_and_side(across);
+        side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+        // (The side has moved since the step was made: the distance is found again all the same.)
+        grow(&mut s);
+        let cs = &s.active_sketch().unwrap().constraints;
+        let index = cs.iter().position(|c| matches!(c, Constraint::PointDistance { .. })).unwrap();
+        let elements = cs[index].elements();
+        let params = if by_index { json!({"index": index}) } else { json!({"kind": "point_distance", "elements": elements}) };
+        s.execute("delete_constraint", &params).unwrap();
+        assert_eq!(distances(&s), 0);
+        edit_first_step(&mut s, json!({"length": 440}));
+        assert_eq!((distances(&s), linked(&s).len()), (0, usize::from(across)), "{across} {by_index}");
+    }
+}
+
+#[test]
+fn a_distance_to_a_side_off_the_plane_follows_it() {
+    let mut s = session();
+    circle_across(&mut s);
+    let edge = left_edge(&s);
+    side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+    assert_uv(&s, 0, 0, -170.0, 10.0);
+    grow(&mut s);
+    assert_uv(&s, 0, 0, -220.0, 10.0);
+    assert_eq!(linked(&s), [1]);
+    assert!([0, 1].iter().all(|i| (end_uv(&s, 1, *i).x + 250.0).abs() < 1e-9));
+}
+
+#[test]
+fn a_distance_keeps_to_the_edge_that_was_picked() {
+    for reopened in [false, true] {
+        let mut s = session();
+        circle_across(&mut s);
+        if reopened {
+            // A later step gives the body's edges other numbers.
+            let corner = edges_where(&s, 0, |p| p[0] > 199.0 && p[1] > 99.0);
+            s.execute("exit_sketching", &json!({})).unwrap();
+            let before = front_edge(&s, 20.0);
+            s.execute("fillet", &json!({"body": s.doc.bodies[0].id.0, "edges": corner, "radius": 5})).unwrap();
+            assert_ne!(front_edge(&s, 20.0), before, "the numbers are the same: this tests nothing");
+            reopen(&mut s);
+            assert!(s.editing_past());
+        }
+        let edge = front_edge(&s, 20.0);
+        side_distance(&mut s, center_of(0), edge, 5.0).unwrap();
+        assert_uv(&s, 0, 0, -100.0, 15.0);
+        edit_first_step(&mut s, json!({"height": 30}));
+        assert_uv(&s, 0, 0, -100.0, 25.0);
+        assert_eq!(linked(&s), [1]);
+    }
+}
+
+#[test]
+fn a_side_is_linked_once() {
+    let mut s = session();
+    circle_across(&mut s);
+    s.execute("circle", &json!({"center": [50, 10], "radius": 3})).unwrap();
+    let edge = left_edge(&s);
+    let before = s.active_sketch().unwrap().clone();
+    side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+    s.execute("undo", &json!({})).unwrap();
+    let now = s.active_sketch().unwrap();
+    assert_eq!((&now.entities, &now.constraints), (&before.entities, &before.constraints));
+    side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+    side_distance(&mut s, center_of(1), edge, 60.0).unwrap();
+    assert_eq!((linked(&s), s.active_sketch().unwrap().entities.len(), distances(&s)), (vec![2], 3, 2));
+    grow(&mut s);
+    assert_eq!((linked(&s), s.active_sketch().unwrap().entities.len(), distances(&s)), (vec![2], 3, 2));
+    assert_uv(&s, 0, 0, -220.0, 10.0);
+    assert_uv(&s, 1, 0, -190.0, 10.0);
+}
+
+#[test]
+fn a_distance_that_cannot_be_added_leaves_no_line() {
+    let mut s = session();
+    circle_across(&mut s);
+    s.execute("constrain", &json!({"kind": "lock", "entities": [0]})).unwrap();
+    let was = s.active_sketch().unwrap().clone();
+    let edge = left_edge(&s);
+    let err = side_distance(&mut s, center_of(0), edge, 30.0).unwrap_err().to_string();
+    assert!(err.contains("conflicts"), "{err}");
+    let now = s.active_sketch().unwrap();
+    assert_eq!((&now.entities, &now.constraints), (&was.entities, &was.constraints));
+}
+
+#[test]
+fn a_linked_line_stays_without_its_distance() {
+    let mut s = session();
+    circle_across(&mut s);
+    let edge = left_edge(&s);
+    side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+    delete(&mut s, |c| matches!(c, Constraint::PointDistance { .. }));
+    rebuild_unchanged(&mut s);
+    assert_eq!((linked(&s), distances(&s)), (vec![1], 0));
+    grow(&mut s);
+    assert!((end_uv(&s, 1, 0).x + 250.0).abs() < 1e-9);
+
+    // Deleted itself, it takes its distances with it.
+    let mut s = session();
+    circle_across(&mut s);
+    let edge = left_edge(&s);
+    side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+    delete_curve(&mut s, 1);
+    for _ in 0..2 {
+        let sk = s.active_sketch().unwrap();
+        assert_eq!((sk.entities.len(), sk.constraints.len()), (1, 0), "{:?}", sk.constraints);
+        rebuild_unchanged(&mut s);
+    }
+}
+
+#[test]
+fn a_linked_line_of_a_removed_side_becomes_a_plain_line() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20})).unwrap();
+    let edge = front_edge(&s, 20.0);
+    s.execute("fillet", &json!({"body": s.doc.bodies[0].id.0, "edges": [edge], "radius": 5})).unwrap();
+    s.execute("suppress_step", &json!({"step": 1, "suppressed": true})).unwrap();
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    s.execute("circle", &json!({"center": [-100, 10], "radius": 3})).unwrap();
+    s.execute("line", &json!({"a": [-50, 11], "b": [50, 11]})).unwrap();
+    let edge = front_edge(&s, 20.0);
+    side_distance(&mut s, center_of(0), edge, 5.0).unwrap();
+    side_distance(&mut s, Element::Segment { entity: 1, index: 0 }, edge, 8.0).unwrap();
+    s.execute("line", &json!({"a": [-20, 5], "b": [30, 8]})).unwrap();
+    assert_eq!((linked(&s), links(&s)), (vec![2], 1));
+    let was = s.active_sketch().unwrap().clone();
+
+    turn_step_1(&mut s, true);
+    assert_eq!(links(&s), 0);
+    assert_same_curves(&s, &was);
+    delete_curve(&mut s, 3);
+    turn_step_1(&mut s, false);
+    assert_eq!((linked(&s), links(&s), distances(&s)), (vec![2], 1, 2));
+    let rest = shapecraft_doc::Sketch { entities: was.entities[..3].to_vec(), ..was };
+    assert_same_curves(&s, &rest);
+}
+
+#[test]
+fn a_distance_that_no_longer_fits_keeps_the_linked_line() {
+    let mut s = session();
+    circle_across(&mut s);
+    let (top, bottom) = (front_edge(&s, 20.0), front_edge(&s, 0.0));
+    side_distance(&mut s, center_of(0), top, 5.0).unwrap();
+    side_distance(&mut s, center_of(0), bottom, 15.0).unwrap();
+    s.execute("circle", &json!({"center": [60, 10], "radius": 4})).unwrap();
+    s.execute("constrain", &json!({"kind": "radius", "entities": [3], "value": 4})).unwrap();
+    let set_height = |s: &mut Session, height: f64| {
+        s.execute("exit_sketching", &json!({})).unwrap();
+        s.execute("edit_step", &json!({"step": 0, "params": {"height": height}})).unwrap();
+        let error = s.doc.history[1].error.clone();
+        reopen(s);
+        error
+    };
+    let error = set_height(&mut s, 30.0).unwrap();
+    assert!(error.contains("conflicts with the sketch's other constraints"), "{error}");
+    let sk = s.active_sketch().unwrap();
+    assert_eq!((sk.entities.len(), linked(&s), distances(&s)), (4, vec![1, 2], 1));
+    assert_uv(&s, 0, 0, -100.0, 25.0);
+    assert!(matches!(sk.entities[3], SketchEntity::Circle { radius, .. } if radius == 4.0), "{:?}", sk.entities);
+    assert_uv(&s, 3, 0, 60.0, 10.0);
+    assert_eq!(set_height(&mut s, 20.0), None);
+    assert_eq!((linked(&s), distances(&s)), (vec![1, 2], 2));
+}
+
+#[test]
+fn a_linked_line_refuses_to_be_moved() {
+    let mut s = session();
+    let sketch = sketch_across(&mut s);
+    s.execute("circle", &json!({"center": [-100, 10], "radius": 3})).unwrap();
+    let edge = left_edge(&s);
+    side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+    let ends = [end_uv(&s, 1, 0), end_uv(&s, 1, 1)];
+    // A line joined to its second end.
+    s.execute("line", &json!({"a": ends[1].to_array(), "b": [-120, 60], "hold": true})).unwrap();
+    let stays = |s: &Session| (0..2).for_each(|i| assert_uv(s, 1, i, ends[i].x, ends[i].y));
+    let line = |a: DVec2, b: DVec2| json!({"type": "line", "a": a.to_array(), "b": b.to_array()});
+    let by = DVec2::new(7.0, 9.0);
+    s.execute("set_entity", &json!({"sketch": sketch.0, "entity": 1, "value": line(ends[0] + by, ends[1] + by)})).unwrap();
+    stays(&s);
+    assert_uv(&s, 0, 0, -170.0, 10.0);
+    assert!(s.execute("constrain", &json!({"kind": "distance", "entities": [1], "value": 50})).is_err());
+    stays(&s);
+    // The corner dragged, as a drag sends it: both lines' ends.
+    let far = end_uv(&s, 2, 1);
+    let both = json!([[1, line(ends[0], ends[1] + by)], [2, line(ends[1] + by, far)]]);
+    s.execute("set_entity", &json!({"sketch": sketch.0, "entities": both})).unwrap();
+    stays(&s);
+    assert_joined(&s, [1, 1], [2, 0]);
+    s.execute("disconnect", &json!({"entities": [1]})).unwrap();
+    s.execute("set_entity", &json!({"sketch": sketch.0, "entity": 1, "value": line(ends[0] + by, ends[1] + by)})).unwrap();
+    assert_uv(&s, 1, 0, ends[0].x + by.x, ends[0].y + by.y);
+}
+
+/// The linked line `k`, by its ends from left to right.
+fn span(s: &Session, k: usize) -> [DVec2; 2] {
+    let (a, b) = (end_uv(s, k, 0), end_uv(s, k, 1));
+    if a.x <= b.x { [a, b] } else { [b, a] }
+}
+
+/// A cylinder 20 wide and 20 high, after `cut`, with a sketch on a plane through its axis turned by `angle` degrees, a
+/// circle there and a distance of 5 to the cylinder's top rim.
+fn rim_from_the_side(angle: f64, cut: impl Fn(&mut Session)) -> Session {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 20, "height": 20})).unwrap();
+    cut(&mut s);
+    let (sin, cos) = angle.to_radians().sin_cos();
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [sin, -cos, 0]})).unwrap();
+    s.execute("circle", &json!({"center": [2, 10], "radius": 3})).unwrap();
+    // (Cut, it can be in two: the part at the left.)
+    let mesh = &s.doc.bodies[0].mesh;
+    let at_left = |line: &[[f32; 3]]| line.iter().all(|p| (p[2] - 20.0).abs() < 1e-3) && line.iter().any(|p| p[0] < -9.9);
+    let rim = mesh.edges.iter().zip(&mesh.edge_ids).find(|(line, _)| at_left(line)).map(|(_, e)| *e).unwrap();
+    side_distance(&mut s, center_of(0), rim, 5.0).unwrap();
+    assert_uv(&s, 0, 0, 2.0, 15.0);
+    s
+}
+
+#[test]
+fn a_cylinders_rim_seen_from_the_side_is_a_side() {
+    for angle in [0.0, 17.0] {
+        let mut s = rim_from_the_side(angle, |_| {});
+        let [a, b] = span(&s, 1);
+        assert!((a.distance(b) - 20.0).abs() < 1e-9 && (a.y - 20.0).abs() < 1e-9 && (a + b).x.abs() < 1e-9, "{a:?} {b:?}");
+        edit_first_step(&mut s, json!({"diameter": 30, "height": 40}));
+        let [a, b] = span(&s, 1);
+        assert!((a.distance(b) - 30.0).abs() < 1e-9 && (a.y - 40.0).abs() < 1e-9, "{a:?} {b:?}");
+        assert_uv(&s, 0, 0, 2.0, 35.0);
+    }
+}
+
+#[test]
+fn a_notched_rim_shows_as_wide_as_it_is() {
+    // (Center and size of what is cut out of the right of it, and where the rim then ends there.)
+    for (at, width, right) in [([10, 0, 10], 20, 7.0), ([10, 4, 10], 6, 10.0)] {
+        let s = rim_from_the_side(0.0, |s| {
+            let cut = json!({"kind": "box", "at": at, "length": 6, "width": width, "height": 20, "result": "subtract"});
+            s.execute("primitive", &cut).unwrap();
+        });
+        let [a, b] = span(&s, 1);
+        assert!(a.distance(DVec2::new(-10.0, 20.0)) < 1e-6 && b.distance(DVec2::new(right, 20.0)) < 1e-6, "{a:?} {b:?}");
+    }
+}
+
+#[test]
+fn a_round_or_end_on_edge_takes_no_distance() {
+    let mut s = session();
+    circle_beside_hole(&mut s);
+    let rim = hole_rim(&s);
+    let refused = |s: &mut Session, edge: u32| {
+        let was = s.active_sketch().unwrap().clone();
+        let (body, sketch) = (s.doc.bodies[0].id, s.active_sketch.unwrap());
+        let picks = [shapecraft_doc::Pick::SketchPoint { sketch, entity: 0, index: 0 }, shapecraft_doc::Pick::Edge { body, edge }];
+        s.execute("select", &json!({ "picks": picks })).unwrap();
+        for err in [s.execute("constrain", &json!({"kind": "point_distance", "value": 5})), side_distance(s, center_of(0), edge, 5.0)] {
+            let err = err.unwrap_err().to_string();
+            assert!(err.contains("pick a straight body edge"), "{err}");
+        }
+        assert_same(s, &was);
+    };
+    refused(&mut s, rim);
+    // The left edge of the board's top runs straight at the plane across it.
+    let mut s = session();
+    circle_across(&mut s);
+    let edge = top_left_edge(&s);
+    refused(&mut s, edge);
+}
+
+/// What a sketch keeps by curve number stays when a side's line comes in while the curves move.
+#[test]
+fn a_rectangle_keeps_its_start_and_a_pattern_its_copies_when_a_side_comes_in() {
+    let mut s = session();
+    let sketch = sketch_across(&mut s);
+    s.execute("rectangle", &json!({"center": [-100, 10], "size": [10, 6]})).unwrap();
+    s.selection = (0..4).map(|entity| shapecraft_doc::Pick::SketchEntity { sketch, entity }).collect();
+    s.execute("pattern", &json!({"direction": [1, 0, 0], "spacing": 30, "count": 3})).unwrap();
+    let was = s.active_sketch().unwrap().clone();
+    assert_eq!((was.starts.len(), was.patterns.len()), (1, 1));
+    let edge = left_edge(&s);
+    side_distance(&mut s, Element::Center { lines: [0, 1, 2, 3] }, edge, 30.0).unwrap();
+    let now = s.active_sketch().unwrap();
+    assert_eq!((&now.starts, now.patterns.len()), (&was.starts, 1));
+    let from = |k: usize| points(&now.entities[k])[0] - points(&was.entities[k])[0];
+    assert!((0..was.entities.len()).all(|k| from(k).distance(DVec2::new(-70.0, 0.0)) < 1e-5), "{:?}", now.entities);
+}
+
+/// The file version a project gets, from its saved file.
+fn file_version(s: &mut Session, name: &str) -> u64 {
+    let dir = std::env::temp_dir().join(format!("shapecraft-links-version-{name}-{}", std::process::id()));
+    s.execute("save", &json!({"path": dir.to_string_lossy()})).unwrap();
+    let file = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    serde_json::from_str::<serde_json::Value>(&file).unwrap()["version"].as_u64().unwrap()
+}
+
+/// The steps say so too, when the sketch holds nothing of it any more.
+#[test]
+fn a_step_with_a_side_needs_file_version_9() {
+    let (mut s, edge) = circle_and_side(false);
+    assert!(file_version(&mut s, "none") < 9);
+    side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+    assert_eq!(last_logged(&s)["holds"][1]["edge"], edge);
+    delete_curve(&mut s, 0);
+    assert!(s.active_sketch().unwrap().constraints.is_empty());
+    assert_eq!(file_version(&mut s, "on"), 9);
+
+    let mut s = session();
+    sketch_across(&mut s);
+    s.execute("line", &json!({"a": [-150, 12], "b": [-50, 12]})).unwrap();
+    let edge = front_edge(&s, 20.0);
+    side_distance(&mut s, Element::Segment { entity: 0, index: 0 }, edge, 5.0).unwrap();
+    let logged = last_logged(&s);
+    assert_eq!((&logged["line"], &logged["holds"][0]["kind"], &logged["holds"][1]["edge"]), (&json!(1), &json!("segment"), &json!(edge)));
+    delete_curve(&mut s, 1);
+    assert!(s.active_sketch().unwrap().constraints.is_empty());
+    assert_eq!(file_version(&mut s, "off"), 9);
+}
+
+/// A linked line runs the way it was recorded, whichever way its edge comes back: what is joined to an end stays there.
+#[test]
+fn a_linked_line_keeps_its_direction() {
+    let mut s = session();
+    circle_across(&mut s);
+    let edge = left_edge(&s);
+    side_distance(&mut s, center_of(0), edge, 30.0).unwrap();
+    let ends = [end_uv(&s, 1, 0), end_uv(&s, 1, 1)];
+    // As if the edge had run the other way when the step was made.
+    let holds = &mut s.doc.history.last_mut().unwrap().entries.last_mut().unwrap().params["holds"][1];
+    let Element::BodyEdge { body, edge, .. } = serde_json::from_value(holds.clone()).unwrap() else { panic!("{holds}") };
+    let shape = EdgeShape::of(&SketchEntity::Line { a: ends[1], b: ends[0] }).unwrap();
+    *holds = json!(Element::BodyEdge { body, edge, shape });
+    rebuild_unchanged(&mut s);
+    assert_eq!(linked(&s), [1]);
+    assert_uv(&s, 1, 0, ends[1].x, ends[1].y);
+    assert_uv(&s, 1, 1, ends[0].x, ends[0].y);
+}
+
+/// A board with a notch in its front top edge, and across it a sketch with a circle 5 from one half of that edge (its
+/// line is number 2) and another 6 from the other half (number 3).
+fn a_distance_to_each_half() -> Session {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20})).unwrap();
+    let notch = json!({"kind": "box", "at": [120, -100, 10], "length": 20, "width": 20, "height": 40, "result": "subtract"});
+    s.execute("primitive", &notch).unwrap();
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    s.execute("circle", &json!({"center": [-100, 10], "radius": 3})).unwrap();
+    s.execute("circle", &json!({"center": [170, 10], "radius": 3})).unwrap();
+    let mesh = &s.doc.bodies[0].mesh;
+    let on_top = |p: &[f32; 3]| (p[1] + 100.0).abs() < 1e-3 && (p[2] - 20.0).abs() < 1e-3;
+    let halves: Vec<u32> = [-200.0, 200.0]
+        .iter()
+        .map(|x| {
+            let reaches = |line: &[[f32; 3]]| line.iter().all(on_top) && line.iter().any(|p| (p[0] - x).abs() < 1e-3);
+            mesh.edges.iter().zip(&mesh.edge_ids).find(|(line, _)| reaches(line)).map(|(_, e)| *e).unwrap()
+        })
+        .collect();
+    assert_ne!(halves[0], halves[1]);
+    side_distance(&mut s, center_of(0), halves[0], 5.0).unwrap();
+    side_distance(&mut s, center_of(1), halves[1], 6.0).unwrap();
+    s
+}
+
+/// Two edges that a change makes one again leave two lines on it: every curve keeps its number.
+#[test]
+fn sides_that_become_one_keep_their_own_lines() {
+    let mut s = a_distance_to_each_half();
+    s.execute("circle", &json!({"center": [30, 3], "radius": 2})).unwrap();
+    s.execute("circle", &json!({"center": [70, 3], "radius": 2})).unwrap();
+    s.execute("constrain", &json!({"kind": "radius", "entities": [4], "value": 4})).unwrap();
+    let was = s.active_sketch().unwrap().clone();
+    assert_eq!((was.entities.len(), linked(&s)), (6, vec![2, 3]));
+    for x in [-190, -150, -90, -60, 0, 40, 90, 150, 180, 195] {
+        s.execute("exit_sketching", &json!({})).unwrap();
+        s.execute("edit_step", &json!({"step": 1, "params": {"at": [x, -100, 10]}})).unwrap();
+        no_errors(&s);
+        reopen(&mut s);
+        let sk = s.active_sketch().unwrap();
+        assert_eq!(sk.entities.len(), 6, "notch at {x}: {:?}", sk.entities);
+        for k in [0, 1, 4, 5] {
+            assert_eq!(sk.entities[k], was.entities[k], "notch at {x}, circle {k}");
+        }
+        assert!([2, 3].iter().all(|k: &usize| matches!(sk.entities[*k], SketchEntity::Line { .. })), "notch at {x}: {:?}", sk.entities);
+    }
+}
+
+/// A circle 5 from the board's top and 15 from its bottom, 20 apart, in a sketch across it.
+fn between_top_and_bottom() -> Session {
+    let mut s = session();
+    circle_across(&mut s);
+    let (top, bottom) = (front_edge(&s, 20.0), front_edge(&s, 0.0));
+    side_distance(&mut s, center_of(0), top, 5.0).unwrap();
+    side_distance(&mut s, center_of(0), bottom, 15.0).unwrap();
+    s
+}
+
+/// Leaves the sketch and makes the board this high. The sketch step stays in the model.
+fn set_height(s: &mut Session, height: f64) {
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 0, "params": {"height": height}})).unwrap();
+}
+
+fn conflict(s: &Session) -> bool {
+    let step = s.all_steps().into_iter().find(|h| h.kind == "sketch").unwrap();
+    step.error.is_some_and(|e| e.contains("conflicts"))
+}
+
+#[test]
+fn a_distance_left_out_is_reported_until_it_fits() {
+    let mut s = between_top_and_bottom();
+    set_height(&mut s, 30.0);
+    assert!(conflict(&s));
+    reopen(&mut s);
+    s.execute("circle", &json!({"center": [60, 10], "radius": 4})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert!(conflict(&s));
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 400, 0], "length": 50, "width": 50, "height": 20})).unwrap();
+    s.execute("edit_step", &json!({"step": 2, "params": {"height": 25}})).unwrap();
+    assert!(conflict(&s));
+    s.execute("edit_step", &json!({"step": 0, "params": {"height": 20}})).unwrap();
+    no_errors(&s);
+}
+
+#[test]
+fn a_distance_typed_anew_settles_the_one_left_out() {
+    for (later_step, by_elements) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut s = between_top_and_bottom();
+        if later_step {
+            s.execute("exit_sketching", &json!({})).unwrap();
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 400, 0], "length": 50, "width": 50, "height": 20})).unwrap();
+            reopen(&mut s);
+        }
+        set_height(&mut s, 30.0);
+        assert!(conflict(&s));
+        reopen(&mut s);
+        if by_elements {
+            let elements = [center_of(0), Element::Segment { entity: 2, index: 0 }];
+            s.execute("constrain", &json!({"kind": "point_distance", "elements": elements, "value": 25})).unwrap();
+        } else {
+            let bottom = front_edge(&s, 0.0);
+            side_distance(&mut s, center_of(0), bottom, 25.0).unwrap();
+        }
+        assert_eq!((linked(&s), distances(&s)), (vec![1, 2], 2));
+        s.execute("exit_sketching", &json!({})).unwrap();
+        no_errors(&s);
+        s.replayed = Default::default();
+        s.execute("edit_step", &json!({"step": 0, "params": {"length": 420}})).unwrap();
+        no_errors(&s);
+    }
+}
+
+/// Deleted, or its circle deleted, there is nothing left to report.
+#[test]
+fn a_deleted_distance_is_not_reported() {
+    for ways in 0..3 {
+        let mut s = between_top_and_bottom();
+        s.execute("circle", &json!({"center": [60, 10], "radius": 4})).unwrap();
+        let bottom = Element::Segment { entity: 2, index: 0 };
+        match ways {
+            0 => delete(&mut s, |c| matches!(c, Constraint::PointDistance { b, .. } if *b == bottom)),
+            1 => {
+                let gone = json!({"kind": "point_distance", "elements": [center_of(0), bottom]});
+                s.execute("delete_constraint", &gone).unwrap();
+            }
+            _ => delete_curve(&mut s, 0),
+        }
+        set_height(&mut s, 30.0);
+        no_errors(&s);
+        // Left out first and deleted after that.
+        if ways == 2 {
+            let mut s = between_top_and_bottom();
+            set_height(&mut s, 30.0);
+            reopen(&mut s);
+            delete_curve(&mut s, 0);
+            s.execute("exit_sketching", &json!({})).unwrap();
+            no_errors(&s);
+        }
+    }
+}
+
+/// Typed to the line itself, not to the side it's on.
+#[test]
+fn a_distance_typed_to_a_linked_line_never_costs_its_link() {
+    let mut s = between_top_and_bottom();
+    let bottom = Element::Segment { entity: 2, index: 0 };
+    delete(&mut s, |c| matches!(c, Constraint::PointDistance { b, .. } if *b == bottom));
+    s.execute("constrain", &json!({"kind": "point_distance", "elements": [center_of(0), bottom], "value": 15})).unwrap();
+    set_height(&mut s, 30.0);
+    assert!(conflict(&s));
+    reopen(&mut s);
+    assert_eq!((linked(&s), distances(&s)), (vec![1, 2], 1));
+}
+
+#[test]
+fn a_sketch_with_a_distance_left_out_is_in_the_model() {
+    let mut s = between_top_and_bottom();
+    let (sketch, board) = (s.active_sketch.unwrap(), s.doc.bodies[0].id);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("extrude", &json!({"sketch": sketch.0, "region": 0, "distance": 300, "result": "new"})).unwrap();
+    s.execute("edit_step", &json!({"step": 0, "params": {"height": 30}})).unwrap();
+    assert!(conflict(&s));
+    let made = s.doc.bodies.iter().map(|b| b.id).find(|id| *id != board).unwrap();
+    let related = s.related_steps(&[made], &[]);
+    assert_eq!(related, Some(vec![false, true, true]));
+    s.replayed = Default::default();
+    assert_eq!(s.related_steps(&[made], &[]), related);
+    // A command on its curves joins its step, also while it's closed.
+    s.selection = vec![shapecraft_doc::Pick::SketchEntity { sketch, entity: 0 }];
+    let steps = s.all_steps().len();
+    s.execute("translate", &json!({"by": [10, 0, 0]})).unwrap();
+    assert_eq!(s.all_steps().len(), steps, "{:?}", s.all_steps().iter().map(|h| &h.label).collect::<Vec<_>>());
+}
+
+/// Picked by the edge, a distance typed anew runs to the line it already had, not to another one on that edge.
+#[test]
+fn a_distance_typed_anew_by_the_edge_keeps_its_line() {
+    let mut s = a_distance_to_each_half();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 1, "params": {"at": [-90, -100, 10]}})).unwrap();
+    reopen(&mut s);
+    let sides: Vec<u32> = s
+        .active_sketch()
+        .unwrap()
+        .constraints
+        .iter()
+        .filter_map(|c| match *c {
+            Constraint::Projected { b: Element::BodyEdge { edge, .. }, .. } => Some(edge),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((sides.len(), sides[0]), (2, sides[1]));
+    side_distance(&mut s, center_of(1), sides[0], 8.0).unwrap();
+    side_distance(&mut s, center_of(0), sides[0], 7.0).unwrap();
+    assert_uv(&s, 0, 0, -100.0, 13.0);
+    assert_uv(&s, 1, 0, 170.0, 12.0);
+    assert_eq!((linked(&s), distances(&s)), (vec![2, 3], 2));
+    s.execute("exit_sketching", &json!({})).unwrap();
+    no_errors(&s);
+}
+
+/// `lines` drawn before a circle, whose distance to the board's bottom is then left out: `change` renumbers the circle.
+fn settled_after(lines: &[[[f64; 2]; 2]], change: impl Fn(&mut Session), circle: u32) {
+    let mut s = session();
+    sketch_across(&mut s);
+    for [a, b] in lines {
+        s.execute("line", &json!({"a": a, "b": b})).unwrap();
+    }
+    let n = lines.len() as u32;
+    s.execute("circle", &json!({"center": [-100, 10], "radius": 3})).unwrap();
+    let (top, bottom) = (front_edge(&s, 20.0), front_edge(&s, 0.0));
+    side_distance(&mut s, center_of(n), top, 5.0).unwrap();
+    side_distance(&mut s, center_of(n), bottom, 15.0).unwrap();
+    set_height(&mut s, 30.0);
+    assert!(conflict(&s));
+    reopen(&mut s);
+    change(&mut s);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert!(conflict(&s), "still left out");
+    reopen(&mut s);
+    assert!(matches!(s.active_sketch().unwrap().entities[circle as usize], SketchEntity::Circle { .. }));
+    let bottom = front_edge(&s, 0.0);
+    side_distance(&mut s, center_of(circle), bottom, 25.0).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    no_errors(&s);
+    s.execute("edit_step", &json!({"step": 0, "params": {"length": 420}})).unwrap();
+    no_errors(&s);
+}
+
+#[test]
+fn a_distance_left_out_settles_after_a_whole_line_is_trimmed() {
+    settled_after(&[[[100.0, 3.0], [180.0, 3.0]]], |s| drop(s.execute("trim", &json!({"entity": 0, "at": [140, 3]})).unwrap()), 0);
+}
+
+#[test]
+fn a_distance_left_out_settles_after_a_line_is_split() {
+    let lines = [[[100.0, 3.0], [180.0, 3.0]], [[130.0, 1.0], [130.0, 6.0]], [[150.0, 1.0], [150.0, 6.0]]];
+    settled_after(&lines, |s| drop(s.execute("trim", &json!({"entity": 0, "at": [140, 3]})).unwrap()), 4);
+}
+
+/// A trimmed circle is an arc: its distance is still left out, and typed anew to the arc's center it's settled.
+#[test]
+fn a_distance_left_out_stays_with_a_trimmed_circle() {
+    let mut s = between_top_and_bottom();
+    set_height(&mut s, 30.0);
+    reopen(&mut s);
+    s.execute("line", &json!({"a": [-110, 26], "b": [-90, 26]})).unwrap();
+    s.execute("trim", &json!({"entity": 0, "at": [-100, 28]})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert!(conflict(&s));
+    reopen(&mut s);
+    assert!(matches!(s.active_sketch().unwrap().entities[0], SketchEntity::Arc { .. }));
+    let bottom = front_edge(&s, 0.0);
+    side_distance(&mut s, Element::Point { entity: 0, index: 2 }, bottom, 25.0).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    no_errors(&s);
 }

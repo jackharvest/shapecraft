@@ -7,9 +7,10 @@ use std::collections::BTreeSet;
 use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use shapecraft_doc::constraints::{error, holds_at, placed, points, residuals, solve, with_point};
+use shapecraft_doc::constraints::{error, holds_at, placed, points, projected_lines, residuals, solve, with_point};
 use shapecraft_doc::sketch_ops::lies_on;
 use shapecraft_doc::{Body, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
+use shapecraft_kernel::EdgeCurve;
 
 use crate::cmd::{body_edge_entities, edge_entity, keep_sizes};
 use crate::keep::follow;
@@ -33,13 +34,6 @@ fn edges_of(s: &Session, b: &Body, plane: &SketchPlane, near: Option<(DVec3, f64
     if b.is_mesh() || !s.doc.item_shown(b.id) {
         return Vec::new();
     }
-    let close = |line: &[[f32; 3]], (p, reach): (DVec3, f64)| {
-        let v = |q: &[f32; 3]| DVec3::new(q[0].into(), q[1].into(), q[2].into());
-        let lo = line.iter().map(v).fold(DVec3::INFINITY, DVec3::min);
-        let hi = line.iter().map(v).fold(DVec3::NEG_INFINITY, DVec3::max);
-        let grow = (hi - lo).length() + reach;
-        p.cmpge(lo - grow).all() && p.cmple(hi + grow).all()
-    };
     b.mesh
         .edges
         .iter()
@@ -50,6 +44,52 @@ fn edges_of(s: &Session, b: &Body, plane: &SketchPlane, near: Option<(DVec3, f64
             Some(BodyEdgeOn { body: b.id, edge, curve })
         })
         .collect()
+}
+
+/// Whether the box of an edge's polyline, grown by its own diagonal and the reach, holds the point.
+fn close(line: &[[f32; 3]], (p, reach): (DVec3, f64)) -> bool {
+    let v = |q: &[f32; 3]| DVec3::from(q.map(f64::from));
+    let lo = line.iter().map(v).fold(DVec3::INFINITY, DVec3::min);
+    let hi = line.iter().map(v).fold(DVec3::NEG_INFINITY, DVec3::max);
+    let grow = (hi - lo).length() + reach;
+    p.cmpge(lo - grow).all() && p.cmple(hi + grow).all()
+}
+
+/// The line that a body's edge makes on the plane: a straight edge, or a round or free-form one seen side-on, as a
+/// cylinder's rim. `None` when it projects to a curve, or to next to nothing (an edge seen end-on).
+pub fn projected_edge(s: &Session, b: &Body, edge: u32, plane: &SketchPlane) -> Option<EdgeShape> {
+    let curve = s.kernel.edge_curve(&b.shape, edge).ok()?;
+    let line = round_side_on(plane, &curve).or_else(|| edge_entity(plane, curve))?;
+    let long = matches!(line, SketchEntity::Line { a, b } if a.distance(b) >= 1e-6);
+    EdgeShape::of(&line).filter(|_| long)
+}
+
+/// A circle or an arc whose plane is square to this one, as the line it makes, out to its widest points.
+fn round_side_on(plane: &SketchPlane, curve: &EdgeCurve) -> Option<SketchEntity> {
+    let (center, normal, radius, arc) = match *curve {
+        EdgeCurve::Circle { center, normal, radius } => (center, normal.try_normalize()?, radius, None),
+        EdgeCurve::Arc { a, mid, b } => {
+            let on = SketchPlane::from_normal(a, (mid - a).cross(b - a))?;
+            let (center, radius) = circle_through(on.to_local(a), on.to_local(mid), on.to_local(b))?;
+            (on.to_world(center), on.normal(), radius, Some([a, mid, b]))
+        }
+        EdgeCurve::Line { .. } | EdgeCurve::Other { .. } => return None,
+    };
+    if normal.dot(plane.normal()).abs() * radius >= 1e-6 * radius.max(1.0) {
+        return None;
+    }
+    let along = normal.cross(plane.normal()).try_normalize()?;
+    // On the arc when on the side of the chord that the arc is on.
+    let on_curve = |p: &DVec3| {
+        arc.is_none_or(|[a, mid, b]| {
+            let side = |q: DVec3| (b - a).cross(q - a).dot(normal);
+            side(*p) * side(mid) >= 0.0
+        })
+    };
+    let widest = [center - along * radius, center + along * radius].into_iter().filter(on_curve);
+    let reached = widest.chain(arc.into_iter().flat_map(|[a, _, b]| [a, b])).map(|p| (p - center).dot(along));
+    let (lo, hi) = reached.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)));
+    Some(SketchEntity::Line { a: plane.to_local(center + along * lo), b: plane.to_local(center + along * hi) })
 }
 
 /// How far from a body's edge a point of the sketch still counts as on it: snapped points come from single-precision
@@ -145,6 +185,217 @@ pub(crate) fn picked_edge(s: &Session, sketch: ItemId, body: ItemId, edge: u32) 
 /// Records which body edge a new dimension depends on.
 pub(crate) fn record_dimension(s: &mut Session, p: &Params, a: Element, b: Element) {
     log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, b]))]));
+}
+
+/// [`record_dimension`] for one that runs to the linked line `line`: the edge it's held on, and its number.
+pub(crate) fn record_linked(s: &mut Session, p: &Params, sketch: ItemId, a: Element, line: u32) {
+    let Some(side) = s.doc.sketch(sketch).and_then(|sk| linked_sides(sk).find(|(n, _)| *n == line)).map(|(_, side)| side) else { return };
+    log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, side])), ("line".into(), json!(line))]));
+}
+
+/// The sketch's linked lines, by number, and the edges they are held on.
+fn linked_sides(sk: &Sketch) -> impl Iterator<Item = (u32, Element)> + '_ {
+    sk.constraints.iter().filter_map(|c| match *c {
+        Constraint::Projected { a: Element::Segment { entity, .. }, b } => Some((entity, b)),
+        _ => None,
+    })
+}
+
+/// Whether the body has the edge and it doesn't lie on the sketch's plane.
+pub(crate) fn off_plane(s: &Session, sketch: ItemId, body: ItemId, edge: u32) -> bool {
+    let (Some(sk), Some(b)) = (s.doc.sketch(sketch), s.doc.body(body)) else { return false };
+    b.mesh.edges.iter().zip(&b.mesh.edge_ids).any(|(line, e)| *e == edge && !sk.plane.contains_mesh_edge(line))
+}
+
+/// Whether two edges are the same curve in space, whichever way they run.
+fn same_curve(a: &EdgeCurve, b: &EdgeCurve) -> bool {
+    let marks = |c: &EdgeCurve| match *c {
+        EdgeCurve::Line { a, b } => vec![a, b],
+        EdgeCurve::Circle { center, normal, radius } => {
+            let up = normal.normalize_or_zero() * radius;
+            vec![center - up, center, center + up]
+        }
+        EdgeCurve::Arc { a, mid, b } => vec![a, mid, b],
+        EdgeCurve::Other { ref points } => points.clone(),
+    };
+    let (p, q) = (marks(a), marks(b));
+    let near = |(p, q): (&DVec3, &DVec3)| p.distance(*q) < 1e-5;
+    std::mem::discriminant(a) == std::mem::discriminant(b)
+        && p.len() == q.len()
+        && (p.iter().zip(&q).all(near) || p.iter().zip(q.iter().rev()).all(near))
+}
+
+/// The line that the body's edge shown as `edge` makes in the sketch, with the edge's number at the sketch's step.
+fn side_at_step(s: &Session, sketch: ItemId, body: ItemId, edge: u32) -> Option<Element> {
+    let plane = s.doc.sketch(sketch)?.plane;
+    let bodies = s.bodies_at_sketch()?;
+    let b = bodies.iter().find(|b| b.id == body)?;
+    let edge = if s.editing_past() {
+        // By the whole curve in space: on the plane, edges behind each other look the same.
+        let shown = s.doc.body(body)?;
+        let curve = s.kernel.edge_curve(&shown.shape, edge).ok()?;
+        let at = shown.mesh.edge_ids.iter().position(|e| *e == edge)?;
+        let start = DVec3::from(shown.mesh.edges.get(at)?.first()?.map(f64::from));
+        let mut same = b
+            .mesh
+            .edges
+            .iter()
+            .zip(&b.mesh.edge_ids)
+            .filter(|(line, e)| {
+                close(line, (start, reach(start))) && s.kernel.edge_curve(&b.shape, **e).is_ok_and(|past| same_curve(&past, &curve))
+            })
+            .map(|(_, e)| *e);
+        let found = same.next()?;
+        if same.next().is_some() {
+            return None;
+        }
+        found
+    } else {
+        edge
+    };
+    refs::beside(b, edge)?;
+    Some(Element::BodyEdge { body, edge, shape: projected_edge(s, b, edge, &plane)? })
+}
+
+/// The sketch's linked line on a body's side, made if there is none. Of several, the one that `a` has a constraint to.
+/// A replay gives it the number it had (`line`), as a plain line where it was recorded when the side is gone.
+pub(crate) fn linked_line(s: &mut Session, p: &Params, sketch: ItemId, body: ItemId, edge: u32, a: Option<Element>) -> Result<u32> {
+    let no_sketch = || EngineError::BadParams(format!("no sketch {}", sketch.0));
+    let refuse = || EngineError::NotAvailable("pick a straight body edge".into());
+    let sk = s.doc.sketch(sketch).ok_or_else(no_sketch)?;
+    let (side, drawn) = if s.replaying {
+        let on_edge = |el: &Element| matches!(*el, Element::BodyEdge { body: b, edge: e, .. } if (b, e) == (body, edge));
+        let recorded = parsed::<Vec<Element>>(p.raw("holds")).and_then(|els| els.into_iter().find(on_edge));
+        let Some(Element::BodyEdge { shape: was, .. }) = recorded else { return Err(refuse()) };
+        let gone = s.links_off || s.lost_links.contains(&(body, edge));
+        let now = s.doc.body(body).filter(|_| !gone).and_then(|b| projected_edge(s, b, edge, &sk.plane)).map(|now| turned_as(now, was));
+        (now.map(|shape| Element::BodyEdge { body, edge, shape }), now.unwrap_or(was).entity())
+    } else {
+        let side = side_at_step(s, sketch, body, edge).ok_or_else(refuse)?;
+        let Element::BodyEdge { shape, .. } = side else { return Err(refuse()) };
+        (Some(side), shape.entity())
+    };
+    // A replay goes by the number alone: two edges that are one now keep a line each, and one whose side is gone, or that
+    // let go, is there as a plain one.
+    let there = |n: &u32| matches!(sk.entities.get(*n as usize), Some(SketchEntity::Line { .. }));
+    let known = if s.replaying {
+        parsed::<u32>(p.raw("line")).filter(there)
+    } else {
+        let on_side = || linked_sides(sk).filter(|(_, on)| side.is_some_and(|side| same_edge(on, &side))).map(|(line, _)| line);
+        let holds_a = |c: &Constraint| a.is_some_and(|a| c.elements().contains(&a));
+        let has_a = |line: &u32| sk.constraints.iter().any(|c| holds_a(c) && c.entities().contains(line));
+        on_side().find(has_a).or_else(|| on_side().next())
+    };
+    if let Some(line) = known {
+        return Ok(line);
+    }
+    let line = u32::try_from(sk.entities.len()).ok().filter(|n| *n < 100_000);
+    let line = line.ok_or_else(|| EngineError::BadParams("sketch is full".into()))?;
+    let sk = s.doc.sketch_mut(sketch).ok_or_else(no_sketch)?;
+    sk.entities.push(drawn);
+    if let Some(b) = side {
+        sk.constraints.push(Constraint::Projected { a: Element::Segment { entity: line, index: 0 }, b });
+    }
+    sk.visible = true;
+    s.appended = Some(sketch);
+    Ok(line)
+}
+
+/// The line `now`, its ends in the order that points the way `was` does: what is joined to them stays on the right one.
+fn turned_as(now: EdgeShape, was: EdgeShape) -> EdgeShape {
+    match (now, was.entity(), now.entity()) {
+        (EdgeShape::Line([ax, ay, bx, by]), SketchEntity::Line { a: p, b: q }, SketchEntity::Line { a, b }) if (b - a).dot(q - p) < 0.0 => {
+            EdgeShape::Line([bx, by, ax, ay])
+        }
+        _ => now,
+    }
+}
+
+/// Whether two elements are the same edge of a body, whatever shape it has.
+fn same_edge(a: &Element, b: &Element) -> bool {
+    matches!((a, b), (Element::BodyEdge { body, edge, .. }, Element::BodyEdge { body: b, edge: e, .. }) if (body, edge) == (b, e))
+}
+
+/// Has a replay make the linked line of a recorded constraint before the constraint itself, so that it stays when the
+/// constraint doesn't fit any more.
+pub(crate) fn line_again(s: &mut Session, p: &Params, sketch: ItemId) -> Result<()> {
+    if s.replaying && p.has("line") {
+        let holds: Vec<Element> = p.parse("holds")?;
+        let on = holds.iter().find_map(|el| if let Element::BodyEdge { body, edge, .. } = *el { Some((body, edge)) } else { None });
+        if let Some((body, edge)) = on {
+            linked_line(s, p, sketch, body, edge, None)?;
+        }
+    }
+    Ok(())
+}
+
+/// A constraint to a linked line that a replay left out because it doesn't fit any more.
+#[derive(Clone)]
+pub(crate) struct LeftOut {
+    /// `None` when it couldn't be read at all.
+    constraint: Option<Constraint>,
+    pub(crate) why: String,
+}
+
+/// What a replayed constraint came to, `was` being the sketch before it. One to a linked line that doesn't fit is left out
+/// and reported, and the line keeps its side. One that fits settles the same one left out before.
+pub(crate) fn settled(s: &mut Session, p: &Params, was: Sketch, added: Result<Value>) -> Result<Value> {
+    let constraint = s.adding.take();
+    let to_linked = || constraint.as_ref().is_some_and(|c| !c.entities().is_disjoint(&projected_lines(&was.constraints)));
+    if added.is_err() && !p.has("line") && !to_linked() {
+        return added;
+    }
+    if let Some(c) = &constraint {
+        settle(s, was.id, c);
+    }
+    added.or_else(|e| {
+        s.left_out.push(LeftOut { constraint, why: e.to_string() });
+        if let Some(sk) = s.doc.sketch_mut(was.id) {
+            *sk = was;
+        }
+        Ok(json!({}))
+    })
+}
+
+/// Forgets that `c` was left out: it was typed anew or deleted.
+pub(crate) fn settle(s: &mut Session, sketch: ItemId, c: &Constraint) {
+    let Some(sk) = s.doc.sketch(sketch) else { return };
+    // (A side can have several lines, when edges became one.)
+    let side = |el: &Element| linked_sides(sk).find(|(line, _)| matches!(el, Element::Segment { entity, .. } if entity == line));
+    let same = |x: &Element, y: &Element| x == y || side(x).zip(side(y)).is_some_and(|((_, x), (_, y))| same_edge(&x, &y));
+    let same_dimension = |o: &Constraint| match (&o.elements()[..], &c.elements()[..]) {
+        ([a, b], [x, y]) => {
+            std::mem::discriminant(o) == std::mem::discriminant(c) && ((same(a, x) && same(b, y)) || (same(a, y) && same(b, x)))
+        }
+        _ => false,
+    };
+    s.left_out.retain(|l| !l.constraint.as_ref().is_some_and(same_dimension));
+}
+
+/// The constraints left out, after curves got new numbers: those of a curve that is gone go too.
+pub(crate) fn renumber(left_out: &mut Vec<LeftOut>, now: impl Fn(&Constraint) -> Option<Constraint>) {
+    left_out.retain_mut(|l| {
+        let Some(c) = &l.constraint else { return true };
+        l.constraint = now(c);
+        l.constraint.is_some()
+    });
+}
+
+/// The curves with an arc moved over as it is, and the ends joined to it, so that its center `a` is `value` from the line
+/// `side`, on the side of it where it is. `None` for another point, or when a locked curve would have to come along.
+pub(crate) fn arc_moved(sk: &Sketch, a: Element, side: (DVec2, DVec2), value: f64) -> Option<Vec<SketchEntity>> {
+    let Element::Point { entity, index: 2 } = a else { return None };
+    let SketchEntity::Arc { a: start, mid, b: end } = *sk.entities.get(entity as usize)? else { return None };
+    let across = (side.1 - side.0).try_normalize()?.perp();
+    let gap = (circle_through(start, mid, end)?.0 - side.0).dot(across);
+    let by = across * (value.copysign(gap) - gap);
+    let mut entities = sk.entities.clone();
+    for (index, at) in [(0, start), (1, end)] {
+        entities = with_joint(&entities, &joint(&sk.entities, [entity, index]), at + by);
+    }
+    *entities.get_mut(entity as usize)? = SketchEntity::Arc { a: start + by, mid: mid + by, b: end + by };
+    let locked = |c: &Constraint| matches!(c, Constraint::Lock { entity: k } if entities.get(*k as usize) != sk.entities.get(*k as usize));
+    (!sk.constraints.iter().any(locked)).then_some(entities)
 }
 
 /// The link among the edges of body `body` that the point touches: a corner, else a middle, else anywhere along.
@@ -576,8 +827,9 @@ fn can_hold(sk: &Sketch, entities: &[SketchEntity], constraints: &[Constraint], 
 /// and those it meets had after it, the sizes it changed, and the ends it put on points that stayed where they were.
 const EDITED: [&str; 4] = ["was", "holds", "sizes", "joins"];
 
-/// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it.
-const CONSTRAINED: [&str; 3] = ["was", "to", "holds"];
+/// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it, what it
+/// was given when that is a sketch element and a body's edge, and the number of the linked line on that edge.
+const CONSTRAINED: [&str; 4] = ["was", "to", "holds", "line"];
 
 /// The sketch's curves and constraints after a command, not solved yet.
 type Edited = (Vec<SketchEntity>, Vec<Constraint>);
@@ -660,7 +912,7 @@ fn carried_on(entities: &[SketchEntity], was: Option<&Value>, to: &[(u32, Sketch
 /// Has a recorded constraint start from where it left the curves it moved (see [`record_solved`]): they stay there when
 /// their links let go. Gives the curves as they were until then. A live call ignores the keys, and they aren't logged.
 pub(crate) fn start_where_left(s: &mut Session, p: &Params, sketch: ItemId) -> Option<Vec<SketchEntity>> {
-    let [was, to, _] = CONSTRAINED.map(|k| p.raw(k));
+    let [was, to, ..] = CONSTRAINED.map(|k| p.raw(k));
     if !s.replaying {
         log(s, p, &CONSTRAINED, Map::new());
         return None;
@@ -766,15 +1018,14 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
     if now.is_empty() || now.len() > 10_000 || !now.iter().all(|(_, e)| sound(e)) {
         return;
     }
-    let holds = s.log_params.as_ref().and_then(|p| p.get("holds")).filter(|_| !edit).cloned();
+    let kept = |k: &str| Some((k.to_string(), s.log_params.as_ref().filter(|_| !edit)?.get(k)?.clone()));
+    let linked: Vec<(String, Value)> = ["holds", "line"].into_iter().filter_map(kept).collect();
     let mut params = given.clone();
     params.retain(|k, _| !EDITED.contains(&k.as_str()) && !CONSTRAINED.contains(&k.as_str()));
     params.insert("was".into(), json!(was));
     if !edit {
         params.insert("to".into(), json!(now));
-        if let Some(holds) = holds {
-            params.insert("holds".into(), holds);
-        }
+        params.extend(linked);
         s.log_params = Some(Value::Object(params));
         return;
     }

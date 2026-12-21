@@ -13,10 +13,13 @@ use crate::{
     SketchPlane, Units,
 };
 
-/// The newest version, which only a project with a point lock (or a history that locks or unlocks points) is saved as.
+/// The newest version, which only a project with a sketch line held on a body's edge, a point's distance to one, or an
+/// angle against one (or a history that makes them) is saved as.
 /// Each project gets the lowest version that can hold it, so earlier versions keep opening it, and one they would
 /// misread says it was made by a newer ShapeCraft instead.
-pub const FILE_VERSION: u32 = 8;
+pub const FILE_VERSION: u32 = 9;
+/// Projects with a point lock (or a history that locks or unlocks points).
+const FILE_VERSION_POINT_LOCKS: u32 = 8;
 /// Projects whose history moves an angle, an offset or a radius past its center, or deletes an offset.
 const FILE_VERSION_MOVED: u32 = 7;
 /// Projects with a polygon of more than 64 sides.
@@ -231,6 +234,41 @@ pub fn save_split(doc: &Document, kernel: &dyn Kernel, dir: &Path, parts_from: u
     save_file(doc, file, kernel, dir, parts_from)
 }
 
+/// Whether an earlier version can't read the constraint: a line held on a body's edge, a point's distance to one, or an
+/// angle against one (a line's distance to an edge it reads).
+fn on_body_edge(c: &crate::Constraint) -> bool {
+    use crate::Element;
+    let els = c.elements();
+    let edge = els.iter().any(|e| matches!(e, Element::BodyEdge { .. }));
+    match c {
+        crate::Constraint::Projected { .. } => true,
+        crate::Constraint::Angle { .. } => edge,
+        crate::Constraint::PointDistance { .. } => {
+            edge && els.iter().any(|e| !matches!(e, Element::Segment { .. } | Element::BodyEdge { .. }))
+        }
+        _ => false,
+    }
+}
+
+/// [`on_body_edge`] for a recorded step. Its `holds` are the constraints a drawn line keeps, or the elements a
+/// `constrain` step was given (its `kind` names the constraint).
+fn holds_on_body_edge(e: &crate::LogEntry) -> bool {
+    let Some(holds) = e.params["holds"].as_array() else { return false };
+    let on = |kind: &str, els: &[&serde_json::Value]| {
+        let edge = els.iter().any(|v| v["kind"] == "body_edge");
+        match kind {
+            "projected" => true,
+            "angle" => edge,
+            "point_distance" => edge && els.iter().any(|v| !matches!(v["kind"].as_str(), Some("segment" | "body_edge"))),
+            _ => false,
+        }
+    };
+    let kept = holds.iter().any(|c| c["kind"].as_str().is_some_and(|k| on(k, &[&c["a"], &c["b"]])));
+    // (With `line`, the step made or used a line held on the edge.)
+    kept || (e.command == "constrain"
+        && (e.params["line"].is_u64() || on(e.params["kind"].as_str().unwrap_or_default(), &holds.iter().collect::<Vec<_>>())))
+}
+
 /// The lowest version that can hold the document (see [`FILE_VERSION`]).
 fn version_of(doc: &Document) -> u32 {
     // Its step counts too: a replay makes the dimension again.
@@ -246,10 +284,13 @@ fn version_of(doc: &Document) -> u32 {
         e.command == "unlock"
             || (e.command == "constrain" && e.params["kind"] == "lock" && e.params["elements"].as_array().is_some_and(|a| !a.is_empty()))
     };
-    if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
-        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(locks_points)
-    {
+    let steps = || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries);
+    if doc.sketches.iter().flat_map(|s| &s.constraints).any(on_body_edge) || steps().any(holds_on_body_edge) {
         FILE_VERSION
+    } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
+        || steps().any(locks_points)
+    {
+        FILE_VERSION_POINT_LOCKS
     } else if doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(newer) {
         FILE_VERSION_MOVED
     } else if doc.sketches.iter().flat_map(|s| &s.entities).any(|e| matches!(e, SketchEntity::Polygon { sides: 65.., .. })) {
@@ -1747,6 +1788,62 @@ mod file_ops_tests {
             2,
             "a curve-only lock from the toolbar sends an empty list"
         );
+    }
+
+    #[test]
+    fn a_project_with_a_linked_line_needs_version_9() {
+        use crate::{Constraint, Element};
+        let edge = |shape| Element::BodyEdge { body: crate::ItemId(1), edge: 2, shape };
+        let edge = edge(crate::EdgeShape::of(&SketchEntity::Line { a: glam::DVec2::ZERO, b: glam::DVec2::X }).unwrap());
+        let (line, point) = (Element::Segment { entity: 0, index: 0 }, Element::Point { entity: 0, index: 0 });
+        let mut doc = point_locked_doc();
+        doc.sketches[0].constraints.clear();
+        assert_eq!(file_of(&doc).version, 2);
+        // In a sketch: the link, a point's distance to an edge, an angle against one; a line's distance keeps its version.
+        let held = |c| {
+            let mut doc = point_locked_doc();
+            doc.sketches[0].constraints = vec![c];
+            file_of(&doc).version
+        };
+        assert_eq!(held(Constraint::Projected { a: line, b: edge }), 9);
+        assert_eq!(held(Constraint::PointDistance { a: point, b: edge, value: 3.0, spot: None }), 9);
+        assert_eq!(held(Constraint::Angle { a: line, b: edge, value: 30.0, spot: None }), 9);
+        assert_eq!(held(Constraint::PointDistance { a: line, b: edge, value: 3.0, spot: None }), 2);
+        assert_eq!(held(Constraint::LockPoint { a: point, at: glam::DVec2::ZERO }), 8);
+        // In a recorded step, in `history` or `future`.
+        let step = |command: &str, params| HistoryStep {
+            entries: vec![crate::LogEntry {
+                command: command.into(),
+                params,
+                selection: Vec::new(),
+                active_sketch: None,
+                refs: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let (line, point, edge) = (serde_json::json!(line), serde_json::json!(point), serde_json::to_value(edge).unwrap());
+        let cases = [
+            ("line", serde_json::json!({"holds": [{"kind": "projected", "a": line, "b": edge}]}), 9),
+            ("line", serde_json::json!({"holds": [{"kind": "point_distance", "a": point, "b": edge, "value": 1.0}]}), 9),
+            ("line", serde_json::json!({"holds": [{"kind": "point_distance", "a": line, "b": edge, "value": 1.0}]}), 2),
+            ("line", serde_json::json!({"holds": [{"kind": "coincident", "a": point, "b": edge}]}), 2),
+            ("constrain", serde_json::json!({"kind": "projected", "holds": [line, edge]}), 9),
+            ("constrain", serde_json::json!({"kind": "point_distance", "value": 3, "holds": [point, edge]}), 9),
+            ("constrain", serde_json::json!({"kind": "point_distance", "value": 3, "holds": [edge, point]}), 9),
+            ("constrain", serde_json::json!({"kind": "point_distance", "value": 3, "holds": [line, edge]}), 2),
+            ("constrain", serde_json::json!({"kind": "point_distance", "value": 3, "holds": [line, edge], "line": 1}), 9),
+            ("constrain", serde_json::json!({"kind": "angle", "value": 30, "holds": [line, edge]}), 9),
+            ("constrain", serde_json::json!({"kind": "parallel", "holds": [line, edge]}), 2),
+            ("constrain", serde_json::json!({"kind": "projected", "value": 1}), 2),
+        ];
+        for (command, params, version) in cases {
+            let mut doc = point_locked_doc();
+            doc.sketches[0].constraints.clear();
+            doc.history = vec![step(command, params.clone())];
+            assert_eq!(file_of(&doc).version, version, "history {command} {params}");
+            doc.future = std::mem::take(&mut doc.history);
+            assert_eq!(file_of(&doc).version, version, "future {command} {params}");
+        }
     }
 
     #[test]

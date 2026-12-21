@@ -75,6 +75,9 @@ pub struct Session {
     pub(crate) replaying: bool,
     /// The sketch whose constraints and construction marks the command that just ran renumbered itself.
     pub(crate) renumbered: Option<ItemId>,
+    /// The sketch that the command that just ran only added curves to, at the end: the others keep their numbers, also
+    /// those it moved.
+    pub(crate) appended: Option<ItemId>,
     /// What the History keeps for the command that just ran, when that isn't its params (an Unlinked Copy keeps
     /// the copies' geometry, so later edits of what it copied leave it alone).
     pub(crate) log_params: Option<Value>,
@@ -93,6 +96,10 @@ pub struct Session {
     pub(crate) looped_links: BTreeSet<(ItemId, u32)>,
     /// A replay without any sketch links: curves go where they were drawn.
     pub(crate) links_off: bool,
+    /// The constraints of the step being replayed that were left out while the rest of it stays, and why.
+    pub(crate) left_out: Vec<links::LeftOut>,
+    /// The dimension that the constraint command now running tries to add.
+    pub(crate) adding: Option<shapecraft_doc::Constraint>,
 }
 
 #[derive(Clone)]
@@ -136,6 +143,7 @@ impl Session {
             shapr_steps: Vec::new(),
             replaying: false,
             renumbered: None,
+            appended: None,
             log_params: None,
             replayed: Arc::new(Vec::new()),
             progress: None,
@@ -144,6 +152,8 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            left_out: Vec::new(),
+            adding: None,
         }
     }
 
@@ -190,6 +200,7 @@ impl Session {
             shapr_steps: Vec::new(),
             replaying: false,
             renumbered: None,
+            appended: None,
             log_params: None,
             replayed: self.replayed.clone(),
             progress: None,
@@ -198,6 +209,8 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            left_out: Vec::new(),
+            adding: None,
         }
     }
 
@@ -226,6 +239,7 @@ impl Session {
             shapr_steps: Vec::new(),
             replaying: false,
             renumbered: None,
+            appended: None,
             log_params: None,
             replayed: self.replayed.clone(),
             progress: None,
@@ -234,6 +248,8 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            left_out: Vec::new(),
+            adding: None,
         }
     }
 
@@ -288,6 +304,7 @@ impl Session {
         let vars = self.doc.variables.clone();
         let p = Params::with_variables(params, &vars);
         self.log_params = None;
+        self.appended = None;
         let started = std::time::Instant::now();
         let mut result = catch_unwind(AssertUnwindSafe(|| (spec.run)(self, &p)));
         let took = started.elapsed().as_millis();
@@ -330,8 +347,11 @@ impl Session {
                         self.show_present();
                     }
                 }
-                // Leaving a sketch edited in the past rebuilds the steps after it.
-                if self.editing_past() && self.active_sketch.is_none() {
+                // Leaving a sketch edited in the past rebuilds the steps after it. One with a constraint left out is made
+                // again too: it may fit by now.
+                let left = before.active_sketch.filter(|_| !self.replaying && self.active_sketch.is_none());
+                let partial = left.is_some() && self.doc.history.iter().any(|h| h.partial && h.sketch == left);
+                if partial || (self.editing_past() && self.active_sketch.is_none()) {
                     if let Err(e) = self.resume_history() {
                         self.restore(before, selection_before);
                         return Err(e);
@@ -465,6 +485,7 @@ impl Session {
         let saved = (self.doc.clone(), self.selection.clone(), self.active_sketch);
         let vars = self.doc.variables.clone();
         let p = Params::with_variables(params, &vars);
+        self.appended = None;
         let mut result = catch_unwind(AssertUnwindSafe(|| (spec.run)(self, &p)));
         if matches!(result, Ok(Ok(_))) {
             match self.keep_constraints(&saved.0) {

@@ -249,6 +249,7 @@ impl Workspace {
                         | Constraint::Radius { .. }
                         | Constraint::Angle { .. }
                         | Constraint::PointDistance { .. }
+                        | Constraint::Projected { .. }
                         | Constraint::LockPoint { .. }
                         | Constraint::Coincident { b: Element::BodyCorner { .. }, .. }
                 )
@@ -348,7 +349,11 @@ fn glyph(p: &egui::Painter, r: Rect, c: &Constraint) {
     let s = Stroke::new(1.3, Color32::WHITE);
     let (l, t, rt, b, cx, cy) = (r.left(), r.top(), r.right(), r.bottom(), r.center().x, r.center().y);
     match c {
-        Constraint::Distance { .. } | Constraint::Radius { .. } | Constraint::Angle { .. } | Constraint::PointDistance { .. } => {}
+        Constraint::Distance { .. }
+        | Constraint::Radius { .. }
+        | Constraint::Angle { .. }
+        | Constraint::PointDistance { .. }
+        | Constraint::Projected { .. } => {}
         Constraint::Parallel { .. } => {
             p.line_segment([pos2(l + 2.0, b), pos2(cx, t)], s);
             p.line_segment([pos2(cx, b), pos2(rt - 2.0, t)], s);

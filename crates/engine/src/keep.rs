@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use shapecraft_doc::constraints::{self, Constraint, Element};
-use shapecraft_doc::{Document, SketchEntity};
+use shapecraft_doc::{Document, ItemId, SketchEntity};
 
 use crate::{EngineError, Result, Session};
 
@@ -59,20 +59,22 @@ impl Session {
     }
 
     pub(crate) fn keep_constraints(&mut self, before: &Document) -> Result<()> {
-        self.keep_constraints_only(before)?;
-        self.keep_patterns(before);
+        let appended = self.appended.take();
+        self.keep_constraints_only(before, appended)?;
+        self.keep_patterns(before, appended);
         Ok(())
     }
 
     /// Linked sketch patterns: renumbered when curves come and go (dropped when one of theirs is gone), and their
     /// copies remade from the source curves after every change.
-    fn keep_patterns(&mut self, before: &Document) {
+    fn keep_patterns(&mut self, before: &Document, appended: Option<ItemId>) {
         for sk in &mut self.doc.sketches {
             if sk.patterns.is_empty() {
                 continue;
             }
             let old = before.sketches.iter().find(|o| o.id == sk.id);
-            if let Some(old) = old.filter(|o| o.entities.len() != sk.entities.len() && o.patterns == sk.patterns) {
+            if let Some(old) = old.filter(|o| appended != Some(sk.id) && o.entities.len() != sk.entities.len() && o.patterns == sk.patterns)
+            {
                 let map = match_elements(&old.entities, &sk.entities);
                 let f = |e: &u32| map.get(*e as usize).copied().flatten();
                 sk.patterns = std::mem::take(&mut sk.patterns)
@@ -111,14 +113,14 @@ impl Session {
         }
     }
 
-    fn keep_constraints_only(&mut self, before: &Document) -> Result<()> {
+    fn keep_constraints_only(&mut self, before: &Document, appended: Option<ItemId>) -> Result<()> {
         let renumbered = self.renumbered.take();
         for sk in &mut self.doc.sketches {
             if sk.constraints.is_empty() && sk.construction.is_empty() && sk.starts.is_empty() {
                 continue;
             }
             let Some(old) = before.sketches.iter().find(|o| o.id == sk.id) else { continue };
-            if old.entities == sk.entities {
+            if old.entities == sk.entities || appended == Some(sk.id) {
                 continue;
             }
             if old.entities.len() != sk.entities.len() {
@@ -135,6 +137,7 @@ impl Session {
                     let map = match_elements(&old.entities, &sk.entities);
                     let f = |e: u32| map.get(e as usize).copied().flatten();
                     sk.constraints = old.constraints.iter().filter_map(|c| c.remapped(&f)).collect();
+                    crate::links::renumber(&mut self.left_out, |c| c.remapped(&f));
                     // Keep what this command itself marked: new elements nothing old maps onto.
                     let images: BTreeSet<u32> = map.iter().flatten().copied().collect();
                     let added: Vec<u32> =
