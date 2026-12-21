@@ -9,6 +9,7 @@ mod actions;
 mod annotate;
 mod area;
 mod badges;
+pub(crate) mod browser_bridge;
 mod calibrate;
 mod camera;
 mod commands;

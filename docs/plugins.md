@@ -194,6 +194,9 @@ license = "Free for any use (CC0)"  # one line under the search field
 browser = false                     # true: searches open the site in the browser instead (no network needed)
 ```
 
+A browser store's models can come back through ShapeCraft's browser extension ([browser-extension.md](browser-extension.md)):
+what's sent from a page on the store's `site` host is kept under the store's tab.
+
 The app calls `run` with two actions:
 
 - `store.search` with `{"query", "page"}` (the query may be empty: show what's popular; `page` is empty first,

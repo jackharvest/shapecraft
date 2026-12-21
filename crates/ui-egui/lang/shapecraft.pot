@@ -136,7 +136,12 @@ msgstr ""
 msgid "1. Draw a rectangle\n2. Extrude it 10 mm\n3. …"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "1. Get the extension's folder:"
+msgstr ""
+
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "2 Points"
 msgstr ""
@@ -160,6 +165,10 @@ msgstr ""
 msgid "2-Point Circular Centerline"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "2. In Chrome or Edge, open this page (copy it into the address bar):"
+msgstr ""
+
 #: crates/ui-egui/src/app.rs
 msgid "2D (DXF, SVG)"
 msgstr ""
@@ -170,6 +179,7 @@ msgid "2D Section View"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "3 Points"
 msgstr ""
@@ -197,6 +207,10 @@ msgstr ""
 msgid "3-Point Ellipse"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "3. Turn on Developer mode (top right), click Load unpacked, and pick the browser-extension folder."
+msgstr ""
+
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "3D Guide Points"
 msgstr ""
@@ -206,7 +220,12 @@ msgid "3D Manufacturing Format"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/step_card.rs
+#: plugins/official/nasa-3d/src/lib.rs
 msgid "3D Printing"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "4. Click ShapeCraft's button in the browser's toolbar (under the puzzle piece), then Connect."
 msgstr ""
 
 #: crates/ui-egui/src/workspace/export.rs
@@ -316,6 +335,10 @@ msgstr ""
 msgid "Add Backup…"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add Folder…"
+msgstr ""
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Add It to History…"
 msgstr ""
@@ -326,6 +349,14 @@ msgstr ""
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Add Plugin…"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Add ShapeCraft to your browser"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add Stores"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/viewport/in_place.rs
@@ -350,6 +381,10 @@ msgstr ""
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Add from File…"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add stores"
 msgstr ""
 
 #: crates/ui-egui/src/plugins.rs
@@ -384,8 +419,8 @@ msgid "After Every Change"
 msgstr ""
 
 #: crates/engine/src/cmd/model/mod.rs
+#: crates/engine/src/history.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Align"
 msgstr ""
 
@@ -393,7 +428,6 @@ msgstr ""
 msgid "Align To"
 msgstr ""
 
-#: crates/engine/src/history.rs
 #: crates/ui-egui/src/workspace/viewport/in_place.rs
 msgid "Alignment"
 msgstr ""
@@ -436,7 +470,12 @@ msgid "All release notes"
 msgstr ""
 
 #: crates/ui-egui/src/plugins.rs
+#: crates/ui-egui/src/workspace/browser_bridge.rs
 msgid "Allow"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Allow it if your browser shows the same code:"
 msgstr ""
 
 #: crates/ui-egui/src/plugins.rs
@@ -510,6 +549,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/drawings.rs
 msgid "Angle Precision"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Angle Type"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
@@ -833,6 +876,7 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/area.rs
 #: crates/ui-egui/src/workspace/panels/items.rs
+#: crates/ui-egui/src/workspace/step_card.rs
 msgid "Bodies"
 msgstr ""
 
@@ -863,6 +907,7 @@ msgstr ""
 msgid "Body Set #2"
 msgstr ""
 
+#: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/workspace/history.rs
 msgid "Boolean"
 msgstr ""
@@ -894,9 +939,9 @@ msgstr ""
 msgid "Bounding Box"
 msgstr ""
 
+#: crates/engine/src/formats/fbx_in.rs
 #: crates/engine/src/history.rs
 #: crates/shapr/src/lib.rs
-#: crates/ui-egui/src/backup.rs
 msgid "Box"
 msgstr ""
 
@@ -982,8 +1027,8 @@ msgid "Capture"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
-#: crates/ui-egui/src/workspace/viewport/snap.rs
+#: crates/ui-egui/src/workspace/keys.rs
+#: crates/ui-egui/src/workspace/step_card.rs
 msgid "Center"
 msgstr ""
 
@@ -1088,7 +1133,7 @@ msgstr ""
 msgid "Check for updates automatically"
 msgstr ""
 
-#: crates/ui-egui/src/landing.rs
+#: crates/ui-egui/src/folder_access.rs
 msgid "Check the folder's permissions, then reopen ShapeCraft."
 msgstr ""
 
@@ -1164,7 +1209,7 @@ msgstr ""
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/sketch.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Circle"
 msgstr ""
 
@@ -1183,7 +1228,6 @@ msgstr ""
 msgid "Circular Annotations:"
 msgstr ""
 
-#: crates/engine/src/history.rs
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Circular Pattern"
 msgstr ""
@@ -1211,6 +1255,10 @@ msgstr ""
 #: crates/ui-egui/src/onboarding.rs
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Click"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Click ShapeCraft's button beside a site's Download button, or just download: models from Printables, Thingiverse, MakerWorld, GrabCAD and Free3D come straight into your project."
 msgstr ""
 
 #: crates/ui-egui/src/workspace/print.rs
@@ -1303,6 +1351,7 @@ msgstr ""
 msgid "Click body edges or faces to copy them into the sketch"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click both ends of one side, then pull out the width. Type to set it"
 msgstr ""
@@ -1331,6 +1380,7 @@ msgstr ""
 msgid "Click one corner, then the opposite one"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Click one corner, then the opposite one. Type to set the size"
 msgstr ""
@@ -1340,7 +1390,8 @@ msgid "Click the bodies in the view, then Done"
 msgstr ""
 
 #: crates/engine/src/cmd/sketch.rs
-#: crates/ui-egui/src/workspace/tools/mod.rs
+#: crates/ui-egui/src/workspace/keys.rs
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Click the center, then a corner. Type to set the size"
 msgstr ""
 
@@ -1491,6 +1542,7 @@ msgid "Coarser While Moving:"
 msgstr ""
 
 #: crates/doc/src/constraints.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/constraints.rs
 msgid "Coincident"
 msgstr ""
@@ -1534,6 +1586,7 @@ msgid "Computers sharing a Work Folder share one backup too."
 msgstr ""
 
 #: crates/doc/src/constraints.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/constraints.rs
 msgid "Concentric"
 msgstr ""
@@ -1542,6 +1595,10 @@ msgstr ""
 #: crates/ui-egui/src/workspace/toolbar.rs
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Cone"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Connect Another Browser"
 msgstr ""
 
 #: crates/ui-egui/src/plugins.rs
@@ -1562,6 +1619,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/export.rs
 msgid "Connected curves are written as one shape"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Connected to {}"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
@@ -1619,6 +1680,10 @@ msgstr ""
 msgid "Control Point Spline (I)"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Copied"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/actions.rs
 msgid "Copied 1 item"
 msgstr ""
@@ -1641,7 +1706,7 @@ msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/plugins.rs
-#: crates/ui-egui/src/workspace/step_card.rs
+#: crates/ui-egui/src/workspace/browser_bridge.rs
 msgid "Copy"
 msgstr ""
 
@@ -1655,6 +1720,14 @@ msgstr ""
 
 #: crates/ui-egui/src/plugins.rs
 msgid "Copy Description"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/viewport/gizmo.rs
+msgid "Copy OFF"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/viewport/gizmo.rs
+msgid "Copy ON"
 msgstr ""
 
 msgid "Copy Screenshot to Clipboard"
@@ -1724,10 +1797,6 @@ msgstr ""
 
 #: crates/ui-egui/src/app.rs
 msgid "Couldn't open “{}”: {}"
-msgstr ""
-
-#: crates/ui-egui/src/app.rs
-msgid "ShapeCraft can't open “{}”"
 msgstr ""
 
 #: crates/ui-egui/src/app.rs
@@ -1808,6 +1877,7 @@ msgid "Curve Analysis"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/history.rs
+#: crates/ui-egui/src/workspace/step_card.rs
 msgid "Curves"
 msgstr ""
 
@@ -1970,6 +2040,10 @@ msgstr ""
 msgid "Default"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/print.rs
+msgid "Default ({})"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/slicers.rs
 msgid "Default 3MF App"
 msgstr ""
@@ -2008,6 +2082,10 @@ msgstr ""
 msgid "Delete"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Delete Folder & Content"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Delete Section"
 msgstr ""
@@ -2044,6 +2122,10 @@ msgstr ""
 msgid "Density"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Deny"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Depth"
 msgstr ""
@@ -2076,6 +2158,7 @@ msgid "Deviation"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Diagonal"
 msgstr ""
@@ -2096,12 +2179,25 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/drawings.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/viewport/dimension_plane.rs
 msgid "Dimensions"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Direction"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Direction #1"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Direction #2"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Direction #3"
 msgstr ""
 
 #: crates/engine/src/cmd/sketch.rs
@@ -2226,7 +2322,12 @@ msgid "Down"
 msgstr ""
 
 #: crates/ui-egui/src/updates.rs
+#: crates/ui-egui/src/workspace/warehouse.rs
 msgid "Download"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Download and Insert"
 msgstr ""
 
 #: crates/ui-egui/src/updates.rs
@@ -2279,6 +2380,7 @@ msgid "Drag the arrow to set the radius; click corners to add or take them away.
 msgstr ""
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+#: crates/ui-egui/src/workspace/viewport/clicks.rs
 msgid "Drag the handle around the axis, or type an angle"
 msgstr ""
 
@@ -2386,9 +2488,9 @@ msgstr ""
 msgid "Duplicate"
 msgstr ""
 
+#: crates/plugin-host/src/bridge.rs
 #: crates/ui-egui/src/workspace/step_card.rs
 #: crates/ui-egui/src/workspace/step_picks.rs
-#: crates/ui-egui/src/workspace/viewport/snap.rs
 msgid "Edge"
 msgstr ""
 
@@ -2429,7 +2531,7 @@ msgstr ""
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/sketch.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Ellipse"
 msgstr ""
 
@@ -2453,6 +2555,7 @@ msgstr ""
 msgid "End Magnitude"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/viewport/curve_drag.rs
 #: crates/ui-egui/src/workspace/viewport/snap.rs
 msgid "Endpoint"
 msgstr ""
@@ -2475,6 +2578,7 @@ msgid "Environment Properties"
 msgstr ""
 
 #: crates/doc/src/constraints.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/constraints.rs
 msgid "Equal"
 msgstr ""
@@ -2495,6 +2599,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Estimate"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Every model you've downloaded, newest first"
 msgstr ""
 
 #: crates/ui-egui/src/tutorials.rs
@@ -2538,6 +2646,8 @@ msgid "Exactly what will be sent"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/panels/items.rs
 msgid "Exit Isolation"
 msgstr ""
 
@@ -2674,6 +2784,7 @@ msgid "Face to Align"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/area.rs
+#: crates/ui-egui/src/workspace/step_card.rs
 #: crates/ui-egui/src/workspace/step_picks.rs
 msgid "Faces"
 msgstr ""
@@ -2797,7 +2908,6 @@ msgstr ""
 msgid "Fillet rounds corners inside a sketch: start one first"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/step_card.rs
 msgid "Fillets always run on along tangent edges here"
 msgstr ""
 
@@ -2837,7 +2947,7 @@ msgstr ""
 
 #: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Fit"
 msgstr ""
 
@@ -2883,6 +2993,11 @@ msgstr ""
 msgid "Folder Tree"
 msgstr ""
 
+#: crates/shapr/src/legacy.rs
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Folders"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/viewport/in_place.rs
 msgid "Font"
 msgstr ""
@@ -2917,6 +3032,11 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/export.rs
 msgid "From 0 (coarsest curves) to 100 (smoothest)"
+msgstr ""
+
+#: crates/plugin-host/src/manifest.rs
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "From Browser"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -3137,6 +3257,11 @@ msgstr ""
 msgid "Height"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+#: crates/ui-egui/src/workspace/viewport/curve_drag.rs
+msgid "Held by its dimensions"
+msgstr ""
+
 #: crates/ui-egui/src/landing.rs
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/titlebar.rs
@@ -3152,6 +3277,7 @@ msgid "Hexadecimal"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Hexagon"
 msgstr ""
@@ -3253,6 +3379,10 @@ msgstr ""
 #: crates/report/src/github.rs
 #: crates/ui-egui/src/report.rs
 msgid "Idea"
+msgstr ""
+
+#: crates/ui-egui/src/folder_access.rs
+msgid "If Windows Security blocked it, allow ShapeCraft in Ransomware protection ▸ Controlled folder access, or choose another Work Folder in Preferences ▸ Files & Sync."
 msgstr ""
 
 #: crates/ui-egui/src/app.rs
@@ -3417,6 +3547,7 @@ msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/warehouse.rs
 msgid "Insert"
 msgstr ""
 
@@ -3463,6 +3594,10 @@ msgstr ""
 msgid "Intersect (⌘ I)"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Intersect With"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/viewport/snap.rs
 msgid "Intersection"
 msgstr ""
@@ -3495,13 +3630,17 @@ msgid "Invert Y"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/actions.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
-#: crates/ui-egui/src/workspace/panels/items.rs
 msgid "Isolate"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/history.rs
 msgid "Isolated Items"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/actions.rs
+msgid "Isolation Mode ON"
 msgstr ""
 
 #: crates/engine/src/drawing.rs
@@ -3567,6 +3706,10 @@ msgstr ""
 #: crates/ui-egui/src/backup.rs
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Its app isn't signed in on this computer."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Its dimensions or a lock keep it in place. Change or delete a dimension to resize it"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/export.rs
@@ -3755,6 +3898,10 @@ msgstr ""
 msgid "Letter"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Library"
+msgstr ""
+
 #: crates/ui-egui/src/app.rs
 #: crates/ui-egui/src/settings.rs
 #: crates/ui-egui/src/setup.rs
@@ -3807,7 +3954,6 @@ msgstr ""
 msgid "Linear"
 msgstr ""
 
-#: crates/engine/src/history.rs
 #: crates/ui-egui/src/workspace/start_tool.rs
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Linear Pattern"
@@ -3880,6 +4026,7 @@ msgid "Long Bridges"
 msgstr ""
 
 #: crates/ui-egui/src/setup.rs
+#: crates/ui-egui/src/workspace/history.rs
 msgid "Look"
 msgstr ""
 
@@ -3983,8 +4130,8 @@ msgid "Match your system, or keep it light or dark."
 msgstr ""
 
 #: crates/engine/src/formats/fbx.rs
+#: crates/engine/src/formats/fbx_in.rs
 #: crates/ui-egui/src/app.rs
-#: crates/ui-egui/src/workspace/print.rs
 msgid "Material"
 msgstr ""
 
@@ -4055,8 +4202,11 @@ msgstr ""
 msgid "Meshes (STL, OBJ)"
 msgstr ""
 
-#: crates/ui-egui/src/app.rs
 msgid "Meshes (STL, OBJ, 3MF)"
+msgstr ""
+
+#: crates/ui-egui/src/app.rs
+msgid "Meshes (STL, OBJ, 3MF, glTF, FBX, Collada, PLY, 3DS)"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/export.rs
@@ -4157,6 +4307,14 @@ msgstr ""
 msgid "Modeling"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Models you download from a store land here, ready for any project. Pick a store tab above, or add one with +."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Models you download in your browser in the next while show up here, ready to insert."
+msgstr ""
+
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "More"
 msgstr ""
@@ -4247,6 +4405,7 @@ msgid "NX part"
 msgstr ""
 
 #: crates/engine/src/formats/fbx.rs
+#: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Name"
 msgstr ""
@@ -4382,7 +4541,9 @@ msgstr ""
 msgid "New to CAD"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/panels/right_popover.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
+#: crates/ui-egui/src/workspace/viewport/clicks.rs
 msgid "Next"
 msgstr ""
 
@@ -4446,6 +4607,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/history.rs
 msgid "No matching steps"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "No models in these folders yet."
 msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
@@ -4576,6 +4741,10 @@ msgstr ""
 msgid "Nothing else: not your files, not other plugins. You can switch it off or remove it any time in Preferences ▸ Plugins."
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Nothing found. Try other words."
+msgstr ""
+
 #: crates/ui-egui/src/plugins.rs
 msgid "Nothing is listed for this version yet."
 msgstr ""
@@ -4618,6 +4787,7 @@ msgid "Objects on Top of Each Other"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Octagon"
 msgstr ""
@@ -4628,9 +4798,9 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
+#: crates/doc/src/constraints.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
-#: crates/ui-egui/src/workspace/step_card.rs
-#: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Offset"
 msgstr ""
 
@@ -4680,6 +4850,7 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/panels/left_toolbar.rs
 #: crates/ui-egui/src/workspace/prefs.rs
+#: crates/ui-egui/src/workspace/viewport/clicks.rs
 msgid "On Hover, On All Buttons"
 msgstr ""
 
@@ -4723,32 +4894,36 @@ msgstr ""
 msgid "Only the scene around it is made up"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Only your Downloads folder is looked at, and only while this tab shows."
+msgstr ""
+
 msgid "Only {#} mm gap"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/decals.rs
+#: crates/ui-egui/src/workspace/panels/items.rs
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
-#: crates/ui-egui/src/workspace/visual.rs
 msgid "Opacity"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/panels/popups.rs
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Opacity "
 msgstr ""
 
-#: crates/ui-egui/src/workspace/panels/popups.rs
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Opacity 100%"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/panels/popups.rs
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Opacity 25%"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/panels/popups.rs
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Opacity 50%"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/panels/popups.rs
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Opacity 75%"
 msgstr ""
 
@@ -4776,6 +4951,10 @@ msgstr ""
 
 #: crates/ui-egui/src/report.rs
 msgid "Open Issue to Paste"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Open Its Page"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
@@ -4820,8 +4999,16 @@ msgstr ""
 msgid "Open up to model"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Open {}"
+msgstr ""
+
 #: crates/ui-egui/src/plugins.rs
 msgid "OpenRouter, OpenAI or Google Gemini, or free on your computer"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Opened in your browser"
 msgstr ""
 
 #: crates/ui-egui/src/app.rs
@@ -4852,6 +5039,10 @@ msgstr ""
 msgid "Or drag the arrow on the dashed circle"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Or, without the extension: turn this on and what you download in any browser shows up here, ready to insert."
+msgstr ""
+
 #: crates/engine/src/print/spools.rs
 #: crates/ui-egui/src/theme/mod.rs
 #: crates/ui-egui/src/tutorials.rs
@@ -4876,6 +5067,7 @@ msgstr ""
 msgid "Orientation:"
 msgstr ""
 
+#: crates/plugin-host/src/bridge.rs
 #: crates/ui-egui/src/workspace/viewport/snap.rs
 msgid "Origin"
 msgstr ""
@@ -4892,7 +5084,6 @@ msgstr ""
 msgid "Other computers"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Otherwise the constraints of what's selected show."
 msgstr ""
 
@@ -4928,6 +5119,10 @@ msgstr ""
 msgid "Painted faces keep their colors"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Paired with {}"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan"
 msgstr ""
@@ -4946,6 +5141,7 @@ msgid "Panorama"
 msgstr ""
 
 #: crates/doc/src/constraints.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/constraints.rs
 msgid "Parallel"
 msgstr ""
@@ -5004,21 +5200,21 @@ msgstr ""
 msgid "Path Intersection"
 msgstr ""
 
+#: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/history.rs
-#: crates/ui-egui/src/workspace/mod.rs
 msgid "Pattern"
 msgstr ""
 
 #: crates/engine/src/cmd/model/mod.rs
+#: crates/engine/src/history.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/step_card.rs
 msgid "Pattern - Circular"
 msgstr ""
 
 #: crates/engine/src/cmd/model/mod.rs
+#: crates/engine/src/history.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Pattern - Linear"
 msgstr ""
 
@@ -5053,6 +5249,7 @@ msgid "Pencil tap"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Pentagon"
 msgstr ""
@@ -5067,6 +5264,7 @@ msgid "Periodic Loft"
 msgstr ""
 
 #: crates/doc/src/constraints.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/constraints.rs
 msgid "Perpendicular"
 msgstr ""
@@ -5407,7 +5605,7 @@ msgstr ""
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/sketch.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Polygon"
 msgstr ""
 
@@ -5545,7 +5743,6 @@ msgid "Profiles"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/slicers.rs
-#: crates/update/src/apply.rs
 msgid "Programs"
 msgstr ""
 
@@ -5684,6 +5881,7 @@ msgstr ""
 msgid "Quality"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/step_card.rs
 #: crates/ui-egui/src/workspace/viewport/annotations.rs
 #: crates/ui-egui/src/workspace/viewport/circular.rs
 msgid "Quantity"
@@ -5714,10 +5912,18 @@ msgstr ""
 msgid "Quit the tutorial?"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/badges.rs
+msgid "R - Outer Radius"
+msgstr ""
+
 #: crates/doc/src/constraints.rs
 #: crates/engine/src/history.rs
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Radius"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/badges.rs
+msgid "Radius Type"
 msgstr ""
 
 #: crates/ui-egui/src/settings.rs
@@ -5797,10 +6003,11 @@ msgstr ""
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Rectangle"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Rectangle (R)"
 msgstr ""
@@ -5841,6 +6048,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/print.rs
 msgid "Remove Plate"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Remove from Library"
 msgstr ""
 
 #: crates/engine/src/cmd/edit.rs
@@ -6083,6 +6294,7 @@ msgid "Rotate Z"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/badges.rs
+#: crates/ui-egui/src/workspace/step_card.rs
 #: crates/ui-egui/src/workspace/viewport/circular.rs
 msgid "Rotated"
 msgstr ""
@@ -6275,10 +6487,18 @@ msgstr ""
 msgid "Search Commands"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search Files"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/mod.rs
 #: crates/ui-egui/src/workspace/panels/items.rs
 #: crates/ui-egui/src/workspace/panels/mod.rs
 msgid "Search Items"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search Library"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/visual.rs
@@ -6296,6 +6516,18 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Search settings"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search {}"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Searches open in your browser"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Searching…"
 msgstr ""
 
 #: crates/ui-egui/src/onboarding.rs
@@ -6410,7 +6642,6 @@ msgstr ""
 msgid "Select Whole Text"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select a body first"
 msgstr ""
 
@@ -6418,7 +6649,6 @@ msgstr ""
 msgid "Select a body for its fixes"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select a body or face to align"
 msgstr ""
 
@@ -6434,6 +6664,7 @@ msgid "Select a color"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+#: crates/ui-egui/src/workspace/step_card.rs
 msgid "Select a face or a plane..."
 msgstr ""
 
@@ -6441,6 +6672,7 @@ msgid "Select a face or a straight edge to align, then its target"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
+#: crates/ui-egui/src/workspace/viewport/clicks.rs
 msgid "Select a face or an edge to align, then its target"
 msgstr ""
 
@@ -6532,7 +6764,6 @@ msgstr ""
 msgid "Select bodies to remove from, then select bodies to subtract"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to rotate"
 msgstr ""
 
@@ -6546,6 +6777,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select bodies to split"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Select bodies..."
 msgstr ""
 
 #: crates/ui-egui/src/tutorials.rs
@@ -6571,6 +6806,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Select intersecting bodies to keep what they share"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/actions.rs
+msgid "Select items to isolate"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/start_tool.rs
@@ -6681,7 +6920,6 @@ msgstr ""
 msgid "Select the outer edge on top"
 msgstr ""
 
-#: crates/ui-egui/src/workspace/start_tool.rs
 msgid "Select the parts of sketch curves between crossings to trim them away"
 msgstr ""
 
@@ -6773,6 +7011,10 @@ msgstr ""
 msgid "Send from the browser instead"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Send models straight from your browser"
+msgstr ""
+
 msgid "Send to Slicer"
 msgstr ""
 
@@ -6795,6 +7037,10 @@ msgstr ""
 #: crates/ui-egui/src/workspace/badges.rs
 #: crates/ui-egui/src/workspace/viewport/annotations.rs
 msgid "Set All ⌄"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Set Up Browser"
 msgstr ""
 
 #: crates/ui-egui/src/plugins.rs
@@ -6880,6 +7126,11 @@ msgstr ""
 msgid "ShapeCraft Default"
 msgstr ""
 
+#: crates/ui-egui/src/landing.rs
+#: crates/ui-egui/src/menubar.rs
+msgid "ShapeCraft Discord"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "ShapeCraft Extras"
 msgstr ""
@@ -6893,16 +7144,25 @@ msgstr ""
 msgid "ShapeCraft Presets"
 msgstr ""
 
-#: crates/ui-egui/src/landing.rs crates/ui-egui/src/menubar.rs
-msgid "ShapeCraft Discord"
-msgstr ""
-
 #: crates/ui-egui/src/menubar.rs
 msgid "ShapeCraft Website"
 msgstr ""
 
 #: crates/ui-egui/src/report.rs
 msgid "ShapeCraft can only open and read issues on its own repository. Nothing else of yours."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "ShapeCraft can't open .{} files yet"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "ShapeCraft can't open that kind of file"
+msgstr ""
+
+#: crates/ui-egui/src/app.rs
+msgid "ShapeCraft can't open “{}”"
 msgstr ""
 
 #: crates/ui-egui/src/graphics.rs
@@ -6912,6 +7172,10 @@ msgstr ""
 #: crates/ui-egui/src/app.rs
 #: crates/ui-egui/src/report.rs
 msgid "ShapeCraft closed unexpectedly"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "ShapeCraft has no library folder"
 msgstr ""
 
 #: crates/ui-egui/src/folder_access.rs
@@ -7010,6 +7274,10 @@ msgstr ""
 msgid "Show Edges"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Show Extension Folder"
+msgstr ""
+
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
@@ -7052,6 +7320,10 @@ msgstr ""
 msgid "Show Menu Button Labels:"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show My Downloads"
+msgstr ""
+
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Show Pinned Measurements"
@@ -7067,6 +7339,10 @@ msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
 msgid "Show Properties Sidebar"
+msgstr ""
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Show Shape Warehouse"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
@@ -7095,10 +7371,12 @@ msgid "Show in Files"
 msgstr ""
 
 #: crates/ui-egui/src/landing.rs
+#: crates/ui-egui/src/workspace/warehouse.rs
 msgid "Show in Finder"
 msgstr ""
 
 #: crates/ui-egui/src/app_log.rs
+#: crates/ui-egui/src/workspace/warehouse.rs
 msgid "Show in Folder"
 msgstr ""
 
@@ -7112,6 +7390,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Show on Tool Start"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show the models in your own folders here: STEP, Parasolid, IGES, STL, OBJ, 3MF, glTF and ZIPs of them."
 msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
@@ -7170,6 +7452,10 @@ msgid "Single Key Action"
 msgstr ""
 
 msgid "Single Key Action:"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Site"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/step_card.rs
@@ -7355,7 +7641,7 @@ msgstr ""
 
 #: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/panels/context_menu.rs
+#: crates/ui-egui/src/workspace/keys.rs
 msgid "Spline"
 msgstr ""
 
@@ -7468,6 +7754,10 @@ msgstr ""
 msgid "Stop at the biggest size that fits"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Stop showing this folder"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/visual.rs
 msgid "Studio"
 msgstr ""
@@ -7512,38 +7802,6 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/step_card.rs
 msgid "Subtract From"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/step_card.rs
-msgid "Union With"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/step_card.rs
-msgid "Intersect With"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/step_card.rs
-msgid "Angle Type"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/step_card.rs
-msgid "Direction #1"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/step_card.rs
-msgid "Direction #2"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/step_card.rs
-msgid "Direction #3"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/step_card.rs
-msgid "Select bodies..."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/step_card.rs
-msgid "The bodies are found when the pattern is made: open its step to pick them"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/annotate.rs
@@ -7622,6 +7880,7 @@ msgid "System"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+#: crates/ui-egui/src/workspace/viewport/dimensions.rs
 msgid "Tab"
 msgstr ""
 
@@ -7648,6 +7907,7 @@ msgid "Talk to these services"
 msgstr ""
 
 #: crates/doc/src/constraints.rs
+#: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/constraints.rs
 msgid "Tangent"
 msgstr ""
@@ -7750,6 +8010,14 @@ msgstr ""
 msgid "That file isn't a plugin this ShapeCraft can use: {}"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "That file isn't there any more"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "That isn't a file"
+msgstr ""
+
 #: crates/ui-egui/src/plugins.rs
 msgid "That picture couldn't be added: {}"
 msgstr ""
@@ -7762,8 +8030,16 @@ msgstr ""
 msgid "The arcs between the arrows turn it"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "The bodies are found when the pattern is made: open its step to pick them"
+msgstr ""
+
 #: crates/kernel/src/lib.rs
 msgid "The body couldn't be split there."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "The browser's download isn't there any more"
 msgstr ""
 
 #: crates/ui-egui/src/tutorials.rs
@@ -7812,6 +8088,10 @@ msgstr ""
 
 #: crates/ui-egui/src/tutorials.rs
 msgid "The face you select is the one that opens"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "The file is bigger than 4 GB"
 msgstr ""
 
 #: crates/ui-egui/src/whats_new.rs
@@ -8216,8 +8496,8 @@ msgid "Transform"
 msgstr ""
 
 #: crates/engine/src/cmd/model/mod.rs
+#: crates/shapr/src/lib.rs
 #: crates/ui-egui/src/menubar.rs
-#: crates/ui-egui/src/workspace/step_card.rs
 msgid "Translate"
 msgstr ""
 
@@ -8240,6 +8520,7 @@ msgid "Transparent"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/keys.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
 msgid "Triangle"
 msgstr ""
@@ -8259,11 +8540,15 @@ msgstr ""
 msgid "Try Again"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Turn Off"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Turn Off Ground Plane"
 msgstr ""
 
-#: crates/ui-egui/src/landing.rs
+#: crates/ui-egui/src/folder_access.rs
 msgid "Turn ShapeCraft on in System Settings ▸ Privacy & Security ▸ Files & Folders, then reopen it."
 msgstr ""
 
@@ -8434,6 +8719,10 @@ msgstr ""
 msgid "Union (⌘ U)"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Union With"
+msgstr ""
+
 #: crates/kernel/src/lib.rs
 msgid "Union, subtract, intersect"
 msgstr ""
@@ -8453,6 +8742,7 @@ msgstr ""
 msgid "Unlinked Copy"
 msgstr ""
 
+#: crates/engine/src/cmd/sketch.rs
 #: crates/ui-egui/src/workspace/panels/right_column.rs
 msgid "Unlock"
 msgstr ""
@@ -8670,8 +8960,8 @@ msgid "Visualization"
 msgstr ""
 
 #: crates/ui-egui/src/menubar.rs
+#: crates/ui-egui/src/workspace/history.rs
 #: crates/ui-egui/src/workspace/toolbar.rs
-#: crates/ui-egui/src/workspace/tutorial.rs
 msgid "Visualize"
 msgstr ""
 
@@ -8695,6 +8985,10 @@ msgstr ""
 
 #: crates/ui-egui/src/report.rs
 msgid "Waiting for you to approve it…"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "Waiting for your browser…"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/print.rs
@@ -8792,6 +9086,10 @@ msgstr ""
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Wireframe"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "With ShapeCraft's extension in Chrome or Edge, a click on Printables, Thingiverse, MakerWorld, GrabCAD or Free3D puts the model right into your project, with its picture, maker and license."
 msgstr ""
 
 #: crates/doc/src/lib.rs
@@ -9036,6 +9334,10 @@ msgstr ""
 msgid "in your cloud storage, a NAS or another drive, kept up to date."
 msgstr ""
 
+#: crates/update/src/install.rs
+msgid "installed by the package manager"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "it full screen, like an app. Your projects stay on this computer."
 msgstr ""
@@ -9058,10 +9360,6 @@ msgstr ""
 
 #: crates/update/src/install.rs
 msgid "managed by a launcher"
-msgstr ""
-
-#: crates/update/src/install.rs
-msgid "installed by the package manager"
 msgstr ""
 
 #: crates/ui-egui/src/app.rs
@@ -9098,6 +9396,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "press "
+msgstr ""
+
+#: crates/ui-egui/src/workspace/badges.rs
+msgid "r - Inner Radius"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/export.rs
@@ -9177,6 +9479,9 @@ msgstr ""
 msgid "{#} images"
 msgstr ""
 
+msgid "{#} in your library"
+msgstr ""
+
 msgid "{#} items"
 msgstr ""
 
@@ -9220,6 +9525,9 @@ msgid "{#} points"
 msgstr ""
 
 msgid "{#} replies"
+msgstr ""
+
+msgid "{#} sides"
 msgstr ""
 
 msgid "{#} sketches"
@@ -9271,6 +9579,14 @@ msgstr ""
 msgid "{} is coming soon"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "{} is connected to ShapeCraft"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "{} is in your Shape Warehouse library"
+msgstr ""
+
 msgid "{} is opening in your browser. Sign in there if it asks."
 msgstr ""
 
@@ -9291,6 +9607,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "{} syncs this folder too. Projects open fastest when it keeps them downloaded on this computer."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "{} wants to send models to ShapeCraft"
 msgstr ""
 
 msgid "{} was working on it {}."
@@ -9341,180 +9661,4 @@ msgstr ""
 
 #: crates/ui-egui/src/landing.rs
 msgid "✓ Name"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/print.rs
-msgid "Default ({})"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/viewport/gizmo.rs
-msgid "Copy ON"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/viewport/gizmo.rs
-msgid "Copy OFF"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/actions.rs
-msgid "Isolation Mode ON"
-msgstr ""
-
-#: crates/ui-egui/src/folder_access.rs
-msgid "If Windows Security blocked it, allow ShapeCraft in Ransomware protection ▸ Controlled folder access, or choose another Work Folder in Preferences ▸ Files & Sync."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/panels/popups.rs
-msgid "Delete Folder & Content"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/actions.rs
-msgid "Select items to isolate"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/panels/popups.rs
-msgid "Held by its dimensions"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/panels/popups.rs
-msgid "Its dimensions or a lock keep it in place. Change or delete a dimension to resize it"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/viewport/dimensions.rs
-msgid "{#} sides"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/badges.rs
-msgid "Radius Type"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/badges.rs
-msgid "R - Outer Radius"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/badges.rs
-msgid "r - Inner Radius"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Library"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Folders"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "From Browser"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Add stores"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Add Stores"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Site"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Stop showing this folder"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Searching…"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "That file isn't there any more"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Show Shape Warehouse"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Add Folder…"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Show My Downloads"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Download and Insert"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Open Its Page"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Remove from Library"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Opened in your browser"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Every model you've downloaded, newest first"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Searches open in your browser"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Models you download from a store land here, ready for any project. Pick a store tab above, or add one with +."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Show the models in your own folders here: STEP, Parasolid, IGES, STL, OBJ, 3MF, glTF and ZIPs of them."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "No models in these folders yet."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Models you download in your browser in the next while show up here, ready to insert."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "GrabCAD, Printables and other sites open in your browser. Turn this on and what you download there shows up here, ready to insert."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Only your Downloads folder is looked at, and only while this tab shows."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Nothing found. Try other words."
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Search Library"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Search Files"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "Search {}"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "{#} in your library"
-msgstr ""
-
-#: crates/ui-egui/src/workspace/warehouse.rs
-msgid "ShapeCraft can't open .{} files yet"
-msgstr ""
-
-#: crates/ui-egui/src/app.rs
-msgid "Meshes (STL, OBJ, 3MF, glTF, FBX, Collada, PLY, 3DS)"
 msgstr ""

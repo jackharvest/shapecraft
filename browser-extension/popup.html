@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>ShapeCraft</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/48.png" width="28" height="28" alt="">
+    <div>
+      <h1>ShapeCraft</h1>
+      <p id="sub" class="dim">Shape Warehouse bridge</p>
+    </div>
+  </header>
+
+  <!-- One of these shows, depending on the app. -->
+  <section id="looking" class="card"><div class="row"><span class="spin"></span><span>Looking for ShapeCraft…</span></div></section>
+
+  <section id="closed" class="card" hidden>
+    <h2>Can't find ShapeCraft</h2>
+    <p class="dim">Open ShapeCraft on this computer. The first time, open Shape Warehouse there, pick the <b>From Browser</b> tab and click <b>Set Up Browser</b>.</p>
+    <button id="retry" class="plain">Try Again</button>
+  </section>
+
+  <section id="connect" class="card" hidden>
+    <h2>Connect this browser</h2>
+    <p class="dim" id="connect-hint">Models you download on Printables, Thingiverse, MakerWorld, GrabCAD and Free3D will go straight into ShapeCraft.</p>
+    <p class="note" id="closed-pairing" hidden>In ShapeCraft, open Shape Warehouse, pick the <b>From Browser</b> tab and click <b>Set Up Browser</b>. Then click Connect here.</p>
+    <button id="pair" class="primary">Connect</button>
+  </section>
+
+  <section id="code" class="card" hidden>
+    <h2>Click Allow in ShapeCraft</h2>
+    <p class="dim">ShapeCraft shows this code too:</p>
+    <div id="digits" class="digits" aria-live="polite"></div>
+    <div class="row dim"><span class="spin"></span><span>Waiting…</span></div>
+  </section>
+
+  <section id="linked" class="card" hidden>
+    <div class="row"><span class="dot"></span><h2>Connected</h2><span id="version" class="dim right"></span></div>
+    <p id="where" class="dim"></p>
+  </section>
+
+  <section id="page" class="card page" hidden>
+    <img id="page-img" alt="">
+    <div>
+      <div id="page-title" class="title"></div>
+      <div id="page-line" class="dim small"></div>
+    </div>
+  </section>
+
+  <section id="options" class="options" hidden>
+    <label class="switch"><input type="checkbox" id="opt-auto"><span></span>Send downloads from model sites</label>
+    <label class="switch"><input type="checkbox" id="opt-place"><span></span>Place them in the open project</label>
+    <label class="switch"><input type="checkbox" id="opt-any"><span></span>Also from every other site</label>
+  </section>
+
+  <section id="recent-box" hidden>
+    <h3>Recently sent</h3>
+    <ul id="recent"></ul>
+  </section>
+
+  <footer>
+    <button id="unpair" class="link" hidden>Disconnect</button>
+    <span class="dim small">Right-click a link ▸ Send to ShapeCraft works anywhere.</span>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

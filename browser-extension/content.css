@@ -1,0 +1,15 @@
+/* ShapeCraft's extension: only the hosts of its own buttons and card (their insides are in shadow roots).
+   A site's own rules for span/div would otherwise reach these, so they're pinned. */
+span.shapecraft-bridge-host {
+  all: initial !important;
+  display: inline-flex !important;
+  vertical-align: middle !important;
+  margin: 0 0 0 6px !important;
+}
+div.shapecraft-bridge-toast {
+  all: initial !important;
+  position: fixed !important;
+  right: 20px !important;
+  bottom: 20px !important;
+  z-index: 2147483647 !important;
+}

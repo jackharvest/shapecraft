@@ -713,7 +713,7 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
                 });
                 let opened = with(|s| s.results.get(&m.id).and_then(|r| r.opened.clone()));
                 if let Some(url) = opened {
-                    ctx.open_url(egui::OpenUrl::new_tab(&url));
+                    crate::app::open_page(&url);
                     with(|s| {
                         if let Some(res) = s.results.get_mut(&m.id) {
                             res.opened = None;
@@ -721,7 +721,10 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
                         }
                     });
                 }
-                browser_cards(ws, &ctx, &q)
+                // What came from this site through the browser extension, then (if watched) the Downloads folder.
+                let mut cards = library_cards_of(Some(&m.id), &q);
+                cards.extend(browser_cards(ws, &ctx, &q));
+                cards
             }
             Some(m) => {
                 // Searches go out once typing pauses (0.6 s), or at once on Return; the first look shows what's popular.
@@ -814,7 +817,7 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
                 }
             }),
             Act::Reveal(path) => reveal(&path),
-            Act::Open(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            Act::Open(url) => crate::app::open_page(&url),
         }
     }
 }
@@ -925,11 +928,17 @@ fn store_cards(m: &Manifest, ctx: &egui::Context) -> Vec<Card> {
 }
 
 fn library_cards(q: &str) -> Vec<Card> {
+    library_cards_of(None, q)
+}
+
+/// The library's models, or only one store's.
+fn library_cards_of(store: Option<&str>, q: &str) -> Vec<Card> {
     with(|s| {
         let q = q.trim().to_lowercase();
         let entries = s.entries();
         entries
             .into_iter()
+            .filter(|e| store.is_none_or(|id| e.kept.store == id))
             .filter(|e| q.is_empty() || e.kept.title.to_lowercase().contains(&q) || e.kept.store_name.to_lowercase().contains(&q))
             .map(|e| {
                 let thumb = (!e.kept.thumbnail.is_empty()).then(|| {
@@ -1106,6 +1115,20 @@ fn notices(
             }
         }
         _ if browser_like => {
+            // A store whose site has no search of its own here: the button opens it (Return in the field does too).
+            if let Some(m) = store {
+                let name = m.store.as_ref().map(|s| s.tab.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| m.name.clone());
+                let q = with(|s| s.query.get(tab).cloned().unwrap_or_default());
+                let label = if q.trim().is_empty() {
+                    crate::i18n::tr("Open {}").replacen("{}", &name, 1)
+                } else {
+                    crate::i18n::tr("Search {}").replacen("{}", &name, 1)
+                };
+                if button(ui, &mut top, &label, "open-store") {
+                    search_store(m, &q, false, ws.now);
+                }
+            }
+            top = super::browser_bridge::section(ws, ui, x, w, top);
             if ws.settings.warehouse_downloads {
                 if empty {
                     line(
@@ -1115,10 +1138,11 @@ fn notices(
                         &mut top,
                     );
                 }
-            } else {
+            } else if !ws.settings.warehouse_bridge {
+                // (With the extension, things come in by themselves; watching Downloads is for other browsers.)
                 line(
                     p,
-                    "GrabCAD, Printables and other sites open in your browser. Turn this on and what you download there shows up here, ready to insert.",
+                    "Or, without the extension: turn this on and what you download in any browser shows up here, ready to insert.",
                     Tokens::text_dim(),
                     &mut top,
                 );
@@ -1410,6 +1434,31 @@ fn card_menu(ws: &mut Workspace, ui: &mut Ui, cards: &[Card], acts: &mut Vec<Act
     if picked.is_some() || outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         with(|s| s.menu = None);
     }
+}
+
+// ——— For the browser bridge (browser_bridge.rs) ———
+
+/// The library on this computer.
+pub(super) fn library() -> Option<Library> {
+    with(|s| s.lib().cloned())
+}
+
+/// Something was added to the library behind the panel's back: read it again.
+pub(super) fn library_changed() {
+    with(|s| s.entries = None);
+}
+
+pub(super) fn now_millis() -> u64 {
+    now_ms()
+}
+
+pub(super) fn reveal_path(path: &Path) {
+    reveal(path);
+}
+
+/// Brings a library model into the project, as a click on its card does.
+pub(super) fn insert_entry(ws: &mut Workspace, e: &Entry, name: String) {
+    insert(ws, e.main_file(), e.kept.units.clone(), Some(e.dir.clone()), None, name);
 }
 
 fn reveal(path: &Path) {

@@ -7,6 +7,7 @@
 //! Nothing here depends on the UI: the app (or a test) starts plugins from the [`library::Library`], shows their
 //! [`panel::Panel`]s and runs their actions through [`worker::Loaded`].
 
+pub mod bridge;
 pub mod images;
 pub mod index;
 pub mod library;

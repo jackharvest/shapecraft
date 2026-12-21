@@ -92,6 +92,8 @@ pub struct Settings {
     pub warehouse_downloads: bool,
     pub warehouse_folders: Vec<String>,
     pub warehouse_tab: String,
+    /// The browser bridge (ShapeCraft's browser extension sends models in): off until set up.
+    pub warehouse_bridge: bool,
     /// Preferences ▸ Language: a name from [`crate::i18n::LANGUAGES`].
     pub language: String,
     /// Keyboard Shortcuts' customised keys: (command label, keys as shown, e.g. "⌃⌥D").
@@ -243,6 +245,7 @@ impl Default for Settings {
             warehouse_downloads: false,
             warehouse_folders: Vec::new(),
             warehouse_tab: String::new(),
+            warehouse_bridge: false,
             language: "English".into(),
             favorite_formats: Vec::new(),
             device: String::new(),

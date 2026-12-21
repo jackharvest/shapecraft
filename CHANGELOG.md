@@ -2,6 +2,20 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.15.1
+**Send models straight from your browser.**
+### New
+- **ShapeCraft for your browser.** An extension for Chrome and Edge (and other Chromium browsers) puts a ShapeCraft
+  button beside the Download button on Printables, Thingiverse, MakerWorld, GrabCAD and Free3D. Click it, or just
+  download as usual, and the model lands in your open project, picked with Move ready, and in the warehouse's Library
+  with its picture, maker and license. With no project open it waits in the Library. Set it up from the From Browser
+  tab: ShapeCraft walks you through adding it and connecting it with a four-digit code. It talks only to ShapeCraft
+  on your own computer. See docs/browser-extension.md.
+- **Each browser store's tab** shows the models you've brought in from that site.
+- **An Open button** on the browser stores' tabs takes you straight to the site.
+### Fixed
+- **Browser stores' searches and Site links didn't open**: they open in your browser again.
+
 ## 0.15.0
 **Shape Warehouse: models from around the web, a click away.**
 ### New

@@ -1917,6 +1917,18 @@ impl ShapeCraftApp {
                 }
                 Ok(Value::Null)
             }
+            "ui.bridge" => {
+                // The browser bridge as the From Browser tab drives it: {"setup": true} turns it on and opens pairing
+                // (Set Up Browser), {"answer": true|false} answers the browser asking to pair (Allow / Deny),
+                // {"off": true} forgets every browser and turns it off (Turn Off). Gives its state.
+                if params.get("setup").and_then(Value::as_bool) == Some(true) {
+                    self.settings_now().warehouse_bridge = true;
+                }
+                if params.get("off").and_then(Value::as_bool) == Some(true) {
+                    self.settings_now().warehouse_bridge = false;
+                }
+                crate::workspace::browser_bridge::control(params)
+            }
             "ui.setting" => {
                 // Any Preferences value by its settings key, e.g. {"key": "confirm_buttons", "value": "Toolbar"}.
                 let key = params.get("key").and_then(Value::as_str).ok_or("'key' is required")?;
@@ -3210,6 +3222,12 @@ impl eframe::App for ShapeCraftApp {
             }
         }
         crate::plugins::frame(ui);
+        // The browser bridge runs whether a project is open or not (models then wait in the library).
+        let bridge_on = self.settings_now().warehouse_bridge && crate::workspace::warehouse::offered() && !self.hosted;
+        let now = ui.input(|i| i.time);
+        for t in crate::workspace::browser_bridge::frame(ui, bridge_on, now, self.ws.as_deref_mut()) {
+            self.toast(t);
+        }
         let mut opened_prefs = false;
         for r in crate::plugins::take_requests() {
             opened_prefs = true;
