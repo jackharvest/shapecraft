@@ -6096,6 +6096,8 @@ mod linear_pattern_canvas_tests {
     /// Pattern - Linear running on the cube.
     fn running() -> (Workspace, egui::Context) {
         let (mut ws, ctx) = cube();
+        // (The pills here sit by the right column at this window size: its labels only on hover keep them clear.)
+        ws.settings.menu_labels = "On Hover, On All Buttons".into();
         ws.start_tool(ToolKind::Pattern);
         frame(&ctx, &mut ws, Vec::new());
         (ws, ctx)

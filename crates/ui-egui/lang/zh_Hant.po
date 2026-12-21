@@ -9367,3 +9367,119 @@ msgstr "R - 外半徑"
 #: crates/ui-egui/src/workspace/badges.rs
 msgid "r - Inner Radius"
 msgstr "r - 內半徑"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Library"
+msgstr "資源庫"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Folders"
+msgstr "資料夾"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "From Browser"
+msgstr "來自瀏覽器"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add stores"
+msgstr "新增商店"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add Stores"
+msgstr "新增商店"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Site"
+msgstr "網站"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Stop showing this folder"
+msgstr "不再顯示此資料夾"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Searching…"
+msgstr "正在搜尋…"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "That file isn't there any more"
+msgstr "該檔案已不存在"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show Shape Warehouse"
+msgstr "顯示 Shape Warehouse"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add Folder…"
+msgstr "新增資料夾…"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show My Downloads"
+msgstr "顯示我的下載"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Download and Insert"
+msgstr "下載並插入"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Open Its Page"
+msgstr "開啟其頁面"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Remove from Library"
+msgstr "從資源庫移除"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Opened in your browser"
+msgstr "已在瀏覽器中開啟"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Every model you've downloaded, newest first"
+msgstr "你下載過的所有模型，最新的在前"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Searches open in your browser"
+msgstr "搜尋會在瀏覽器中開啟"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Models you download from a store land here, ready for any project. Pick a store tab above, or add one with +."
+msgstr "從商店下載的模型會出現在這裡，可用於任何專案。選擇上方的商店標籤，或用 + 新增一個。"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show the models in your own folders here: STEP, Parasolid, IGES, STL, OBJ, 3MF, glTF and ZIPs of them."
+msgstr "在這裡顯示你自己資料夾中的模型：STEP、Parasolid、IGES、STL、OBJ、3MF、glTF 以及它們的 ZIP。"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "No models in these folders yet."
+msgstr "這些資料夾中還沒有模型。"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Models you download in your browser in the next while show up here, ready to insert."
+msgstr "接下來在瀏覽器中下載的模型會顯示在這裡，可直接插入。"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "GrabCAD, Printables and other sites open in your browser. Turn this on and what you download there shows up here, ready to insert."
+msgstr "GrabCAD、Printables 等網站會在瀏覽器中開啟。開啟此項後，你在那裡下載的內容會顯示在這裡，可直接插入。"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Only your Downloads folder is looked at, and only while this tab shows."
+msgstr "只會查看你的「下載」資料夾，而且僅在此標籤顯示時。"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Nothing found. Try other words."
+msgstr "沒有找到。試試其他詞。"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search Library"
+msgstr "搜尋資源庫"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search Files"
+msgstr "搜尋檔案"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search {}"
+msgstr "搜尋 {}"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "{#} in your library"
+msgstr "資源庫中有 {#} 個"

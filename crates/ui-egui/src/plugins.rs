@@ -3625,3 +3625,30 @@ fn plain_answer(answer: shapecraft_plugin_host::Result<String>) -> Result<Value,
         Err(e) => Err(e.to_string()),
     }
 }
+
+// ——— Shape Warehouse's stores ———
+
+/// The store plugins added and switched on (Shape Warehouse's tabs), in the order they were added.
+pub(crate) fn stores() -> Vec<Manifest> {
+    with(|p| p.installed.iter().filter(|i| i.enabled && i.manifest.store.is_some()).map(|i| i.manifest.clone()).collect())
+}
+
+/// Runs a store's action (`store.search`, `store.files`) on an instance of its own; the plugin starts on first use.
+pub(crate) fn store_run(id: &str, action: &str, values: &Value) -> Result<Ticket, String> {
+    with(|p| match p.ensure(id) {
+        Some(l) => Ok(l.run(action, values, None)),
+        None => Err(p.start_errors.get(id).cloned().unwrap_or_else(|| "that store isn't added or is switched off".into())),
+    })
+}
+
+/// Preferences ▸ Plugins with Browse showing (where stores are added).
+pub(crate) fn open_browse() {
+    with(|p| {
+        p.browsing = true;
+        p.selected = None;
+        if p.index.is_none() && p.browse.is_none() {
+            p.fetch_index();
+        }
+        p.requests.push(Request::OpenPlugins);
+    });
+}

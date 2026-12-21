@@ -123,6 +123,8 @@ pub enum UiAction {
     TogglePinned,
     ToggleItems,
     ToggleHistory,
+    /// Shape Warehouse: models from the library on this computer, folders and stores, in History's column.
+    ToggleWarehouse,
     Search,
     ExitSketching,
     DeselectAll,

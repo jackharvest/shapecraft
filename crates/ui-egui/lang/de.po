@@ -9367,3 +9367,119 @@ msgstr "R - Außenradius"
 #: crates/ui-egui/src/workspace/badges.rs
 msgid "r - Inner Radius"
 msgstr "r - Innenradius"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Library"
+msgstr "Bibliothek"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Folders"
+msgstr "Ordner"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "From Browser"
+msgstr "Aus dem Browser"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add stores"
+msgstr "Stores hinzufügen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add Stores"
+msgstr "Stores hinzufügen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Site"
+msgstr "Website"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Stop showing this folder"
+msgstr "Diesen Ordner nicht mehr zeigen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Searching…"
+msgstr "Suche läuft…"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "That file isn't there any more"
+msgstr "Diese Datei ist nicht mehr da"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show Shape Warehouse"
+msgstr "Shape Warehouse zeigen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add Folder…"
+msgstr "Ordner hinzufügen…"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show My Downloads"
+msgstr "Meine Downloads zeigen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Download and Insert"
+msgstr "Laden und einfügen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Open Its Page"
+msgstr "Seite öffnen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Remove from Library"
+msgstr "Aus der Bibliothek entfernen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Opened in your browser"
+msgstr "Im Browser geöffnet"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Every model you've downloaded, newest first"
+msgstr "Alle Modelle, die du geladen hast, die neuesten zuerst"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Searches open in your browser"
+msgstr "Suchen öffnen sich im Browser"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Models you download from a store land here, ready for any project. Pick a store tab above, or add one with +."
+msgstr "Modelle, die du aus einem Store lädst, landen hier, bereit für jedes Projekt. Wähle oben einen Store oder füge mit + einen hinzu."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show the models in your own folders here: STEP, Parasolid, IGES, STL, OBJ, 3MF, glTF and ZIPs of them."
+msgstr "Zeige hier die Modelle aus deinen eigenen Ordnern: STEP, Parasolid, IGES, STL, OBJ, 3MF, glTF und ZIPs davon."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "No models in these folders yet."
+msgstr "In diesen Ordnern sind noch keine Modelle."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Models you download in your browser in the next while show up here, ready to insert."
+msgstr "Modelle, die du demnächst im Browser lädst, erscheinen hier, bereit zum Einfügen."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "GrabCAD, Printables and other sites open in your browser. Turn this on and what you download there shows up here, ready to insert."
+msgstr "GrabCAD, Printables und andere Websites öffnen sich im Browser. Schalte das ein, und was du dort lädst, erscheint hier, bereit zum Einfügen."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Only your Downloads folder is looked at, and only while this tab shows."
+msgstr "Nur dein Download-Ordner wird angesehen, und nur solange dieser Tab offen ist."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Nothing found. Try other words."
+msgstr "Nichts gefunden. Versuch andere Wörter."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search Library"
+msgstr "Bibliothek durchsuchen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search Files"
+msgstr "Dateien durchsuchen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search {}"
+msgstr "{} durchsuchen"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "{#} in your library"
+msgstr "{#} in deiner Bibliothek"

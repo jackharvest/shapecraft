@@ -27,7 +27,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "free3d"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "shapecraft-plugin",
+]
+
+[[package]]
 name = "generative-render"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "shapecraft-plugin",
+]
+
+[[package]]
+name = "grabcad"
 version = "0.1.0"
 dependencies = [
  "serde_json",
@@ -94,10 +110,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "makerworld"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "shapecraft-plugin",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "nasa-3d"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "shapecraft-plugin",
+]
+
+[[package]]
+name = "poly-haven"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "shapecraft-plugin",
+]
 
 [[package]]
 name = "prettyplease"
@@ -107,6 +147,14 @@ checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
 dependencies = [
  "proc-macro2",
  "syn",
+]
+
+[[package]]
+name = "printables"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "shapecraft-plugin",
 ]
 
 [[package]]
@@ -186,6 +234,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "smithsonian-3d"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "shapecraft-plugin",
+]
+
+[[package]]
 name = "syn"
 version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -194,6 +250,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "thingiverse"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "shapecraft-plugin",
 ]
 
 [[package]]

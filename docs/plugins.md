@@ -85,7 +85,7 @@ description = "One or two sentences for the Browse list."
 authors = ["your-github-name"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/you/my-plugin"
-icon = "plugin"               # plugin, sparkle, image or cube
+icon = "plugin"               # plugin, sparkle, image, cube or warehouse
 
 [permissions]
 network = ["api.example.com"] # internet hosts, HTTPS only; "*.example.com" for subdomains
@@ -174,6 +174,40 @@ person's own computer, a link) leave it off.
 `"style": "sheet"` opens the panel as a card in the middle of the window. The `stage` picture comes first, then the
 first `text` box and the first `primary` button as a bar over its bottom edge, then menus on their own line and the
 other controls in a row. Generative Render uses it.
+
+## Stores (Shape Warehouse)
+
+A plugin with a `[store]` section is a tab in Shape Warehouse, the model browser under History. The store only
+answers searches and says which files make up a model: ShapeCraft draws the cards, downloads the files (checking
+every address and redirect against the plugin's `network` hosts), keeps them in the person's Library and imports
+them. One store per plugin, so people add only the sites they want.
+
+```toml
+[permissions]
+network = ["api.example.com", "files.example.com"]   # where searches and downloads go
+
+[store]
+tab = "Example"                     # the tab's name, 24 characters at most
+site = "https://example.com/models" # the "Site" link (https)
+formats = ["glb", "stl"]            # what its downloads are (shown on the cards)
+license = "Free for any use (CC0)"  # one line under the search field
+browser = false                     # true: searches open the site in the browser instead (no network needed)
+```
+
+The app calls `run` with two actions:
+
+- `store.search` with `{"query", "page"}` (the query may be empty: show what's popular; `page` is empty first,
+  then whatever `next` you gave). Answer `{"items": [...], "next": "…" or null, "note": "…"}`, each item
+  `{"id", "title", "author", "license", "thumbnail", "formats", "page", "detail"}`: `id` is yours (it comes back in
+  `store.files`), `thumbnail` and `page` are https addresses, `detail` is one short line (a size, a count). A
+  browser store answers `{"open": "https://…"}` with the search page for the query.
+- `store.files` with `{"id"}`. Answer `{"files": [{"url", "name", "size"}], "main": "name", "units": "mm"}`: every
+  file the model needs (a `.gltf` and its `.bin` and textures, say), which one to import, and, for meshes whose
+  numbers aren't in their format's usual unit, what they're in (`mm`, `cm`, `m`, `in` or `ft`). `title`,
+  `author`, `license` and `page` may come too; they're kept with the model.
+
+ShapeCraft imports STEP, Parasolid, IGES, SolidWorks parts, STL, OBJ, 3MF, glTF/GLB (Draco too) and ZIPs of
+them. The stores in `plugins/official/` (Poly Haven, Smithsonian, NASA, and five browser stores) are examples.
 
 ## Permissions
 

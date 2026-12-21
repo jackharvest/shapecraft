@@ -47,20 +47,6 @@ fn release_tag(app_version: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod tag_tests {
-    use super::release_tag;
-
-    #[test]
-    fn plugin_lists_come_from_the_versions_own_release() {
-        assert_eq!(release_tag("0.14.21"), "v0.14.21-alpha");
-        assert_eq!(release_tag("0.9.3"), "v0.9.3-alpha");
-        assert_eq!(release_tag("0.14.22"), "v0.14.22");
-        assert_eq!(release_tag("0.15.0"), "v0.15.0");
-        assert_eq!(release_tag("1.0.0"), "v1.0.0");
-    }
-}
-
 impl Index {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut idx: Index = serde_json::from_str(text).map_err(|e| format!("the plugin list couldn't be read ({e})"))?;
@@ -136,4 +122,18 @@ pub fn download(app_version: &str, e: &Entry) -> Result<crate::library::Package,
         return Err("the package doesn't match its listing; nothing was installed".into());
     }
     Ok(pkg)
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::release_tag;
+
+    #[test]
+    fn plugin_lists_come_from_the_versions_own_release() {
+        assert_eq!(release_tag("0.14.21"), "v0.14.21-alpha");
+        assert_eq!(release_tag("0.9.3"), "v0.9.3-alpha");
+        assert_eq!(release_tag("0.14.22"), "v0.14.22");
+        assert_eq!(release_tag("0.15.0"), "v0.15.0");
+        assert_eq!(release_tag("1.0.0"), "v1.0.0");
+    }
 }

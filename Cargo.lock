@@ -235,7 +235,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -1280,7 +1280,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1330,6 +1330,15 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "draco-core"
+version = "2.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9e72b31bd28988cf679d8327143002dfa27d8884877fd5779a20a4b59dddbf7"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "ecolor"
@@ -1595,7 +1604,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3249,7 +3258,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3916,7 +3925,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3973,7 +3982,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4170,7 +4179,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -4184,7 +4193,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-android"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "android_logger",
  "eframe",
@@ -4198,7 +4207,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-cli"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "png 0.18.1",
@@ -4213,7 +4222,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-doc"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "chrono",
  "fontdb",
@@ -4228,15 +4237,16 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-dwg"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "shapecraft-engine"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
+ "draco-core",
  "glam 0.30.10",
  "image",
  "log",
@@ -4257,7 +4267,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-ios"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "block2 0.6.2",
  "eframe",
@@ -4274,7 +4284,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-kernel"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "glam 0.30.10",
  "thiserror 2.0.21",
@@ -4282,7 +4292,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-kernel-occt"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "cc",
  "shapecraft-kernel",
@@ -4290,7 +4300,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-kernel-rs"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "arris",
  "glam 0.30.10",
@@ -4301,7 +4311,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-kernels"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "shapecraft-kernel",
  "shapecraft-kernel-occt",
@@ -4310,7 +4320,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-mcp"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "png 0.18.1",
  "serde_json",
@@ -4323,7 +4333,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-plugin-host"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -4343,7 +4353,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-render"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "bytemuck",
  "glam 0.30.10",
@@ -4356,7 +4366,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-report"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "dirs",
  "serde",
@@ -4366,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-shapr"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "glam 0.30.10",
  "miniz_oxide 0.8.9",
@@ -4381,7 +4391,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-snap"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -4396,7 +4406,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-ui"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "dirs",
  "eframe",
@@ -4431,7 +4441,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-update"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "dirs",
  "serde_json",
@@ -4442,7 +4452,7 @@ dependencies = [
 
 [[package]]
 name = "shapecraft-xt"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "cfb",
  "lzma-rs",
@@ -4708,7 +4718,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.5",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5801,7 +5811,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6207,7 +6217,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.14.26"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -88,7 +88,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "File/Import File…",
             shortcut: Some("⇧⌘I"),
             help: "Import STEP, IGES, Parasolid, SolidWorks, NX, Solid Edge or JT bodies, STL, OBJ or 3MF meshes as bodies, or DXF or SVG drawings as a sketch",
-            params: r#"{"path": "/in.step|.stp|.iges|.igs|.x_t|.x_b|.sldprt|.prt (NX)|.par|.psm|.jt|.stl|.obj|.3mf|.dxf|.svg", "config": n? (SolidWorks: which configuration, default the first), "plane": "top"|"front"|"right"? (DXF/SVG: the sketch plane, default top), "units": "mm"|"cm"|"m"|"in"|"ft"? (STL/OBJ: what the file's numbers are in, default mm), "heal": "quality"|"speed"|{"repair": bool, "edges": bool, "sew": bool, "simplify": bool, "curves": bool}? (STEP/IGES/Parasolid clean-up, default speed = none; curves off leaves loose planar curves out of a STEP import)}"#,
+            params: r#"{"path": "/in.step|.stp|.iges|.igs|.x_t|.x_b|.sldprt|.prt (NX)|.par|.psm|.jt|.stl|.obj|.3mf|.glb|.gltf|.dxf|.svg|.zip", "name": "…"? (the folder's name instead of the file's), "config": n? (SolidWorks: which configuration, default the first), "plane": "top"|"front"|"right"? (DXF/SVG: the sketch plane, default top), "units": "mm"|"cm"|"m"|"in"|"ft"? (STL/OBJ: what the file's numbers are in, default mm), "heal": "quality"|"speed"|{"repair": bool, "edges": bool, "sew": bool, "simplify": bool, "curves": bool}? (STEP/IGES/Parasolid clean-up, default speed = none; curves off leaves loose planar curves out of a STEP import)}"#,
             modifies: true,
             enabled: always,
             run: import_file,
@@ -219,6 +219,12 @@ fn import_file(s: &mut Session, p: &Params) -> Result<Value> {
     };
     let before: Vec<ItemId> = s.doc.bodies.iter().map(|b| b.id).collect();
     let mut out = import_any(s, p)?;
+    if let Some(name) = p.opt_str("name").map(str::trim).filter(|n| !n.is_empty())
+        && let Some(f) = out["folder"].as_u64()
+        && let Some(folder) = s.doc.folders.iter_mut().find(|f2| f2.id.0 == f)
+    {
+        folder.name = name.chars().take(200).collect();
+    }
     // An OBJ with no units given whose whole model is under one unit across is taken as metres (CAD apps write
     // OBJ in metres; a part under 1 mm overall is far less likely).
     let ext = path_param(p, "path")?.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();

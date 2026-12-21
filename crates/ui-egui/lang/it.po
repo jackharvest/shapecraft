@@ -9367,3 +9367,119 @@ msgstr "R - Raggio esterno"
 #: crates/ui-egui/src/workspace/badges.rs
 msgid "r - Inner Radius"
 msgstr "r - Raggio interno"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Library"
+msgstr "Libreria"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Folders"
+msgstr "Cartelle"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "From Browser"
+msgstr "Dal browser"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add stores"
+msgstr "Aggiungi negozi"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add Stores"
+msgstr "Aggiungi negozi"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Site"
+msgstr "Sito"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Stop showing this folder"
+msgstr "Non mostrare più questa cartella"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Searching…"
+msgstr "Ricerca in corso…"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "That file isn't there any more"
+msgstr "Quel file non c'è più"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show Shape Warehouse"
+msgstr "Mostra Shape Warehouse"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Add Folder…"
+msgstr "Aggiungi cartella…"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show My Downloads"
+msgstr "Mostra i miei download"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Download and Insert"
+msgstr "Scarica e inserisci"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Open Its Page"
+msgstr "Apri la sua pagina"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Remove from Library"
+msgstr "Rimuovi dalla libreria"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Opened in your browser"
+msgstr "Aperto nel browser"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Every model you've downloaded, newest first"
+msgstr "Tutti i modelli scaricati, dai più recenti"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Searches open in your browser"
+msgstr "Le ricerche si aprono nel browser"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Models you download from a store land here, ready for any project. Pick a store tab above, or add one with +."
+msgstr "I modelli scaricati da un negozio arrivano qui, pronti per qualsiasi progetto. Scegli un negozio qui sopra o aggiungine uno con +."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Show the models in your own folders here: STEP, Parasolid, IGES, STL, OBJ, 3MF, glTF and ZIPs of them."
+msgstr "Mostra qui i modelli delle tue cartelle: STEP, Parasolid, IGES, STL, OBJ, 3MF, glTF e i loro ZIP."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "No models in these folders yet."
+msgstr "Ancora nessun modello in queste cartelle."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Models you download in your browser in the next while show up here, ready to insert."
+msgstr "I modelli che scarichi ora nel browser compaiono qui, pronti da inserire."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "GrabCAD, Printables and other sites open in your browser. Turn this on and what you download there shows up here, ready to insert."
+msgstr "GrabCAD, Printables e altri siti si aprono nel browser. Attiva questa opzione e ciò che scarichi lì compare qui, pronto da inserire."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Only your Downloads folder is looked at, and only while this tab shows."
+msgstr "Si guarda solo la cartella Download, e solo mentre questa scheda è aperta."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Nothing found. Try other words."
+msgstr "Nessun risultato. Prova altre parole."
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search Library"
+msgstr "Cerca nella libreria"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search Files"
+msgstr "Cerca file"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "Search {}"
+msgstr "Cerca in {}"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "{#} in your library"
+msgstr "{#} nella tua libreria"

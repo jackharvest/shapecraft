@@ -374,7 +374,8 @@ impl Workspace {
             Key::A if cmd => {
                 let _ = self.run("select_all", json!({}));
             }
-            Key::P if cmd && m.alt => self.show_history = !self.show_history,
+            Key::P if cmd && m.alt => self.ui_action(UiAction::ToggleHistory),
+            Key::W if cmd && m.alt => self.ui_action(UiAction::ToggleWarehouse),
             Key::R if cmd && m.alt => self.renaming = Some((None, self.session.doc.name.clone(), true)),
             Key::R if cmd => self.ui_action(UiAction::Rename),
             // F2 renames what's picked, as in a file browser (never the project).

@@ -211,6 +211,8 @@ pub enum Icon {
     ShotChecker,
     ShotResolution,
     History,
+    /// Shape Warehouse: a warehouse with its roll-up door open and a box inside.
+    Warehouse,
     Folder,
     NewFolder,
     Plus,
@@ -1942,6 +1944,32 @@ fn paint_dark(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let (_, grey) = two_tone(color);
             Pen { p: painter, o, s: pen.s, stroke: Stroke::new(1.5 * pen.s, grey) }.circle(12.0, 12.0, 8.5);
             Pen { p: painter, o, s: pen.s, stroke: Stroke::new(1.9 * pen.s, color) }.line(&[(12.0, 6.8), (12.0, 12.0), (7.6, 12.0)]);
+        }
+        // Shape Warehouse (ours): a gabled warehouse drawn thin and grey like History's clock, its door rolled up
+        // part way, and a box standing in the doorway in the firm colour.
+        Warehouse => {
+            let (_, grey) = two_tone(color);
+            let thin = Pen { p: painter, o, s: pen.s, stroke: Stroke::new(1.5 * pen.s, grey) };
+            thin.line(&[(3.5, 20.5), (3.5, 10.2), (12.0, 4.5), (20.5, 10.2), (20.5, 20.5)]);
+            thin.line(&[(2.5, 20.5), (21.5, 20.5)]);
+            thin.line(&[(7.2, 20.5), (7.2, 11.8), (16.8, 11.8), (16.8, 20.5)]);
+            thin.line(&[(7.2, 13.9), (16.8, 13.9)]);
+            let (cx, cy, r) = (12.0, 17.4, 2.75);
+            let h = r * 0.5;
+            pen.fill(
+                &[
+                    (cx, cy - r),
+                    (cx + r * 0.87, cy - h),
+                    (cx + r * 0.87, cy + h),
+                    (cx, cy + r),
+                    (cx - r * 0.87, cy + h),
+                    (cx - r * 0.87, cy - h),
+                ],
+                color,
+            );
+            let cut = Pen { p: painter, o, s: pen.s, stroke: Stroke::new(0.9 * pen.s, cutout(color)) };
+            cut.line(&[(cx - r * 0.87, cy - h), (cx, cy), (cx + r * 0.87, cy - h)]);
+            cut.line(&[(cx, cy), (cx, cy + r)]);
         }
         // An open circle with an arrowhead at its top end (as observed in the tutorial, s30-035).
         Retry => {

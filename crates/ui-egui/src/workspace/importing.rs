@@ -25,11 +25,26 @@ pub struct Importing {
     rx: Receiver<Done>,
     /// What the import says it is doing.
     progress: Arc<Progress>,
+    /// From Shape Warehouse: no card for a quick one, the view stays where it is, and the model comes in picked
+    /// with Move started, set down at `place` (bottom middle) when it was dropped on the view.
+    quiet: Option<Option<glam::DVec3>>,
 }
+
+/// How long a quiet import goes before its card shows.
+const QUIET_FOR_S: f32 = 0.9;
 
 impl Workspace {
     /// Starts importing on a worker thread; the result comes in through [`Workspace::poll_import`].
     pub fn start_import(&mut self, params: Value, file: String) {
+        self.start_import_as(params, file, None);
+    }
+
+    /// A Shape Warehouse import (see [`Importing::quiet`]).
+    pub fn start_quiet_import(&mut self, params: Value, file: String, place: Option<glam::DVec3>) {
+        self.start_import_as(params, file, Some(place));
+    }
+
+    fn start_import_as(&mut self, params: Value, file: String, quiet: Option<Option<glam::DVec3>>) {
         if self.importing.is_some() {
             self.toast("Wait for the import that's running to finish");
             return;
@@ -46,7 +61,7 @@ impl Workspace {
             let _ = tx.send((fork, out));
         });
         match started {
-            Ok(_) => self.importing = Some(Importing { file, started: Instant::now(), rx, progress }),
+            Ok(_) => self.importing = Some(Importing { file, started: Instant::now(), rx, progress, quiet }),
             Err(e) => self.toast(format!("Couldn't start the import: {e}")),
         }
     }
@@ -65,12 +80,15 @@ impl Workspace {
                 false
             }
             Ok((fork, out)) => {
-                self.importing = None;
+                let quiet = self.importing.take().and_then(|i| i.quiet);
                 match out {
                     Ok(out) => {
                         self.session = fork;
                         self.remember("import_file");
-                        self.imported(&out.value);
+                        match quiet {
+                            Some(place) => self.inserted(&out.value, place),
+                            None => self.imported(&out.value),
+                        }
                     }
                     Err(EngineError::NotAvailable(m) | EngineError::BadParams(m)) => self.toast(m),
                     Err(e) => self.toast(e.to_string()),
@@ -105,6 +123,39 @@ impl Workspace {
         }
     }
 
+    /// A Shape Warehouse model just in: set down where it was dropped, picked, with Move started (insert, move,
+    /// insert, move). The view only moves for the first thing in a project, or when the model is out of sight.
+    fn inserted(&mut self, done: &Value, place: Option<glam::DVec3>) {
+        let ids: Vec<shapecraft_doc::ItemId> =
+            done["bodies"].as_array().into_iter().flatten().filter_map(Value::as_u64).map(shapecraft_doc::ItemId).collect();
+        let bounds = |ws: &Workspace| {
+            ids.iter()
+                .filter_map(|id| ws.session.doc.item_bounds(*id))
+                .fold(None, |acc: Option<(glam::DVec3, glam::DVec3)>, (lo, hi)| Some(acc.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi)))))
+        };
+        if let (Some(at), Some((lo, hi))) = (place, bounds(self)) {
+            let foot = glam::DVec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z);
+            let by = at - foot;
+            if by.is_finite() && by.length() > 1e-9 {
+                let items: Vec<u64> = ids.iter().map(|i| i.0).collect();
+                let _ = self.run("translate", serde_json::json!({ "by": [by.x, by.y, by.z], "items": items }));
+            }
+        }
+        let first = self.session.doc.bodies.len() == ids.len();
+        if first {
+            self.standard_view(StandardView::Default);
+        }
+        if ids.is_empty() {
+            return self.imported(done);
+        }
+        self.session.selection = ids.iter().map(|&body| shapecraft_doc::Pick::Body { body }).collect();
+        // Not all in sight (bigger than the view, or off to one side): the view goes to it, keeping its direction.
+        if !first && bounds(self).is_some_and(|(lo, hi)| !self.box_in_view(lo, hi)) {
+            self.zoom_to_selection();
+        }
+        self.start_tool(super::toolbar::ToolKind::Move);
+    }
+
     /// Cancel: the kernel stops at its next check; the thread's result, whenever it comes, is dropped.
     fn cancel_import(&mut self) {
         if self.importing.take().is_some() {
@@ -120,6 +171,11 @@ impl Workspace {
 pub(super) fn card(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
     let Some(imp) = &ws.importing else { return };
     let secs = imp.started.elapsed().as_secs_f32();
+    // A quick Shape Warehouse insert shows nothing (clicks still wait for it).
+    if imp.quiet.is_some() && secs < QUIET_FOR_S {
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+        return;
+    }
     let file = imp.file.clone();
     let (stage, done, total) = imp.progress.snapshot();
     let title_h = match (crate::tablet::touch_ui(), full.height() > full.width()) {

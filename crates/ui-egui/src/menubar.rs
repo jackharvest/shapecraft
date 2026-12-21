@@ -138,6 +138,7 @@ pub fn check_bit(action: &MenuAction) -> Option<u32> {
         MenuAction::Ui(UiAction::Units(i)) if *i < 5 => 14 + u32::from(*i),
         MenuAction::Ui(UiAction::FeetArchitectural(on)) => 19 + u32::from(!on),
         MenuAction::Ui(UiAction::DegreesFractional(on)) => 21 + u32::from(!on),
+        MenuAction::Ui(UiAction::ToggleWarehouse) => 23,
         _ => return None,
     })
 }
@@ -480,6 +481,7 @@ pub fn tree() -> Vec<(&'static str, Vec<Entry>)> {
             vec![
                 item("Show History Sidebar", Some("CmdOrCtrl+Alt+P"), Ui(UiAction::ToggleHistory), Modeling),
                 item("Show Items Sidebar", Some("CmdOrCtrl+Alt+S"), Ui(UiAction::ToggleItems), InProject),
+                item("Show Shape Warehouse", Some("CmdOrCtrl+Alt+W"), Ui(UiAction::ToggleWarehouse), Modeling),
                 sep(),
                 item("Show Properties Sidebar", None, Ui(UiAction::DrawingProps), InProject),
                 sep(),

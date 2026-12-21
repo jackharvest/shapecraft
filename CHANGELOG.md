@@ -2,6 +2,29 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.15.0
+**Shape Warehouse: models from around the web, a click away.**
+### New
+- **Shape Warehouse.** A new button under History opens a model browser in History's place. Search Poly Haven,
+  the Smithsonian's 3D scans or NASA's models right inside ShapeCraft, and click one to bring it in: it lands picked,
+  with Move ready, so you can place it and reach for the next. Drag a model onto the view to set it down right
+  where you let go, even before it has downloaded. A progress ring shows each download, and a ✓ marks what's
+  already on your computer. Thanks [@jgjd691995](https://github.com/jgjd691995) for the idea.
+- **Your Library.** Every model you download stays in the Library tab, newest first, ready for any project, with
+  what it was last used in. Right-click a model to open its page, show it in Finder or remove it.
+- **Your own folders and downloads.** The Folders tab shows the models in folders you pick. Sites that don't let
+  apps search them (GrabCAD, Printables, Thingiverse, MakerWorld, Free3D) open in your browser, and once you turn it
+  on, the From Browser tab shows the models you've just downloaded there. ShapeCraft looks at your Downloads folder
+  only while that tab is showing.
+- **Each store is a plugin**, so you only get the ones you want and only update those. Add them with + in the
+  warehouse, or from Plugins. Plugin authors can make their own stores: see "Stores" in docs/plugins.md.
+- **glTF and GLB import**, including Draco-compressed files, with each mesh's color. Most museum and NASA models
+  come this way.
+- **ZIP import.** Import a ZIP of models and ShapeCraft brings in every file of the best kind inside it (STEP
+  before STL, and so on).
+### Fixed
+- **Clearing an item's name while renaming it** keeps the old name, instead of failing.
+
 ## 0.14.26
 **Scale stretches round walls and tube tops.**
 ### New

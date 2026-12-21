@@ -63,13 +63,14 @@ fn search(v: &Values) -> Result<String, String> {
         match (c["usage"].as_str(), c["file_type"].as_str(), c["quality"].as_str()) {
             (Some("Image2D"), _, Some("Thumb")) => s.thumb = Some(uri),
             (Some("Image2D"), _, _) if s.thumb.is_none() => s.thumb = Some(uri),
-            // The plain download GLB: the low-resolution one first (a few MB), then whatever there is.
-            (Some("Download3D"), Some("glb"), q) if c["draco_compressed"].as_bool() != Some(true) && !uri.contains("draco") => {
+            // The download GLB: low resolution first (a few MB), plain before Draco-compressed, then whatever there is.
+            (Some("Download3D"), Some("glb"), q) => {
+                let draco = c["draco_compressed"].as_bool() == Some(true) || uri.contains("draco");
                 let rank = match q {
                     Some("Low_resolution") => 0,
-                    Some("Medium_resolution") => 1,
-                    _ => 2,
-                };
+                    Some("Medium_resolution") => 2,
+                    _ => 4,
+                } + u8::from(draco);
                 if s.glb.as_ref().is_none_or(|(r, _)| rank < *r) {
                     s.glb = Some((rank, uri));
                 }

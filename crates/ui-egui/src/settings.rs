@@ -86,6 +86,12 @@ pub struct Settings {
     pub card_on_tool_start: bool,
     pub card_on_history_edit: bool,
     pub card_at: Option<[f32; 2]>,
+    /// Shape Warehouse: opened once (its "New" tag goes), the Downloads folder watched for models (off until
+    /// turned on), folders of the person's own models, and the tab last shown.
+    pub warehouse_seen: bool,
+    pub warehouse_downloads: bool,
+    pub warehouse_folders: Vec<String>,
+    pub warehouse_tab: String,
     /// Preferences ▸ Language: a name from [`crate::i18n::LANGUAGES`].
     pub language: String,
     /// Keyboard Shortcuts' customised keys: (command label, keys as shown, e.g. "⌃⌥D").
@@ -233,6 +239,10 @@ impl Default for Settings {
             card_on_tool_start: false,
             card_on_history_edit: true,
             card_at: None,
+            warehouse_seen: false,
+            warehouse_downloads: false,
+            warehouse_folders: Vec::new(),
+            warehouse_tab: String::new(),
             language: "English".into(),
             favorite_formats: Vec::new(),
             device: String::new(),

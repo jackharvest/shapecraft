@@ -125,7 +125,7 @@ impl Workspace {
         // 8 px from the History sidebar (measured, L05).
         let x = vp.right() - 5.0 - Tokens::tool_button();
         let hover_labels =
-            self.column_labels(ui, 1, Rect::from_min_max(pos2(x - 5.0, vp.top()), pos2(x + Tokens::tool_button() + 5.0, vp.top() + 340.0)));
+            self.column_labels(ui, 1, Rect::from_min_max(pos2(x - 5.0, vp.top()), pos2(x + Tokens::tool_button() + 5.0, vp.top() + 384.0)));
         if self.visualizing {
             self.visual_column(ui, x);
             return;
@@ -228,16 +228,32 @@ impl Workspace {
                 action: Action::Ui(UiAction::ToggleHistory),
                 flyout: false,
             },
+            ToolDef {
+                icon: Icon::Warehouse,
+                label: "Shape Warehouse",
+                sub: None,
+                keys: "⌥⌘W",
+                action: Action::Ui(UiAction::ToggleWarehouse),
+                flyout: false,
+            },
         ];
+        // Shape Warehouse (ours) shares History's group, under it: on computers for now. A sketch's constraints take
+        // that room while sketching (the menu and ⌥⌘W still open it).
+        let sketching = self.session.active_sketch.is_some() || matches!(self.tool, Tool::PickPlane { .. });
+        let warehouse = crate::workspace::warehouse::offered() && !sketching;
+        let defs = &defs[..if warehouse { 4 } else { 3 }];
+        let hist_n = defs.len() - 2;
         // Display Modes and Screenshot share a group, History has its own, then a short line (measured, L05).
         let top = strip_bottom + toolbar::GROUP_GAP;
         let hist_y = top + toolbar::group_height(2) + toolbar::GROUP_GAP;
         if let Some(i) = toolbar::group(ui, pos2(x, top), &defs[..2], &[false, false], false, "right-view") {
             self.act(defs[i].action, defs[i].label);
         }
-        if toolbar::group(ui, pos2(x, hist_y), &defs[2..], &[self.show_history], false, "right-history").is_some() {
-            self.act(defs[2].action, defs[2].label);
+        let lit = [self.show_history, self.warehouse_open && !self.show_history];
+        if let Some(i) = toolbar::group(ui, pos2(x, hist_y), &defs[2..], &lit[..hist_n], false, "right-history") {
+            self.act(defs[2 + i].action, defs[2 + i].label);
         }
+        let warehouse_cy = hist_y + 1.0 + Tokens::tool_pitch() * 1.5;
         // A failing step puts a red "!" badge on the History button (observed s14-008).
         if self.session.doc.history.iter().chain(&self.session.doc.future).any(|h| h.error.is_some() && !h.quiet) {
             let c = pos2(x + Tokens::tool_button() / 2.0 + 6.0, hist_y + 1.0 + Tokens::tool_pitch() / 2.0 + 7.0);
@@ -250,18 +266,26 @@ impl Workspace {
         // A popover of this column open hides the labels it would cover.
         let labels = !(crate::tablet::small_screen() && self.settings.menu_labels == "Never") && hover_labels && self.right_pop.is_none();
         for (i, def) in defs.iter().enumerate().filter(|_| labels) {
-            let cy = if i < 2 { top + 1.0 + Tokens::tool_pitch() * (i as f32 + 0.5) } else { hist_y + 1.0 + Tokens::tool_pitch() / 2.0 };
+            let cy = if i < 2 {
+                top + 1.0 + Tokens::tool_pitch() * (i as f32 + 0.5)
+            } else {
+                hist_y + 1.0 + Tokens::tool_pitch() * (i as f32 - 1.5)
+            };
             // The label is a button too (as in the reference: clicking "Display Modes" opens its popover).
             let chip = toolbar::chip(ui, pos2(x - 6.0, cy), def, true, false);
             if ui.interact(chip, ui.scope_id().with(("right-chip", i)), Sense::click()).clicked() {
                 self.act(def.action, def.label);
             }
         }
+        // Until it's been opened once, a small "New" tag stands beside Shape Warehouse (its label covers it on hover).
+        if warehouse && !self.settings.warehouse_seen && !labels {
+            crate::workspace::warehouse::new_tag(ui.painter(), pos2(x - 8.0, warehouse_cy));
+        }
         self.display_menu_at = pos2(x, top);
         // The short line under History shows only with a selection or while sketching (D-sel, D-line, L05); an idle
         // view has none (D-idle, s30-100).
         if !self.session.selection.is_empty() || self.session.active_sketch.is_some() || matches!(self.tool, Tool::PickPlane { .. }) {
-            let sep_y = hist_y + toolbar::group_height(1) + 10.0;
+            let sep_y = hist_y + toolbar::group_height(hist_n) + 10.0;
             let w = Tokens::tool_button();
             ui.painter().line_segment([pos2(x + 11.0, sep_y), pos2(x + w - 11.0, sep_y)], Stroke::new(2.0, Tokens::tool_separator()));
         }
@@ -300,7 +324,7 @@ impl Workspace {
             let gap = toolbar::GROUP_GAP;
             let total = toolbar::group_height(1) + groups.iter().map(|g| toolbar::group_height(g.1) + gap).sum::<f32>();
             // Under the History button's line.
-            let below = hist_y + toolbar::group_height(1) + 23.0;
+            let below = hist_y + toolbar::group_height(hist_n) + 23.0;
             let mut y = (vp.center().y - total / 2.0).max(below);
             // A phone is too short for one column: the settings and the nine constraints stand left of the column,
             // under the cube, and the rest under History.

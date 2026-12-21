@@ -120,7 +120,16 @@ impl Workspace {
             }
             UiAction::CollapseAll => self.items_expanded.clear(),
             UiAction::ToggleItems => self.show_items = !self.show_items,
-            UiAction::ToggleHistory => self.show_history = !self.show_history,
+            UiAction::ToggleHistory => {
+                // History and Shape Warehouse share the column: History asked for while the warehouse shows takes it.
+                if self.warehouse_open && !self.show_history {
+                    self.warehouse_open = false;
+                    self.show_history = true;
+                } else {
+                    self.show_history = !self.show_history;
+                }
+            }
+            UiAction::ToggleWarehouse => self.toggle_warehouse(),
             UiAction::Search => {
                 let at = self.viewport_rect.center() - vec2(125.0, 60.0);
                 self.search = Some(Search { query: String::new(), at, selected: 0, opened_frame: true, at_pointer: false });

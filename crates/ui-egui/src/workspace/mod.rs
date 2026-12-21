@@ -41,6 +41,7 @@ mod tools;
 pub mod tutorial;
 mod viewport;
 mod visual;
+pub(crate) mod warehouse;
 mod working;
 
 use std::sync::Arc;
@@ -351,6 +352,10 @@ pub struct Workspace {
     pub(crate) cursor: Option<Pos2>,
     pub show_items: bool,
     pub show_history: bool,
+    /// Shape Warehouse shows in History's column (warehouse.rs).
+    pub warehouse_open: bool,
+    /// A Shape Warehouse model being dragged onto the view: its file, units and name.
+    pub(crate) warehouse_drag: Option<crate::workspace::warehouse::Dragged>,
     /// A tutorial running here (its own toolbar, no sidebars; see `tutorial.rs`).
     pub tutorial: Option<Box<tutorial::TutorialRun>>,
     pub display: shapecraft_render::DisplayMode,
@@ -766,6 +771,7 @@ impl Workspace {
         };
         let on = [
             (M::Ui(UiAction::ToggleHistory), self.show_history),
+            (M::Ui(UiAction::ToggleWarehouse), self.warehouse_open && !self.show_history),
             (M::Ui(UiAction::ToggleItems), self.show_items),
             (M::Ui(UiAction::ToggleGrid), self.settings.show_grid),
             (M::Ui(UiAction::ToggleAxes), self.settings.show_axes),
@@ -1025,6 +1031,8 @@ impl Workspace {
             show_items: !crate::tablet::small_screen(),
             // A tablet opens projects with History hidden, for room to model (the button brings it back).
             show_history: !crate::tablet::touch_ui(),
+            warehouse_open: false,
+            warehouse_drag: None,
             tutorial: None,
             display: Default::default(),
             measuring: false,
@@ -1494,7 +1502,7 @@ impl Workspace {
             Some(d) => d.props,
             None if self.visualizing => self.vis_sidebar,
             None if self.printing => !teaching,
-            None => self.show_history && !teaching,
+            None => (self.show_history || self.warehouse_open) && !teaching,
         };
         // On a phone the Visualize sheet takes two fifths of the width.
         let side_w = if self.compact && self.visualizing && self.drawings.is_none() {
@@ -1606,6 +1614,8 @@ impl Workspace {
                 1
             } else if self.printing {
                 3
+            } else if self.warehouse_open && !self.show_history {
+                4
             } else {
                 0
             };
@@ -1620,6 +1630,9 @@ impl Workspace {
                 }
                 visual::sidebar(self, ui, r);
                 visual::used_menu(self, ui);
+            } else if self.warehouse_open && !self.show_history {
+                // (Anything that brings History up, a step being edited, takes the column back.)
+                crate::workspace::warehouse::sidebar(self, ui, r);
             } else {
                 history::sidebar(self, ui, r);
             }

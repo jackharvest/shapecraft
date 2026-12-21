@@ -27,6 +27,7 @@ mod titlebar;
 mod variables;
 
 pub(super) use self::search_field as sidebar_search;
+pub(super) use self::search_field_with as sidebar_search_with;
 pub(super) use command_search::run_command_id;
 pub(crate) use command_search::select_all;
 pub(super) use items::{icon_button, items_sidebar, picked_folder};
@@ -38,6 +39,11 @@ pub(super) use titlebar::{titlebar, touch_title, viewer_welcome};
 /// A sidebar's search field ("Search Items", "Search Steps"): a dark rounded box with a magnifier, the
 /// hint while empty, and a clear button once something is typed. Escape empties it and lets the keyboard go.
 pub(super) fn search_field(ui: &mut Ui, r: Rect, text: &mut String, hint: &str, id: &str) {
+    let _ = search_field_with(ui, r, text, hint, id);
+}
+
+/// [`search_field`], giving the text field's response (Shape Warehouse searches on Return).
+pub(super) fn search_field_with(ui: &mut Ui, r: Rect, text: &mut String, hint: &str, id: &str) -> egui::Response {
     use egui::vec2;
     let p = ui.painter().clone();
     let field_id = ui.scope_id().with(("search-field", id));
@@ -94,6 +100,7 @@ pub(super) fn search_field(ui: &mut Ui, r: Rect, text: &mut String, hint: &str, 
         text.clear();
         resp.surrender_focus();
     }
+    resp
 }
 
 /// Whether `name` matches a sidebar search (`query` trimmed, any case, anywhere in the name).

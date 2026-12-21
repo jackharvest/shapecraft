@@ -19,6 +19,15 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        version: "0.15.0",
+        title: "Shape Warehouse",
+        text: "Models from around the web, a click away. Open Shape Warehouse under History, search Poly Haven, the \
+               Smithsonian or NASA, and click a model to bring it in, picked and ready to move. Drag one onto the view to \
+               set it down right there. Everything you download stays in your Library for every project, your own \
+               folders show up too, and each store is a plugin you add with +.",
+        art: "new-warehouse",
+    },
+    Entry {
         version: "0.13.0",
         title: "Loft, Sweep and Fill follow your curves",
         text: "Give a Loft guide curves and say how its walls leave each end. Sweep along the edges of a body. Fill the \

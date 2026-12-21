@@ -1541,6 +1541,7 @@ const ART: &[(&str, &[u8])] = &[
     ("new-meshes", include_bytes!("../../../assets/home/new-meshes.png")),
     ("new-threads", include_bytes!("../../../assets/home/new-threads.png")),
     ("new-iphone", include_bytes!("../../../assets/home/new-iphone.png")),
+    ("new-warehouse", include_bytes!("../../../assets/home/new-warehouse.png")),
 ];
 
 thread_local! {

@@ -65,7 +65,7 @@ fn search(v: &Values) -> Result<String, String> {
                 "license": "CC0",
                 "thumbnail": a["thumbnail_url"].as_str().map_or_else(
                     || format!("https://cdn.polyhaven.com/asset_img/thumbs/{}.png?width=256&height=256", encode(id)),
-                    |u| format!("{u}?width=256&height=256"),
+                    |u| u.to_string(),
                 ),
                 "formats": ["gltf"],
                 "page": format!("https://polyhaven.com/a/{}", encode(id)),

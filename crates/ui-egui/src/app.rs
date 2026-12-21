@@ -23,8 +23,10 @@ static OPENED_AT_START: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(V
 static OPENED_LATER: std::sync::OnceLock<fn() -> Vec<PathBuf>> = std::sync::OnceLock::new();
 
 /// The kinds of file ShapeCraft opens when the system hands it one (the same as Import takes).
-pub const OPENS: &[&str] =
-    &["shapr", "step", "stp", "x_t", "x_b", "sldprt", "prt", "par", "psm", "pwd", "jt", "iges", "igs", "stl", "obj", "3mf", "dxf", "svg"];
+pub const OPENS: &[&str] = &[
+    "shapr", "step", "stp", "x_t", "x_b", "sldprt", "prt", "par", "psm", "pwd", "jt", "iges", "igs", "stl", "obj", "3mf", "glb", "gltf",
+    "dxf", "svg",
+];
 
 /// Files to open once the window is up.
 pub fn open_files(paths: Vec<PathBuf>) {
@@ -1108,12 +1110,12 @@ impl ShapeCraftApp {
     }
 
     fn import_dialog(&mut self) {
-        let filters: [(&str, &[&str]); 11] = [
+        let filters: [(&str, &[&str]); 12] = [
             (
                 "All Supported Files",
                 &[
                     "shapr", "step", "stp", "x_t", "x_b", "sldprt", "SLDPRT", "prt", "par", "psm", "pwd", "jt", "iges", "igs", "stl",
-                    "obj", "3mf", "3MF", "dxf", "svg",
+                    "obj", "3mf", "3MF", "glb", "gltf", "dxf", "svg", "zip",
                 ],
             ),
             (".shapr project", &["shapr"]),
@@ -1124,8 +1126,9 @@ impl ShapeCraftApp {
             ("Solid Edge part", &["par", "psm", "pwd"]),
             ("JT", &["jt"]),
             ("IGES", &["iges", "igs"]),
-            ("Meshes (STL, OBJ, 3MF)", &["stl", "obj", "3mf", "3MF"]),
+            ("Meshes (STL, OBJ, 3MF, glTF)", &["stl", "obj", "3mf", "3MF", "glb", "gltf"]),
             ("2D (DXF, SVG)", &["dxf", "svg"]),
+            ("ZIP of models", &["zip"]),
         ];
         self.open_path(Wanted::Import, "Import", &filters, |app, path| {
             if let Some(path) = path {
@@ -2076,6 +2079,7 @@ impl ShapeCraftApp {
                 match params.get("panel").and_then(Value::as_str).unwrap_or("") {
                     "items" => ws.show_items = !ws.show_items,
                     "history" => ws.show_history = !ws.show_history,
+                    "warehouse" => ws.ui_action(crate::workspace::toolbar::UiAction::ToggleWarehouse),
                     "grid" => ws.settings.show_grid = !ws.settings.show_grid,
                     "drawings" => ws.ui_action(crate::workspace::toolbar::UiAction::Drawings),
                     "visualization" => ws.ui_action(crate::workspace::toolbar::UiAction::Visualization),

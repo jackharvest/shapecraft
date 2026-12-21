@@ -454,7 +454,10 @@ pub(in crate::workspace) fn items_sidebar(ws: &mut Workspace, ui: &mut Ui, r: Re
                 if enter || step != 0 || resp.lost_focus() && !esc {
                     let new = text.clone();
                     ws.renaming = None;
-                    let _ = ws.run("rename", json!({ "item": id.0, "name": new }));
+                    // An emptied name keeps the old one.
+                    if !new.trim().is_empty() {
+                        let _ = ws.run("rename", json!({ "item": id.0, "name": new }));
+                    }
                     if step != 0
                         && let Some(next) = idx.checked_add_signed(step).and_then(|i| order.get(i)).copied()
                     {

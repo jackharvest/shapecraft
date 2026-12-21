@@ -19,9 +19,9 @@ pub fn read_gltf(bytes: &[u8], dir: Option<&Path>) -> Result<Vec<Part>, String> 
     let (doc, glb_bin) = if bytes.get(..4) == Some(b"glTF") { split_glb(bytes)? } else { (parse_json(bytes)?, Vec::new()) };
     let used = |list: &str| doc[list].as_array().into_iter().flatten();
     for ext in doc["extensionsRequired"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        if ext == "KHR_draco_mesh_compression" || ext == "EXT_meshopt_compression" {
+        if ext == "EXT_meshopt_compression" || ext == "KHR_meshopt_compression" {
             return Err(
-                "this glTF file's meshes are compressed (Draco or meshopt), which ShapeCraft can't read yet: pick an uncompressed download"
+                "this glTF file's meshes are compressed with meshopt, which ShapeCraft can't read yet: pick an uncompressed download"
                     .into(),
             );
         }
@@ -190,24 +190,27 @@ impl Reader<'_> {
             if !matches!(mode, 4..=6) {
                 continue;
             }
-            if !prim["extensions"]["KHR_draco_mesh_compression"].is_null() {
-                return Err(
-                    "this glTF file's meshes are compressed (Draco), which ShapeCraft can't read yet: pick an uncompressed download".into(),
-                );
-            }
-            let Some(pos) = prim["attributes"]["POSITION"].as_u64() else { continue };
+            let draco = &prim["extensions"]["KHR_draco_mesh_compression"];
             let base = points.len() as u32;
-            let pts = self.floats(pos as usize, 3)?;
-            points.extend(pts.chunks_exact(3).map(|p| at.transform_point3(DVec3::new(p[0], p[1], p[2]))));
-            let count = points.len() as u32 - base;
-            let idx: Vec<u32> = match prim["indices"].as_u64() {
-                Some(i) => self.indices(i as usize)?,
-                None => (0..count).collect(),
+            let (pts, idx) = if draco.is_null() {
+                let Some(pos) = prim["attributes"]["POSITION"].as_u64() else { continue };
+                let pts = self.floats(pos as usize, 3)?;
+                let idx = match prim["indices"].as_u64() {
+                    Some(i) => Some(self.indices(i as usize)?),
+                    None => None,
+                };
+                (pts, idx)
+            } else {
+                let (pts, idx) = self.draco(draco)?;
+                (pts, Some(idx))
             };
+            points.extend(pts.as_chunks::<3>().0.iter().map(|p| at.transform_point3(DVec3::new(p[0], p[1], p[2]))));
+            let count = points.len() as u32 - base;
+            let idx: Vec<u32> = idx.unwrap_or_else(|| (0..count).collect());
             let tris: Vec<[u32; 3]> = match mode {
                 5 => idx.windows(3).enumerate().map(|(k, w)| if k % 2 == 0 { [w[0], w[1], w[2]] } else { [w[1], w[0], w[2]] }).collect(),
                 6 => idx.get(1..).unwrap_or_default().windows(2).map(|w| [idx[0], w[0], w[1]]).collect(),
-                _ => idx.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect(),
+                _ => idx.as_chunks::<3>().0.to_vec(),
             };
             // A mirroring transform turns the triangles inside out: turn them back.
             let flip = at.determinant() < 0.0;
@@ -226,6 +229,32 @@ impl Reader<'_> {
         }
         let n = triangles.len();
         Ok(((n > 0).then_some(Part { name, color, points, triangles }), n))
+    }
+
+    /// A Draco-compressed primitive: its points (as `x y z` floats) and triangle corners.
+    fn draco(&self, ext: &Value) -> Result<(Vec<f64>, Vec<u32>), String> {
+        let bad = || "the glTF file's compressed mesh is damaged".to_string();
+        let view = &self.doc["bufferViews"][ext["bufferView"].as_u64().ok_or_else(bad)? as usize];
+        let buf = self.buffers.get(view["buffer"].as_u64().ok_or_else(bad)? as usize).ok_or_else(bad)?;
+        let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let len = view["byteLength"].as_u64().ok_or_else(bad)? as usize;
+        let bytes = buf.get(start..start.checked_add(len).ok_or_else(bad)?).ok_or_else(bad)?;
+        let uid = ext["attributes"]["POSITION"].as_u64().ok_or_else(bad)? as u32;
+        // (A damaged stream must not take the app down with it.)
+        let decoded = std::panic::catch_unwind(|| {
+            let mut buffer = draco_core::DecoderBuffer::new(bytes);
+            let mut mesh = draco_core::Mesh::new();
+            draco_core::MeshDecoder::new().decode(&mut buffer, &mut mesh).ok()?;
+            let att = mesh.attribute_by_unique_id(uid)?;
+            let pts: Vec<f64> = att.read_f32s(mesh.num_points(), 3).into_iter().map(f64::from).collect();
+            let idx: Vec<u32> = mesh.faces().iter().flat_map(|f| f.map(|p| p.0)).collect();
+            Some((pts, idx))
+        });
+        let (pts, idx) = decoded.ok().flatten().ok_or_else(bad)?;
+        if pts.iter().any(|v| !v.is_finite()) {
+            return Err("the glTF file has points that aren't numbers".into());
+        }
+        Ok((pts, idx))
     }
 
     /// The accessor's bytes: (buffer slice from its first element, element stride, count).
@@ -389,7 +418,7 @@ mod tests {
 
     #[test]
     fn compressed_and_broken_files_say_why() {
-        let draco = r#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]}"#;
+        let draco = r#"{"asset":{"version":"2.0"},"extensionsRequired":["EXT_meshopt_compression"]}"#;
         assert!(read_gltf(draco.as_bytes(), None).is_err_and(|e| e.contains("compressed")));
         assert!(read_gltf(b"{not json", None).is_err());
         let outside = r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"../secret.bin","byteLength":4}]}"#;
