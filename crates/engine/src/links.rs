@@ -6,10 +6,13 @@ use std::collections::BTreeSet;
 
 use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use shapecraft_doc::constraints::{error, holds_at, placed, points, projected_lines, residuals, segment_of, solve, with_point};
+use shapecraft_doc::constraints::{error, holds_at, locked_at, placed, points, projected_lines, residuals, segment_of, solve, with_point};
 use shapecraft_doc::sketch_ops::lies_on;
-use shapecraft_doc::{Body, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
+use shapecraft_doc::{
+    Body, Constraint, Document, EdgeShape, Element, ItemId, LogEntry, Sketch, SketchEntity, SketchPlane, TopoRef, circle_through,
+};
 use shapecraft_kernel::EdgeCurve;
 
 use crate::cmd::{body_edge_entities, edge_entity, keep_sizes};
@@ -56,25 +59,48 @@ fn close(line: &[[f32; 3]], (p, reach): (DVec3, f64)) -> bool {
 }
 
 /// The line that a body's edge makes on the plane: a straight edge, or a round or free-form one seen side-on, as a
-/// cylinder's rim. `None` when it projects to a curve, or to next to nothing (an edge seen end-on).
+/// cylinder's rim. `None` when it projects to a curve, or to next to nothing (an edge seen end-on). A bent edge's line runs
+/// square to the edge's axis (see [`axis`]), whichever of its points is widest from here.
 pub fn projected_edge(s: &Session, b: &Body, edge: u32, plane: &SketchPlane) -> Option<EdgeShape> {
     let curve = s.kernel.edge_curve(&b.shape, edge).ok()?;
+    let along = axis(&curve).map(|(_, normal, _)| normal.cross(plane.normal()));
     let line = round_side_on(plane, &curve).or_else(|| edge_entity(plane, curve))?;
-    let long = matches!(line, SketchEntity::Line { a, b } if a.distance(b) >= 1e-6);
-    EdgeShape::of(&line).filter(|_| long)
+    let SketchEntity::Line { a, b } = line else { return None };
+    let shape = EdgeShape::of(&line).filter(|_| a.distance(b) >= 1e-6)?;
+    let back = along.is_some_and(|along| (plane.to_world(b) - plane.to_world(a)).dot(along) < 0.0);
+    Some(if back { turned_round(shape) } else { shape })
+}
+
+/// The center, normal and size of an edge that isn't straight, the normal by the way the kernel runs along it.
+fn axis(curve: &EdgeCurve) -> Option<(DVec3, DVec3, f64)> {
+    let EdgeCurve::Other { points } = curve else { return round(curve) };
+    let first = *points.first()?;
+    let center = points.iter().sum::<DVec3>() / points.len() as f64;
+    let size = points.iter().map(|p| p.distance(first)).fold(0.0, f64::max);
+    // (The halves of an S can make up for each other: then by the first of them.)
+    [points.as_slice(), &points[..=points.len() / 2]].into_iter().find_map(|part| {
+        let around: DVec3 = part.windows(2).map(|w| (w[0] - first).cross(w[1] - first)).sum();
+        (around.length() > 1e-6 * size * size).then(|| (center, around.normalize_or_zero(), size))
+    })
+}
+
+/// The center, normal and radius of a circle or an arc.
+fn round(curve: &EdgeCurve) -> Option<(DVec3, DVec3, f64)> {
+    match *curve {
+        EdgeCurve::Circle { center, normal, radius } => Some((center, normal.try_normalize()?, radius)),
+        EdgeCurve::Arc { a, mid, b } => {
+            let on = SketchPlane::from_normal(a, (mid - a).cross(b - a))?;
+            let (center, radius) = circle_through(on.to_local(a), on.to_local(mid), on.to_local(b))?;
+            Some((on.to_world(center), on.normal(), radius))
+        }
+        EdgeCurve::Line { .. } | EdgeCurve::Other { .. } => None,
+    }
 }
 
 /// A circle or an arc whose plane is square to this one, as the line it makes, out to its widest points.
 fn round_side_on(plane: &SketchPlane, curve: &EdgeCurve) -> Option<SketchEntity> {
-    let (center, normal, radius, arc) = match *curve {
-        EdgeCurve::Circle { center, normal, radius } => (center, normal.try_normalize()?, radius, None),
-        EdgeCurve::Arc { a, mid, b } => {
-            let on = SketchPlane::from_normal(a, (mid - a).cross(b - a))?;
-            let (center, radius) = circle_through(on.to_local(a), on.to_local(mid), on.to_local(b))?;
-            (on.to_world(center), on.normal(), radius, Some([a, mid, b]))
-        }
-        EdgeCurve::Line { .. } | EdgeCurve::Other { .. } => return None,
-    };
+    let (center, normal, radius) = round(curve)?;
+    let arc = if let EdgeCurve::Arc { a, mid, b } = *curve { Some([a, mid, b]) } else { None };
     if normal.dot(plane.normal()).abs() * radius >= 1e-6 * radius.max(1.0) {
         return None;
     }
@@ -193,24 +219,193 @@ pub(crate) fn record_linked(s: &mut Session, p: &Params, sketch: ItemId, a: Elem
     log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, side])), ("line".into(), json!(line))]));
 }
 
-/// [`record_dimension`] or [`record_linked`], by what the new dimension from `a` runs to.
+/// [`record_dimension`] or [`record_linked`], by what the new dimension from `a` runs to, with where the side is.
 pub(crate) fn record_side(s: &mut Session, p: &Params, sketch: ItemId, a: Element, side: Element) {
     match side {
         Element::Segment { entity, .. } => record_linked(s, p, sketch, a, entity),
         _ => record_dimension(s, p, a, side),
     }
+    let logged = s.log_params.as_ref().filter(|p| p["line"].is_u64() || p["kind"] == "angle");
+    let now = logged.and_then(|p| recorded_edge(p.get("holds"))).and_then(|(body, edge, _)| {
+        let plane = s.doc.sketch(sketch)?.plane;
+        let bodies = s.bodies_at_sketch()?;
+        let b = bodies.iter().find(|b| b.id == body)?;
+        let curve = s.kernel.edge_curve(&b.shape, edge).ok()?;
+        let ends = ends_in_space(&curve)?;
+        let refs = refs::of_links(s, &bodies, logged?.get("holds")?);
+        let with_faces = runs_with_faces(&refs, (body, edge), &curve, ends);
+        Some(SideAt { edge, ends, with_faces, on: projected_edge(s, b, edge, &plane)? })
+    });
+    if let (Some(now), Some(params)) = (now, s.log_params.as_mut().and_then(Value::as_object_mut)) {
+        params.insert("side".into(), json!(now));
+    }
 }
 
-/// The side and the `line` of a recorded angle, as they were once it was set.
-pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, line: Element) -> Option<[(DVec2, DVec2); 2]> {
+/// The body's edge in a recorded `holds`, and its shape there.
+fn recorded_edge(holds: Option<&Value>) -> Option<(ItemId, u32, EdgeShape)> {
+    let holds: Vec<Element> = parsed(holds)?;
+    holds.into_iter().find_map(|el| if let Element::BodyEdge { body, edge, shape } = el { Some((body, edge, shape)) } else { None })
+}
+
+/// Where a rebuild last found the side of a recorded constraint.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct SideAt {
+    /// Its number on the body.
+    edge: u32,
+    /// Two points in space that tell its direction (see [`ends_in_space`]), in the kernel's order.
+    ends: [DVec3; 2],
+    /// Whether it runs the way that a flat face beside it gives it (see [`runs_with_faces`]).
+    with_faces: Option<bool>,
+    /// The line it made on the sketch when the step was made, turned round when the kernel turned the edge round since:
+    /// it runs the way `ends` do.
+    on: EdgeShape,
+}
+
+impl SideAt {
+    /// The one kept in a step, unless it isn't what it should be.
+    fn kept(v: Option<&Value>) -> Option<Self> {
+        let usable = |p: &DVec3| p.is_finite() && p.abs().max_element() < 1e9;
+        parsed::<Self>(v).filter(|side| side.ends.iter().all(usable) && side.ends[0].distance(side.ends[1]) >= 1e-6)
+    }
+
+    /// `now`, as the edge is this time, with its ends in the order of the `recorded` shape.
+    fn in_order(kept: Option<&Value>, now: EdgeShape, recorded: EdgeShape) -> EdgeShape {
+        match Self::kept(kept) {
+            Some(side) if turned_as(side.on, recorded) != side.on => turned_round(now),
+            Some(_) => now,
+            None => turned_as(now, recorded),
+        }
+    }
+
+    /// Whether the kernel has turned the edge round since, from what it was to what it is `now`. (`now.on` isn't looked at.)
+    /// `rim` when it's a circle or an arc.
+    ///
+    /// A flat face beside it turns with its body, so by that, whatever its length and how far it leans or turned:
+    /// - it points less than a quarter turn away: not turned round, even when its corner was pushed in;
+    /// - further, still the same way along the face, and the same number: the body was turned, not the edge;
+    /// - further, still the same way along it, and another number: another edge in its place, `None`;
+    /// - further, and the other way along it: turned round.
+    ///
+    /// Without one, going by the kernel, which keeps a turned body's numbers and which way its edges run:
+    /// - the same number, and less than a quarter turn away: not turned round;
+    /// - the same number, and a rim as long and not exactly opposite: not turned round (a straight edge that leans isn't
+    ///   exactly opposite either when its body is extruded the other way);
+    /// - another number, and the same direction: not turned round;
+    /// - else there's no telling, `None`.
+    fn turned_round(&self, now: &Self, rim: bool) -> Option<bool> {
+        let ([a, b], [p, q]) = (self.ends, now.ends);
+        let cos = (b - a).normalize_or_zero().dot((q - p).normalize_or_zero());
+        if let (Some(was), Some(is)) = (self.with_faces, now.with_faces) {
+            return (cos >= 0.0 || was != is || now.edge == self.edge).then_some(cos < 0.0 && was != is);
+        }
+        let as_long = (a.distance(b) - p.distance(q)).abs() < 1e-5;
+        let kept = if now.edge == self.edge { cos >= 0.0 || (rim && as_long && cos > -1.0 + 1e-9) } else { cos > 1.0 - 1e-6 };
+        kept.then_some(false)
+    }
+}
+
+/// Whether an edge from `a` to `b` runs the way that the flat faces beside it, as `refs` has them, give it. A straight one:
+/// square to both, or with one, square to its normal and to the way from the edge to the face's center. (Two are asked
+/// first: a face that bends around the edge can have its center on the other side.) Any other: along the normal of the one
+/// it lies in, which its axis is. `None` when they don't tell.
+fn runs_with_faces(refs: &[TopoRef], key: (ItemId, u32), curve: &EdgeCurve, [a, b]: [DVec3; 2]) -> Option<bool> {
+    let edge = refs.iter().find(|r| r.edge && r.sides.is_some() && (r.body, r.index) == key)?;
+    let mut flat = edge.sides.iter().flat_map(|s| &s.faces).filter(|f| f.kind == "plane");
+    let face = flat.next()?;
+    let normal = DVec3::from(face.dir?);
+    let way = match flat.next() {
+        _ if axis(curve).is_some() => normal,
+        Some(other) => normal.cross(DVec3::from(other.dir?)),
+        None => normal.cross(DVec3::from(face.center) - DVec3::from(edge.center)),
+    };
+    let along = way.dot((b - a).normalize_or_zero());
+    (along.abs() > 1e-6).then_some(along > 0.0)
+}
+
+/// Two points in space that tell which way an edge's line on a sketch runs: the ends of a straight one, and two on the
+/// axis of a round or free-form one, open or closed.
+fn ends_in_space(curve: &EdgeCurve) -> Option<[DVec3; 2]> {
+    let ends = match (axis(curve), curve) {
+        (Some((center, normal, size)), _) => [center - normal * size, center + normal * size],
+        (None, EdgeCurve::Line { a, b }) => [*a, *b],
+        (None, EdgeCurve::Other { points }) => [*points.first()?, *points.last()?],
+        (None, _) => return None,
+    };
+    (ends[0].distance(ends[1]) >= 1e-6).then_some(ends)
+}
+
+/// Has a recorded constraint to a body's side keep where the side is now. Which end is which shows in space and from one
+/// rebuild to the next, not on a sketch that can turn too, nor over all that the side turned since the step was made. The
+/// link lets go when it doesn't show.
+pub(crate) fn follow_side(s: &mut Session, e: &mut LogEntry) {
+    if e.command != "constrain" || !(e.params["line"].is_u64() || e.params["kind"] == "angle") {
+        return;
+    }
+    let Some((body, edge, shape)) = recorded_edge(e.params.get("holds")) else { return };
+    let Some(b) = s.doc.body(body).filter(|_| !s.lost_links.contains(&(body, edge))) else { return };
+    let curve = |edge| s.kernel.edge_curve(&b.shape, edge).ok();
+    let Some(now) = curve(edge) else { return };
+    let Some(ends) = ends_in_space(&now) else {
+        s.lost_links.insert((body, edge));
+        return;
+    };
+    let with_faces = runs_with_faces(&e.refs, (body, edge), &now, ends);
+    let kept = SideAt::kept(e.params.get("side"));
+    let next = match &kept {
+        Some(last) => {
+            // The old number can still be an edge between the same faces: the body may have been turned and that be the one.
+            let rival = last.edge != edge
+                && refs::beside(b, last.edge).is_some_and(|f| Some(f) == refs::beside(b, edge))
+                && curve(last.edge)
+                    .and_then(|c| ends_in_space(&c))
+                    .is_some_and(|[p, q]| (p.distance(q) - last.ends[0].distance(last.ends[1])).abs() < 1e-5);
+            let next = SideAt { edge, ends, with_faces, on: last.on };
+            let back = if rival { None } else { last.turned_round(&next, round(&now).is_some()) };
+            back.map(|back| if back { SideAt { on: turned_round(last.on), ..next } } else { next })
+        }
+        // A step without it: by how it looks on the sketch.
+        None => {
+            let sketch = e.params["sketch"].as_u64().map(ItemId).or(e.active_sketch).and_then(|id| s.doc.sketch(id));
+            let Some(on) = sketch.and_then(|sk| projected_edge(s, b, edge, &sk.plane)) else { return };
+            Some(SideAt { edge, ends, with_faces, on: turned_as(shape, on) })
+        }
+    };
+    let Some(next) = next else {
+        s.lost_links.insert((body, edge));
+        return;
+    };
+    if kept.as_ref() != Some(&next)
+        && let Some(params) = e.params.as_object_mut()
+    {
+        params.insert("side".into(), json!(next));
+    }
+}
+
+/// A recorded angle's side and `line` as they were once it was set, and the side as it is now, its ends in the same order.
+pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, side_now: Element, line: Element) -> Option<[(DVec2, DVec2); 3]> {
     let holds: Vec<Element> = parsed(p.raw("holds").filter(|_| s.replaying))?;
-    let side = holds.into_iter().find(|e| e.on_body())?;
+    let side @ Element::BodyEdge { shape, .. } = holds.into_iter().find(|e| e.on_body())? else { return None };
     let to: Vec<(u32, SketchEntity)> = parsed(p.raw("to")).unwrap_or_default();
     let left = to.into_iter().find(|(k, _)| *k == line.entity()).map(|(_, e)| vec![e]);
     let entities = &s.doc.sketch(sketch)?.entities;
     // (One that didn't move isn't in there.)
     let line = left.and_then(|e| segment_of(&e, line.with_entity(0))).or_else(|| segment_of(entities, line))?;
-    Some([segment_of(entities, side)?, line])
+    let now = match side_now {
+        Element::BodyEdge { body, edge, shape: now } => {
+            Element::BodyEdge { body, edge, shape: SideAt::in_order(p.raw("side"), now, shape) }
+        }
+        // (A linked line's ends are in order already.)
+        _ => side_now,
+    };
+    Some([segment_of(entities, side)?, line, segment_of(entities, now)?])
+}
+
+/// Whether the end of a line or arc is held in place or on something: a curve, a body, the origin or a point lock.
+pub(crate) fn is_held(sk: &Sketch, entity: u32, index: u32) -> bool {
+    let joint = joint(&sk.entities, [entity, index]);
+    !holds_at(&sk.entities, &sk.constraints, entity, index).is_empty()
+        || locked_at(&sk.entities, &sk.constraints, Element::Point { entity, index }).is_some()
+        || sk.constraints.iter().any(|c| on_origin(c, &joint))
 }
 
 /// The sketch's linked lines, by number, and the edges they are held on.
@@ -288,7 +483,13 @@ pub(crate) fn linked_line(s: &mut Session, p: &Params, sketch: ItemId, body: Ite
         let recorded = parsed::<Vec<Element>>(p.raw("holds")).and_then(|els| els.into_iter().find(on_edge));
         let Some(Element::BodyEdge { shape: was, .. }) = recorded else { return Err(refuse()) };
         let gone = s.links_off || s.lost_links.contains(&(body, edge));
-        let now = s.doc.body(body).filter(|_| !gone).and_then(|b| projected_edge(s, b, edge, &sk.plane)).map(|now| turned_as(now, was));
+        let kept = p.raw("side");
+        let now = s
+            .doc
+            .body(body)
+            .filter(|_| !gone)
+            .and_then(|b| projected_edge(s, b, edge, &sk.plane))
+            .map(|now| SideAt::in_order(kept, now, was));
         (now.map(|shape| Element::BodyEdge { body, edge, shape }), now.unwrap_or(was).entity())
     } else {
         let side = side_at_step(s, sketch, body, edge).ok_or_else(refuse)?;
@@ -323,12 +524,15 @@ pub(crate) fn linked_line(s: &mut Session, p: &Params, sketch: ItemId, body: Ite
 
 /// The line `now`, its ends in the order that points the way `was` does: what is joined to them stays on the right one.
 fn turned_as(now: EdgeShape, was: EdgeShape) -> EdgeShape {
-    match (now, was.entity(), now.entity()) {
-        (EdgeShape::Line([ax, ay, bx, by]), SketchEntity::Line { a: p, b: q }, SketchEntity::Line { a, b }) if (b - a).dot(q - p) < 0.0 => {
-            EdgeShape::Line([bx, by, ax, ay])
-        }
+    match (was.entity(), now.entity()) {
+        (SketchEntity::Line { a: p, b: q }, SketchEntity::Line { a, b }) if (b - a).dot(q - p) < 0.0 => turned_round(now),
         _ => now,
     }
+}
+
+/// The same line from its other end.
+fn turned_round(line: EdgeShape) -> EdgeShape {
+    if let EdgeShape::Line([ax, ay, bx, by]) = line { EdgeShape::Line([bx, by, ax, ay]) } else { line }
 }
 
 /// Whether two elements are the same edge of a body, whatever shape it has.
@@ -848,8 +1052,9 @@ fn can_hold(sk: &Sketch, entities: &[SketchEntity], constraints: &[Constraint], 
 const EDITED: [&str; 4] = ["was", "holds", "sizes", "joins"];
 
 /// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it, what it
-/// was given when that is a sketch element and a body's edge, and the number of the linked line on that edge.
-const CONSTRAINED: [&str; 4] = ["was", "to", "holds", "line"];
+/// was given when that is a sketch element and a body's edge, the number of the linked line on that edge, and where the last
+/// rebuild found the edge (see [`follow_side`]).
+const CONSTRAINED: [&str; 5] = ["was", "to", "holds", "line", "side"];
 
 /// The sketch's curves and constraints after a command, not solved yet.
 type Edited = (Vec<SketchEntity>, Vec<Constraint>);
@@ -1040,7 +1245,7 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
         return;
     }
     let kept = |k: &str| Some((k.to_string(), s.log_params.as_ref().filter(|_| !edit)?.get(k)?.clone()));
-    let linked: Vec<(String, Value)> = ["holds", "line"].into_iter().filter_map(kept).collect();
+    let linked: Vec<(String, Value)> = ["holds", "line", "side"].into_iter().filter_map(kept).collect();
     let mut params = given.clone();
     params.retain(|k, _| !EDITED.contains(&k.as_str()) && !CONSTRAINED.contains(&k.as_str()));
     params.insert("was".into(), json!(was));

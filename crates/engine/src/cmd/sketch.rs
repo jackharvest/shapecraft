@@ -890,7 +890,7 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
         let (id, ents) = picked_entities(s, p)?;
         (id, ents, None)
     };
-    let left = angle.filter(|(_, to_side)| *to_side).and_then(|([_, line], _)| crate::links::angle_left(s, p, id, line));
+    let left = angle.filter(|(_, to_side)| *to_side).and_then(|([side, line], _)| crate::links::angle_left(s, p, id, side, line));
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     let c = match kind {
         // Driving dimensions: a line's length (or a side's: "index"), a circle's radius.
@@ -922,7 +922,7 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
             if !(value.is_finite() && value > 1e-6 && value < 180.0 - 1e-6) {
                 return Err(EngineError::BadParams("an angle must be between 0° and 180°".into()));
             }
-            use shapecraft_doc::constraints::{angle_rays, holds_at, points, segment_of, share_corner, with_point};
+            use shapecraft_doc::constraints::{angle_rays, points, segment_of, share_corner, with_point};
             let Some(([side, line], to_side)) = angle else { return Err(EngineError::NotAvailable("select two lines first".into())) };
             let eb = line.entity();
             let straight = |e: Element| {
@@ -940,9 +940,9 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
                 _ => None,
             });
             // A replay reads the angle to a body's side off the two as they were left, however far the side has turned since.
-            let ([was_side, was_line], kept) = match left {
-                Some(was) => (was, Some(value)),
-                None => ([(p0, p1), (q0, q1)], kept),
+            let ([was_side, was_line, (p0, p1)], kept) = match left {
+                Some(left) => (left, Some(value)),
+                None => ([(p0, p1), (q0, q1), (p0, p1)], kept),
             };
             let (corner, d1, d2) = angle_rays(was_side, was_line, kept);
             if d1.length() < 1e-9 || d2.length() < 1e-9 || p0.distance(p1) < 1e-9 {
@@ -950,13 +950,13 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
             }
             // Keep the side the second line is on.
             let turn = if d1.perp_dot(d2) < 0.0 { -value } else { value };
-            let along = if (p1 - p0).dot(d1) < 0.0 { p0 - p1 } else { p1 - p0 };
+            let along = if (was_side.1 - was_side.0).dot(d1) < 0.0 { p0 - p1 } else { p1 - p0 };
             let dir = DVec2::from_angle(along.to_angle() + turn.to_radians()) * q0.distance(q1);
             let first_near = was_line.0.distance(corner) <= was_line.1.distance(corner);
             let (near, far) = if first_near { (q0, q1) } else { (q1, q0) };
-            // It turns about the corner; when the two don't touch, about its one end held on a curve or a body if the other
-            // is a body's side, else about its own middle.
-            let held = |index| to_side && !holds_at(&sketch.entities, &sketch.constraints, eb, index).is_empty();
+            // It turns about the corner; when the two don't touch, about its one end that is held if the other is a body's
+            // side, else about its own middle.
+            let held = |index| to_side && crate::links::is_held(sketch, eb, index);
             let (near_held, far_held) = if first_near { (held(0), held(1)) } else { (held(1), held(0)) };
             let (start, end) = if share_corner((p0, p1), (q0, q1)) || (near_held && !far_held) {
                 (near, near + dir)
@@ -1057,8 +1057,12 @@ fn angle_lines(s: &mut Session, p: &Params) -> Result<Option<([Element; 2], bool
     } else if p.has("elements") && !p.has("entities") {
         p.parse("elements")?
     } else {
-        let mut els: Vec<Element> = picked_entities(s, p)?.1.into_iter().map(|entity| Element::Segment { entity, index: 0 }).collect();
-        if els.len() == 1 && !p.has("entities") {
+        let ents = match picked_entities(s, p) {
+            Err(_) if !p.has("entities") => Vec::new(),
+            found => found?.1,
+        };
+        let mut els: Vec<Element> = ents.into_iter().map(|entity| Element::Segment { entity, index: 0 }).collect();
+        if els.len() < 2 && !p.has("entities") {
             els.extend(s.selection.iter().filter_map(picked_side));
         }
         els

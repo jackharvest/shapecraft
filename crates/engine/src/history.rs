@@ -1253,6 +1253,7 @@ impl Session {
         if e.command == "project" {
             crate::cmd::follow_projected(self, e);
         }
+        crate::links::follow_side(self, e);
     }
 
     /// The bodies as they are at the open sketch's own step: while it's edited in the past, `doc.bodies` are the ones
