@@ -11,7 +11,8 @@ Adding it (until it's in the browsers' stores):
 4. Click ShapeCraft's button in the toolbar (under the puzzle piece; pin it to keep it in sight), then Connect,
    and click Allow in ShapeCraft when it shows the same code.
 
-Then on a model's page, click ShapeCraft beside the site's Download button, or simply download as usual.
+Then on a model's page, click ShapeCraft beside the site's Download button (or beside each model file in its file
+list), or simply download as usual.
 Right-click any link to a model file ▸ Send to ShapeCraft works on every site.
 
 What it can do: watch the browser's downloads and talk to ShapeCraft at 127.0.0.1 (this computer only). It reads

@@ -152,6 +152,19 @@ chrome.downloads.onCreated.addListener(item => serial(async () => {
   await setSession("watching", watching);
 }));
 
+// The name the site gave a file, before the browser numbers a second copy ("part (1).stl"): ShapeCraft keeps that one.
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  suggest();
+  const name = fileName(item.filename);
+  if (name) serial(async () => {
+    const names = await session("names", {});
+    names[item.id] = name;
+    // (Only the last few: a name is wanted for moments.)
+    const keep = Object.keys(names).map(Number).sort((a, b) => b - a).slice(0, 20);
+    await setSession("names", Object.fromEntries(keep.map(k => [k, names[k]])));
+  });
+});
+
 chrome.downloads.onChanged.addListener(delta => {
   if (!delta.state) return;
   serial(() => finished(delta));
@@ -176,15 +189,16 @@ async function finished(delta) {
     if (w.reason !== "auto") tellTab(w.tabId, { kind: "failed", title: fileName(item.filename), message: `ShapeCraft can't open .${SC.kindOf(item.filename) || "?"} files` });
     return;
   }
+  const names = await session("names", {});
   // (Sending waits on the app: it runs beside the queue, not in it.)
-  send(item.filename, w.page, w.tabId);
+  send(item.filename, w.page, w.tabId, names[item.id] || "");
 }
 
 function fileName(path) {
   return String(path).split(/[\\/]/).pop();
 }
 
-async function send(path, page, tabId) {
+async function send(path, page, tabId, name = "") {
   const s = await settings();
   const l = await link();
   const title = page?.title || fileName(path);
@@ -200,7 +214,7 @@ async function send(path, page, tabId) {
   }
   const token = (await link()).token;
   try {
-    const { status, json } = await call(app.port, "POST", "/v1/send", { path, page: page || {}, place: s.place }, token);
+    const { status, json } = await call(app.port, "POST", "/v1/send", { path, name, page: page || {}, place: s.place }, token);
     if (status !== 200) throw new Error(json.error || `ShapeCraft answered ${status}`);
     await updateRecent(entry.key, { id: json.id });
     await follow(app.port, token, json.id, entry.key, tabId, title);

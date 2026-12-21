@@ -18,9 +18,10 @@ plain JavaScript, no build step, nothing fetched from anywhere.
 3. Click ShapeCraft's button in the browser's toolbar (under the puzzle piece; pin it to keep it in sight) and
    click **Connect**. ShapeCraft shows a card with the same four digits as the browser: click **Allow**.
 
-Then, on a model's page, click **ShapeCraft** beside the site's own Download button, or just download as you
-always do. The model goes into the open project (picked, with Move ready) or, with no project open, waits in the
-Library. A small card on the page says when it's there. Right-click any link to a model file ▸ **Send to ShapeCraft**
+Then, on a model's page, click **ShapeCraft** beside the site's own Download button (on Thingiverse, MakerWorld and
+GrabCAD, the small one beside each model file), or just download as you always do. The model goes into the open
+project (picked, with Move ready) or, with no project open, waits in the Library, and Shape Warehouse opens on that
+site's tab with it marked New. A small card on the page says when it's there. Right-click any link to a model file ▸ **Send to ShapeCraft**
 works on every site.
 
 The toolbar button shows whether ShapeCraft is connected, the model on the current page, what was sent lately, and
@@ -64,17 +65,24 @@ Version 1, JSON over HTTP, `crates/plugin-host/src/bridge.rs`:
 | `GET /v1/hello` | | `{"app": "ShapeCraft", "version", "protocol": 1, "paired", "pairing", "project"}` (`project`: the open project's name, only to a paired browser) |
 | `POST /v1/pair` | `{"browser": "Chrome"}` | `{"request", "code"}`, or 409 while pairing is closed |
 | `POST /v1/pair/wait` | `{"request"}` | `{"state": "waiting" \| "allowed" \| "denied" \| "gone"}`; `allowed` carries the `token`, once |
-| `POST /v1/send` | `{"path", "place", "page": {"url", "title", "author", "license", "thumbnail", "site"}}` | `{"id"}` |
+| `POST /v1/send` | `{"path", "name", "place", "page": {"url", "title", "author", "license", "thumbnail", "site", "picture"}}` | `{"id"}` |
 | `GET /v1/sent/{id}` | | `{"state": "waiting" \| "working" \| "done" \| "failed", "project", "title", "message"}` |
 | `POST /v1/unpair` | `{}` | `{"ok": true}` |
 
-Everything after pairing carries `Authorization: Bearer <token>`.
+Everything after pairing carries `Authorization: Bearer <token>`. In a send, `name` is the file's name before the
+browser numbered a second copy (used only when it's a plain name of the same kind), and `page.picture` a small
+`data:image/jpeg;base64,…` copy of a picture the page already shows (for sites that refuse it to other programs; at
+most 48 KB).
 
 ## Changing the extension
 
 - `sites.js` lists the sites, where their model pages are and how to read them. A site that changes its page only
   loses ShapeCraft's button there: its downloads still arrive, because the extension watches downloads, not pages.
-- The icons are drawn by `tools/make_icons.py`.
+- Sites with file lists get a small button on each model file's row instead of the "download everything" button
+  (`skip` and `rows` in `sites.js`): a model in many parts comes in a part at a time.
+- The look comes from `brand.js`, made by `tools/make_brand.py /path/to/Inter-Bold.otf`: the app's Shape Warehouse
+  icon (from `crates/ui-egui/src/icons.rs`) and the website's wordmark as outlines. The same script draws the
+  toolbar icons. `art.js` turns them into SVG for the page and the popup.
 - The app embeds the extension's files (`crates/ui-egui/src/workspace/browser_bridge.rs`): a new file goes in that
   list too, and the extension's `version` follows ShapeCraft's.
 - To try a change: `chrome://extensions` ▸ the extension's reload arrow, then reload the model page.

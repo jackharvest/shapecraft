@@ -36,6 +36,8 @@ pub const PAIRING_OPEN: Duration = Duration::from_secs(5 * 60);
 
 const MOST_HEAD: usize = 16 << 10;
 const MOST_BODY: usize = 64 << 10;
+/// A page's own copy of its picture, as text: well inside a request.
+const MOST_PICTURE: usize = 48 << 10;
 const MOST_CONNECTIONS: usize = 16;
 const MOST_WAITING_PAIRS: usize = 4;
 const MOST_TOKENS: usize = 16;
@@ -53,6 +55,8 @@ pub struct PageInfo {
     pub thumbnail: String,
     /// The site's name ("Printables").
     pub site: String,
+    /// The picture as the page has it ("data:image/jpeg;base64,…", small), for sites that don't hand it to others.
+    pub picture: String,
 }
 
 impl PageInfo {
@@ -63,7 +67,19 @@ impl PageInfo {
         self.author = short(&self.author, 80);
         self.license = short(&self.license, 60);
         self.site = short(&self.site, 40);
+        if self.picture.len() > MOST_PICTURE
+            || !(self.picture.starts_with("data:image/jpeg;base64,") || self.picture.starts_with("data:image/png;base64,"))
+        {
+            self.picture.clear();
+        }
         self
+    }
+
+    /// The page's own copy of the picture, decoded (None when it gave none).
+    pub fn picture_bytes(&self) -> Option<Vec<u8>> {
+        use base64::Engine as _;
+        let (_, data) = self.picture.split_once(";base64,")?;
+        base64::engine::general_purpose::STANDARD.decode(data).ok()
     }
 
     /// The page's host ("www.printables.com"), lowercase.
@@ -91,6 +107,9 @@ pub struct Sent {
     pub place: bool,
     /// The browser that sent it ("Chrome"), as it said when it paired.
     pub browser: String,
+    /// The file's name before the browser numbered it ("part.stl" for "part (1).stl"), when it said: a plain name of
+    /// the same kind as `path`, or "".
+    pub name: String,
 }
 
 /// What became of a sent file, for the extension to show.
@@ -570,6 +589,20 @@ fn route(req: &Request, shared: &Shared) -> (u16, Value) {
     }
 }
 
+/// A file name as the browser first meant it: kept only when it's one plain name (no folders) of the same kind as the
+/// saved file.
+fn plain_name(name: &str, saved: &std::path::Path) -> String {
+    let kind = |n: &std::path::Path| n.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    let n = std::path::Path::new(name);
+    let plain = !name.is_empty()
+        && name.len() <= 255
+        && !name.contains(['/', '\\', '\0'])
+        && name != "."
+        && name != ".."
+        && n.file_name().is_some_and(|f| f == name);
+    if plain && kind(n).is_some() && kind(n) == kind(saved) { name.to_string() } else { String::new() }
+}
+
 fn authed(req: &Request, body: &Value, path: &str, browser: String, shared: &Shared) -> (u16, Value) {
     match (req.method.as_str(), path) {
         ("POST", "/v1/send") => {
@@ -581,12 +614,13 @@ fn authed(req: &Request, body: &Value, path: &str, browser: String, shared: &Sha
             let page: PageInfo = serde_json::from_value(body["page"].clone()).unwrap_or_default();
             let id = shared.next.fetch_add(1, Ordering::Relaxed);
             let place = body["place"].as_bool().unwrap_or(true);
+            let name = plain_name(body["name"].as_str().unwrap_or(""), &p);
             {
                 let mut sent = lock(&shared.sent);
                 if sent.len() >= 64 {
                     return (429, json!({ "error": "ShapeCraft is busy; try again in a moment" }));
                 }
-                sent.push(Sent { id, path: p, page: page.tidy(), place, browser });
+                sent.push(Sent { id, path: p, page: page.tidy(), place, browser, name });
             }
             lock(&shared.status).insert(id, Status::Waiting);
             (shared.wake)();
@@ -616,6 +650,26 @@ fn authed(req: &Request, body: &Value, path: &str, browser: String, shared: &Sha
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    #[test]
+    fn a_page_picture_is_kept_only_small_and_an_image() {
+        let page = |p: &str| PageInfo { picture: p.into(), ..Default::default() }.tidy();
+        assert_eq!(page("data:image/jpeg;base64,/9j/").picture_bytes(), Some(vec![0xff, 0xd8, 0xff]));
+        assert_eq!(page("data:text/html;base64,PGI+").picture, "");
+        assert_eq!(page("https://x.com/a.jpg").picture, "");
+        assert_eq!(page(&format!("data:image/png;base64,{}", "A".repeat(MOST_PICTURE))).picture, "");
+        assert_eq!(page("").picture_bytes(), None);
+    }
+
+    #[test]
+    fn a_first_name_is_kept_only_when_plain_and_alike() {
+        let saved = std::path::Path::new("/dl/part (1).stl");
+        assert_eq!(plain_name("part.stl", saved), "part.stl");
+        assert_eq!(plain_name("#3DBenchy.STL", saved), "#3DBenchy.STL");
+        for bad in ["", "../part.stl", "a/part.stl", "a\\part.stl", "part.obj", "part", "..", "x.stl\0"] {
+            assert_eq!(plain_name(bad, saved), "", "{bad:?}");
+        }
+    }
 
     struct Answer {
         status: u16,

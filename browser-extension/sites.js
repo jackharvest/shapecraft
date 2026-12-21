@@ -27,6 +27,8 @@ globalThis.SC = {
       id: "thingiverse", name: "Thingiverse", hosts: ["thingiverse.com"],
       model: /^\/thing:\d+/,
       buttons: ["button", "a"],
+      // One button per file below, not "all files": a model in many parts would come in as a pile.
+      skip: /^download all files$/i,
       author: 'a[href^="/"][class*="ThingCreator"], a[class*="creator"]',
     },
     {
@@ -35,6 +37,7 @@ globalThis.SC = {
       buttons: ["button", "a"],
       // Its downloads are in the menu of its "Open in Bambu Studio" button (which then reads as the last one chosen):
       // ours opens that and picks the model files.
+      skip: /^download all$/i,
       menu: { anchor: /^(open in bambu studio|download 3mf|download stl\/cad files)$/i, toggle: ".icon-box", item: /^download stl\/cad files$/i },
       author: 'a[href*="/@"]',
     },
@@ -42,6 +45,12 @@ globalThis.SC = {
       id: "grabcad", name: "GrabCAD", hosts: ["grabcad.com"],
       model: /^\/library\/[^/]+/,
       buttons: ["button", "a"],
+      // One button per file in its Files list (each row's menu has that file's Download), not the zip of everything.
+      skip: /^download files$/i,
+      // It names no picture for sharing: the first of its gallery.
+      picture: "img.image-content",
+      rows: { row: "div.row.ng-scope", name: ".label", menu: ".btn-group", toggle: ".dropdown-toggle",
+        item: "ul.dropdown-menu li a", label: /^download$/i },
       author: 'a[href^="/"][class*="author"], .author a',
     },
     {
@@ -59,9 +68,12 @@ globalThis.SC = {
     return this.sites.find(s => s.hosts.some(h => host === h || host.endsWith("." + h))) || null;
   },
 
-  // A file name's kind ("stl"), lowercase; "" without one.
+  // A file's kind ("stl"), lowercase; "" without one. From a name, a path, or an address (whose ?query and #part
+  // aren't the name's: a name itself can start with "#", as "#3DBenchy.stl" does).
   kindOf(path) {
-    const name = String(path || "").split(/[\\/]/).pop().split(/[?#]/)[0];
+    let name = String(path || "");
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(name)) name = name.split(/[?#]/)[0];
+    name = name.split(/[\\/]/).pop();
     const dot = name.lastIndexOf(".");
     return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
   },

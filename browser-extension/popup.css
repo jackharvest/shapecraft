@@ -12,7 +12,7 @@ body { width: 340px; margin: 0; padding: 14px; background: var(--bg); color: var
   font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; }
 header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 header img { border-radius: 7px; }
-h1 { font-size: 15px; margin: 0; }
+h1 { font-size: 15px; margin: 0; line-height: 0; }
 h2 { font-size: 13.5px; margin: 0 0 4px; }
 h3 { font-size: 11.5px; margin: 14px 0 6px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
 p { margin: 0 0 10px; }

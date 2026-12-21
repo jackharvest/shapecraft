@@ -92,6 +92,9 @@ struct State {
     menu: Option<(String, egui::Pos2, f64)>,
     /// The tab last scrolled into sight.
     shown_tab: String,
+    /// A model just sent from a browser: marked New in its tab, and scrolled to once.
+    spot: Option<PathBuf>,
+    spot_scroll: bool,
     /// The tab strip's scroll, and where an arrow asked it to go.
     tab_off: f32,
     tab_to: Option<f32>,
@@ -505,6 +508,20 @@ pub(super) fn toggle(ws: &mut Workspace) {
     ws.warehouse_open = true;
     ws.show_history = false;
     ws.settings.warehouse_seen = true;
+}
+
+/// Shows a model that just came in from a browser: the column open on its site's tab (From Browser for a site
+/// without one), the model marked New there and scrolled to.
+pub(super) fn show_sent(ws: &mut Workspace, store: &str, dir: PathBuf) {
+    ws.warehouse_open = true;
+    ws.show_history = false;
+    ws.settings.warehouse_seen = true;
+    let has_tab = crate::plugins::stores().iter().any(|m| m.id == store);
+    ws.settings.warehouse_tab = if has_tab { store.to_string() } else { BROWSER.to_string() };
+    with(|s| {
+        s.spot = Some(dir);
+        s.spot_scroll = true;
+    });
 }
 
 impl Workspace {
@@ -941,6 +958,7 @@ fn library_cards_of(store: Option<&str>, q: &str) -> Vec<Card> {
             .filter(|e| store.is_none_or(|id| e.kept.store == id))
             .filter(|e| q.is_empty() || e.kept.title.to_lowercase().contains(&q) || e.kept.store_name.to_lowercase().contains(&q))
             .map(|e| {
+                let spot = s.spot.as_ref() == Some(&e.dir);
                 let thumb = (!e.kept.thumbnail.is_empty()).then(|| {
                     let path = e.dir.join(&e.kept.thumbnail);
                     (path.to_string_lossy().into_owned(), Source::File(path))
@@ -961,7 +979,7 @@ fn library_cards_of(store: Option<&str>, q: &str) -> Vec<Card> {
                     thumb,
                     progress: None,
                     error: None,
-                    fresh: false,
+                    fresh: spot,
                     page: e.kept.page.clone(),
                     credit: [e.kept.author.as_str(), e.kept.license.as_str()]
                         .iter()
@@ -1204,6 +1222,10 @@ fn grid_of(ws: &mut Workspace, ui: &mut Ui, area: Rect, cards: &[Card], acts: &m
                 pos2(block.left() + pad + col as f32 * (cw + gap), block.top() + 4.0 + row as f32 * (card_h + gap)),
                 vec2(cw, card_h),
             );
+            // The model just sent from a browser, brought into sight once.
+            if c.fresh && c.entry.is_some() && with(|s| std::mem::take(&mut s.spot_scroll) && s.spot == c.entry) {
+                ui.scroll_to_rect(cell, Some(egui::Align::Center));
+            }
             if !ui.is_rect_visible(cell) {
                 continue;
             }

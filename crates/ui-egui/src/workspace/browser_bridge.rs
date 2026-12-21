@@ -28,6 +28,8 @@ const EXTENSION: &[(&str, &[u8])] = &[
     ("content.js", include_bytes!("../../../../browser-extension/content.js")),
     ("content.css", include_bytes!("../../../../browser-extension/content.css")),
     ("sites.js", include_bytes!("../../../../browser-extension/sites.js")),
+    ("brand.js", include_bytes!("../../../../browser-extension/brand.js")),
+    ("art.js", include_bytes!("../../../../browser-extension/art.js")),
     ("popup.html", include_bytes!("../../../../browser-extension/popup.html")),
     ("popup.js", include_bytes!("../../../../browser-extension/popup.js")),
     ("popup.css", include_bytes!("../../../../browser-extension/popup.css")),
@@ -166,6 +168,9 @@ pub(crate) fn frame(ui: &mut Ui, on: bool, now: f64, mut ws: Option<&mut Workspa
             Ok(entry) if sent.place && ws.is_some() => local(|l| l.ready.push((sent, entry))),
             Ok(entry) => {
                 let title = entry.kept.title.clone();
+                if let Some(w) = ws.as_deref_mut() {
+                    super::warehouse::show_sent(w, &entry.kept.store, entry.dir.clone());
+                }
                 bridge(|b| b.set_status(sent.id, Status::Done { project: None, title: title.clone() }));
                 toasts.push(crate::i18n::tr("{} is in your Shape Warehouse library").replacen("{}", &title, 1));
             }
@@ -186,6 +191,8 @@ pub(crate) fn frame(ui: &mut Ui, on: bool, now: f64, mut ws: Option<&mut Workspa
     {
         let name = import_name(&entry);
         super::warehouse::insert_entry(w, &entry, name);
+        // Where it came from, beside it: its site's tab in Shape Warehouse.
+        super::warehouse::show_sent(w, &entry.kept.store, entry.dir.clone());
         let project = w.session.doc.name.clone();
         bridge(|b| b.set_status(sent.id, Status::Done { project: Some(project), title: entry.kept.title.clone() }));
         // The person sent it from the browser to see it here.
@@ -272,9 +279,29 @@ fn keep(lib: &Library, sent: &Sent, (store, store_name): (String, String)) -> Re
     if ext == "zip" && !shapecraft_engine::zip_has_model(&path)? {
         return Err("That download holds no model files, only pictures or documents. Pick one of the model's own files instead.".into());
     }
-    let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-    let name = wh::safe_rel(&file).unwrap_or_else(|| format!("model.{ext}"));
-    let id = if sent.page.url.is_empty() { path.to_string_lossy().into_owned() } else { format!("{}|{name}", sent.page.url) };
+    // The name the site gave it, not the browser's numbered copy ("part (1).stl").
+    let file = if sent.name.is_empty() {
+        path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+    } else {
+        sent.name.clone()
+    };
+    let mut name = wh::safe_rel(&file).unwrap_or_else(|| format!("model.{ext}"));
+    let mut id = if sent.page.url.is_empty() { path.to_string_lossy().into_owned() } else { format!("{}|{name}", sent.page.url) };
+    // The same file from the same page again (the browser names a second copy "part (1).stl"): it keeps its first
+    // name and place, so the library holds it once.
+    if !sent.page.url.is_empty()
+        && let Some(old) = lib.list().into_iter().find(|e| {
+            e.kept.store == store
+                && e.kept.page == sent.page.url
+                && e.kept.size == meta.len()
+                && same_bytes(&e.dir.join(&e.kept.main), &path)
+        })
+    {
+        if sent.name.is_empty() {
+            name = old.kept.main;
+        }
+        id = old.kept.id;
+    }
     let dir = lib.dir_for(&store, &id);
     // Sent again: the new copy takes the old one's place.
     if dir.starts_with(&lib.root) && dir.exists() {
@@ -287,7 +314,15 @@ fn keep(lib: &Library, sent: &Sent, (store, store_name): (String, String)) -> Re
         let _ = std::fs::remove_dir_all(&dir);
         return Err(format!("couldn't copy the download: {e}"));
     }
-    let thumbnail = picture(&sent.page.thumbnail, &dir);
+    let mut thumbnail = picture(&sent.page.thumbnail, &dir);
+    // A site that keeps its pictures from other programs: the copy the page sent.
+    if thumbnail.is_empty()
+        && let Some(bytes) = sent.page.picture_bytes()
+        && image_like(&bytes)
+        && std::fs::write(dir.join("thumb.img"), &bytes).is_ok()
+    {
+        thumbnail = "thumb.img".into();
+    }
     let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let entry = Entry {
         dir: dir.clone(),
@@ -313,6 +348,23 @@ fn keep(lib: &Library, sent: &Sent, (store, store_name): (String, String)) -> Re
         return Err(e);
     }
     Ok(entry)
+}
+
+/// Whether two files hold the same bytes (read side by side, a little at a time).
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(fa), Ok(fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    let (mut ra, mut rb) = (std::io::BufReader::new(fa), std::io::BufReader::new(fb));
+    let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let Ok(n) = ra.read(&mut ba) else { return false };
+        if n == 0 {
+            return rb.read(&mut bb).is_ok_and(|m| m == 0);
+        }
+        if rb.read_exact(&mut bb[..n]).is_err() || ba[..n] != bb[..n] {
+            return false;
+        }
+    }
 }
 
 /// The page's picture of the model, kept beside it ("" when there's none or it couldn't be had).
@@ -621,6 +673,7 @@ mod tests {
             },
             place: true,
             browser: "Chrome".into(),
+            name: String::new(),
         };
         let e = keep(&lib, &sent, ("printables".into(), "Printables".into())).unwrap();
         assert_eq!((e.kept.title.as_str(), e.kept.author.as_str(), e.kept.store.as_str()), ("3D Benchy", "Prusa Research", "printables"));
@@ -629,6 +682,22 @@ mod tests {
         // Sent again: one copy.
         keep(&lib, &sent, ("printables".into(), "Printables".into())).unwrap();
         assert_eq!(lib.list().len(), 1);
+        // The browser's second copy ("benchy (1).stl") is the same file: still one, under its first name.
+        let again = root.join("benchy (1).stl");
+        std::fs::copy(&file, &again).unwrap();
+        let e = keep(&lib, &Sent { path: again.clone(), ..sent.clone() }, ("printables".into(), "Printables".into())).unwrap();
+        assert_eq!((lib.list().len(), e.kept.main.as_str()), (1, "benchy.stl"));
+        // A first send already numbered by the browser keeps the name the site gave it.
+        let other = root.join("gear (2).stl");
+        std::fs::write(&other, b"solid gear\nendsolid gear\n").unwrap();
+        let e =
+            keep(&lib, &Sent { path: other, name: "gear.stl".into(), ..sent.clone() }, ("printables".into(), "Printables".into())).unwrap();
+        assert_eq!(e.kept.main, "gear.stl");
+        std::fs::remove_dir_all(&e.dir).unwrap();
+        // A different file of the same size from that page is its own.
+        std::fs::write(&again, b"solid y\nendsolid y\n").unwrap();
+        keep(&lib, &Sent { path: again, ..sent.clone() }, ("printables".into(), "Printables".into())).unwrap();
+        assert_eq!(lib.list().len(), 2);
         // What can't be opened is refused.
         let blend = root.join("x.blend");
         std::fs::write(&blend, b"BLENDER").unwrap();

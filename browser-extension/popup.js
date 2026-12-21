@@ -2,6 +2,8 @@
 // the few choices, and what was sent lately. All of it is asked of the service worker.
 "use strict";
 
+document.getElementById("wordmark").replaceChildren(SC_ART.wordmarkSvg(17));
+
 const $ = id => document.getElementById(id);
 const ask = msg => chrome.runtime.sendMessage(msg);
 
