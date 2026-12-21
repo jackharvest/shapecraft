@@ -80,27 +80,36 @@ impl Workspace {
     }
 
     fn point_is_held(&self, pick: &Pick) -> bool {
-        let Pick::SketchPoint { sketch, entity, index } = *pick else { return false };
-        self.session
-            .active_sketch()
-            .filter(|sk| sk.id == sketch)
-            .is_some_and(|sk| !constraints::holds_at(&sk.entities, &sk.constraints, entity, index).is_empty())
+        let Some(sk) = self.session.active_sketch() else { return false };
+        match *pick {
+            Pick::SketchPoint { sketch, entity, index } if sketch == sk.id => {
+                !constraints::holds_at(&sk.entities, &sk.constraints, entity, index).is_empty()
+            }
+            // A rectangle's middle held on a point, the origin or the body.
+            Pick::SketchCenter { sketch, .. } if sketch == sk.id => pick.point_element(sk).is_some_and(|el| {
+                sk.constraints.iter().any(|c| matches!(*c, Constraint::Coincident { a, .. } | Constraint::Midpoint { a, .. } if a == el))
+            }),
+            _ => false,
+        }
     }
 
-    /// The link button under the picked point, when a constraint holds it.
-    pub(super) fn link_button(&self) -> Option<(Rect, ItemId, u32, u32)> {
+    /// The link button under the picked point or rectangle middle, when a constraint holds it: its rect, the sketch and
+    /// the point.
+    pub(super) fn link_button(&self) -> Option<(Rect, ItemId, Element)> {
         if !matches!(self.tool, super::tools::Tool::Idle) || self.dragging_handle() || self.sketch_drag.is_some() || self.area.is_some() {
             return None;
         }
-        let [pick @ Pick::SketchPoint { sketch, entity, index }] = self.session.selection.as_slice() else { return None };
+        let [pick @ (Pick::SketchPoint { sketch, .. } | Pick::SketchCenter { sketch, .. })] = self.session.selection.as_slice() else {
+            return None;
+        };
         if !self.point_is_held(pick) {
             return None;
         }
         let sk = self.session.active_sketch()?;
-        let point = constraints::point_of(&sk.entities, Element::Point { entity: *entity, index: *index })?;
-        let at = self.to_screen(sk.plane.to_world(point))?;
+        let el = pick.point_element(sk)?;
+        let at = self.to_screen(sk.plane.to_world(constraints::point_of(&sk.entities, el)?))?;
         // Beside the padlock, which is shown for every point.
-        Some((point_button(at + vec2(-POINT_BUTTON_PAIR, POINT_BUTTON_BELOW)), *sketch, *entity, *index))
+        Some((point_button(at + vec2(-POINT_BUTTON_PAIR, POINT_BUTTON_BELOW)), *sketch, el))
     }
 
     /// The padlock button under the one picked point or rectangle center: its rect, the sketch, the point, and

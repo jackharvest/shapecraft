@@ -260,6 +260,10 @@ fn holds_on_body_edge(e: &crate::LogEntry) -> bool {
     if e.command == "project" && e.params["linked"] == true {
         return true;
     }
+    // (A point linked to the body point under it.)
+    if e.command == "constrain" && e.params["on_body"] == true {
+        return true;
+    }
     let Some(holds) = e.params["holds"].as_array() else { return false };
     let on = |kind: &str, els: &[&serde_json::Value]| {
         let edge = els.iter().any(|v| v["kind"] == "body_edge");
@@ -1843,6 +1847,8 @@ mod file_ops_tests {
             ("line", serde_json::json!({"holds": [{"kind": "coincident", "a": point, "b": spot}]}), 9),
             ("set_entity", serde_json::json!({"hold": [0, 0], "holds": [{"kind": "coincident", "a": point, "b": spot}]}), 9),
             ("constrain", serde_json::json!({"kind": "coincident", "holds": [point, spot]}), 9),
+            ("constrain", serde_json::json!({"kind": "coincident", "elements": [point], "on_body": true, "holds": [point, edge]}), 9),
+            ("constrain", serde_json::json!({"kind": "coincident", "holds": [point, edge]}), 2),
             ("constrain", serde_json::json!({"kind": "projected", "holds": [line, edge]}), 9),
             ("constrain", serde_json::json!({"kind": "point_distance", "value": 3, "holds": [point, edge]}), 9),
             ("constrain", serde_json::json!({"kind": "point_distance", "value": 3, "holds": [edge, point]}), 9),

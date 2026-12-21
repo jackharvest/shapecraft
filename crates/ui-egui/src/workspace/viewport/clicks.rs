@@ -354,10 +354,15 @@ impl Workspace {
                 return;
             }
         }
-        if let Some((r, sketch, entity, index)) = self.link_button()
+        if let Some((r, sketch, el)) = self.link_button()
             && r.contains(c)
         {
-            let _ = self.run("disconnect", json!({ "sketch": sketch.0, "points": [[entity, index]] }));
+            let params = match el {
+                shapecraft_doc::Element::Center { lines } => json!({ "sketch": sketch.0, "centers": [lines] }),
+                shapecraft_doc::Element::Point { entity, index } => json!({ "sketch": sketch.0, "points": [[entity, index]] }),
+                _ => return,
+            };
+            let _ = self.run("disconnect", params);
             return;
         }
         if let Some((r, _, el, locked)) = self.lock_button()

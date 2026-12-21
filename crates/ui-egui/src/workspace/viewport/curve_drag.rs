@@ -555,6 +555,21 @@ impl Workspace {
                     self.session.drop_last_step();
                 }
             }
+            // A center dropped on a body's point links to it, the drag and the link one undo.
+            if resp.drag_stopped() && dropped && !nothing && drag.grab == Grab::Point {
+                let center = match picked {
+                    Pick::SketchCenter { .. } => self.session.doc.sketch(drag.sketch).and_then(|sk| picked.point_element(sk)),
+                    Pick::SketchPoint { entity, index, .. } => match (drag.base.get(entity as usize), index) {
+                        (Some(SketchEntity::Circle { .. } | SketchEntity::Ellipse { .. } | SketchEntity::Polygon { .. }), 0)
+                        | (Some(SketchEntity::Arc { .. }), 2) => Some(Element::Point { entity, index }),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(center) = center {
+                    self.link_center(drag.sketch, center);
+                }
+            }
             let held = !nothing && self.session.doc.sketch(drag.sketch).is_none_or(|sk| unmoved(&drag.base, &sk.entities));
             self.held_note = held.then_some(self.session.revision);
             if drag.grab != Grab::Group {
@@ -880,11 +895,18 @@ mod tests {
         use crate::workspace::constraints::{POINT_BUTTON_BELOW, POINT_BUTTON_PAIR};
 
         fn on_body(primitive: serde_json::Value, distance: f64) -> (Workspace, egui::Context) {
+            on_bodies(&[primitive], distance)
+        }
+
+        /// A sketch open on the top of the first body these primitives make, seen from above.
+        fn on_bodies(primitives: &[serde_json::Value], distance: f64) -> (Workspace, egui::Context) {
             use glam::DVec3;
             use shapecraft_render::{Camera, StandardView};
 
             let mut s = shapecraft_engine::Session::new(std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Body edge snaps");
-            s.execute("primitive", &primitive).unwrap();
+            for primitive in primitives {
+                s.execute("primitive", primitive).unwrap();
+            }
             let body = s.doc.bodies[0].id;
             let inspected = s.execute("inspect", &json!({})).unwrap().value;
             let face = inspected["bodies"][0]["faces"]
@@ -3558,6 +3580,172 @@ mod tests {
                 assert_eq!(ws.session.active_sketch().unwrap(), &was);
                 assert_eq!(ws.session.undo_depth(), depth);
             }
+        }
+
+        /// The board with a hole 10 wide at world (50, 0), and a sketch open on its top.
+        fn on_holed_board() -> (Workspace, egui::Context) {
+            let board = json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20});
+            let hole = json!({"kind": "cylinder", "at": [50, 0, -5], "diameter": 10, "height": 40, "result": "subtract"});
+            on_bodies(&[board, hole], 850.0)
+        }
+
+        /// Where shape 0's center is: a circle's, an ellipse's, a polygon's or a rectangle's.
+        fn center(ws: &Workspace) -> DVec2 {
+            let sk = ws.session.active_sketch().unwrap();
+            match sk.entities[0] {
+                SketchEntity::Circle { center, .. } | SketchEntity::Ellipse { center, .. } | SketchEntity::Polygon { center, .. } => center,
+                _ => {
+                    let lines = shapecraft_doc::rectangle_loop(&sk.entities, 0).unwrap();
+                    shapecraft_doc::rectangle_frame(&sk.entities, lines).unwrap().corners().iter().sum::<DVec2>() / 4.0
+                }
+            }
+        }
+
+        #[test]
+        fn a_center_dropped_on_a_holes_center_links() {
+            let shapes = [
+                json!(["circle", {"radius": 8}]),
+                json!(["ellipse", {"rx": 10, "ry": 6, "angle": 0}]),
+                json!(["polygon", {"radius": 8, "sides": 6, "angle": 0}]),
+                json!(["rectangle", {}]),
+            ];
+            for enabled in [false, true] {
+                for shape in &shapes {
+                    let (mut ws, ctx) = on_holed_board();
+                    ws.settings.auto_constrain = enabled;
+                    let (c, hole) = (uv(&ws, -50.0, 40.0), uv(&ws, 50.0, 0.0));
+                    let mut params = shape[1].clone();
+                    if shape[0] == "rectangle" {
+                        params = json!({"corner": (c - 20.0).to_array(), "opposite": (c + 20.0).to_array()});
+                    } else {
+                        params["center"] = json!(c.to_array());
+                    }
+                    ws.session.execute(shape[0].as_str().unwrap(), &params).unwrap();
+                    ws.session.selection.clear();
+                    let before = ws.session.active_sketch().unwrap().entities.clone();
+                    let (from, onto) = (screen(&ws, c), screen(&ws, hole));
+                    drag(&ctx, &mut ws, from, onto);
+                    assert_eq!(link_count(&ws), usize::from(enabled), "{shape}");
+                    assert!(center(&ws).distance(hole) < 1e-3, "{shape}: {:?}", center(&ws));
+                    ws.session.execute("undo", &json!({})).unwrap();
+                    assert_eq!(ws.session.active_sketch().unwrap().entities, before, "{shape}: one undo");
+                    assert_eq!(link_count(&ws), 0);
+                }
+            }
+        }
+
+        #[test]
+        fn a_circle_ellipse_or_polygon_drawn_on_a_holes_center_links() {
+            for enabled in [false, true] {
+                for shape in 0..3 {
+                    let (mut ws, _ctx) = on_holed_board();
+                    ws.settings.auto_constrain = enabled;
+                    let hole = uv(&ws, 50.0, 0.0);
+                    match shape {
+                        0 => ws.add_circle(hole, 8.0),
+                        1 => ws.add_ellipse(hole, hole + DVec2::new(10.0, 0.0), 6.0),
+                        _ => ws.add_polygon(hole, 8.0, 0.0),
+                    }
+                    assert_eq!(ws.session.active_sketch().unwrap().entities.len(), 1, "{shape}");
+                    assert_eq!(link_count(&ws), usize::from(enabled), "{shape}");
+                    ws.session.execute("undo", &json!({})).unwrap();
+                    assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "{shape}: one undo");
+                }
+            }
+        }
+
+        #[test]
+        fn at_the_undo_limit_a_center_still_links_with_its_shape() {
+            let (mut ws, ctx) = on_holed_board();
+            undo_full(&mut ws);
+            let was = ws.session.active_sketch().unwrap().entities.clone();
+            let hole = uv(&ws, 50.0, 0.0);
+            // Drawn.
+            ws.add_circle(hole, 8.0);
+            assert_eq!(link_count(&ws), 1);
+            ws.session.execute("undo", &json!({})).unwrap();
+            assert_eq!(ws.session.active_sketch().unwrap().entities, was, "drawn: one undo");
+            assert_eq!(link_count(&ws), 0);
+            // Dropped.
+            ws.tool = crate::workspace::tools::Tool::Idle;
+            let c = uv(&ws, -50.0, 40.0);
+            ws.session.execute("circle", &json!({"center": c.to_array(), "radius": 8})).unwrap();
+            ws.session.selection.clear();
+            let before = ws.session.active_sketch().unwrap().entities.clone();
+            let (from, onto) = (screen(&ws, c), screen(&ws, hole));
+            drag(&ctx, &mut ws, from, onto);
+            assert_eq!(link_count(&ws), 1);
+            ws.session.execute("undo", &json!({})).unwrap();
+            assert_eq!(ws.session.active_sketch().unwrap().entities, before, "dropped: one undo");
+            assert_eq!(link_count(&ws), 0);
+        }
+
+        #[test]
+        fn an_arc_or_slot_center_dropped_on_a_holes_center_links() {
+            for slot in [false, true] {
+                let (mut ws, ctx) = on_holed_board();
+                let (c, hole) = (uv(&ws, -50.0, 40.0), uv(&ws, 50.0, 0.0));
+                if slot {
+                    let b = c + DVec2::new(0.0, 30.0);
+                    ws.session.execute("slot", &json!({"a": c.to_array(), "b": b.to_array(), "radius": 8})).unwrap();
+                } else {
+                    let (a, mid, b) = (c + DVec2::new(10.0, 0.0), c + DVec2::new(0.0, 10.0), c - DVec2::new(10.0, 0.0));
+                    ws.session.execute("arc", &json!({"a": a.to_array(), "mid": mid.to_array(), "b": b.to_array()})).unwrap();
+                }
+                ws.session.selection.clear();
+                let sk = ws.session.active_sketch().unwrap();
+                let arc = (0..).zip(&sk.entities).find_map(|(k, e)| {
+                    let at = shapecraft_doc::constraints::points(e);
+                    (matches!(e, SketchEntity::Arc { .. }) && at[2].distance(c) < 1e-6).then_some(k)
+                });
+                let arc = arc.unwrap();
+                let (from, onto) = (screen(&ws, c), screen(&ws, hole));
+                drag(&ctx, &mut ws, from, onto);
+                assert_eq!(link_count(&ws), 1, "slot {slot}");
+                let sk = ws.session.active_sketch().unwrap();
+                assert!(shapecraft_doc::constraints::points(&sk.entities[arc])[2].distance(hole) < 1e-3, "slot {slot}");
+            }
+        }
+
+        #[test]
+        fn the_unlink_button_frees_a_linked_rectangle_center() {
+            let (mut ws, ctx) = on_holed_board();
+            let (c, hole) = (uv(&ws, -50.0, 40.0), uv(&ws, 50.0, 0.0));
+            ws.session.execute("rectangle", &json!({"corner": (c - 20.0).to_array(), "opposite": (c + 20.0).to_array()})).unwrap();
+            ws.session.selection.clear();
+            let (from, onto) = (screen(&ws, c), screen(&ws, hole));
+            drag(&ctx, &mut ws, from, onto);
+            assert_eq!(link_count(&ws), 1);
+            let sketch = ws.session.active_sketch.unwrap();
+            ws.session.selection = vec![Pick::SketchCenter { sketch, entity: 0 }];
+            assert!(ws.constraint_applies("disconnect"));
+            let button = ws.link_button().unwrap().0.center();
+            assert_eq!(button, screen(&ws, hole) + vec2(-POINT_BUTTON_PAIR, POINT_BUTTON_BELOW));
+            let before = ws.session.active_sketch().unwrap().entities.clone();
+            tap(&ctx, &mut ws, button);
+            assert_eq!(link_count(&ws), 0);
+            assert_eq!(ws.session.active_sketch().unwrap().entities, before);
+        }
+
+        #[test]
+        fn the_unlink_button_frees_a_linked_center() {
+            let (mut ws, ctx) = on_holed_board();
+            let hole = uv(&ws, 50.0, 0.0);
+            ws.add_circle(hole, 8.0);
+            assert_eq!(link_count(&ws), 1);
+            ws.tool = crate::workspace::tools::Tool::Idle;
+            let sketch = ws.session.active_sketch.unwrap();
+            ws.session.selection = vec![Pick::SketchPoint { sketch, entity: 0, index: 0 }];
+            assert!(ws.link_button().is_some());
+            ws.session.execute("disconnect", &json!({})).unwrap();
+            assert_eq!(link_count(&ws), 0);
+            ws.session.selection.clear();
+            let to = uv(&ws, -50.0, 40.0);
+            let (from, onto) = (screen(&ws, hole), screen(&ws, to));
+            drag(&ctx, &mut ws, from, onto);
+            // (It lands where the grid puts it.)
+            assert!(center(&ws).distance(to) < 1.0, "{:?}", center(&ws));
+            assert_eq!(link_count(&ws), 0);
         }
     }
 }

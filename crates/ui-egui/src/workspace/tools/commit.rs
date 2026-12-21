@@ -815,6 +815,7 @@ impl Workspace {
     pub(in crate::workspace) fn add_circle(&mut self, c: DVec2, r: f64) {
         if let Some(v) = self.run("circle", json!({ "center": [c.x, c.y], "radius": r })) {
             self.select_new_entity(&v);
+            self.link_drawn_center(&v);
             self.tool = Tool::Circle { center: None };
         }
     }
@@ -824,6 +825,7 @@ impl Workspace {
             self.run("polygon", json!({ "center": [c.x, c.y], "radius": r, "sides": self.polygon_sides(), "angle": angle.to_degrees() }))
         {
             self.select_new_entity(&v);
+            self.link_drawn_center(&v);
             self.tool = Tool::Polygon { center: None };
         }
     }
@@ -876,6 +878,28 @@ impl Workspace {
         }
     }
 
+    /// With Auto-constraining on, links `center` to the body's point under it, if there is one, and one undo takes that
+    /// with the step before. A refusal says nothing, and what's picked stays picked.
+    pub(in crate::workspace) fn link_center(&mut self, sketch: ItemId, center: shapecraft_doc::Element) {
+        if !self.settings.auto_constrain {
+            return;
+        }
+        // (A step goes up the revision; the undo list's length stays the same once it's full.)
+        let (keep, revision) = (self.session.selection.clone(), self.session.revision);
+        let params = json!({ "sketch": sketch.0, "kind": "coincident", "elements": [center], "on_body": true });
+        if self.session.execute("constrain", &params).is_ok() && self.session.revision > revision {
+            self.session.join_last_step();
+        }
+        self.session.selection = keep;
+    }
+
+    /// [`Self::link_center`] for the center of the circle, ellipse or polygon just drawn (`v` is what drawing it gave).
+    fn link_drawn_center(&mut self, v: &serde_json::Value) {
+        if let (Some(sketch), Some(entity)) = (v["sketch"].as_u64(), v["entity"].as_u64().and_then(|n| u32::try_from(n).ok())) {
+            self.link_center(ItemId(sketch), shapecraft_doc::Element::Point { entity, index: 0 });
+        }
+    }
+
     /// An ellipse from its center, the end of its first axis and the other half-axis.
     pub(in crate::workspace) fn add_ellipse(&mut self, c: DVec2, major: DVec2, ry: f64) {
         let rx = c.distance(major);
@@ -885,6 +909,7 @@ impl Workspace {
         let angle = (major - c).to_angle().to_degrees();
         if let Some(v) = self.run("ellipse", json!({ "center": [c.x, c.y], "rx": rx, "ry": ry, "angle": angle })) {
             self.select_new_entity(&v);
+            self.link_drawn_center(&v);
             self.tool = Tool::Ellipse { center: None, major: None };
         }
     }

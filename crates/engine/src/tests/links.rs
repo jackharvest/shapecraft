@@ -4774,3 +4774,224 @@ fn a_crossing_keeps_its_side_when_its_edge_is_numbered_anew() {
     reopen(&mut s);
     assert_end_xz(&s, 0, 0, 85.0, 20.0);
 }
+
+/// Links the sketch point `el` to the body point under it.
+fn link_point(s: &mut Session, el: Element) -> crate::Result<crate::Outcome> {
+    s.execute("constrain", &json!({"kind": "coincident", "elements": [el], "on_body": true}))
+}
+
+/// A sketch on a fixed plane at z = 20, where (u, v) is world (x, y), with a circle of radius 8 at (x, y).
+fn circle_on_plane(s: &mut Session, x: f64, y: f64) {
+    s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+    s.execute("circle", &json!({"center": [x, y], "radius": 8})).unwrap();
+}
+
+/// Circle 0's center in the world, and its radius.
+fn circle_0(s: &Session) -> (DVec3, f64) {
+    let sk = s.active_sketch().unwrap();
+    let SketchEntity::Circle { center, radius } = sk.entities[0] else { panic!("{:?}", sk.entities[0]) };
+    (sk.plane.to_world(center), radius)
+}
+
+fn assert_circle_at(s: &Session, at: DVec3) {
+    let (center, radius) = circle_0(s);
+    assert!(center.distance(at) < 1e-4, "center {center:?}, not {at:?}");
+    assert!((radius - 8.0).abs() < 1e-6, "radius {radius}");
+}
+
+fn refused(r: crate::Result<crate::Outcome>) {
+    assert!(matches!(&r, Err(crate::EngineError::NotAvailable(m)) if m == "no body point there"), "{:?}", r.map(|o| o.value));
+}
+
+#[test]
+fn a_center_links_to_the_body_point_under_it() {
+    // A hole's center: the hole moves.
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    circle_on_plane(&mut s, 50.0, 0.0);
+    link_point(&mut s, center_of(0)).unwrap();
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Center, .. }, .. }]));
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 1, "params": {"at": [80, 0, -5]}})).unwrap();
+    no_errors(&s);
+    reopen(&mut s);
+    assert_eq!(links(&s), 1);
+    assert_circle_at(&s, DVec3::new(80.0, 0.0, 20.0));
+
+    // A corner and an edge's middle: the board grows.
+    for (at, change, now) in [
+        ([-200.0, -100.0], json!({"length": 500}), DVec3::new(-250.0, -100.0, 20.0)),
+        ([0.0, -100.0], json!({"width": 300}), DVec3::new(0.0, -150.0, 20.0)),
+    ] {
+        let mut s = session();
+        solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+        circle_on_plane(&mut s, at[0], at[1]);
+        link_point(&mut s, center_of(0)).unwrap();
+        let found = links_of(&s, 0, 0);
+        let want = if at[0] < 0.0 {
+            matches!(found[..], [Constraint::Coincident { b: Element::BodyCorner { .. }, .. }])
+        } else {
+            matches!(found[..], [Constraint::Midpoint { b: Element::BodyEdge { .. }, .. }])
+        };
+        assert!(want, "{found:?}");
+        edit_first_step(&mut s, change);
+        assert_eq!(links(&s), 1);
+        assert_circle_at(&s, now);
+    }
+
+    // Where the plane cuts an edge: the board grows.
+    let mut s = session();
+    sketch_across(&mut s);
+    let c = s.active_sketch().unwrap().plane.to_local(DVec3::new(-200.0, 0.0, 20.0));
+    s.execute("circle", &json!({"center": c.to_array(), "radius": 8})).unwrap();
+    link_point(&mut s, center_of(0)).unwrap();
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Crossing, .. }, .. }]));
+    grow(&mut s);
+    assert_eq!(links(&s), 1);
+    assert_circle_at(&s, DVec3::new(-250.0, 0.0, 20.0));
+}
+
+#[test]
+fn a_center_beside_a_body_point_or_along_an_edge_is_refused() {
+    // Along the front edge, half a millimetre from the corner, and nowhere near the board's edges.
+    for at in [[-150.0, -100.0], [-199.5, -100.0], [-100.0, 0.0]] {
+        let mut s = session();
+        solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+        circle_on_plane(&mut s, at[0], at[1]);
+        refused(link_point(&mut s, center_of(0)));
+        assert_eq!(links(&s), 0);
+        assert_circle_at(&s, DVec3::new(at[0], at[1], 20.0));
+    }
+}
+
+#[test]
+fn a_held_center_is_not_linked_again() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    circle_on_plane(&mut s, 50.0, 0.0);
+    link_point(&mut s, center_of(0)).unwrap();
+    refused(link_point(&mut s, center_of(0)));
+    assert_eq!(links(&s), 1);
+    // Nor one locked where it is.
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    circle_on_plane(&mut s, 50.0, 0.0);
+    s.execute("constrain", &json!({"kind": "lock", "entities": [], "elements": [center_of(0)]})).unwrap();
+    refused(link_point(&mut s, center_of(0)));
+    assert_eq!(links(&s), 0);
+}
+
+#[test]
+fn a_deleted_center_link_stays_deleted() {
+    let circle = |s: &mut Session| {
+        s.execute("circle", &json!({"center": [50, 0], "radius": 8})).unwrap();
+        center_of(0)
+    };
+    let rectangle = |s: &mut Session| {
+        s.execute("rectangle", &json!({"corner": [40, -10], "opposite": [60, 10]})).unwrap();
+        Element::Center { lines: [0, 1, 2, 3] }
+    };
+    for shape in [circle, rectangle] {
+        let mut s = session();
+        holed_board(&mut s, &[50.0]);
+        s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+        let center = shape(&mut s);
+        link_point(&mut s, center).unwrap();
+        assert_eq!(links(&s), 1);
+        let index = s.active_sketch().unwrap().constraints.iter().position(Constraint::on_body).unwrap();
+        s.execute("delete_constraint", &json!({"index": index})).unwrap();
+        assert_eq!(links(&s), 0);
+        s.execute("exit_sketching", &json!({})).unwrap();
+        s.execute("edit_step", &json!({"step": 1, "params": {"at": [80, 0, -5]}})).unwrap();
+        no_errors(&s);
+        reopen(&mut s);
+        assert_eq!(links(&s), 0, "{:?}", s.active_sketch().unwrap().constraints);
+        // The link moved it before it was deleted.
+        let sk = s.active_sketch().unwrap();
+        let at = sk.plane.to_world(shapecraft_doc::constraints::point_of(&sk.entities, center).unwrap());
+        assert!(at.distance(DVec3::new(80.0, 0.0, 20.0)) < 1e-4, "{at:?}");
+    }
+}
+
+#[test]
+fn a_center_on_a_holes_rim_already_is_not_linked_again() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    let id = sketch_on_top(&mut s);
+    s.execute("circle", &json!({"center": uv(&s, 50.0, 0.0).to_array(), "radius": 8})).unwrap();
+    let rim = edges_where(&s, 0, |p| (p[0] - 50.0).hypot(p[1]) < 5.01 && (p[2] - 20.0).abs() < 1e-3)[0];
+    s.selection = vec![
+        shapecraft_doc::Pick::SketchEntity { sketch: id, entity: 0 },
+        shapecraft_doc::Pick::Edge { body: s.doc.bodies[0].id, edge: rim },
+    ];
+    s.execute("constrain", &json!({"kind": "concentric"})).unwrap();
+    assert_eq!(links(&s), 1);
+    refused(link_point(&mut s, center_of(0)));
+    assert_eq!(links(&s), 1);
+    // A rectangle's middle held on an edge's middle.
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+    s.execute("rectangle", &json!({"corner": [-10, -110], "opposite": [10, -90]})).unwrap();
+    let middle = Element::Center { lines: [0, 1, 2, 3] };
+    link_point(&mut s, middle).unwrap();
+    assert!(matches!(s.active_sketch().unwrap().constraints.last(), Some(Constraint::Midpoint { .. })));
+    refused(link_point(&mut s, middle));
+    assert_eq!(links(&s), 1);
+}
+
+#[test]
+fn a_center_on_a_removed_holes_center_lets_go() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    circle_on_plane(&mut s, 50.0, 0.0);
+    link_point(&mut s, center_of(0)).unwrap();
+    turn_step_1(&mut s, false);
+    assert_eq!(links(&s), 0);
+    assert_circle_at(&s, DVec3::new(50.0, 0.0, 20.0));
+    turn_step_1(&mut s, true);
+    assert_eq!(links(&s), 1);
+}
+
+#[test]
+fn a_linked_center_is_saved_and_loaded() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    circle_on_plane(&mut s, 50.0, 0.0);
+    link_point(&mut s, center_of(0)).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert_eq!(file_version(&mut s, "center"), 9);
+    let mut loaded = saved_and_loaded(&mut s, "center");
+    reopen(&mut loaded);
+    assert_eq!(links(&loaded), 1);
+    loaded.execute("exit_sketching", &json!({})).unwrap();
+    loaded.execute("edit_step", &json!({"step": 1, "params": {"at": [80, 0, -5]}})).unwrap();
+    no_errors(&loaded);
+    reopen(&mut loaded);
+    assert_eq!(links(&loaded), 1);
+    assert_circle_at(&loaded, DVec3::new(80.0, 0.0, 20.0));
+}
+
+#[test]
+fn a_disconnected_rectangle_middle_stays_free() {
+    for picked in [false, true] {
+        let mut s = session();
+        holed_board(&mut s, &[50.0]);
+        s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+        let id = s.active_sketch.unwrap();
+        s.execute("rectangle", &json!({"corner": [40, -10], "opposite": [60, 10]})).unwrap();
+        link_point(&mut s, Element::Center { lines: [0, 1, 2, 3] }).unwrap();
+        let before = s.active_sketch().unwrap().entities.clone();
+        let freed = if picked {
+            s.selection = vec![shapecraft_doc::Pick::SketchCenter { sketch: id, entity: 2 }];
+            s.execute("disconnect", &json!({})).unwrap()
+        } else {
+            s.execute("disconnect", &json!({"centers": [[3, 2, 1, 0]]})).unwrap()
+        };
+        assert_eq!(freed.value["removed"], 1);
+        assert_eq!(links(&s), 0);
+        assert_eq!(s.active_sketch().unwrap().entities, before);
+        rebuild_unchanged(&mut s);
+        assert_eq!(links(&s), 0);
+    }
+}

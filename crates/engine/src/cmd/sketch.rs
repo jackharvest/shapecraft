@@ -219,7 +219,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Tie the selected sketch elements together; the sketch keeps it from then on",
-            params: r#"{"kind": "parallel"|"perpendicular"|"tangent"|"coincident"|"midpoint"|"concentric"|"horizontal_vertical"|"equal"|"symmetry"|"lock"|"distance"|"radius"|"angle"|"point_distance"|"offset", "sketch": id?, "entities": [n]? (default: the selected elements, in selection order; symmetry takes two elements and then the axis line; with one selected body edge on the sketch plane and one sketch element, concentric, tangent, equal, parallel, perpendicular and coincident hold that edge still), "value": n? (dimensions; offset: the new distance of the offset that "entities" is a copy in), "along": "absolute"|"horizontal"|"vertical"? (distance), "elements": [{"kind": "point", "entity", "index"}, {"kind": "point"|"segment", …}]? (point_distance; default: the picked points, then a picked line; or two parallel lines, which it keeps parallel; one of the two can be a body edge that shows as a line on the sketch plane: one off the plane comes in as a line that follows it; angle: two lines, or a line and such an edge, which holds still; horizontal_vertical with two points lines them up; lock: "elements" gives the points to hold where they are, besides the curves in "entities", which default to the selected ones)}"#,
+            params: r#"{"kind": "parallel"|"perpendicular"|"tangent"|"coincident"|"midpoint"|"concentric"|"horizontal_vertical"|"equal"|"symmetry"|"lock"|"distance"|"radius"|"angle"|"point_distance"|"offset", "sketch": id?, "entities": [n]? (default: the selected elements, in selection order; symmetry takes two elements and then the axis line; with one selected body edge on the sketch plane and one sketch element, concentric, tangent, equal, parallel, perpendicular and coincident hold that edge still), "value": n? (dimensions; offset: the new distance of the offset that "entities" is a copy in), "along": "absolute"|"horizontal"|"vertical"? (distance), "elements": [{"kind": "point", "entity", "index"}, {"kind": "point"|"segment", …}]? (point_distance; default: the picked points, then a picked line; or two parallel lines, which it keeps parallel; one of the two can be a body edge that shows as a line on the sketch plane: one off the plane comes in as a line that follows it; angle: two lines, or a line and such an edge, which holds still; horizontal_vertical with two points lines them up; lock: "elements" gives the points to hold where they are, besides the curves in "entities", which default to the selected ones), "on_body": true? (coincident with one point in "elements": holds it on the body's corner, edge middle, circle center or crossing under it)}"#,
             modifies: true,
             enabled: in_sketch,
             run: constrain,
@@ -263,7 +263,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Free the selected elements from their constraints",
-            params: r#"{"sketch": id?, "entities": [n]? | "points": [[entity, index], …]? (default: the selected elements or points)}"#,
+            params: r#"{"sketch": id?, "entities": [n]? | "points": [[entity, index], …]? | "centers": [[a, b, c, d], …]? (rectangles' middles, by their four lines; default: the selected elements, points or middles)}"#,
             modifies: true,
             enabled: in_sketch,
             run: disconnect,
@@ -802,17 +802,32 @@ fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
     use shapecraft_doc::constraints::{Element, holds_at, point_of};
 
     let id = target_sketch(s, p)?;
-    let picked: Vec<[u32; 2]> = s
+    let sk = s.doc.sketch(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
+    let picked: Vec<Element> = s
         .selection
         .iter()
         .filter_map(|pick| match *pick {
-            Pick::SketchPoint { sketch, entity, index } if sketch == id => Some([entity, index]),
+            Pick::SketchPoint { sketch, entity, index } if sketch == id => Some(Element::Point { entity, index }),
+            Pick::SketchCenter { sketch, .. } if sketch == id => pick.point_element(sk),
             _ => None,
         })
         .collect();
     let curves_picked = s.selection.iter().any(|pick| matches!(pick, Pick::SketchEntity { sketch, .. } if *sketch == id));
     let (curves, points) = if p.has("points") {
-        (Vec::new(), p.parse("points")?)
+        let points: Vec<[u32; 2]> = p.parse("points")?;
+        (Vec::new(), points.into_iter().map(|[entity, index]| Element::Point { entity, index }).collect())
+    } else if p.has("centers") {
+        let centers: Vec<[u32; 4]> = p.parse("centers")?;
+        (
+            Vec::new(),
+            centers
+                .into_iter()
+                .map(|mut lines| {
+                    lines.sort_unstable();
+                    Element::Center { lines }
+                })
+                .collect(),
+        )
     } else if !p.has("entities") && !curves_picked && !picked.is_empty() {
         (Vec::new(), picked)
     } else {
@@ -821,11 +836,18 @@ fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     let mut held = BTreeSet::new();
     if curves.is_empty() {
-        for [entity, index] in points {
-            if point_of(&sketch.entities, Element::Point { entity, index }).is_none() {
+        for point in points {
+            if point_of(&sketch.entities, point).is_none() {
                 return Err(EngineError::BadParams("no such sketch point".into()));
             }
-            held.extend(holds_at(&sketch.entities, &sketch.constraints, entity, index));
+            match point {
+                Element::Point { entity, index } => held.extend(holds_at(&sketch.entities, &sketch.constraints, entity, index)),
+                // A rectangle's middle: what holds it on another point, the origin or the body.
+                _ => held.extend(sketch.constraints.iter().enumerate().filter_map(|(i, c)| match *c {
+                    Constraint::Coincident { a, .. } | Constraint::Midpoint { a, .. } if a == point => Some(i),
+                    _ => None,
+                })),
+            }
         }
         if held.is_empty() && !s.replaying {
             return Err(EngineError::NotAvailable("that end isn't held on anything".into()));
@@ -884,7 +906,10 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let (id, ents, angle) = if kind == "angle" {
         // (The edge is gone at this step: the angle goes with it.)
-        let Some(lines) = angle_lines(s, p)? else { return Ok(json!({ "kind": "Angle" })) };
+        let Some(lines) = angle_lines(s, p)? else {
+            let _ = p.raw("value");
+            return Ok(json!({ "kind": "Angle" }));
+        };
         (target_sketch(s, p)?, lines.0.iter().flat_map(|e| e.curves()).collect(), Some(lines))
     } else {
         let (id, ents) = picked_entities(s, p)?;
@@ -1053,6 +1078,8 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
 fn angle_lines(s: &mut Session, p: &Params) -> Result<Option<([Element; 2], bool)>> {
     let id = target_sketch(s, p)?;
     let els: Vec<Element> = if s.replaying && p.has("holds") {
+        // (The elements it was given are in there.)
+        let _ = (p.raw("elements"), p.raw("entities"));
         p.parse("holds")?
     } else if p.has("elements") && !p.has("entities") {
         p.parse("elements")?
@@ -1092,6 +1119,9 @@ fn body_constraint(s: &mut Session, p: &Params, kind: &str) -> Result<Option<Val
     use shapecraft_doc::EdgeShape;
     use shapecraft_doc::constraints::Element;
 
+    if kind == "coincident" && p.bool_or("on_body", false) {
+        return point_on_body(s, p).map(Some);
+    }
     if !matches!(kind, "concentric" | "tangent" | "equal" | "parallel" | "perpendicular" | "coincident")
         || p.has("entities")
         || p.has("elements")
@@ -1198,6 +1228,76 @@ fn body_constraint(s: &mut Session, p: &Params, kind: &str) -> Result<Option<Val
         crate::links::record_dimension(s, p, a, b);
     }
     Ok(Some(json!({ "constraint": index, "kind": c.label() })))
+}
+
+/// Coincident with "on_body": the one sketch point in "elements" held on the body's corner, edge middle, circle center or
+/// crossing under it. A replay holds it on that point where it is now, or leaves the link out when it's gone.
+fn point_on_body(s: &mut Session, p: &Params) -> Result<Value> {
+    use shapecraft_doc::constraints::{locked_at, point_of};
+
+    let id = target_sketch(s, p)?;
+    let [a]: [Element; 1] = p.parse("elements")?;
+    let no_sketch = || EngineError::BadParams(format!("no sketch {}", id.0));
+    let sk = s.doc.sketch(id).ok_or_else(no_sketch)?;
+    let at = point_of(&sk.entities, a)
+        .filter(|_| matches!(a, Element::Point { .. } | Element::Center { .. }))
+        .ok_or_else(|| EngineError::BadParams("'elements' must be one point of the sketch".into()))?;
+    let link =
+        if s.replaying && p.has("holds") {
+            let [_, b]: [Element; 2] = p.parse("holds")?;
+            // The body's point is gone at this step: the link goes with it.
+            let Some(b) = (!s.links_off).then(|| crate::links::now(s, id, b)).flatten() else {
+                return Ok(json!({ "kind": "Coincident" }));
+            };
+            match b {
+                Element::BodyEdge { .. } => Constraint::Midpoint { a, b },
+                _ => Constraint::Coincident { a, b },
+            }
+        } else {
+            let none = || EngineError::NotAvailable("no body point there".into());
+            let held =
+                match a {
+                    // (A circle's or an arc's center is held too when the curve is concentric with a body's rim.)
+                    Element::Point { entity, index } => {
+                        let center = matches!(
+                            (sk.entities.get(entity as usize), index),
+                            (Some(SketchEntity::Circle { .. }), 0) | (Some(SketchEntity::Arc { .. }), 2)
+                        );
+                        crate::links::is_held(sk, entity, index)
+                    || (center
+                        && sk.constraints.iter().any(
+                            |c| matches!(*c, Constraint::Concentric { a: Element::Curve { entity: e }, b } if e == entity && b.on_body()),
+                        ))
+                    }
+                    _ => sk.constraints.iter().any(
+                        |c| matches!(*c, Constraint::Coincident { a: x, b } | Constraint::Midpoint { a: x, b } if x == a && b.is_fixed()),
+                    ) || locked_at(&sk.entities, &sk.constraints, a).is_some(),
+                };
+            if held {
+                return Err(none());
+            }
+            // (Only sliding along an edge isn't a point.)
+            let (link, _) = crate::links::link_at(s, id, a, at)
+                .filter(|(c, _)| !matches!(c, Constraint::Coincident { b: Element::BodyEdge { .. }, .. }))
+                .ok_or_else(none)?;
+            link
+        };
+    let (Constraint::Coincident { b, .. } | Constraint::Midpoint { b, .. }) = link else {
+        return Err(EngineError::NotAvailable("no body point there".into()));
+    };
+    let sketch = s.doc.sketch_mut(id).ok_or_else(no_sketch)?;
+    let mut all = sketch.constraints.clone();
+    all.push(link.clone());
+    let solved = solve_added(&sketch.entities, &all, &BTreeSet::new()).ok_or_else(|| {
+        EngineError::NotAvailable(format!("{} can't be added: it conflicts with the sketch's other constraints", link.label()))
+    })?;
+    sketch.entities = solved;
+    sketch.constraints = all;
+    let index = sketch.constraints.len() - 1;
+    if !s.replaying {
+        crate::links::record_dimension(s, p, a, b);
+    }
+    Ok(json!({ "constraint": index, "kind": link.label() }))
 }
 
 /// Solves a sketch for the constraint just added (the last one), with `pinned` holding still. Curves that points are
@@ -1428,6 +1528,8 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let recorded = s.replaying && p.has("holds");
     let els: Vec<Element> = if recorded {
+        // (The elements it was given are in there.)
+        let _ = p.raw("elements");
         p.parse("holds")?
     } else if p.has("elements") {
         p.parse("elements")?
@@ -1782,8 +1884,9 @@ fn add_entity(s: &mut Session, p: &Params, e: SketchEntity) -> Result<Value> {
     // the origin with its sizes typed is fully defined.
     let origin = sketch.plane.to_local(glam::DVec3::ZERO);
     let index = sketch.entities.len();
-    let anchor =
-        shapecraft_doc::constraints::points(&e).iter().position(|p| p.distance(origin) < 1e-9).filter(|_| p.bool_or("anchor", true));
+    // (Read whether or not a point is on the origin, so the parameter always counts as known.)
+    let anchored = p.bool_or("anchor", true);
+    let anchor = shapecraft_doc::constraints::points(&e).iter().position(|p| p.distance(origin) < 1e-9).filter(|_| anchored);
     if let (Some(at), Some(o)) = (anchor, shapecraft_doc::Element::origin_at(origin)) {
         let a = shapecraft_doc::Element::Point { entity: index as u32, index: at as u32 };
         sketch.constraints.push(Constraint::Coincident { a, b: o });

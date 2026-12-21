@@ -1368,8 +1368,8 @@ const EDITED: [&str; 5] = ["was", "holds", "sizes", "joins", "crossings"];
 
 /// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it, what it
 /// was given when that is a sketch element and a body's edge, the number of the linked line on that edge, and where the last
-/// rebuild found the edge (see [`follow_side`]).
-const CONSTRAINED: [&str; 5] = ["was", "to", "holds", "line", "side"];
+/// rebuild found the edge (see [`follow_side`]), and where the crossings it holds a point on are (see [`record_points`]).
+const CONSTRAINED: [&str; 6] = ["was", "to", "holds", "line", "side", "crossings"];
 
 /// The sketch's curves and constraints after a command, not solved yet.
 type Edited = (Vec<SketchEntity>, Vec<Constraint>);
