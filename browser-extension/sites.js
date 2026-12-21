@@ -51,7 +51,8 @@ globalThis.SC = {
 
   siteFor(url) {
     let host;
-    try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
+    // A file the page made itself ("blob:https://www.thingiverse.com/…") belongs to the page's site.
+    try { host = new URL(String(url || "").replace(/^blob:/, "")).hostname.toLowerCase(); } catch { return null; }
     return this.sites.find(s => s.hosts.some(h => host === h || host.endsWith("." + h))) || null;
   },
 

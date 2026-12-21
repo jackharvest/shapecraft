@@ -580,6 +580,14 @@ mod tests {
         Entry { dir: PathBuf::new(), kept: Kept { main: main.into(), title: title.into(), ..Default::default() } }
     }
 
+    /// The extension says it's out of date when its version isn't the app's: they move together.
+    #[test]
+    fn the_extension_is_this_version() {
+        let manifest = EXTENSION.iter().find(|(name, _)| *name == "manifest.json").map(|(_, b)| *b).unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_slice(manifest).unwrap_or_default();
+        assert_eq!(v["version"].as_str(), Some(env!("CARGO_PKG_VERSION")), "set browser-extension/manifest.json's version");
+    }
+
     #[test]
     fn names_follow_what_the_file_is() {
         assert_eq!(import_name(&entry("Benchy.zip", "3D Benchy")), "3D Benchy");

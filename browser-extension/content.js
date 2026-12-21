@@ -134,11 +134,18 @@
       // The site's own button does the downloading (with the person's sign-in); the worker takes it from there.
       // Sites redraw their buttons, so the one beside ours now is the one clicked.
       const now = host.previousElementSibling;
-      const live = now && SC.isDownloadLabel(now.getAttribute("aria-label") || now.textContent) ? now : target;
+      const live = now && SC.isDownloadLabel(labelOf(now)) ? now : target;
       live.click();
     });
     root.append(style, b);
     target.insertAdjacentElement("afterend", host);
+  }
+
+  // What a control says: its visible text when that names a download, else its spoken label ("Open download modal"
+  // on a button reading "Download all files").
+  function labelOf(el) {
+    const text = el.textContent.replace(/\s+/g, " ").trim();
+    return SC.isDownloadLabel(text) ? text : el.getAttribute("aria-label") || text;
   }
 
   function scan() {
@@ -146,7 +153,7 @@
     for (const sel of site.buttons) {
       for (const el of document.querySelectorAll(sel)) {
         if (done.has(el) || el.closest(".shapecraft-bridge-host, header, nav, footer")) continue;
-        const label = el.getAttribute("aria-label") || el.textContent;
+        const label = labelOf(el);
         if (!SC.isDownloadLabel(label) || el.querySelector("button, a") || SC.isPrintOnly(label, el)) {
           done.add(el);
           continue;

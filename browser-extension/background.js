@@ -7,7 +7,8 @@
 "use strict";
 importScripts("sites.js");
 
-const ARMED_FOR_MS = 90 * 1000;     // ShapeCraft's button on a page: the next download from it goes to the app.
+const ARMED_FOR_MS = 90 * 1000;     // ShapeCraft's button on a page: the next download from it goes to the app,
+const ARMED_PARTS_MS = 15 * 1000;   // and the others that one click starts (a model in parts) soon after it.
 const PAGE_FRESH_MS = 30 * 60 * 1000;
 const RECENT_MAX = 20;
 
@@ -118,14 +119,18 @@ async function pageFor(item) {
 // ——— Downloads ———
 
 chrome.downloads.onCreated.addListener(item => serial(async () => {
+  // The browser also reports its old downloads as created when it loads its download history: only a download that
+  // has just started is new.
+  const started = Date.parse(item.startTime || "");
+  if (item.state !== "in_progress" || !(Date.now() - started < 60_000)) return;
   const s = await settings();
   const armed = await session("armed", null);
   const now = Date.now();
   let reason = null, from = null;
-  if (armed && now - armed.at < ARMED_FOR_MS) {
+  if (armed && now - armed.at < ARMED_FOR_MS && !(armed.first && now - armed.first > ARMED_PARTS_MS)) {
     reason = "button";
     from = { tabId: armed.tabId, page: armed.page };
-    await setSession("armed", null);
+    if (!armed.first) await setSession("armed", { ...armed, first: now });
   } else {
     const forced = await session("forced", {});
     if (forced[item.url]) {

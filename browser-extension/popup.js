@@ -36,11 +36,15 @@ async function refresh() {
   }
   only("linked");
   $("version").textContent = "ShapeCraft " + app.version;
+  // The app rewrites this extension's folder when it updates; reloading reads the new files from there.
+  $("stale").hidden = !app.version || app.version === chrome.runtime.getManifest().version;
   $("where").textContent = app.project
     ? `Models go into “${app.project}”, and your Shape Warehouse library.`
     : "No project is open: models wait in your Shape Warehouse library.";
   showExtras(true);
 }
+
+$("update").addEventListener("click", () => chrome.runtime.reload());
 
 function showCode(code) {
   only("code");
