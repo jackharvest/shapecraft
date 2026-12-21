@@ -33,6 +33,9 @@ globalThis.SC = {
       id: "makerworld", name: "MakerWorld", hosts: ["makerworld.com"],
       model: /^\/(\w\w\/)?models\/\d+/,
       buttons: ["button", "a"],
+      // Its downloads are in the menu of its "Open in Bambu Studio" button (which then reads as the last one chosen):
+      // ours opens that and picks the model files.
+      menu: { anchor: /^(open in bambu studio|download 3mf|download stl\/cad files)$/i, toggle: ".icon-box", item: /^download stl\/cad files$/i },
       author: 'a[href*="/@"]',
     },
     {

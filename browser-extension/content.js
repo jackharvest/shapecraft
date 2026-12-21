@@ -113,7 +113,7 @@
     button:focus-visible { outline: 2px solid #3d7bff; outline-offset: 2px; }
     svg { flex: none; color: #fff; }`;
 
-  function addButton(target) {
+  function addButton(target, pick) {
     const host = document.createElement("span");
     host.className = "shapecraft-bridge-host";
     const root = host.attachShadow({ mode: "closed" });
@@ -125,13 +125,25 @@
     b.setAttribute("aria-label", "Download into ShapeCraft");
     b.append(logoSvg(16), document.createTextNode("ShapeCraft"));
     // As tall as the site's button beside it (within reason).
-    const h = Math.round(target.getBoundingClientRect().height);
+    const box = target.getBoundingClientRect();
+    const h = Math.round(box.height);
     if (h >= 26 && h <= 56) b.style.height = h + "px";
+    // A button that is a block of its own (not in a row): ours goes under it, as wide, instead of breaking the row
+    // below.
+    const parentDisplay = target.parentElement ? getComputedStyle(target.parentElement).display : "";
+    if (!/flex|grid/.test(parentDisplay) && !/^inline|^contents/.test(getComputedStyle(target).display)) {
+      host.style.setProperty("display", "flex", "important");
+      host.style.setProperty("width", Math.round(box.width) + "px", "important");
+      host.style.setProperty("margin", "6px 0 0", "important");
+      b.style.width = "100%";
+      b.style.justifyContent = "center";
+    }
     b.addEventListener("click", async e => {
       e.preventDefault();
       e.stopPropagation();
       await say({ sc: "arm", page: pageInfo() });
       // The site's own button does the downloading (with the person's sign-in); the worker takes it from there.
+      if (pick) return pick(host.previousElementSibling || target);
       // Sites redraw their buttons, so the one beside ours now is the one clicked.
       const now = host.previousElementSibling;
       const live = now && SC.isDownloadLabel(labelOf(now)) ? now : target;
@@ -148,8 +160,33 @@
     return SC.isDownloadLabel(text) ? text : el.getAttribute("aria-label") || text;
   }
 
+  // A site whose downloads are in a button's menu: ours goes beside that button and opens the menu, then picks the
+  // download (if the menu isn't there as expected, it stays open for the person to choose).
+  function scanMenu(m) {
+    for (const leaf of document.querySelectorAll("span, div, button")) {
+      if (leaf.children.length > 0 || !m.anchor.test(leaf.textContent.trim())) continue;
+      let group = leaf;
+      while (group && !group.querySelector(m.toggle)) group = group.parentElement;
+      if (!group || done.has(group) || group === document.body) continue;
+      const r = group.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || r.height > 80) continue;
+      done.add(group);
+      if (group.parentElement?.querySelector(":scope > .shapecraft-bridge-host")) continue;
+      addButton(group, async g => {
+        g.querySelector(m.toggle)?.click();
+        for (let i = 0; i < 20; i++) {
+          await new Promise(r => setTimeout(r, 50));
+          const item = [...document.querySelectorAll("div, li, span, button, a")]
+            .find(e => e.children.length <= 1 && m.item.test(e.textContent.trim()) && e.getBoundingClientRect().height > 0);
+          if (item) return item.click();
+        }
+      });
+    }
+  }
+
   function scan() {
     if (!isModelPage()) return;
+    if (site.menu) scanMenu(site.menu);
     for (const sel of site.buttons) {
       for (const el of document.querySelectorAll(sel)) {
         if (done.has(el) || el.closest(".shapecraft-bridge-host, header, nav, footer")) continue;
@@ -158,6 +195,8 @@
           done.add(el);
           continue;
         }
+        // Greyed out (nothing to download): looked at again when it changes.
+        if (el.disabled || el.getAttribute("aria-disabled") === "true" || el.matches("[class*=disabled i]")) continue;
         // Not drawn yet (a closed menu): looked at again later.
         const r = el.getBoundingClientRect();
         if (r.width === 0 || r.height === 0 || r.height > 80) continue;
