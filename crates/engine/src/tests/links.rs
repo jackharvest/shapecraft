@@ -4348,3 +4348,128 @@ fn a_rings_cap_edge_lets_go_instead_of_turning_its_line_round() {
     let off = off_turn(&s, 0, from, 0.0);
     assert!(off < 1e-2 || links(&s) == 0, "from {from} to {}, {} links", heading(&s, 0), links(&s));
 }
+
+/// World (x, z) of the points where the open sketch's plane, square to y, cuts the bodies' edges.
+fn crossings_xz(s: &Session) -> Vec<DVec2> {
+    let plane = s.active_sketch().unwrap().plane;
+    let found = crate::links::crossings_on(s, &s.doc.bodies, &plane);
+    found.iter().map(|c| plane.to_world(c.at)).map(|w| DVec2::new(w.x, w.z)).collect()
+}
+
+fn assert_each_once(found: &[DVec2], want: &[[f64; 2]]) {
+    assert_eq!(found.len(), want.len(), "{found:?}");
+    for w in want {
+        assert_eq!(found.iter().filter(|p| p.distance(DVec2::from(*w)) < 1e-6).count(), 1, "{w:?} in {found:?}");
+    }
+}
+
+#[test]
+fn a_plane_through_a_board_crosses_its_edges() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    let want = [[-200.0, 0.0], [200.0, 0.0], [-200.0, 20.0], [200.0, 20.0], [45.0, 0.0], [55.0, 0.0], [45.0, 20.0], [55.0, 20.0]];
+    assert_each_once(&crossings_xz(&s), &want);
+}
+
+#[test]
+fn a_plane_through_a_cylinder_crosses_its_rims() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 20, "height": 20})).unwrap();
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    assert_each_once(&crossings_xz(&s), &[[-10.0, 0.0], [10.0, 0.0], [-10.0, 20.0], [10.0, 20.0]]);
+}
+
+#[test]
+fn an_edge_that_ends_on_the_plane_or_lies_in_it_has_no_crossing() {
+    let mut s = session();
+    board(&mut s);
+    let plane = s.active_sketch().unwrap().plane;
+    assert!(crate::links::crossings_on(&s, &s.doc.bodies, &plane).is_empty());
+}
+
+/// A plate 5 high from a closed profile drawn on the ground by `draw`, then a sketch on the plane through `origin`
+/// square to `normal`.
+fn plate_cut_by(draw: impl Fn(&mut Session), origin: [f64; 3], normal: [f64; 3]) -> Session {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    draw(&mut s);
+    s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": 5})).unwrap();
+    s.execute("sketch", &json!({"origin": origin, "normal": normal})).unwrap();
+    s
+}
+
+/// The crossings on the open sketch's plane, in the world.
+fn crossings_world(s: &Session) -> Vec<(DVec3, u32)> {
+    let plane = s.active_sketch().unwrap().plane;
+    crate::links::crossings_on(s, &s.doc.bodies, &plane).iter().map(|c| (plane.to_world(c.at), c.edge)).collect()
+}
+
+fn slot(s: &mut Session) {
+    s.execute("slot", &json!({"a": [0, 0], "b": [30, 0], "radius": 10})).unwrap();
+}
+
+#[test]
+fn a_plane_through_a_slots_end_crosses_only_the_near_arc() {
+    let s = plate_cut_by(slot, [-5.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    let found: Vec<DVec2> = crossings_world(&s).iter().map(|(w, _)| DVec2::new(w.y, w.z)).collect();
+    let y = 75f64.sqrt();
+    assert_each_once(&found, &[[-y, 0.0], [y, 0.0], [-y, 5.0], [y, 5.0]]);
+}
+
+/// The slot's left arc runs from (0, 10) round to (0, -10); the plane x - y/2 = -5 meets it at that end and at (-8, -6).
+#[test]
+fn an_arc_ending_on_the_plane_crosses_it_only_elsewhere() {
+    let s = plate_cut_by(slot, [0.0, 10.0, 0.0], [2.0, -1.0, 0.0]);
+    let found: Vec<DVec3> = crossings_world(&s).iter().map(|(w, _)| *w).collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    for z in [0.0, 5.0] {
+        assert_eq!(found.iter().filter(|w| w.distance(DVec3::new(-8.0, -6.0, z)) < 1e-6).count(), 1, "{found:?}");
+    }
+}
+
+/// A free-form edge is crossed between its samples: a spline arch, closed by a line, cut through its top.
+#[test]
+fn a_plane_crosses_a_free_form_edge_between_its_samples() {
+    let arch = |s: &mut Session| {
+        s.execute("spline", &json!({"points": [[0, 0], [5, 5], [10, 8], [15, 5], [20, 0]]})).unwrap();
+        s.execute("line", &json!({"a": [20, 0], "b": [0, 0]})).unwrap();
+    };
+    let s = plate_cut_by(arch, [10.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    let found = crossings_world(&s);
+    let shape = &s.doc.bodies[0].shape;
+    let free: Vec<DVec3> = found
+        .iter()
+        .filter(|(_, edge)| matches!(s.kernel.edge_curve(shape, *edge), Ok(shapecraft_kernel::EdgeCurve::Other { .. })))
+        .map(|(w, _)| *w)
+        .collect();
+    assert_eq!((found.len(), free.len()), (4, 2), "{found:?}");
+    for z in [0.0, 5.0] {
+        assert!(free.iter().any(|w| w.distance(DVec3::new(10.0, 8.0, z)) < 1e-2), "{free:?}");
+        assert!(found.iter().any(|(w, _)| w.distance(DVec3::new(10.0, 0.0, z)) < 1e-6), "{found:?}");
+    }
+}
+
+/// An ellipse's rim is a closed free-form edge: cut along either axis, it crosses the plane at both ends of that axis,
+/// its seam among them, at both heights.
+#[test]
+fn a_closed_free_form_edge_is_crossed_at_its_seam_too() {
+    let ellipse = |s: &mut Session| drop(s.execute("ellipse", &json!({"center": [0, 0], "rx": 20, "ry": 10})).unwrap());
+    for (normal, x, y) in [([0.0, 1.0, 0.0], 20.0, 0.0), ([1.0, 0.0, 0.0], 0.0, 10.0)] {
+        let s = plate_cut_by(ellipse, [0.0, 0.0, 0.0], normal);
+        let found: Vec<DVec3> = crossings_world(&s).iter().map(|(w, _)| *w).collect();
+        assert_eq!(found.len(), 4, "{normal:?}: {found:?}");
+        for w in [[x, y, 0.0], [-x, -y, 0.0], [x, y, 5.0], [-x, -y, 5.0]] {
+            assert!(found.iter().any(|p| p.distance(DVec3::from(w)) < 1e-2), "{w:?} in {found:?}");
+        }
+    }
+}
+
+/// A sampled curve that dips to the plane at one sample and turns back crosses it there once, not once per side.
+#[test]
+fn a_sample_on_the_plane_between_two_below_is_one_crossing() {
+    let plane = shapecraft_doc::SketchPlane { origin: DVec3::ZERO, x: DVec3::X, y: DVec3::Y };
+    let points = vec![DVec3::new(0.0, 0.0, -1.0), DVec3::new(1.0, 0.0, 0.0), DVec3::new(2.0, 0.0, -1.0)];
+    let found = crate::links::crossings_of(&shapecraft_kernel::EdgeCurve::Other { points }, &plane);
+    assert_eq!(found, [DVec2::new(1.0, 0.0)]);
+}
