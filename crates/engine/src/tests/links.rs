@@ -3,7 +3,7 @@
 use glam::{DVec2, DVec3};
 use serde_json::json;
 use shapecraft_doc::constraints::{fully_defined, points, residuals};
-use shapecraft_doc::{Constraint, EdgeShape, Element, ItemId, SketchEntity};
+use shapecraft_doc::{BodySpot, Constraint, EdgeShape, Element, ItemId, SketchEntity};
 
 use super::{edges_where, session, top_face};
 use crate::Session;
@@ -4571,4 +4571,206 @@ fn an_end_dropped_on_a_linked_side_stays_on_it_when_rebuilt() {
     grow(&mut s);
     assert!(held(&s) && linked(&s) == vec![1]);
     assert!((end_uv(&s, 0, 0).x + 250.0).abs() < 1e-6, "{}", end_uv(&s, 0, 0));
+}
+
+#[test]
+fn an_end_on_a_holes_center_links_and_follows_it() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    sketch_on_top(&mut s);
+    draw(&mut s, [50.0, 0.0], [90.0, 40.0]);
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Center, .. }, .. }]));
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 1, "params": {"at": [80, 0, -5]}})).unwrap();
+    no_errors(&s);
+    reopen(&mut s);
+    assert_end(&s, 0, 0, 80.0, 0.0);
+    assert_eq!(links(&s), 1);
+}
+
+/// A line from world (x, z) `a` to `b` on the open sketch's plane, square to y, drawn with "hold".
+fn draw_xz(s: &mut Session, a: [f64; 2], b: [f64; 2]) {
+    let pl = s.active_sketch().unwrap().plane;
+    let (a, b) = (pl.to_local(DVec3::new(a[0], 0.0, a[1])), pl.to_local(DVec3::new(b[0], 0.0, b[1])));
+    s.execute("line", &json!({"a": [a.x, a.y], "b": [b.x, b.y], "hold": true})).unwrap();
+}
+
+/// End `index` of line `k` is at world (x, z).
+fn assert_end_xz(s: &Session, k: usize, index: usize, x: f64, z: f64) {
+    let sk = s.active_sketch().unwrap();
+    let w = sk.plane.to_world(points(&sk.entities[k])[index]);
+    assert!(DVec2::new(w.x, w.z).distance(DVec2::new(x, z)) < 1e-4, "line {k}, end {index}: {w:?}, not ({x}, {z})");
+}
+
+#[test]
+fn an_end_on_a_crossing_links_and_follows_it() {
+    let mut s = session();
+    sketch_across(&mut s);
+    draw_xz(&mut s, [-200.0, 20.0], [-100.0, 60.0]);
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Crossing, .. }, .. }]));
+    grow(&mut s);
+    assert_end_xz(&s, 0, 0, -250.0, 20.0);
+    assert_eq!(links(&s), 1);
+}
+
+#[test]
+fn a_link_stays_on_its_side_of_a_round_edge() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    draw_xz(&mut s, [55.0, 20.0], [100.0, 60.0]);
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Crossing, .. }, .. }]));
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 1, "params": {"at": [80, 0, -5]}})).unwrap();
+    no_errors(&s);
+    reopen(&mut s);
+    assert_end_xz(&s, 0, 0, 85.0, 20.0);
+    assert_eq!(links(&s), 1);
+}
+
+#[test]
+fn an_end_on_a_removed_holes_center_lets_go() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    // (On a plane of its own: a sketch on the top would move with the face's middle.)
+    s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+    draw(&mut s, [50.0, 0.0], [90.0, 40.0]);
+    assert_eq!(links(&s), 1);
+    turn_step_1(&mut s, false);
+    no_errors(&s);
+    assert_eq!(links(&s), 0);
+    assert_end(&s, 0, 0, 50.0, 0.0);
+}
+
+#[test]
+fn an_unlinked_center_stays_unlinked() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    let id = sketch_on_top(&mut s);
+    draw(&mut s, [50.0, 0.0], [90.0, 40.0]);
+    assert_eq!(links(&s), 1);
+    s.selection = vec![shapecraft_doc::Pick::SketchPoint { sketch: id, entity: 0, index: 0 }];
+    assert_eq!(s.execute("disconnect", &json!({})).unwrap().value["removed"], 1);
+    assert_eq!(links(&s), 0);
+    rebuild_unchanged(&mut s);
+    assert_eq!(links(&s), 0);
+}
+
+#[test]
+fn a_corner_or_middle_wins_over_a_center() {
+    // A block standing on the board, which comes before it, with its corner or the middle of its front edge on the hole's center.
+    for (at, length) in [(75.0, 50.0), (50.0, 10.0)] {
+        let mut s = session();
+        holed_board(&mut s, &[50.0]);
+        solid(&mut s, json!({"kind": "box", "at": [at, 25, 20], "length": length, "width": 50, "height": 10}));
+        assert_eq!(s.doc.bodies.len(), 2);
+        s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+        draw(&mut s, [50.0, 0.0], [20.0, -40.0]);
+        let found = links_of(&s, 0, 0);
+        let want = if length > 20.0 {
+            matches!(found[..], [Constraint::Coincident { b: Element::BodyCorner { .. }, .. }])
+        } else {
+            matches!(found[..], [Constraint::Midpoint { .. }])
+        };
+        assert!(want, "{found:?}");
+    }
+}
+
+#[test]
+fn an_end_dropped_on_a_crossing_links_and_stays_on_its_side() {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    let id = s.active_sketch.unwrap();
+    let pl = s.active_sketch().unwrap().plane;
+    let at = |x: f64, z: f64| pl.to_local(DVec3::new(x, 0.0, z));
+    let (a, b) = (at(120.0, 40.0), at(100.0, 60.0));
+    s.execute("line", &json!({"a": [a.x, a.y], "b": [b.x, b.y], "hold": true})).unwrap();
+    assert_eq!(links(&s), 0);
+    let a = at(55.0, 20.0);
+    let value = json!({"type": "line", "a": [a.x, a.y], "b": [b.x, b.y]});
+    s.execute("set_entity", &json!({"sketch": id.0, "entity": 0, "value": value, "hold": [0, 0]})).unwrap();
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Crossing, .. }, .. }]));
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 1, "params": {"at": [80, 0, -5]}})).unwrap();
+    no_errors(&s);
+    reopen(&mut s);
+    assert_end_xz(&s, 0, 0, 85.0, 20.0);
+    assert_eq!(links(&s), 1);
+}
+
+/// The board with holes at x = 50 and x = -100, a sketch with an unlinked line on the plane through `origin` square to
+/// `normal`, and after it a pocket cut over the hole at x = 50; the sketch is open again, in the past.
+fn pocket_after_sketch(origin: [f64; 3], normal: [f64; 3]) -> Session {
+    let mut s = session();
+    holed_board(&mut s, &[50.0, -100.0]);
+    s.execute("sketch", &json!({"origin": origin, "normal": normal})).unwrap();
+    s.execute("line", &json!({"a": [150, 150], "b": [160, 170]})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    solid(&mut s, json!({"kind": "box", "at": [50, 0, 10], "length": 30, "width": 30, "height": 20, "result": "subtract"}));
+    assert_eq!(s.doc.bodies.len(), 1);
+    reopen(&mut s);
+    assert!(s.editing_past());
+    s
+}
+
+#[test]
+fn a_past_sketch_links_only_to_centers_and_crossings_still_shown() {
+    let mut s = pocket_after_sketch([0.0, 0.0, 20.0], [0.0, 0.0, 1.0]);
+    draw(&mut s, [50.0, 0.0], [90.0, 40.0]);
+    assert!(links_of(&s, 1, 0).is_empty(), "{:?}", links_of(&s, 1, 0));
+    draw(&mut s, [-100.0, 0.0], [-60.0, 40.0]);
+    assert!(matches!(links_of(&s, 2, 0)[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Center, .. }, .. }]));
+    let mut s = pocket_after_sketch([0.0, 0.0, 0.0], [0.0, -1.0, 0.0]);
+    draw_xz(&mut s, [55.0, 20.0], [100.0, 60.0]);
+    assert!(links_of(&s, 1, 0).is_empty(), "{:?}", links_of(&s, 1, 0));
+    draw_xz(&mut s, [-95.0, 20.0], [-60.0, 60.0]);
+    assert!(matches!(links_of(&s, 2, 0)[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Crossing, .. }, .. }]));
+}
+
+#[test]
+fn a_crossing_recorded_without_its_place_in_space_goes_to_the_nearest() {
+    let mut s = session();
+    sketch_across(&mut s);
+    draw_xz(&mut s, [-200.0, 20.0], [-100.0, 60.0]);
+    let line = s.doc.history.last_mut().unwrap().entries.iter_mut().find(|e| e.command == "line").unwrap();
+    assert!(line.params.as_object_mut().unwrap().remove("crossings").is_some());
+    grow(&mut s);
+    assert_end_xz(&s, 0, 0, -250.0, 20.0);
+    assert_eq!(links(&s), 1);
+}
+
+#[test]
+fn a_later_bodys_corner_wins_over_an_edge() {
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    // A block standing on the board's front edge, its corner partway along it.
+    let block = solid(&mut s, json!({"kind": "box", "at": [75, -75, 20], "length": 50, "width": 50, "height": 10}));
+    assert_eq!(s.doc.bodies.len(), 2);
+    s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+    draw(&mut s, [50.0, -100.0], [20.0, -40.0]);
+    let found = links_of(&s, 0, 0);
+    assert!(matches!(found[..], [Constraint::Coincident { b: Element::BodyCorner { body, .. }, .. }] if body == block), "{found:?}");
+}
+
+#[test]
+fn a_crossing_keeps_its_side_when_its_edge_is_numbered_anew() {
+    let mut s = session();
+    holed_board(&mut s, &[-100.0, 50.0]);
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    draw_xz(&mut s, [55.0, 20.0], [100.0, 60.0]);
+    let edge = |s: &Session| match links_of(s, 0, 0)[..] {
+        [Constraint::Coincident { b: Element::BodyPoint { edge, .. }, .. }] => edge,
+        _ => panic!("{:?}", links_of(s, 0, 0)),
+    };
+    let was = edge(&s);
+    // Without the first hole the edges get other numbers; then the second hole moves.
+    turn_step_1(&mut s, false);
+    assert_ne!(edge(&s), was, "the edge has another number now");
+    assert_end_xz(&s, 0, 0, 55.0, 20.0);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 2, "params": {"at": [80, 0, -5]}})).unwrap();
+    no_errors(&s);
+    reopen(&mut s);
+    assert_end_xz(&s, 0, 0, 85.0, 20.0);
 }

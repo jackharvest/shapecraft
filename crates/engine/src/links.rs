@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use shapecraft_doc::constraints::{error, holds_at, locked_at, placed, points, projected_lines, residuals, segment_of, solve, with_point};
 use shapecraft_doc::sketch_ops::lies_on;
 use shapecraft_doc::{
-    Body, Constraint, Document, EdgeShape, Element, ItemId, LogEntry, Sketch, SketchEntity, SketchPlane, TopoRef, circle_through,
+    Body, BodySpot, Constraint, Document, EdgeShape, Element, ItemId, LogEntry, Sketch, SketchEntity, SketchPlane, TopoRef, circle_through,
 };
 use shapecraft_kernel::EdgeCurve;
 
@@ -84,6 +84,12 @@ pub struct CrossingOn {
 /// Where `plane` cuts through the edges of the shown `bodies`. A body or an edge whose mesh points all lie on one side
 /// of the plane (or on it) is passed over before the kernel is asked for its curve.
 pub fn crossings_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<CrossingOn> {
+    crossings_near(s, bodies, plane, None)
+}
+
+/// [`crossings_on`]; with `near` (a world point and a reach), only on edges whose polyline's box, grown by its own diagonal
+/// and the reach, holds the point, so the kernel isn't asked for the others' curves.
+fn crossings_near(s: &Session, bodies: &[Body], plane: &SketchPlane, near: Option<(DVec3, f64)>) -> Vec<CrossingOn> {
     let n = plane.normal();
     // -1, 0 or 1: below the plane, on it within what single-precision mesh points carry, or above it.
     let side = |p: &[f32; 3]| {
@@ -97,7 +103,7 @@ pub fn crossings_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<Cr
         if !cut(&b.mesh.positions) {
             continue;
         }
-        for (_, &edge) in b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, _)| cut(line)) {
+        for (_, &edge) in b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, _)| cut(line) && near.is_none_or(|n| close(line, n))) {
             let Ok(curve) = s.kernel.edge_curve(&b.shape, edge) else { continue };
             out.extend(crossings_of(&curve, plane).into_iter().map(|at| CrossingOn { body: b.id, edge, at }));
         }
@@ -262,17 +268,16 @@ fn same_place(a: &EdgeShape, b: &EdgeShape) -> bool {
     }
 }
 
-/// What the end `a`, at `at`, links to, and exactly where that puts it. While the sketch is edited in the past, that's an
-/// edge which the body has at the sketch's own step and still has in the same place after every step.
+/// What the end `a`, at `at`, links to, and exactly where that puts it: of the sketch's own body first, then of the others,
+/// a corner, else a middle, a center, a crossing, else anywhere along an edge. While the sketch is edited in the past, that's
+/// an edge or a point which the body has at the sketch's own step and still has in the same place after every step.
 pub(crate) fn link_at(s: &Session, sketch: ItemId, a: Element, at: DVec2) -> Option<(Constraint, DVec2)> {
     let sk = s.doc.sketch(sketch)?;
     let world = sk.plane.to_world(at);
     let reach = reach(world);
     let bodies = s.bodies_at_sketch()?;
-    let own = bodies.iter().find(|b| Some(b.id) == sk.on_body);
-    let others = bodies.iter().filter(|b| Some(b.id) != sk.on_body);
     let near = |b: &Body| edges_of(s, b, &sk.plane, Some((world, reach)));
-    own.into_iter().chain(others).find_map(|b| {
+    let touching = |b: &Body| {
         let shown: Option<Vec<EdgeShape>> = s
             .editing_past()
             .then(|| s.doc.body(b.id).map(near).unwrap_or_default().iter().filter_map(|e| EdgeShape::of(&e.curve)).collect());
@@ -286,8 +291,54 @@ pub(crate) fn link_at(s: &Session, sketch: ItemId, a: Element, at: DVec2) -> Opt
                 (nearest.distance(at) <= reach).then_some((e.edge, shape, nearest))
             })
             .collect();
-        link_on(b.id, &touching, a, at, reach)
-    })
+        (b.id, touching)
+    };
+    let link = |bodies: &[&Body]| {
+        let touching: Vec<_> = bodies.iter().map(|b| touching(b)).collect();
+        let spot = |kind| bodies.iter().find_map(|b| spot_link(s, b, &sk.plane, kind, a, at, reach));
+        touching
+            .iter()
+            .find_map(|(body, t)| key_point_on(*body, t, a, at, reach))
+            .or_else(|| spot(BodySpot::Center))
+            .or_else(|| spot(BodySpot::Crossing))
+            .or_else(|| touching.iter().find_map(|(body, t)| along(*body, t, a)))
+    };
+    let (own, others): (Vec<&Body>, Vec<&Body>) = bodies.iter().partition(|b| Some(b.id) == sk.on_body);
+    link(&own).or_else(|| link(&others))
+}
+
+/// The centers of the circles and arcs of body `b` on `plane`, or the points where it cuts through the body's edges, within
+/// `reach` of `at`, by edge, in its coordinates.
+fn spots_of(s: &Session, b: &Body, plane: &SketchPlane, kind: BodySpot, at: DVec2, reach: f64) -> Vec<(u32, DVec2)> {
+    let found: Vec<(u32, DVec2)> = match kind {
+        // (Not by the `near` of `edges_of`: an arc's center can lie far from the arc.)
+        BodySpot::Center => edges_of(s, b, plane, None)
+            .into_iter()
+            .filter_map(|e| match e.curve {
+                SketchEntity::Circle { center, .. } => Some((e.edge, center)),
+                SketchEntity::Arc { a, mid, b } => Some((e.edge, circle_through(a, mid, b)?.0)),
+                _ => None,
+            })
+            .collect(),
+        // (A crossing lies on its edge, so the edge's box holds it.)
+        BodySpot::Crossing => crossings_near(s, std::slice::from_ref(b), plane, Some((plane.to_world(at), reach)))
+            .into_iter()
+            .map(|c| (c.edge, c.at))
+            .collect(),
+    };
+    found.into_iter().filter(|(edge, p)| p.distance(at) <= reach && refs::beside(b, *edge).is_some()).collect()
+}
+
+/// The end `a`, at `at`, held on body `b`'s center or crossing there (`kind`), and exactly where that is.
+fn spot_link(s: &Session, b: &Body, plane: &SketchPlane, kind: BodySpot, a: Element, at: DVec2, reach: f64) -> Option<(Constraint, DVec2)> {
+    let mut found = spots_of(s, b, plane, kind, at, reach);
+    if s.editing_past() && !found.is_empty() {
+        let shown = s.doc.body(b.id).map(|b| spots_of(s, b, plane, kind, at, reach + 1e-5)).unwrap_or_default();
+        found.retain(|(_, p)| shown.iter().any(|(_, q)| q.distance(*p) < 1e-5));
+    }
+    let (edge, p) = found.into_iter().min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at)))?;
+    let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };
+    Some((Constraint::Coincident { a, b: Element::BodyPoint { body: b.id, edge, at: kind, u, v } }, spot(u, v)))
 }
 
 /// The straight edge a new dimension can use at this sketch's step.
@@ -500,6 +551,119 @@ pub(crate) fn follow_side(s: &mut Session, e: &mut LogEntry) {
         && let Some(params) = e.params.as_object_mut()
     {
         params.insert("side".into(), json!(next));
+    }
+}
+
+/// A crossing that a recorded step holds a point on: its body and edge, and its place in nanometres on the sketch as the
+/// step has it (see [`Element::BodyPoint`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeldPoint {
+    body: ItemId,
+    edge: u32,
+    u: i64,
+    v: i64,
+}
+
+/// Where a rebuild last found a crossing that a recorded step holds a point on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct PointAt {
+    /// Its body and edge, renumbered with the step's `holds` (see [`refs::remap`]).
+    body: ItemId,
+    edge: u32,
+    /// Its place as the step has it, in nanometres on the sketch.
+    u: i64,
+    v: i64,
+    /// Where it is in space.
+    at: DVec3,
+    /// Where its edge is in space then (see [`anchor`]).
+    from: DVec3,
+}
+
+/// The crossings that recorded `holds` (constraints or elements) hold points on.
+fn held_crossings(holds: Option<&Value>) -> Vec<HeldPoint> {
+    fn walk(v: &Value, out: &mut Vec<HeldPoint>) {
+        match v {
+            Value::Object(m) if m.get("kind").is_some_and(|k| k == "body_point") => {
+                if let Some(Element::BodyPoint { body, edge, at: BodySpot::Crossing, u, v }) = parsed(Some(v)) {
+                    out.push(HeldPoint { body, edge, u, v });
+                }
+            }
+            Value::Object(m) => m.values().for_each(|c| walk(c, out)),
+            Value::Array(list) => list.iter().for_each(|c| walk(c, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(holds) = holds {
+        walk(holds, &mut out);
+    }
+    out
+}
+
+/// A point that tells where an edge is, so that a crossing can keep its place along it: a straight edge's middle, a round
+/// one's center, the middle of a free-form one's samples.
+fn anchor(curve: &EdgeCurve) -> Option<DVec3> {
+    match curve {
+        EdgeCurve::Line { a, b } => Some((*a + *b) / 2.0),
+        EdgeCurve::Circle { .. } | EdgeCurve::Arc { .. } => round(curve).map(|(center, ..)| center),
+        EdgeCurve::Other { points } => (!points.is_empty()).then(|| points.iter().sum::<DVec3>() / points.len() as f64),
+    }
+}
+
+/// The plane of the sketch a recorded step works in.
+fn step_plane(s: &Session, params: &Value, active: Option<ItemId>) -> Option<SketchPlane> {
+    let id = params["sketch"].as_u64().map(ItemId).or(active)?;
+    Some(s.doc.sketch(id)?.plane)
+}
+
+/// Has the step being logged (`logged`) keep where the crossings it holds points on are in space, with `bodies` as they
+/// are at its sketch's step (see [`follow_points`]).
+pub(crate) fn record_points(s: &Session, bodies: &[Body], logged: &mut Value) {
+    let Some(params) = logged.as_object_mut() else { return };
+    params.remove("crossings");
+    let Some(plane) = step_plane(s, logged, s.active_sketch) else { return };
+    let points: Vec<PointAt> = held_crossings(logged.get("holds"))
+        .into_iter()
+        .filter_map(|h| {
+            let b = bodies.iter().find(|b| b.id == h.body)?;
+            let from = anchor(&s.kernel.edge_curve(&b.shape, h.edge).ok()?)?;
+            Some(PointAt { body: h.body, edge: h.edge, u: h.u, v: h.v, at: plane.to_world(spot(h.u, h.v)), from })
+        })
+        .collect();
+    if let Some(params) = logged.as_object_mut().filter(|_| !points.is_empty()) {
+        params.insert("crossings".into(), json!(points));
+    }
+}
+
+/// Finds again the crossings that a recorded step holds points on, for [`now`]: of where the plane cuts the edge now, the
+/// place that lies from the edge as the last one did, so a point stays on its side of a round edge. Each is kept for the
+/// next rebuild.
+pub(crate) fn follow_points(s: &mut Session, e: &mut LogEntry) {
+    s.crossings_now.clear();
+    let Some(was) = parsed::<Vec<PointAt>>(e.params.get("crossings")) else { return };
+    let mut kept = was.clone();
+    let Some(plane) = step_plane(s, &e.params, e.active_sketch) else { return };
+    for held in held_crossings(e.params.get("holds")) {
+        let Some(last) = kept.iter_mut().find(|k| HeldPoint { body: k.body, edge: k.edge, u: k.u, v: k.v } == held) else { continue };
+        let usable = |p: &DVec3| p.is_finite() && p.abs().max_element() < 1e9;
+        let b = s.doc.body(held.body).filter(|_| !s.lost_links.contains(&(held.body, held.edge)));
+        let from = b.and_then(|b| anchor(&s.kernel.edge_curve(&b.shape, held.edge).ok()?)).filter(usable);
+        let now = b.zip(from).filter(|_| usable(&last.at) && usable(&last.from)).and_then(|(b, from)| {
+            let was = last.at - last.from;
+            let found = crossings_on(s, std::slice::from_ref(b), &plane).into_iter().filter(|c| c.edge == held.edge);
+            let at =
+                found.map(|c| plane.to_world(c.at)).min_by(|p, q| (*p - from - was).length().total_cmp(&(*q - from - was).length()))?;
+            Some((at, from))
+        });
+        if let Some((at, from)) = now {
+            (last.at, last.from) = (at, from);
+        }
+        s.crossings_now.push((held, now.map(|(at, _)| at)));
+    }
+    if kept != was
+        && let Some(params) = e.params.as_object_mut()
+    {
+        params.insert("crossings".into(), json!(kept));
     }
 }
 
@@ -744,8 +908,8 @@ pub(crate) fn arc_moved(sk: &Sketch, a: Element, side: (DVec2, DVec2), value: f6
     (!sk.constraints.iter().any(locked)).then_some(entities)
 }
 
-/// The link among the edges of body `body` that the point touches: a corner, else a middle, else anywhere along.
-fn link_on(body: ItemId, touching: &[(u32, EdgeShape, DVec2)], a: Element, at: DVec2, reach: f64) -> Option<(Constraint, DVec2)> {
+/// The corner or else the middle among the edges of body `body` that the point touches.
+fn key_point_on(body: ItemId, touching: &[(u32, EdgeShape, DVec2)], a: Element, at: DVec2, reach: f64) -> Option<(Constraint, DVec2)> {
     for (i, (first, shape, _)) in touching.iter().enumerate() {
         let Some(corner) = ends(shape).into_iter().find(|p| p.distance(at) <= reach) else { continue };
         let second = touching[i + 1..].iter().find(|(_, other, _)| ends(other).iter().any(|p| p.distance(corner) <= reach));
@@ -754,9 +918,12 @@ fn link_on(body: ItemId, touching: &[(u32, EdgeShape, DVec2)], a: Element, at: D
         // `u` and `v` are the corner in nanometres, as `Element::BodyCorner` keeps it.
         return Some((Constraint::Coincident { a, b: Element::BodyCorner { body, edges, u, v } }, spot(u, v)));
     }
-    if let Some((edge, shape, _)) = touching.iter().find(|(_, shape, _)| shape.middle().is_some_and(|m| m.distance(at) <= reach)) {
-        return Some((Constraint::Midpoint { a, b: Element::BodyEdge { body, edge: *edge, shape: *shape } }, shape.middle()?));
-    }
+    let (edge, shape, _) = touching.iter().find(|(_, shape, _)| shape.middle().is_some_and(|m| m.distance(at) <= reach))?;
+    Some((Constraint::Midpoint { a, b: Element::BodyEdge { body, edge: *edge, shape: *shape } }, shape.middle()?))
+}
+
+/// The point held anywhere along the first of the edges of body `body` that it touches.
+fn along(body: ItemId, touching: &[(u32, EdgeShape, DVec2)], a: Element) -> Option<(Constraint, DVec2)> {
     let (edge, shape, nearest) = touching.first()?;
     Some((Constraint::Coincident { a, b: Element::BodyEdge { body, edge: *edge, shape: *shape } }, *nearest))
 }
@@ -795,8 +962,8 @@ pub(crate) fn sound(e: &SketchEntity) -> bool {
     }
 }
 
-/// The parameters that only a replay uses (see [`record`]).
-const KEYS: [&str; 3] = ["entity", "holds", "joins"];
+/// The parameters that only a replay uses (see [`record`] and [`record_points`]).
+const KEYS: [&str; 4] = ["entity", "holds", "joins", "crossings"];
 
 /// Has the History keep what the line or arc just drawn is held on, in a sketch with links: its number, its constraints
 /// (those from index `before` on) and the curves' points its ends were drawn onto.
@@ -837,7 +1004,7 @@ fn log(s: &mut Session, p: &Params, keys: &[&str], new: Map<String, Value>) {
 /// What [`record`] kept about the curve being drawn again, if it fits the sketch as it is now: the curve gets the same
 /// number and its constraints point at curves that are there. A live call ignores the keys, and they aren't logged.
 pub(crate) fn recorded(s: &mut Session, p: &Params, sketch: ItemId, drawn: &SketchEntity) -> Option<(Vec<Constraint>, Vec<[u32; 3]>)> {
-    let [entity, holds, joins] = KEYS.map(|k| p.raw(k));
+    let [entity, holds, joins, _] = KEYS.map(|k| p.raw(k));
     if !s.replaying {
         log(s, p, &KEYS, Map::new());
         return None;
@@ -885,6 +1052,31 @@ pub(crate) fn now(s: &Session, sketch: ItemId, el: Element) -> Option<Element> {
             };
             let Some(Element::Origin { u, v }) = Element::origin_at(corner) else { return None };
             Some(Element::BodyCorner { body, edges, u, v })
+        }
+        Element::BodyPoint { body, edge, at, u, v } => {
+            if s.lost_links.contains(&(body, edge)) {
+                return None;
+            }
+            let b = s.doc.body(body)?;
+            let p = match at {
+                BodySpot::Center => {
+                    let (center, normal, _) = round(&s.kernel.edge_curve(&b.shape, edge).ok()?)?;
+                    let n = plane.normal();
+                    let on = normal.cross(n).length() < 1e-6 && (center - plane.origin).dot(n).abs() < reach(center);
+                    plane.to_local(on.then_some(center)?)
+                }
+                BodySpot::Crossing => match s.crossings_now.iter().find(|(held, _)| *held == HeldPoint { body, edge, u, v }) {
+                    Some((_, now)) => plane.to_local((*now)?),
+                    // A step recorded without where its crossings were: the one nearest its place.
+                    None => crossings_on(s, std::slice::from_ref(b), &plane)
+                        .into_iter()
+                        .filter(|c| c.edge == edge)
+                        .map(|c| c.at)
+                        .min_by(|p, q| p.distance(spot(u, v)).total_cmp(&q.distance(spot(u, v))))?,
+                },
+            };
+            let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };
+            Some(Element::BodyPoint { body, edge, at, u, v })
         }
         Element::Point { .. } | Element::Segment { .. } | Element::Curve { .. } | Element::Center { .. } => Some(el),
     }
@@ -1170,8 +1362,9 @@ fn can_hold(sk: &Sketch, entities: &[SketchEntity], constraints: &[Constraint], 
 }
 
 /// The parameters of an edit that only a replay uses: the curves as they were before it, the links that the dropped end
-/// and those it meets had after it, the sizes it changed, and the ends it put on points that stayed where they were.
-const EDITED: [&str; 4] = ["was", "holds", "sizes", "joins"];
+/// and those it meets had after it, the sizes it changed, the ends it put on points that stayed where they were, and where
+/// the crossings it holds points on are (see [`record_points`]).
+const EDITED: [&str; 5] = ["was", "holds", "sizes", "joins", "crossings"];
 
 /// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it, what it
 /// was given when that is a sketch element and a body's edge, the number of the linked line on that edge, and where the last
@@ -1186,7 +1379,7 @@ type Edited = (Vec<SketchEntity>, Vec<Constraint>);
 /// edit moved, by what [`record_solved`] kept.
 pub(crate) fn edit(s: &mut Session, p: &Params, sketch: ItemId, edits: &[(u32, SketchEntity)]) -> Result<()> {
     let no_sketch = || EngineError::BadParams(format!("no sketch {}", sketch.0));
-    let ([was, holds, sizes, joins], hold) = (EDITED.map(|k| p.raw(k)), p.raw("hold").filter(|v| !v.is_null()));
+    let ([was, holds, sizes, joins, _], hold) = (EDITED.map(|k| p.raw(k)), p.raw("hold").filter(|v| !v.is_null()));
     let end: Option<[u32; 2]> = parsed(hold);
     let keep = p.bool_or("keep_sizes", false);
     let sk = s.doc.sketch(sketch).ok_or_else(no_sketch)?;
@@ -1415,10 +1608,11 @@ fn alike(a: &Constraint, b: &Constraint) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b) && a.elements().iter().zip(&b.elements()).all(same)
 }
 
-/// The same constraint as `was` on the same body edges, whatever shape they have now.
+/// The same constraint as `was` on the same body edges and points of them, wherever they are now.
 fn same_link(c: &Constraint, was: &Constraint) -> bool {
     let same = |(x, y): (&Element, &Element)| match (x, y) {
         (Element::BodyEdge { body, edge, .. }, Element::BodyEdge { body: b, edge: e, .. }) => (body, edge) == (b, e),
+        (Element::BodyPoint { body, edge, at, .. }, Element::BodyPoint { body: b, edge: e, at: a, .. }) => (body, edge, at) == (b, e, a),
         _ => x == y,
     };
     let (ours, theirs) = (c.elements(), was.elements());

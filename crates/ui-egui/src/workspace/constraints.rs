@@ -251,7 +251,7 @@ impl Workspace {
                         | Constraint::PointDistance { .. }
                         | Constraint::Projected { .. }
                         | Constraint::LockPoint { .. }
-                        | Constraint::Coincident { b: Element::BodyCorner { .. }, .. }
+                        | Constraint::Coincident { b: Element::BodyCorner { .. } | Element::BodyPoint { .. }, .. }
                 )
         }) {
             if !all
@@ -275,7 +275,7 @@ impl Workspace {
                     Element::Point { index, .. } => constraints::points(e).get(index as usize).copied(),
                     Element::Segment { index, .. } => constraints::segments(e).get(index as usize).map(|s| (s.0 + s.1) / 2.0),
                     Element::Curve { .. } => constraints::curve(e).map(|(c, r)| c + DVec2::new(0.0, r)),
-                    Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } => None,
+                    Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } => None,
                     Element::Center { .. } => constraints::point_of(&sk.entities, el),
                 };
                 let Some(at) = anchor.and_then(to_screen) else { continue };

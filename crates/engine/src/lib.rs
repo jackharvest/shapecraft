@@ -94,6 +94,9 @@ pub struct Session {
     pub(crate) lost_links: BTreeSet<(ItemId, u32)>,
     /// Those that met another edge at both ends when their links were made.
     pub(crate) looped_links: BTreeSet<(ItemId, u32)>,
+    /// Where the crossings that the command being replayed holds points on are now (see [`links::follow_points`]), by the
+    /// body, edge and place the command has for them. `None`: the crossing is gone.
+    pub(crate) crossings_now: Vec<(links::HeldPoint, Option<glam::DVec3>)>,
     /// A replay without any sketch links: curves go where they were drawn.
     pub(crate) links_off: bool,
     /// The constraints of the step being replayed that were left out while the rest of it stays, and why.
@@ -151,6 +154,7 @@ impl Session {
             present_slow: false,
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
+            crossings_now: Vec::new(),
             links_off: false,
             left_out: Vec::new(),
             adding: None,
@@ -208,6 +212,7 @@ impl Session {
             present_slow: false,
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
+            crossings_now: Vec::new(),
             links_off: false,
             left_out: Vec::new(),
             adding: None,
@@ -247,6 +252,7 @@ impl Session {
             present_slow: false,
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
+            crossings_now: Vec::new(),
             links_off: false,
             left_out: Vec::new(),
             adding: None,
@@ -335,12 +341,13 @@ impl Session {
             Ok(Ok(value)) => {
                 let mut changed = spec.modifies && before.doc.as_ref().is_some_and(|before_doc| self.doc_changed(before_doc));
                 if changed && !history::UNLOGGED.contains(&spec.id) {
-                    let logged = self.log_params.take().unwrap_or_else(|| params.clone());
+                    let mut logged = self.log_params.take().unwrap_or_else(|| params.clone());
                     if !self.replaying
                         && let Some(holds) = logged.get("holds")
                         && let Some(bodies) = self.bodies_at_sketch()
                     {
                         refs.extend(refs::of_links(self, &bodies, holds));
+                        links::record_points(self, &bodies, &mut logged);
                     }
                     self.record(spec.id, spec.label, &logged, selection_before.clone(), before.active_sketch, refs);
                     if self.active_sketch.is_some() {

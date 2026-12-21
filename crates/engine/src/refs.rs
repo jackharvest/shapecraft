@@ -289,9 +289,10 @@ fn find_linked(s: &Session, r: &TopoRef) -> Option<TopoRef> {
     (now.shared == sides.shared && (unmoved || certain())).then_some(found)
 }
 
-/// [`remap`] for the edges that `holds` names. An edge that can't be found keeps its number, so its link comes back when
-/// the edge does, unless that's now the number of another one here: then it gets one that no edge has.
-fn remap_links(s: &Session, refs: &mut [TopoRef], holds: &mut Value) -> BTreeSet<(ItemId, u32)> {
+/// [`remap`] for the edges that `holds` names, which `also` names the same way. An edge that can't be found keeps its
+/// number, so its link comes back when the edge does, unless that's now the number of another one here: then it gets one
+/// that no edge has.
+fn remap_links(s: &Session, refs: &mut [TopoRef], holds: &mut Value, also: &mut Value) -> BTreeSet<(ItemId, u32)> {
     let mut found: BTreeMap<(ItemId, u32), (Option<usize>, Option<TopoRef>)> = BTreeMap::new();
     for key in edges_in(holds) {
         let at = refs.iter().position(|r| r.sides.is_some() && (r.body, r.index) == key);
@@ -329,11 +330,13 @@ fn remap_links(s: &Session, refs: &mut [TopoRef], holds: &mut Value) -> BTreeSet
         };
         moved.insert((body, n), to);
     }
-    walk(holds, &mut |body, edge, n| {
-        if let Some(to) = n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|_| edge).and_then(|i| moved.get(&(body, i))) {
-            *n = Value::from(*to);
-        }
-    });
+    for v in [holds, also] {
+        walk(v, &mut |body, edge, n| {
+            if let Some(to) = n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|_| edge).and_then(|i| moved.get(&(body, i))) {
+                *n = Value::from(*to);
+            }
+        });
+    }
     lost
 }
 
@@ -345,11 +348,15 @@ pub(crate) fn remap(s: &Session, e: &mut LogEntry) -> BTreeSet<(ItemId, u32)> {
         remap_picks(s, e);
         return BTreeSet::new();
     };
-    // (With the links out of the way: what the command's other picks find is no match for them.)
+    // (With the links, and where their crossings were, out of the way: what the command's other picks find is no match
+    // for them.)
+    let mut crossings = e.params.get_mut("crossings").map(Value::take).unwrap_or(Value::Null);
     remap_picks(s, e);
-    let lost = remap_links(s, &mut e.refs, &mut holds);
-    if let Some(slot) = e.params.get_mut("holds") {
-        *slot = holds;
+    let lost = remap_links(s, &mut e.refs, &mut holds, &mut crossings);
+    for (key, v) in [("holds", holds), ("crossings", crossings)] {
+        if let Some(slot) = e.params.get_mut(key) {
+            *slot = v;
+        }
     }
     lost
 }
