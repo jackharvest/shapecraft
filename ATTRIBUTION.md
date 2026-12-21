@@ -8,6 +8,7 @@ Every file asset in this repository (images, fonts, HDRIs, materials, sounds) ne
 | `assets/home/` (home screen pictures: tutorial and What's new cards) | ShapeCraft contributors | Original work: our own models rendered with `shapecraft-cli run … --png --clear` by `cargo xtask home-art`, the tutorials' parts drawn by the app (`ui.tutorial_art`), and screenshots of our own Fillet card and Navigation Presets window | MIT OR Apache-2.0 |
 | `assets/home/new-warehouse.png` (What's new: Shape Warehouse) | ShapeCraft contributors; the model pictures in it by Poly Haven's artists | A screenshot of our own Shape Warehouse panel; the model thumbnails come from [Poly Haven](https://polyhaven.com) | MIT OR Apache-2.0 (the thumbnails: CC0) |
 | `website/media/` (site recordings and stills) | ShapeCraft contributors | Original work: our own app recorded offscreen by `cargo xtask site-media`; the link preview card `og-card.jpg` from `website/gen/og-card.html` with our own render | MIT OR Apache-2.0 |
+| `crates/engine/src/formats/testdata/box-meshopt.glb` (test file) | The Khronos Group (Cesium) | The glTF sample model BoxTextured, https://github.com/KhronosGroup/glTF-Sample-Models, packed with meshopt compression | CC BY 4.0 |
 | `website/press/` (stills) | ShapeCraft contributors | Original work: our own app recorded offscreen by `cargo xtask site-media` | MIT OR Apache-2.0 |
 | `website/media/icon.svg` | ShapeCraft contributors | Copy of `assets/icon/shapecraft.svg` | MIT OR Apache-2.0 |
 

@@ -2646,6 +2646,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "meshopt-rs"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3e1e0ce77ff0b408e7d8a822cc5181997309a3825b4e9bfe0b6a04fd9c92f05"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4251,7 +4257,9 @@ dependencies = [
  "image",
  "log",
  "manifold-rust",
+ "meshopt-rs",
  "miniz_oxide 0.8.9",
+ "roxmltree",
  "serde",
  "serde_json",
  "shapecraft-doc",

@@ -30,10 +30,21 @@ pub struct Entry {
 
 /// Where this version's list and packages are (`SHAPECRAFT_PLUGIN_INDEX` may point at a folder, for testing).
 pub fn base_url(app_version: &str) -> String {
+    bases(app_version).swap_remove(0)
+}
+
+/// Where to look, in order: the version's own release, then a plugins-only release (`plugins-0.15.0`), which carries
+/// the plugins for a version whose release isn't out yet (test copies). The updater ignores that tag: it isn't a
+/// version.
+fn bases(app_version: &str) -> Vec<String> {
     if let Ok(v) = std::env::var("SHAPECRAFT_PLUGIN_INDEX") {
-        return v.trim_end_matches('/').to_string();
+        return vec![v.trim_end_matches('/').to_string()];
     }
-    format!("https://github.com/{REPO}/releases/download/{}", release_tag(app_version))
+    let core = app_version.trim().trim_start_matches('v').split(['-', '+']).next().unwrap_or_default().to_string();
+    vec![
+        format!("https://github.com/{REPO}/releases/download/{}", release_tag(app_version)),
+        format!("https://github.com/{REPO}/releases/download/plugins-{core}"),
+    ]
 }
 
 /// The release tag of a version: plain from 0.14.22 (`v0.14.22`), with `-alpha` before (`v0.14.21-alpha`).
@@ -62,21 +73,23 @@ impl Index {
 
 /// Gets the list (a local folder when the base is a path).
 pub fn fetch(app_version: &str) -> Result<Index, String> {
-    let base = base_url(app_version);
-    let text = if base.starts_with("https://") {
-        let a = crate::net::parse(&base)?;
-        let ans = crate::net::fetch("GET", &format!("{base}/{INDEX}"), &[], Vec::new(), 30, &a.host)?;
-        // GitHub sends release files through a redirect to its file host.
-        let ans = follow(ans)?;
-        match ans.status {
-            200 => String::from_utf8(ans.body).map_err(|_| "the plugin list isn't text".to_string())?,
-            404 => return Err("no plugins are listed for this version yet".into()),
-            s => return Err(format!("GitHub answered {s}")),
-        }
-    } else {
-        std::fs::read_to_string(std::path::Path::new(&base).join(INDEX)).map_err(|e| format!("{base}: {e}"))?
-    };
-    Index::parse(&text)
+    for base in bases(app_version) {
+        let text = if base.starts_with("https://") {
+            let a = crate::net::parse(&base)?;
+            let ans = crate::net::fetch("GET", &format!("{base}/{INDEX}"), &[], Vec::new(), 30, &a.host)?;
+            // GitHub sends release files through a redirect to its file host.
+            let ans = follow(ans)?;
+            match ans.status {
+                200 => String::from_utf8(ans.body).map_err(|_| "the plugin list isn't text".to_string())?,
+                404 => continue,
+                s => return Err(format!("GitHub answered {s}")),
+            }
+        } else {
+            std::fs::read_to_string(std::path::Path::new(&base).join(INDEX)).map_err(|e| format!("{base}: {e}"))?
+        };
+        return Index::parse(&text);
+    }
+    Err("no plugins are listed for this version yet".into())
 }
 
 /// One redirect, only to GitHub's own hosts.
@@ -99,17 +112,25 @@ fn follow(ans: crate::net::Answer) -> Result<crate::net::Answer, String> {
 
 /// Downloads a listed package and checks it against the list's SHA-256.
 pub fn download(app_version: &str, e: &Entry) -> Result<crate::library::Package, String> {
-    let base = base_url(app_version);
-    let bytes = if base.starts_with("https://") {
+    let mut bytes = None;
+    let mut status = 404;
+    for base in bases(app_version) {
+        if !base.starts_with("https://") {
+            bytes = Some(std::fs::read(std::path::Path::new(&base).join(&e.file)).map_err(|err| err.to_string())?);
+            break;
+        }
         let a = crate::net::parse(&base)?;
         let ans = follow(crate::net::fetch("GET", &format!("{base}/{}", e.file), &[], Vec::new(), 300, &a.host)?)?;
-        if ans.status != 200 {
-            return Err(format!("the download failed (GitHub answered {})", ans.status));
+        status = ans.status;
+        if ans.status == 200 {
+            bytes = Some(ans.body);
+            break;
         }
-        ans.body
-    } else {
-        std::fs::read(std::path::Path::new(&base).join(&e.file)).map_err(|err| err.to_string())?
-    };
+        if ans.status != 404 {
+            break;
+        }
+    }
+    let bytes = bytes.ok_or_else(|| format!("the download failed (GitHub answered {status})"))?;
     let got = {
         use sha2::Digest;
         sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>()
@@ -126,7 +147,7 @@ pub fn download(app_version: &str, e: &Entry) -> Result<crate::library::Package,
 
 #[cfg(test)]
 mod tag_tests {
-    use super::release_tag;
+    use super::{bases, release_tag};
 
     #[test]
     fn plugin_lists_come_from_the_versions_own_release() {
@@ -135,5 +156,16 @@ mod tag_tests {
         assert_eq!(release_tag("0.14.22"), "v0.14.22");
         assert_eq!(release_tag("0.15.0"), "v0.15.0");
         assert_eq!(release_tag("1.0.0"), "v1.0.0");
+    }
+
+    #[test]
+    fn a_version_not_yet_released_finds_its_plugins_only_release() {
+        if std::env::var("SHAPECRAFT_PLUGIN_INDEX").is_ok() {
+            return;
+        }
+        let b = bases("0.15.0");
+        assert!(b[0].ends_with("/releases/download/v0.15.0") && b[1].ends_with("/releases/download/plugins-0.15.0"), "{b:?}");
+        // (The updater can't take that tag for a version.)
+        assert!(!b[1].rsplit('/').next().unwrap_or_default().starts_with('v'));
     }
 }

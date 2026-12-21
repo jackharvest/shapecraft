@@ -18,8 +18,13 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
   only while that tab is showing.
 - **Each store is a plugin**, so you only get the ones you want and only update those. Add them with + in the
   warehouse, or from Plugins. Plugin authors can make their own stores: see "Stores" in docs/plugins.md.
-- **glTF and GLB import**, including Draco-compressed files, with each mesh's color. Most museum and NASA models
-  come this way.
+- **glTF and GLB import**, including Draco- and meshopt-compressed files, with each mesh's color. Most museum and
+  NASA models come this way.
+- **FBX, Collada (.dae), PLY and 3DS import**, the kinds most model sites offer besides STL and OBJ. Each comes in
+  the right way up and at its size, with its parts' names and colors. PLY is common for 3D scans.
+- **Files ShapeCraft can't open yet** (Blender, 3ds Max, SketchUp, USDZ and a few others) show in the From Browser
+  and Folders tabs marked as such, instead of failing when clicked.
+- **The warehouse's tabs** scroll with an ordinary mouse wheel, and arrows at their edges show there are more.
 - **ZIP import.** Import a ZIP of models and ShapeCraft brings in every file of the best kind inside it (STEP
   before STL, and so on).
 ### Fixed

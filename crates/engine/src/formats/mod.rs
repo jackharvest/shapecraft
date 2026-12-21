@@ -1,24 +1,32 @@
-//! File formats written and read in Rust: mesh exports (OBJ, 3MF, GLB, FBX, VRML), mesh imports (STL, OBJ, 3MF) and 2D sketch
+//! File formats written and read in Rust: mesh exports (OBJ, 3MF, GLB, FBX, VRML), mesh imports (STL, OBJ, 3MF, glTF, FBX, Collada, PLY, 3DS) and 2D sketch
 //! imports (DXF, SVG). B-rep formats (STEP, IGES) go through the kernel.
 
+mod dae_in;
 mod fbx;
+mod fbx_in;
 pub(crate) mod glb_in;
 mod gltf_in;
 mod mesh_in;
 mod mesh_out;
+mod ply_in;
 mod sketch_in;
 mod sketch_out;
+mod tds_in;
 mod threemf;
 mod zip;
 
+pub use dae_in::read_dae;
 pub use fbx::{write_fbx, write_vrml};
+pub use fbx_in::read_fbx;
 pub use gltf_in::read_gltf;
 pub use mesh_in::{ObjGroup, obj_material_libraries, read_mtl_colors, read_obj, read_obj_groups, read_stl};
 pub use mesh_out::{
     BambuFilament, BambuProject, ExportBody, PrintGroups, write_3mf, write_3mf_print, write_glb, write_obj, write_stl_ascii, write_usdz,
 };
+pub use ply_in::read_ply;
 pub use sketch_in::{read_dxf, read_svg};
 pub use sketch_out::{SvgOptions, entity_in_frame, plane_to_plane, write_dwg, write_dxf, write_svg};
+pub use tds_in::read_3ds;
 pub use threemf::{Part, read_3mf};
 pub use zip::store as zip_store;
 

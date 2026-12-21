@@ -25,7 +25,7 @@ static OPENED_LATER: std::sync::OnceLock<fn() -> Vec<PathBuf>> = std::sync::Once
 /// The kinds of file ShapeCraft opens when the system hands it one (the same as Import takes).
 pub const OPENS: &[&str] = &[
     "shapr", "step", "stp", "x_t", "x_b", "sldprt", "prt", "par", "psm", "pwd", "jt", "iges", "igs", "stl", "obj", "3mf", "glb", "gltf",
-    "dxf", "svg",
+    "fbx", "dae", "ply", "3ds", "dxf", "svg",
 ];
 
 /// Files to open once the window is up.
@@ -1115,7 +1115,7 @@ impl ShapeCraftApp {
                 "All Supported Files",
                 &[
                     "shapr", "step", "stp", "x_t", "x_b", "sldprt", "SLDPRT", "prt", "par", "psm", "pwd", "jt", "iges", "igs", "stl",
-                    "obj", "3mf", "3MF", "glb", "gltf", "dxf", "svg", "zip",
+                    "obj", "3mf", "3MF", "glb", "gltf", "fbx", "FBX", "dae", "DAE", "ply", "3ds", "3DS", "dxf", "svg", "zip",
                 ],
             ),
             (".shapr project", &["shapr"]),
@@ -1126,7 +1126,10 @@ impl ShapeCraftApp {
             ("Solid Edge part", &["par", "psm", "pwd"]),
             ("JT", &["jt"]),
             ("IGES", &["iges", "igs"]),
-            ("Meshes (STL, OBJ, 3MF, glTF)", &["stl", "obj", "3mf", "3MF", "glb", "gltf"]),
+            (
+                "Meshes (STL, OBJ, 3MF, glTF, FBX, Collada, PLY, 3DS)",
+                &["stl", "obj", "3mf", "3MF", "glb", "gltf", "fbx", "FBX", "dae", "DAE", "ply", "3ds", "3DS"],
+            ),
             ("2D (DXF, SVG)", &["dxf", "svg"]),
             ("ZIP of models", &["zip"]),
         ];

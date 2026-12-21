@@ -26,8 +26,14 @@ use crate::icons::{self, Icon};
 use crate::theme::{self, Tokens, radius};
 
 /// Files the warehouse can bring in (what Import File takes, minus projects and drawings).
-pub const KINDS: &[&str] =
-    &["step", "stp", "x_t", "x_b", "sldprt", "iges", "igs", "stl", "obj", "3mf", "glb", "gltf", "zip", "prt", "par", "jt"];
+pub const KINDS: &[&str] = &[
+    "step", "stp", "x_t", "x_b", "sldprt", "iges", "igs", "stl", "obj", "3mf", "glb", "gltf", "zip", "prt", "par", "jt", "fbx", "dae",
+    "ply", "3ds",
+];
+
+/// 3D files the stores' sites offer that ShapeCraft can't open yet: shown, but marked, so nothing is clicked in vain.
+const NOT_YET: &[&str] =
+    &["blend", "max", "c4d", "ma", "mb", "skp", "usdz", "usd", "usda", "usdc", "lwo", "ipt", "iam", "catpart", "catproduct", "f3d", "3dm"];
 
 const LIBRARY: &str = "library";
 const FOLDERS: &str = "folders";
@@ -86,6 +92,9 @@ struct State {
     menu: Option<(String, egui::Pos2, f64)>,
     /// The tab last scrolled into sight.
     shown_tab: String,
+    /// The tab strip's scroll, and where an arrow asked it to go.
+    tab_off: f32,
+    tab_to: Option<f32>,
 }
 
 #[derive(Default)]
@@ -279,7 +288,7 @@ impl State {
                     continue;
                 }
                 let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
-                if !KINDS.contains(&ext.as_str()) {
+                if !KINDS.contains(&ext.as_str()) && !NOT_YET.contains(&ext.as_str()) {
                     continue;
                 }
                 let modified =
@@ -468,6 +477,11 @@ struct Card {
 }
 
 impl Card {
+    /// Whether ShapeCraft can bring it in (a kind on the to-do list can't).
+    fn opens(&self) -> bool {
+        !NOT_YET.contains(&self.format.as_str())
+    }
+
     /// The name its folder gets: the store's title for a store or library model, the file's own name otherwise.
     fn store_title(&self) -> String {
         if self.entry.is_some() || self.remote.is_some() { self.title.clone() } else { String::new() }
@@ -551,47 +565,71 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
     let strip = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + 34.0), pos2(r.right() - 8.0, r.top() + 60.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(strip));
     child.set_clip_rect(strip);
-    egui::ScrollArea::horizontal().id_salt("wh-tabs").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
-        &mut child,
-        |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                for (key, name) in
-                    tabs.iter().map(|(k, n)| (k.clone(), n.clone())).chain(std::iter::once(("+".to_string(), "+".to_string())))
-                {
-                    let on = key == ws.settings.warehouse_tab;
-                    let font = theme::strong(11.5);
-                    let g = ui.painter().layout_no_wrap(name.clone(), font.clone(), Color32::WHITE);
-                    let (cell, resp) = ui.allocate_exact_size(vec2(g.size().x + 18.0, 24.0), Sense::click());
-                    let lit = crate::motion::lit(ui.ctx(), resp.id, resp.hovered());
-                    let fill = if on { Tokens::button_active() } else { Tokens::button().lerp_to_gamma(Tokens::button_hover(), lit) };
-                    ui.painter().rect_filled(cell, radius(12), fill);
-                    ui.painter().text(
-                        cell.center(),
-                        Align2::CENTER_CENTER,
-                        &name,
-                        font,
-                        if on { Tokens::text_strong() } else { Tokens::text_dim() },
-                    );
-                    let resp = if key == "+" { resp.on_hover_text(crate::i18n::tr("Add stores")) } else { resp };
-                    // The tab picked stays in sight (picked from the menu bar, or the first time).
-                    if on && with(|s| std::mem::replace(&mut s.shown_tab, key.clone()) != key) {
-                        resp.scroll_to_me(Some(egui::Align::Center));
-                    }
-                    if resp.clicked() {
-                        if key == "+" {
-                            crate::plugins::open_browse();
-                        } else {
-                            ws.settings.warehouse_tab = key;
-                        }
+    // An ordinary mouse wheel turns the strip too (it only scrolls up and down), and the arrows page it.
+    let wheel = if ui.rect_contains_pointer(strip) {
+        ui.input_mut(|i| {
+            let d = i.smooth_scroll_delta;
+            if d.y.abs() > d.x.abs() {
+                i.smooth_scroll_delta.y = 0.0;
+                d.y
+            } else {
+                0.0
+            }
+        })
+    } else {
+        0.0
+    };
+    let (off, to) = with(|s| (s.tab_off, s.tab_to.take()));
+    let mut area =
+        egui::ScrollArea::horizontal().id_salt("wh-tabs").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+    if let Some(x) = to.or((wheel != 0.0).then_some(off - wheel)) {
+        area = area.horizontal_scroll_offset(x.max(0.0));
+    }
+    let out = area.show(&mut child, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            for (key, name) in tabs.iter().map(|(k, n)| (k.clone(), n.clone())).chain(std::iter::once(("+".to_string(), "+".to_string()))) {
+                let on = key == ws.settings.warehouse_tab;
+                let font = theme::strong(11.5);
+                let g = ui.painter().layout_no_wrap(name.clone(), font.clone(), Color32::WHITE);
+                let (cell, resp) = ui.allocate_exact_size(vec2(g.size().x + 18.0, 24.0), Sense::click());
+                let lit = crate::motion::lit(ui.ctx(), resp.id, resp.hovered());
+                let fill = if on { Tokens::button_active() } else { Tokens::button().lerp_to_gamma(Tokens::button_hover(), lit) };
+                ui.painter().rect_filled(cell, radius(12), fill);
+                ui.painter().text(
+                    cell.center(),
+                    Align2::CENTER_CENTER,
+                    &name,
+                    font,
+                    if on { Tokens::text_strong() } else { Tokens::text_dim() },
+                );
+                let resp = if key == "+" { resp.on_hover_text(crate::i18n::tr("Add stores")) } else { resp };
+                // The tab picked stays in sight (picked from the menu bar, or the first time).
+                if on && with(|s| std::mem::replace(&mut s.shown_tab, key.clone()) != key) {
+                    resp.scroll_to_me(Some(egui::Align::Center));
+                }
+                if resp.clicked() {
+                    if key == "+" {
+                        crate::plugins::open_browse();
+                    } else {
+                        ws.settings.warehouse_tab = key;
                     }
                 }
-            });
-        },
-    );
+            }
+        });
+    });
 
-    // More tabs past the edges fade out there.
-    for (x0, x1) in [(strip.right() - 28.0, strip.right()), (strip.left(), strip.left() + 24.0)] {
+    let (off, seen, all) = (out.state.clamped_offset().x, out.inner_rect.width(), out.content_size.x);
+    with(|s| s.tab_off = off);
+    let more_left = off > 1.0;
+    let more_right = off + seen < all - 1.0;
+
+    // More tabs past the edges fade out there, under an arrow that pages to them.
+    for (x0, x1) in [(strip.right() - 40.0, strip.right()), (strip.left(), strip.left() + 36.0)] {
+        let right = x0 > strip.center().x;
+        if !(if right { more_right } else { more_left }) {
+            continue;
+        }
         let fade = Rect::from_min_max(pos2(x0, strip.top()), pos2(x1, strip.bottom()));
         let mut mesh = egui::Mesh::default();
         let (a, b) = if x0 > strip.center().x { (Color32::TRANSPARENT, Tokens::panel()) } else { (Tokens::panel(), Color32::TRANSPARENT) };
@@ -602,6 +640,17 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
         p.add(mesh);
+        let c = pos2(if right { strip.right() - 11.0 } else { strip.left() + 11.0 }, strip.top() + 12.0);
+        let hit = ui.interact(Rect::from_center_size(c, vec2(22.0, 24.0)), ui.scope_id().with(("wh-tab-arrow", right)), Sense::click());
+        let lit = crate::motion::lit(ui.ctx(), hit.id, hit.hovered());
+        p.circle_filled(c, 10.0, Tokens::button().lerp_to_gamma(Tokens::button_hover(), lit));
+        let (dx, col) = (if right { 1.5 } else { -1.5 }, Tokens::text_strong());
+        p.line_segment([c + vec2(-dx, -4.0), c + vec2(dx, 0.0)], Stroke::new(1.6, col));
+        p.line_segment([c + vec2(dx, 0.0), c + vec2(-dx, 4.0)], Stroke::new(1.6, col));
+        if hit.clicked() {
+            let page = (seen - 60.0).max(60.0);
+            with(|s| s.tab_to = Some(if right { (off + page).min(all - seen) } else { (off - page).max(0.0) }));
+        }
     }
     let tab = ws.settings.warehouse_tab.clone();
     let store = stores.iter().find(|m| m.id == tab).cloned();
@@ -929,7 +978,7 @@ fn file_card(f: &Found, fresh: bool) -> Card {
         entry: None,
         thumb: None,
         progress: None,
-        error: None,
+        error: NOT_YET.contains(&f.ext.as_str()).then(|| crate::i18n::tr("ShapeCraft can't open .{} files yet").replacen("{}", &f.ext, 1)),
         fresh,
         page: String::new(),
         credit: f.path.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -1209,7 +1258,7 @@ fn grid_of(ws: &mut Workspace, ui: &mut Ui, area: Rect, cards: &[Card], acts: &m
             // A longer look on hover: who made it and its license.
             let resp = if c.credit.is_empty() { resp } else { resp.on_hover_text(format!("{}\n{}", c.title, c.credit)) };
             // Click: bring it in (downloading first). Drag: drop it on the view where it goes.
-            if resp.clicked() {
+            if resp.clicked() && c.opens() {
                 match (&c.file, &c.remote, c.progress) {
                     (Some(f), ..) => acts.push(Act::Insert(f.clone(), c.units.clone(), c.entry.clone(), None, c.store_title())),
                     (None, Some((m, item)), None) => acts.push(Act::Fetch(Box::new(m.clone()), item.clone(), Some(None))),
@@ -1220,7 +1269,7 @@ fn grid_of(ws: &mut Workspace, ui: &mut Ui, area: Rect, cards: &[Card], acts: &m
             if resp.secondary_clicked() {
                 with(|s| s.menu = resp.interact_pointer_pos().map(|at| (c.key.clone(), at, ws.now)));
             }
-            if resp.drag_started() {
+            if resp.drag_started() && c.opens() {
                 match (&c.file, &c.remote) {
                     (Some(f), _) => {
                         ws.warehouse_drag =
@@ -1316,7 +1365,7 @@ fn card_menu(ws: &mut Workspace, ui: &mut Ui, cards: &[Card], acts: &mut Vec<Act
         rows.push((label, None, on));
         what.push(w);
     };
-    add(if c.file.is_some() { "Insert" } else { "Download and Insert" }, c.progress.is_none(), 0);
+    add(if c.file.is_some() { "Insert" } else { "Download and Insert" }, c.progress.is_none() && c.opens(), 0);
     if c.remote.is_some() && c.file.is_none() {
         add("Download", c.progress.is_none(), 1);
     }

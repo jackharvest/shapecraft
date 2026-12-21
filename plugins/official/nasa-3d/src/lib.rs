@@ -81,7 +81,7 @@ fn search(v: &Values) -> Result<String, String> {
                 "thumbnail": picture(&m.folder).unwrap_or_default(),
                 "formats": [if m.printable { "stl" } else { "glb" }],
                 "page": format!("https://github.com/nasa/NASA-3D-Resources/tree/master/{}", m.folder.split('/').map(encode).collect::<Vec<_>>().join("/")),
-                "detail": format!("{}{:.1} MB", if m.printable { "Printable · " } else { "" }, m.size as f64 / 1_048_576.0),
+                "detail": format!("{}{}", if m.printable { "Printable · " } else { "" }, size_text(m.size)),
             })
         })
         .collect();
@@ -129,3 +129,8 @@ impl Guest for Nasa {
 }
 
 shapecraft_plugin::export!(Nasa with_types_in shapecraft_plugin::bindings);
+
+/// "2.1 MB", or "48 KB" under a tenth of a megabyte.
+fn size_text(b: u64) -> String {
+    if b < 104_858 { format!("{} KB", (b / 1024).max(1)) } else { format!("{:.1} MB", b as f64 / 1_048_576.0) }
+}

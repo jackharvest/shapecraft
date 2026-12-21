@@ -16,17 +16,22 @@ const MOST_DEPTH: usize = 64;
 
 /// Reads a `.glb` or `.gltf`; `dir` is where a `.gltf`'s separate buffers are.
 pub fn read_gltf(bytes: &[u8], dir: Option<&Path>) -> Result<Vec<Part>, String> {
-    let (doc, glb_bin) = if bytes.get(..4) == Some(b"glTF") { split_glb(bytes)? } else { (parse_json(bytes)?, Vec::new()) };
+    let (mut doc, glb_bin) = if bytes.get(..4) == Some(b"glTF") { split_glb(bytes)? } else { (parse_json(bytes)?, Vec::new()) };
+    let mut buffers: Vec<Vec<u8>> = doc["buffers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, b)| {
+            // A meshopt file's fallback buffer may hold nothing: its views are unpacked from the compressed ones.
+            let fallback = ["EXT_meshopt_compression", "KHR_meshopt_compression"]
+                .iter()
+                .any(|e| b["extensions"][e]["fallback"].as_bool() == Some(true));
+            if fallback && b["uri"].is_null() && i > 0 { Ok(Vec::new()) } else { buffer(b, i, &glb_bin, dir) }
+        })
+        .collect::<Result<_, _>>()?;
+    unpack_meshopt(&mut doc, &mut buffers)?;
     let used = |list: &str| doc[list].as_array().into_iter().flatten();
-    for ext in doc["extensionsRequired"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        if ext == "EXT_meshopt_compression" || ext == "KHR_meshopt_compression" {
-            return Err(
-                "this glTF file's meshes are compressed with meshopt, which ShapeCraft can't read yet: pick an uncompressed download"
-                    .into(),
-            );
-        }
-    }
-    let buffers: Vec<Vec<u8>> = used("buffers").enumerate().map(|(i, b)| buffer(b, i, &glb_bin, dir)).collect::<Result<_, _>>()?;
     let reader = Reader { doc: &doc, buffers: &buffers };
     let scene = doc["scene"].as_u64().unwrap_or(0) as usize;
     let roots: Vec<usize> = match doc["scenes"].get(scene).and_then(|s| s["nodes"].as_array()) {
@@ -66,6 +71,84 @@ pub fn read_gltf(bytes: &[u8], dir: Option<&Path>) -> Result<Vec<Part>, String> 
         return Err("the glTF file has no triangle meshes in it".into());
     }
     Ok(parts)
+}
+
+/// Unpacks every meshopt-compressed buffer view (EXT/KHR_meshopt_compression) into a buffer of its own and points
+/// the view at it, so the rest of the reader sees plain data.
+fn unpack_meshopt(doc: &mut Value, buffers: &mut Vec<Vec<u8>>) -> Result<(), String> {
+    let bad = || "the glTF file's meshopt-compressed data is damaged".to_string();
+    let n = doc["bufferViews"].as_array().map_or(0, Vec::len);
+    for v in 0..n {
+        let view = &doc["bufferViews"][v];
+        let Some(ext) =
+            ["EXT_meshopt_compression", "KHR_meshopt_compression"].iter().map(|e| &view["extensions"][e]).find(|e| e.is_object())
+        else {
+            continue;
+        };
+        let buf = buffers.get(ext["buffer"].as_u64().ok_or_else(bad)? as usize).ok_or_else(bad)?;
+        let start = ext["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let len = ext["byteLength"].as_u64().ok_or_else(bad)? as usize;
+        let src = buf.get(start..start.checked_add(len).ok_or_else(bad)?).ok_or_else(bad)?;
+        let stride = ext["byteStride"].as_u64().ok_or_else(bad)? as usize;
+        let count = ext["count"].as_u64().ok_or_else(bad)? as usize;
+        if stride == 0 || stride > 256 || count.checked_mul(stride).is_none_or(|b| b > 1 << 31) {
+            return Err(bad());
+        }
+        let mode = ext["mode"].as_str().unwrap_or("ATTRIBUTES").to_string();
+        let filter = ext["filter"].as_str().unwrap_or("NONE").to_string();
+        // (A damaged stream must not take the app down with it.)
+        let out = std::panic::catch_unwind(|| meshopt_decode(src, &mode, stride, count)).ok().flatten().ok_or_else(bad)?;
+        let mut out = out;
+        if filter == "EXPONENTIAL" {
+            // Each 32-bit value: a 24-bit signed mantissa and an 8-bit signed exponent.
+            for w in out.as_chunks_mut::<4>().0 {
+                let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                let (m, e) = (((v << 8) as i32) >> 8, (v as i32) >> 24);
+                let f = (m as f32) * 2f32.powi(e);
+                w.copy_from_slice(&f.to_le_bytes());
+            }
+        }
+        buffers.push(out);
+        let at = buffers.len() - 1;
+        let view = &mut doc["bufferViews"][v];
+        view["buffer"] = Value::from(at);
+        view["byteOffset"] = Value::from(0);
+        view["byteLength"] = Value::from(count * stride);
+        if mode == "ATTRIBUTES" {
+            view["byteStride"] = Value::from(stride);
+        }
+    }
+    Ok(())
+}
+
+fn meshopt_decode(src: &[u8], mode: &str, stride: usize, count: usize) -> Option<Vec<u8>> {
+    use meshopt_rs::{index, vertex};
+    match mode {
+        "TRIANGLES" | "INDICES" => {
+            let mut idx = vec![0u32; count];
+            if mode == "TRIANGLES" {
+                index::buffer::decode_index_buffer(&mut idx, src).ok()?;
+            } else {
+                index::sequence::decode_index_sequence(&mut idx, src).ok()?;
+            }
+            Some(match stride {
+                2 => idx.iter().flat_map(|i| (*i as u16).to_le_bytes()).collect(),
+                4 => idx.iter().flat_map(|i| i.to_le_bytes()).collect(),
+                _ => return None,
+            })
+        }
+        _ => {
+            fn rows<const N: usize>(src: &[u8], count: usize) -> Option<Vec<u8>> {
+                let mut out = vec![[0u8; N]; count];
+                vertex::buffer::decode_vertex_buffer(&mut out, src).ok()?;
+                Some(out.into_iter().flatten().collect())
+            }
+            macro_rules! strides { ($($n:literal)*) => { match stride { $($n => rows::<$n>(src, count),)* _ => None } } }
+            strides!(4 8 12 16 20 24 28 32 36 40 44 48 52 56 60 64 68 72 76 80 84 88 92 96 100 104 108 112 116 120 124 128
+                132 136 140 144 148 152 156 160 164 168 172 176 180 184 188 192 196 200 204 208 212 216 220 224 228 232 236 240
+                244 248 252 256)
+        }
+    }
 }
 
 fn parse_json(bytes: &[u8]) -> Result<Value, String> {
@@ -418,11 +501,23 @@ mod tests {
 
     #[test]
     fn compressed_and_broken_files_say_why() {
-        let draco = r#"{"asset":{"version":"2.0"},"extensionsRequired":["EXT_meshopt_compression"]}"#;
-        assert!(read_gltf(draco.as_bytes(), None).is_err_and(|e| e.contains("compressed")));
+        let bad_meshopt = r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],"bufferViews":[{"buffer":0,"byteLength":12,
+            "extensions":{"EXT_meshopt_compression":{"buffer":0,"byteLength":4,"byteStride":12,"count":1}}}]}"#;
+        assert!(read_gltf(bad_meshopt.as_bytes(), None).is_err_and(|e| e.contains("meshopt")));
         assert!(read_gltf(b"{not json", None).is_err());
         let outside = r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"../secret.bin","byteLength":4}]}"#;
         assert!(read_gltf(outside.as_bytes(), Some(Path::new("/tmp"))).is_err_and(|e| e.contains("outside")));
         assert!(read_gltf(br#"{"asset":{"version":"2.0"}}"#, None).is_err_and(|e| e.contains("no triangle")));
+    }
+
+    #[test]
+    fn a_meshopt_compressed_box_reads_like_the_plain_one() -> Result<(), String> {
+        // The Khronos sample box (CC BY 4.0), packed with meshopt (attributes, indices, exponential filter).
+        let parts = read_gltf(include_bytes!("testdata/box-meshopt.glb"), None)?;
+        let pts: Vec<DVec3> = parts.iter().flat_map(|p| p.points.iter().copied()).collect();
+        let (lo, hi) = pts.iter().fold((DVec3::MAX, DVec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        assert_eq!(parts.iter().map(|p| p.triangles.len()).sum::<usize>(), 12);
+        assert!(((hi - lo) - DVec3::splat(1000.0)).abs().max_element() < 1.0, "{lo} {hi}");
+        Ok(())
     }
 }

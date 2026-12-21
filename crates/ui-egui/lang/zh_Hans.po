@@ -9483,3 +9483,11 @@ msgstr "搜索 {}"
 #: crates/ui-egui/src/workspace/warehouse.rs
 msgid "{#} in your library"
 msgstr "资源库中有 {#} 个"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "ShapeCraft can't open .{} files yet"
+msgstr "ShapeCraft 暂时无法打开 .{} 文件"
+
+#: crates/ui-egui/src/app.rs
+msgid "Meshes (STL, OBJ, 3MF, glTF, FBX, Collada, PLY, 3DS)"
+msgstr "网格 (STL, OBJ, 3MF, glTF, FBX, Collada, PLY, 3DS)"

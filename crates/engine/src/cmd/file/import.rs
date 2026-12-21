@@ -414,6 +414,18 @@ fn import_any(s: &mut Session, p: &Params) -> Result<Value> {
             mesh_parts(s, &path, parts)
         }
         "zip" => import_zip(s, p, &path),
+        "fbx" | "dae" | "ply" | "3ds" => {
+            s.stage("Reading the file…", 0);
+            let bytes = read_capped(&path)?;
+            let parts = match ext.as_str() {
+                "fbx" => formats::read_fbx(&bytes),
+                "dae" => formats::read_dae(&bytes),
+                "ply" => formats::read_ply(&bytes),
+                _ => formats::read_3ds(&bytes),
+            }
+            .map_err(bad)?;
+            mesh_parts(s, &path, parts)
+        }
         "3mf" => {
             s.stage("Reading the 3MF file…", 0);
             let bytes = read_capped(&path)?;
@@ -681,13 +693,26 @@ fn file_folder(s: &mut Session, path: &std::path::Path, items: &[shapecraft_doc:
 
 const KNOWN_IMPORTS: &[&str] = &[
     "step", "stp", "shapr", "x_t", "x_b", "xmt_txt", "xmt_bin", "sldprt", "prt", "par", "psm", "pwd", "jt", "iges", "igs", "stl", "obj",
-    "3mf", "dxf", "svg", "glb", "gltf", "zip",
+    "3mf", "dxf", "svg", "glb", "gltf", "zip", "fbx", "dae", "ply", "3ds",
 ];
 
 /// What's taken from a ZIP, best first: one kind only (all files of the best kind inside, as a download of an
 /// assembly's parts holds them), so a STEP part with an STL copy of it beside it comes in once.
-const ZIP_ORDER: &[&[&str]] =
-    &[&["step", "stp"], &["x_t", "x_b"], &["sldprt"], &["iges", "igs"], &["3mf"], &["glb", "gltf"], &["obj"], &["stl"], &["dxf", "svg"]];
+const ZIP_ORDER: &[&[&str]] = &[
+    &["step", "stp"],
+    &["x_t", "x_b"],
+    &["sldprt"],
+    &["iges", "igs"],
+    &["3mf"],
+    &["glb", "gltf"],
+    &["fbx"],
+    &["dae"],
+    &["obj"],
+    &["3ds"],
+    &["ply"],
+    &["stl"],
+    &["dxf", "svg"],
+];
 
 /// Most files taken from one ZIP, and most bytes unpacked from it.
 const ZIP_MOST_FILES: usize = 200;

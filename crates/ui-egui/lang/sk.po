@@ -9483,3 +9483,11 @@ msgstr "Hľadať v {}"
 #: crates/ui-egui/src/workspace/warehouse.rs
 msgid "{#} in your library"
 msgstr "V knižnici: {#}"
+
+#: crates/ui-egui/src/workspace/warehouse.rs
+msgid "ShapeCraft can't open .{} files yet"
+msgstr "ShapeCraft zatiaľ nevie otvoriť súbory .{}"
+
+#: crates/ui-egui/src/app.rs
+msgid "Meshes (STL, OBJ, 3MF, glTF, FBX, Collada, PLY, 3DS)"
+msgstr "Siete (STL, OBJ, 3MF, glTF, FBX, Collada, PLY, 3DS)"

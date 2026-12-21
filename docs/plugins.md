@@ -206,8 +206,8 @@ The app calls `run` with two actions:
   numbers aren't in their format's usual unit, what they're in (`mm`, `cm`, `m`, `in` or `ft`). `title`,
   `author`, `license` and `page` may come too; they're kept with the model.
 
-ShapeCraft imports STEP, Parasolid, IGES, SolidWorks parts, STL, OBJ, 3MF, glTF/GLB (Draco too) and ZIPs of
-them. The stores in `plugins/official/` (Poly Haven, Smithsonian, NASA, and five browser stores) are examples.
+ShapeCraft imports STEP, Parasolid, IGES, SolidWorks parts, STL, OBJ, 3MF, glTF/GLB (Draco and meshopt too), FBX,
+Collada (`.dae`), PLY, 3DS and ZIPs of them. The stores in `plugins/official/` (Poly Haven, Smithsonian, NASA, and five browser stores) are examples.
 
 ## Permissions
 
