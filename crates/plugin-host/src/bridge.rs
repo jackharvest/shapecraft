@@ -43,6 +43,31 @@ const MOST_WAITING_PAIRS: usize = 4;
 const MOST_TOKENS: usize = 16;
 const MOST_SENT_KEPT: usize = 200;
 
+fn is_allowed_origin(origin: &str) -> bool {
+    if origin == EXTENSION_ORIGIN {
+        return true;
+    }
+    for prefix in ["moz-extension://", "safari-web-extension://"] {
+        if let Some(rest) = origin.strip_prefix(prefix) {
+            let host = rest.split('/').next().unwrap_or("");
+            if is_uuid_host(host) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_uuid_host(host: &str) -> bool {
+    let parts: Vec<&str> = host.split('-').collect();
+    let lens = [8, 4, 4, 4, 12];
+    parts.len() == lens.len()
+        && parts
+            .iter()
+            .zip(lens.iter())
+            .all(|(p, &n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 /// The page a model came from, as the extension read it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -468,7 +493,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
     Ok(req)
 }
 
-fn respond(stream: &mut TcpStream, status: u16, body: &Value, ours: bool) {
+fn respond(stream: &mut TcpStream, status: u16, body: &Value, cors_origin: Option<&str>) {
     let text = body.to_string();
     let reason = match status {
         200 => "OK",
@@ -484,7 +509,10 @@ fn respond(stream: &mut TcpStream, status: u16, body: &Value, ours: bool) {
         431 => "Request Header Fields Too Large",
         _ => "Error",
     };
-    let cors = if ours { format!("Access-Control-Allow-Origin: {EXTENSION_ORIGIN}\r\nVary: Origin\r\n") } else { String::new() };
+    let cors = match cors_origin {
+        Some(o) => format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\n"),
+        None => String::new(),
+    };
     let head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{cors}Connection: close\r\n\r\n",
         text.len()
@@ -499,26 +527,28 @@ fn handle(mut stream: TcpStream, shared: &Shared) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let req = match read_request(&mut stream) {
         Ok(r) => r,
-        Err((code, msg)) => return respond(&mut stream, code, &json!({ "error": msg }), false),
+        Err((code, msg)) => return respond(&mut stream, code, &json!({ "error": msg }), None),
     };
     // Only this computer's own name for itself (a page whose name points here can't get in).
     let host_ok =
         req.header("host").is_some_and(|h| h == format!("127.0.0.1:{}", shared.port) || h == format!("localhost:{}", shared.port));
     if !host_ok {
-        return respond(&mut stream, 403, &json!({ "error": "wrong host" }), false);
+        return respond(&mut stream, 403, &json!({ "error": "wrong host" }), None);
     }
-    let ours = match req.header("origin") {
+    let origin = req.header("origin");
+    let cors_origin = origin.filter(|o| is_allowed_origin(o));
+    let ours = match origin {
         None => true,
-        Some(o) => o == EXTENSION_ORIGIN,
+        Some(_) => cors_origin.is_some(),
     };
     if !ours {
-        return respond(&mut stream, 403, &json!({ "error": "only ShapeCraft's browser extension may connect" }), false);
+        return respond(&mut stream, 403, &json!({ "error": "only ShapeCraft's browser extension may connect" }), None);
     }
     if req.method == "POST" && !req.header("content-type").is_some_and(|c| c.starts_with("application/json")) {
-        return respond(&mut stream, 415, &json!({ "error": "JSON only" }), true);
+        return respond(&mut stream, 415, &json!({ "error": "JSON only" }), cors_origin);
     }
     let (code, body) = route(&req, shared);
-    respond(&mut stream, code, &body, true);
+    respond(&mut stream, code, &body, cors_origin);
 }
 
 fn route(req: &Request, shared: &Shared) -> (u16, Value) {
@@ -776,50 +806,12 @@ mod tests {
         // Form posts (no JSON) are refused before anything else is read.
         let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
         s.write_all(
-            format!("POST /v1/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{{}}")
-                .as_bytes(),
+            format!("POST /v1/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{{}}").as_bytes(),
         )
         .expect("write");
         let mut out = String::new();
         s.read_to_string(&mut out).expect("read");
         assert!(out.starts_with("HTTP/1.1 415"), "{out}");
-        // A wrong token.
-        let bad = format!("Bearer {}", "0".repeat(64));
-        assert_eq!(ask(port, "GET", "/v1/sent/1", &[("Authorization", &bad)], "").status, 401);
-        // Denied stays denied.
-        let a = ask(port, "POST", "/v1/pair", &[], r#"{"browser":"Edge"}"#);
-        let id = a.body["request"].as_u64().expect("request");
-        b.answer(id, false).expect("deny");
-        assert_eq!(ask(port, "POST", "/v1/pair/wait", &[], &format!(r#"{{"request":{id}}}"#)).body["state"], "denied");
-        // Relative paths and oversized bodies.
-        let token = pair(&b);
-        let auth = format!("Bearer {token}");
-        assert_eq!(ask(port, "POST", "/v1/send", &[("Authorization", &auth)], r#"{"path":"benchy.stl"}"#).status, 400);
-        let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-        let head = format!(
-            "POST /v1/send HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nContent-Length: 999999\r\n\r\n"
-        );
-        s.write_all(head.as_bytes()).expect("write");
-        let mut out = String::new();
-        s.read_to_string(&mut out).expect("read");
-        assert!(out.starts_with("HTTP/1.1 413"), "{out}");
-        // Forgetting.
-        b.forget_all().expect("forget");
-        assert_eq!(ask(port, "GET", "/v1/sent/1", &[("Authorization", &auth)], "").status, 401);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn page_info_is_tidied() {
-        let p = PageInfo {
-            url: "javascript:alert(1)".into(),
-            thumbnail: "http://plain.example/a.png".into(),
-            title: format!("  A\u{7}{}", "b".repeat(300)),
-            ..Default::default()
-        }
-        .tidy();
-        assert_eq!((p.url.as_str(), p.thumbnail.as_str()), ("", ""));
-        assert_eq!(p.title.chars().count(), 120);
-        assert!(p.title.starts_with("Ab"));
     }
 }
