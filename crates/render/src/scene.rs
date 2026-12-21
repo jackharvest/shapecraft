@@ -56,6 +56,8 @@ pub struct PlaneTile {
 
 /// Sketch elements the constraints fully define (measured s14-145).
 const DEFINED: Rgba = Rgba::hex(0x2ecd05);
+/// A line held on a body's side, and its ends.
+const LINKED: Rgba = Rgba::hex(0xb266ff);
 
 /// Transient geometry drawn by an active tool (rubber bands, previews, handles).
 #[derive(Clone, Debug)]
@@ -211,6 +213,8 @@ pub struct SceneInput<'a> {
     pub drawn: &'a [Pick],
     /// For the sketch being edited: which of its elements the constraints pin down (drawn green, s14-145).
     pub defined: &'a [bool],
+    /// For the sketch being edited: which of its elements are lines held on a body's side (drawn purple).
+    pub linked: &'a [bool],
     /// `selection` is what a box being dragged would take, not what's picked: regions show it fainter.
     pub boxing: bool,
     /// The sketch being edited shows its curves alone, no fills or points (Trim and Extend).
@@ -686,17 +690,26 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
     for (i, e) in sketch.entities.iter().enumerate() {
         let pick = Pick::SketchEntity { sketch: sketch.id, entity: i as u32 };
         let selected = scene.selection.contains(&pick);
+        let linked = scene.linked.get(i).copied().unwrap_or(false);
         // Picked sketch elements are orange; just drawn ones stay blue (with an orange center point), as observed.
         let color = if selected && !scene.drawn.contains(&pick) {
             c.sketch_selected
         } else if scene.hover == Some(pick) || scene.hover == Some(Pick::Sketch { sketch: sketch.id }) {
             c.sketch_hover
+        } else if active && linked {
+            LINKED
         } else if active && scene.defined.get(i).copied().unwrap_or(false) {
             DEFINED
         } else {
             c.sketch_line
         };
-        let point_color = if active && scene.defined.get(i).copied().unwrap_or(false) { DEFINED } else { c.sketch_point };
+        let point_color = if active && linked {
+            LINKED
+        } else if active && scene.defined.get(i).copied().unwrap_or(false) {
+            DEFINED
+        } else {
+            c.sketch_point
+        };
         // A locked point keeps its shape and turns green.
         let locked_color = |index: usize, color: Rgba| {
             if shapecraft_doc::constraints::locked_at(
@@ -1238,6 +1251,7 @@ mod tests {
             tints: &[],
             drawn: &[],
             defined: &[],
+            linked: &[],
             boxing: false,
             bare: false,
         }
@@ -1289,6 +1303,28 @@ mod tests {
 
     fn built_of(scene: &SceneInput) -> Built {
         build(scene, &Camera::standard(crate::StandardView::Top, DVec3::ZERO, 50.0), DVec2::new(800.0, 600.0))
+    }
+
+    /// A line held on a body's side is purple, ends and all, also when nothing about it can move; picked, it is orange.
+    #[test]
+    fn a_linked_line_is_purple() {
+        let (a, b) = (DVec2::new(0.0, 0.0), DVec2::new(10.0, 0.0));
+        let (doc, id) = locked_doc(&[(a, b)], &[]);
+        let c = SceneColors::default();
+        let line = |built: &Built| -> Vec<Rgba> {
+            let on = |p: DVec3| p.y.abs() < 1e-9 && p.z.abs() < 1e-9 && (-1e-9..=10.0 + 1e-9).contains(&p.x);
+            built.segments.iter().filter(|s| on(s.a) && on(s.b)).map(|s| s.color).collect()
+        };
+        for defined in [false, true] {
+            let built = built_of(&SceneInput { defined: &[defined], linked: &[true], ..scene_of(&doc, id, &[]) });
+            assert_eq!(line(&built), [LINKED], "{defined}");
+            for end in [a, b] {
+                assert!(dots_at(&built, end).iter().all(|d| d.color == LINKED || d.color == c.background), "{defined}");
+            }
+        }
+        let picked = [Pick::SketchEntity { sketch: id, entity: 0 }];
+        let built = built_of(&SceneInput { linked: &[true], ..scene_of(&doc, id, &picked) });
+        assert_eq!(line(&built), [c.sketch_selected]);
     }
 
     #[test]

@@ -165,6 +165,7 @@ fn plain_scene(s: &Session) -> SceneInput<'_> {
         tints: &[],
         drawn: &[],
         defined: &[],
+        linked: &[],
         boxing: false,
         bare: false,
     }

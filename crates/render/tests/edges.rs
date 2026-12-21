@@ -67,6 +67,7 @@ fn edges_at(distance: f64) -> Option<(u8, u8)> {
         tints: &[],
         drawn: &[],
         defined: &[],
+        linked: &[],
         boxing: false,
         bare: false,
     };

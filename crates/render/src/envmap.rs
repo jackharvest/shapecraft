@@ -330,6 +330,7 @@ mod tests {
             tints: &[],
             drawn: &[],
             defined: &[],
+            linked: &[],
             boxing: false,
             bare: false,
         };

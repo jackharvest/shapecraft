@@ -95,10 +95,8 @@ impl Workspace {
             }
         }
         for a in self.angle_dims() {
-            let dimension = sketch
-                .constraints
-                .iter()
-                .find(|c| matches!(c, Constraint::Angle { a: x, b: y, .. } if (x.entity(), y.entity()) == (a.first, a.second)));
+            let dimension =
+                sketch.constraints.iter().find(|c| matches!(c, Constraint::Angle { a: x, b: y, .. } if (*x, *y) == (a.first, a.second)));
             if let Some(dimension) = dimension
                 && let Some(quad) = angle_quad(self, &a, value_size(ctx, &format_degrees(a.degrees), true))
             {
@@ -181,7 +179,7 @@ impl Workspace {
                 (a.entity(), if circle { DimKind::Diameter } else { DimKind::Radius }, None, None)
             }
             Constraint::PointDistance { a, b, .. } => (u32::MAX, DimKind::PointDistance, None, Some((a, b))),
-            Constraint::Angle { a, b, .. } => (a.entity(), DimKind::Angle, Some(b.entity()), None),
+            Constraint::Angle { a, b, .. } => return Some(super::dimensions::angle_edit(l.sketch, a, b)),
             Constraint::Offset { ref pairs, at, .. } => {
                 let p = pairs.get(at.pair as usize)?;
                 (u32::MAX, DimKind::Offset, None, Some((p.source, p.copy)))

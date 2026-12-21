@@ -137,8 +137,8 @@ pub(super) const ANGLE_RADIUS: f32 = 50.0;
 /// where its value sits.
 pub(in crate::workspace) struct AngleDim {
     pub sketch: ItemId,
-    pub first: u32,
-    pub second: u32,
+    pub first: Element,
+    pub second: Element,
     pub degrees: f64,
     pub(super) plane: SketchPlane,
     pub(super) arc: PlaneArc,
@@ -151,6 +151,40 @@ pub(in crate::workspace) struct AngleDim {
     pub(super) sides: [f64; 2],
     /// In the angle opposite: between the sides' continuations past the corner.
     pub opposite: bool,
+}
+
+impl AngleDim {
+    /// What a click on its value opens.
+    pub fn edit(&self) -> DimEdit {
+        angle_edit(self.sketch, self.first, self.second)
+    }
+}
+
+/// The edit of an angle between `a` and `b`: two lines by their numbers, or a line and a body's side as a `pair`.
+pub(super) fn angle_edit(sketch: ItemId, a: Element, b: Element) -> DimEdit {
+    if a.on_body() || b.on_body() {
+        let line = if a.on_body() { b } else { a };
+        return DimEdit { sketch, entity: line.entity(), kind: DimKind::Angle, other: None, pair: Some((a, b)) };
+    }
+    DimEdit { sketch, entity: a.entity(), kind: DimKind::Angle, other: Some(b.entity()), pair: None }
+}
+
+/// The body's side that `el` is, or that it is the linked line of.
+fn side_of(sk: &Sketch, el: Element) -> Option<(ItemId, u32)> {
+    let linked = |c: &Constraint| match *c {
+        Constraint::Projected { a, b: Element::BodyEdge { body, edge, .. } } if a == el => Some((body, edge)),
+        _ => None,
+    };
+    match el {
+        Element::BodyEdge { body, edge, .. } => Some((body, edge)),
+        Element::Segment { .. } => sk.constraints.iter().find_map(linked),
+        _ => None,
+    }
+}
+
+/// Whether `x` and `y` are one element, or the same body's side, or one is that side's linked line.
+fn same_place(sk: &Sketch, x: Element, y: Element) -> bool {
+    x == y || side_of(sk, x).is_some_and(|side| side_of(sk, y) == Some(side))
 }
 
 fn model_arc(a: DVec2, mid: DVec2, b: DVec2) -> Option<PlaneArc> {
@@ -680,10 +714,7 @@ impl Workspace {
             }
         }
         for a in self.angle_dims() {
-            let typed = self
-                .dim_edit
-                .filter(|e| e.kind == DimKind::Angle && e.sketch == a.sketch && e.entity == a.first && e.other == Some(a.second))
-                .map(|_| self.numeric.as_deref().unwrap_or(""));
+            let typed = self.dim_edit.filter(|e| *e == a.edit()).map(|_| self.numeric.as_deref().unwrap_or(""));
             angle_dim(self, painter, a, typed);
         }
         has
@@ -706,32 +737,30 @@ impl Workspace {
                 && self.session.doc.item_shown(s.id)
                 && (self.session.active_sketch.is_none() || self.session.active_sketch == Some(s.id))
         }) {
-            let mut pairs: Vec<(u32, u32, Option<f64>)> = sk
+            let mut pairs: Vec<(Element, Element, Option<f64>)> = sk
                 .constraints
                 .iter()
                 .filter_map(|c| {
                     if let shapecraft_doc::Constraint::Angle { a, b, value, .. } = c
                         && self.shows_locked(sk.id, c)
                     {
-                        Some((a.entity(), b.entity(), Some(*value)))
+                        Some((*a, *b, Some(*value)))
                     } else {
                         None
                     }
                 })
                 .collect();
+            let same = |x, y| same_place(sk, x, y);
             if let Some((s, a, b)) = picked
                 && s == sk.id
-                && !pairs.iter().any(|&(x, y, _)| (x, y) == (a, b) || (x, y) == (b, a))
+                && !pairs.iter().any(|&(x, y, _)| (same(x, a) && same(y, b)) || (same(x, b) && same(y, a)))
             {
                 pairs.push((a, b, None));
             }
             for (a, b, kept) in pairs {
-                let (Some(SketchEntity::Line { a: p, b: q }), Some(SketchEntity::Line { a: r, b: t })) =
-                    (sk.entities.get(a as usize), sk.entities.get(b as usize))
-                else {
-                    continue;
-                };
-                let (c, d1, d2) = shapecraft_doc::constraints::angle_rays((*p, *q), (*r, *t), kept);
+                let segment = |el| shapecraft_doc::constraints::segment_of(&sk.entities, el);
+                let (Some((p, q)), Some((r, t))) = (segment(a), segment(b)) else { continue };
+                let (c, d1, d2) = shapecraft_doc::constraints::angle_rays((p, q), (r, t), kept);
                 let Some(projection) = PlaneProjection::new(self, sk.plane, c) else { continue };
                 let (Some(u1), Some(u2)) = (d1.try_normalize(), d2.try_normalize()) else { continue };
                 let sweep = u1.perp_dot(u2).atan2(u1.dot(u2));
@@ -743,8 +772,7 @@ impl Workspace {
                     PlaneArc { center: c, start: u1.to_angle(), sweep, radius: f64::from(ANGLE_RADIUS) * projection.mm_per_point };
                 let mut text = arc.label(14.0 * projection.mm_per_point);
                 let (mut sides, mut opposite) = ([arc.start, arc.start + arc.sweep], false);
-                let side = |entity| Element::Segment { entity, index: 0 };
-                let bare = Constraint::Angle { a: side(a), b: side(b), value: degrees, spot: None };
+                let bare = Constraint::Angle { a, b, value: degrees, spot: None };
                 let kept_angle = sk.constraints.iter().find(|c| c.same_dimension(&bare)).unwrap_or(&bare);
                 if let Some(at) = self.moved_arc(sk, kept_angle) {
                     // The value sits just outside its arc, as it does unmoved.
@@ -761,7 +789,7 @@ impl Workspace {
                         let short = (near - c).dot(d) > 1e-6 * (1.0 + d.length_squared());
                         short.then(|| Some([projection.project(near)?, projection.project(c)?])).flatten()
                     };
-                    let leads = [lead(*p, *q, d1), lead(*r, *t, d2)];
+                    let leads = [lead(p, q, d1), lead(r, t, d2)];
                     out.push(AngleDim {
                         sketch: sk.id,
                         first: a,
@@ -782,10 +810,13 @@ impl Workspace {
         out
     }
 
-    /// The distance shown for what is picked in the open sketch: two points, a point and a line, or two parallel lines, if
-    /// it isn't kept already.
+    /// The distance shown for what is picked in the open sketch: two points, a point and a line or a body's side, or two
+    /// parallel lines (one can be a side), if it isn't kept already.
     pub(super) fn picked_distance(&self) -> Option<(ItemId, Element, Element)> {
         let sk = self.session.active_sketch()?;
+        if self.session.selection.len() != 2 {
+            return None;
+        }
         let pts: Vec<Element> = self.session.selection.iter().filter_map(|p| p.point_element(sk)).collect();
         let lines: Vec<Element> = self
             .session
@@ -797,6 +828,7 @@ impl Workspace {
                 {
                     Some(Element::Segment { entity, index: 0 })
                 }
+                Pick::Edge { body, edge } => self.side_seen(body, edge),
                 _ => None,
             })
             .collect();
@@ -805,7 +837,9 @@ impl Workspace {
             ([a], [b], 2) => (sk.id, *a, *b),
             _ => self.picked_gap()?,
         };
-        let same = |c: &Constraint| matches!(*c, Constraint::PointDistance { a, b, .. } if (a, b) == (p, q) || (b, a) == (p, q));
+        let at = |x, y| same_place(sk, x, y);
+        let same =
+            |c: &Constraint| matches!(*c, Constraint::PointDistance { a, b, .. } if (at(a, p) && at(b, q)) || (at(b, p) && at(a, q)));
         (!sk.constraints.iter().any(|c| same(c) || keeps_gap(&sk.entities, c, p, q))).then_some((sketch, p, q))
     }
 
@@ -848,12 +882,12 @@ impl Workspace {
                 let Some(p) = point(a) else { continue };
                 // The far end: the other point, or the foot of the perpendicular on the line.
                 let q = match b {
-                    Element::Segment { entity, .. } => match sk.entities.get(entity as usize) {
-                        Some(SketchEntity::Line { a: l0, b: l1 }) => {
-                            let d = (*l1 - *l0).normalize_or_zero();
-                            *l0 + d * (p - *l0).dot(d)
+                    Element::Segment { .. } | Element::BodyEdge { .. } => match shapecraft_doc::constraints::segment_of(&sk.entities, b) {
+                        Some((l0, l1)) => {
+                            let d = (l1 - l0).normalize_or_zero();
+                            l0 + d * (p - l0).dot(d)
                         }
-                        _ => continue,
+                        None => continue,
                     },
                     _ => match point(b) {
                         Some(q) => q,
@@ -1209,6 +1243,38 @@ impl Workspace {
         let _ = self.run("set_entity", json!({ "sketch": edit.sketch.0, "entities": edits }));
     }
 
+    /// A value moved before it was typed, between `a` and a body's side `b` (or the other way), stays with the dimension
+    /// that typing kept (`done` names it), which can run to the side's linked line instead, and the other way round.
+    fn spot_to_kept(&mut self, sketch: ItemId, (a, b): (Element, Element), done: Option<serde_json::Value>) {
+        if !(a.on_body() || b.on_body()) {
+            return;
+        }
+        let Some(sk) = self.session.doc.sketch(sketch) else { return };
+        let index = done.and_then(|d| d["constraint"].as_u64());
+        let Some(kept) = index.and_then(|i| sk.constraints.get(usize::try_from(i).ok()?)) else { return };
+        let els = kept.elements();
+        let [x, y] = els[..] else { return };
+        let in_order = same_place(sk, x, a) && same_place(sk, y, b);
+        if !in_order && !(same_place(sk, x, b) && same_place(sk, y, a)) {
+            return;
+        }
+        for (id, spot) in &mut self.label_spots {
+            if *id != sketch || spot.elements()[..] != [a, b] || std::mem::discriminant(&*spot) != std::mem::discriminant(kept) {
+                continue;
+            }
+            // The other way round, the value goes where it is drawn now.
+            let now = if in_order {
+                spot.with_elements(&els)
+            } else {
+                let label = spot.placed(&sk.entities).map(|p| p.label).or_else(|| spot.placed_arc(&sk.entities).map(|p| p.label));
+                label.and_then(|at| kept.placed_at(&sk.entities, at))
+            };
+            if let Some(now) = now {
+                *spot = now;
+            }
+        }
+    }
+
     fn set_dim(&mut self, mut edit: DimEdit, value: f64) {
         if edit.kind == DimKind::Sides {
             self.set_sides(edit, value);
@@ -1216,15 +1282,15 @@ impl Workspace {
         }
         // A point distance: the second element moves to meet it, and it's kept.
         if edit.kind == DimKind::PointDistance {
-            if let Some((a, b)) = edit.pair
-                && self
-                    .run(
-                        "constrain",
-                        json!({ "kind": "point_distance", "value": value.abs(), "elements": [a, b], "sketch": edit.sketch.0 }),
-                    )
-                    .is_some()
-            {
-                self.session.selection.clear();
+            if let Some((a, b)) = edit.pair {
+                let done = self.run(
+                    "constrain",
+                    json!({ "kind": "point_distance", "value": value.abs(), "elements": [a, b], "sketch": edit.sketch.0 }),
+                );
+                if done.is_some() {
+                    self.session.selection.clear();
+                }
+                self.spot_to_kept(edit.sketch, (a, b), done);
             }
             return;
         }
@@ -1244,7 +1310,11 @@ impl Workspace {
         }
         // An angle: the second line turns about the corner and the angle is kept (s15-009).
         if edit.kind == DimKind::Angle {
-            if let Some(other) = edit.other {
+            if let Some((a, b)) = edit.pair {
+                let done =
+                    self.run("constrain", json!({ "kind": "angle", "value": value.abs(), "elements": [a, b], "sketch": edit.sketch.0 }));
+                self.spot_to_kept(edit.sketch, (a, b), done);
+            } else if let Some(other) = edit.other {
                 let _ = self.run(
                     "constrain",
                     json!({ "kind": "angle", "value": value.abs(), "entities": [edit.entity, other], "sketch": edit.sketch.0 }),

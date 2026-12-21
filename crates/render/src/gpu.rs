@@ -2122,6 +2122,7 @@ mod cull_tests {
             tints: &[],
             drawn: &[],
             defined: &[],
+            linked: &[],
             boxing: false,
             bare: false,
         };
@@ -2195,6 +2196,7 @@ mod cull_tests {
             tints: &[],
             drawn: &[],
             defined: &[],
+            linked: &[],
             boxing: false,
             bare: false,
         };
@@ -2243,6 +2245,7 @@ mod empty_scene_tests {
                 tints: &[],
                 drawn: &[],
                 defined: &[],
+                linked: &[],
                 boxing: false,
                 bare: false,
             };
@@ -2353,6 +2356,7 @@ mod picked_face_tests {
                     tints: &[],
                     drawn: &[],
                     defined: &[],
+                    linked: &[],
                     boxing: false,
                     bare: false,
                 };

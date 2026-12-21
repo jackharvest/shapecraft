@@ -1190,6 +1190,8 @@ impl PointMove {
         let to = self.at + local;
         let size = self.base.iter().flat_map(shapecraft_doc::constraints::points).fold(1.0f64, |m, q| m.max(q.length()));
         let mut moved = self.base.clone();
+        // Lines held on a body's side follow the body only.
+        let linked = shapecraft_doc::constraints::projected_lines(&self.constraints);
         if let shapecraft_doc::Element::Center { lines } = self.picked {
             // A rectangle's middle: its four lines go along.
             let by = to - self.at;
@@ -1200,7 +1202,10 @@ impl PointMove {
                 }
             }
         } else {
-            for e in &mut moved {
+            for (k, e) in moved.iter_mut().enumerate() {
+                if u32::try_from(k).is_ok_and(|k| linked.contains(&k)) {
+                    continue;
+                }
                 let pts = shapecraft_doc::constraints::points(e);
                 let Some(i) = pts.iter().position(|q| q.distance(self.at) < 1e-7 * size) else { continue };
                 if let Some(m) = shapecraft_doc::constraints::with_point(e, i, to) {
@@ -1236,6 +1241,11 @@ impl PointMove {
             let freely = || solve(&moved, &[&self.constraints[..], std::slice::from_ref(&pin)].concat(), &Default::default());
             if let Some(solved) = around_hosts().or_else(freely) {
                 moved = solved;
+            }
+        }
+        for k in &linked {
+            if let (Some(m), Some(b)) = (moved.get_mut(*k as usize), self.base.get(*k as usize)) {
+                m.clone_from(b);
             }
         }
         moved.iter().zip(&self.base).enumerate().filter(|(_, (a, b))| a != b).map(|(k, (m, _))| serde_json::json!([k, m])).collect()

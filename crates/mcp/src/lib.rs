@@ -417,6 +417,7 @@ impl Server {
                     tints: &[],
                     drawn: &[],
                     defined: &[],
+                    linked: &[],
                     boxing: false,
                     bare: false,
                 };

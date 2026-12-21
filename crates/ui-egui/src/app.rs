@@ -3081,6 +3081,7 @@ fn picture(
             tints: &[],
             drawn: &[],
             defined: &[],
+            linked: &[],
             boxing: false,
             bare: false,
         };
@@ -3140,6 +3141,7 @@ fn write_thumbnail(ws: &mut Workspace, dir: &std::path::Path) {
             tints: &[],
             drawn: &[],
             defined: &[],
+            linked: &[],
             boxing: false,
             bare: false,
         };

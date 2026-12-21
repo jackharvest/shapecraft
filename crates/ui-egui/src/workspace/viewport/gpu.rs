@@ -257,6 +257,7 @@ impl Workspace {
             tints: &[],
             drawn: &[],
             defined: &[],
+            linked: &[],
             boxing: false,
             bare: false,
         };

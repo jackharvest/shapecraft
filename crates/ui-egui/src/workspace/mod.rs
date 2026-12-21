@@ -187,6 +187,9 @@ pub(crate) type VariableRow = (String, String, Option<String>, shapecraft_doc::V
 /// The `variants` key of Move/Rotate's Auto-orientation (1 = off).
 pub(crate) const AUTO_ORIENT: &str = "Move Auto-orientation";
 
+/// The line each body edge shows as on a sketch plane, or none.
+type SideShapes = std::collections::HashMap<(ItemId, u32), Option<shapecraft_doc::EdgeShape>>;
+
 pub struct Workspace {
     pub session: Session,
     /// The Drawings workspace: the sheet (or why there isn't one) and the history length it was made for.
@@ -326,6 +329,9 @@ pub struct Workspace {
     plane_edges: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<shapecraft_engine::links::BodyEdgeOn>>)>>,
     /// The other shown sketches' key points on it, likewise ([`Workspace::sketch_points_on`]).
     plane_sketch_points: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<viewport::PlanePoint>>)>>,
+    /// The lines that bodies' edges show as on a sketch plane, as far as they were asked for, with what they were found
+    /// for ([`Workspace::side_seen`]).
+    side_shapes: std::cell::RefCell<(u64, SideShapes)>,
     /// The snap points of the faces Align last asked about, with what they were found for
     /// ([`Workspace::align_face_dots`]).
     align_dots: std::cell::RefCell<viewport::align_drag::KeptDots>,
@@ -1024,6 +1030,7 @@ impl Workspace {
             plane_points: Default::default(),
             plane_edges: Default::default(),
             plane_sketch_points: Default::default(),
+            side_shapes: Default::default(),
             align_dots: Default::default(),
             align_hover: None,
             align_snaps: None,

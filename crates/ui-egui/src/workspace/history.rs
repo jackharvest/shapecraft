@@ -1062,7 +1062,7 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
             ws.history.menu = None;
         }
         let hovered = (resp.hovered() || ui.rect_contains_pointer(row)) && !locked && !ws.history.bp_drag && ws.history.step_drag.is_none();
-        if hovered && !future && !step.suppressed && step.error.is_none() {
+        if hovered && !future && step.in_model() {
             ws.history.hovered = Some((i, ws.now));
         }
         let hover_lit = crate::motion::lit(ui.ctx(), resp.id, hovered);
@@ -2186,5 +2186,33 @@ mod scroll_tests {
             frame(&ctx, &mut ws, wheel(200.0));
         }
         assert_eq!(ws.history.scroll, 0.0, "and back at the top");
+    }
+
+    /// A step with an error that is still in the model (a sketch with a dimension left out) lights up under the pointer;
+    /// one that failed doesn't.
+    #[test]
+    fn a_step_in_the_model_with_an_error_lights_up_under_the_pointer() {
+        let mut s = shapecraft_engine::Session::new(std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Hover");
+        for k in 0..3 {
+            s.execute("primitive", &json!({"kind": "box", "at": [k * 20, 0, 0], "length": 10, "width": 10, "height": 10})).unwrap();
+        }
+        s.selection.clear();
+        for (i, partial) in [(1, true), (2, false)] {
+            s.doc.history[i].error = Some("left out".into());
+            s.doc.history[i].partial = partial;
+        }
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.show_history = true;
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            frame(&ctx, &mut ws, Vec::new());
+        }
+        let mut lit = std::collections::BTreeSet::new();
+        for y in (0..700).step_by(4) {
+            ws.history.hovered = None;
+            frame(&ctx, &mut ws, vec![egui::Event::PointerMoved(pos2(1400.0 - 120.0, y as f32))]);
+            lit.extend(ws.history.hovered.map(|(i, _)| i));
+        }
+        assert_eq!(lit.into_iter().collect::<Vec<_>>(), [0, 1]);
     }
 }

@@ -18,25 +18,56 @@ const OFFSET_PICKED: Rgba = Rgba::hex(0x0b7794).with_alpha(200);
 const OFFSET_PICKED_HOVER: Rgba = Rgba::hex(0x439ab1).with_alpha(200);
 
 impl Workspace {
-    /// Two picked lines of the open sketch that aren't parallel, in the order picked: their angle shows, at their
-    /// corner or where they would meet (s15-006, #171).
-    pub(in crate::workspace) fn picked_corner(&self) -> Option<(ItemId, u32, u32)> {
+    /// Two picked lines of the open sketch that aren't parallel, in the order picked, or a picked line and a body's side
+    /// ([`Self::side_seen`]), the side first: their angle shows, at their corner or where they would meet (s15-006, #171).
+    pub(in crate::workspace) fn picked_corner(&self) -> Option<(ItemId, Element, Element)> {
         let sk = self.session.active_sketch()?;
-        let [Pick::SketchEntity { sketch: s1, entity: e1 }, Pick::SketchEntity { sketch: s2, entity: e2 }] = self.session.selection[..]
-        else {
-            return None;
+        let [first, second] = self.session.selection[..] else { return None };
+        let line = |pick| match pick {
+            Pick::SketchEntity { sketch, entity }
+                if sketch == sk.id && matches!(sk.entities.get(entity as usize), Some(SketchEntity::Line { .. })) =>
+            {
+                Some(Element::Segment { entity, index: 0 })
+            }
+            Pick::Edge { body, edge } => self.side_seen(body, edge),
+            _ => None,
         };
-        if s1 != sk.id || s2 != sk.id || e1 == e2 {
+        let (mut a, mut b) = (line(first)?, line(second)?);
+        if b.on_body() {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if a == b || b.on_body() {
             return None;
         }
-        let (Some(SketchEntity::Line { a: p, b: q }), Some(SketchEntity::Line { a: r, b: t })) =
-            (sk.entities.get(e1 as usize), sk.entities.get(e2 as usize))
-        else {
+        let ((p, q), (r, t)) = (constraints::segment_of(&sk.entities, a)?, constraints::segment_of(&sk.entities, b)?);
+        let (u, v) = ((q - p).try_normalize()?, (t - r).try_normalize()?);
+        let parallel = u.perp_dot(v).abs() < 1e-6 && !shapecraft_doc::constraints::share_corner((p, q), (r, t));
+        (!parallel).then_some((sk.id, a, b))
+    }
+
+    /// Whether the view is square to `plane`, with no perspective.
+    pub(in crate::workspace) fn looks_square_at(&self, plane: &SketchPlane) -> bool {
+        self.camera.is_ortho() && self.camera.back().cross(plane.normal()).length() < 1e-6
+    }
+
+    /// Edge `edge` of `body` as a side a distance or an angle in the open sketch can run to: when it lies on the sketch's
+    /// plane, or shows there as a straight line while the view is square to it.
+    ///
+    /// Asked several times a frame while an edge is picked, so the line is kept while the plane and the meshes stay the same.
+    pub(super) fn side_seen(&self, body: ItemId, edge: u32) -> Option<Element> {
+        let sk = self.session.active_sketch()?;
+        if self.body_edge_on_sketch(body, edge).is_none() && !self.looks_square_at(&sk.plane) {
             return None;
-        };
-        let (u, v) = ((*q - *p).try_normalize()?, (*t - *r).try_normalize()?);
-        let parallel = u.perp_dot(v).abs() < 1e-6 && !shapecraft_doc::constraints::share_corner((*p, *q), (*r, *t));
-        (!parallel).then_some((sk.id, e1, e2))
+        }
+        let key = self.plane_snap_key(&sk.plane);
+        let mut kept = self.side_shapes.borrow_mut();
+        if kept.0 != key {
+            *kept = (key, Default::default());
+        }
+        let shape = *kept.1.entry((body, edge)).or_insert_with(|| {
+            self.session.doc.body(body).and_then(|b| shapecraft_engine::links::projected_edge(&self.session, b, edge, &sk.plane))
+        });
+        Some(Element::BodyEdge { body, edge, shape: shape? })
     }
 
     /// Edge `edge` of `body` as an element of the open sketch, when it lies on the sketch's plane.
@@ -71,7 +102,7 @@ impl Workspace {
             {
                 Some(Element::Segment { entity, index: 0 })
             }
-            Pick::Edge { body, edge } => self.body_edge_on_sketch(body, edge),
+            Pick::Edge { body, edge } => self.side_seen(body, edge),
             _ => None,
         };
         let (mut a, mut b) = (line(first)?, line(second)?);
@@ -94,12 +125,8 @@ impl Workspace {
         }
         let (sketch, a, b) = self.picked_corner()?;
         let sk = self.session.doc.sketch(sketch)?;
-        let (Some(SketchEntity::Line { a: p, b: q }), Some(SketchEntity::Line { a: r, b: t })) =
-            (sk.entities.get(a as usize), sk.entities.get(b as usize))
-        else {
-            return None;
-        };
-        let (_, d1, d2) = shapecraft_doc::constraints::angle_rays((*p, *q), (*r, *t), None);
+        let (s, t) = (constraints::segment_of(&sk.entities, a)?, constraints::segment_of(&sk.entities, b)?);
+        let (_, d1, d2) = shapecraft_doc::constraints::angle_rays(s, t, None);
         Some(shapecraft_doc::constraints::ray_angle(d1, d2).to_degrees())
     }
 

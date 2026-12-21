@@ -56,7 +56,7 @@ impl Workspace {
         points
     }
 
-    fn plane_snap_key(&self, plane: &SketchPlane) -> u64 {
+    pub(super) fn plane_snap_key(&self, plane: &SketchPlane) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for v in [plane.origin, plane.x, plane.y] {

@@ -295,6 +295,10 @@ impl Workspace {
         let selection = self.scene_selection();
         let ghosts = self.boolean_ghosts();
         let defined = self.defined_elements();
+        let linked: Vec<bool> = self.session.active_sketch().map_or_else(Vec::new, |sk| {
+            let held = shapecraft_doc::constraints::projected_lines(&sk.constraints);
+            (0..sk.entities.len()).map(|i| u32::try_from(i).is_ok_and(|i| held.contains(&i))).collect()
+        });
         let tints = self.split_tints();
         let scene = SceneInput {
             doc: &shown,
@@ -338,6 +342,7 @@ impl Workspace {
             tints: &tints,
             drawn: if self.session.selection == self.just_drawn { &self.just_drawn } else { &[] },
             defined: &defined,
+            linked: &linked,
             boxing: self.area.is_some(),
             bare: matches!(self.tool, Tool::Trim { .. } | Tool::Extend { .. }),
         };

@@ -408,9 +408,24 @@ impl Workspace {
                 return Some(drag(i as u32, Grab::Corner(lp, k)));
             }
         }
+        // A line held on a body's side follows the body only. At its end, another curve's point there moves instead.
+        let linked = shapecraft_doc::constraints::projected_lines(&sk.constraints);
+        let mut under = self.sketch_point_at(p);
+        if let Some(Pick::SketchPoint { entity, index, .. }) = under
+            && linked.contains(&entity)
+        {
+            let at = sk.entities.get(entity as usize).and_then(|e| shapecraft_doc::constraints::points(e).get(index as usize).copied())?;
+            // The same place as `PointMove` takes it: solved ends can lie a hair apart.
+            let size = sk.entities.iter().flat_map(shapecraft_doc::constraints::points).fold(1.0f64, |m, q| m.max(q.length()));
+            let other = sk.entities.iter().enumerate().filter(|(k, _)| !linked.contains(&(*k as u32))).find_map(|(k, e)| {
+                let index = shapecraft_doc::constraints::points(e).iter().position(|q| q.distance(at) < 1e-7 * size)?;
+                Some(Pick::SketchPoint { sketch: sk.id, entity: k as u32, index: index as u32 })
+            });
+            under = Some(other?);
+        }
         // A key point under the press: it moves, and what meets it follows. A line's middle isn't one: grabbed
         // there, the line slides as before (as observed).
-        if let Some(Pick::SketchPoint { entity, index, .. }) = self.sketch_point_at(p)
+        if let Some(Pick::SketchPoint { entity, index, .. }) = under
             && let Some(e) = sk.entities.get(entity as usize)
             && let Some(&at) = shapecraft_doc::constraints::points(e).get(index as usize)
             && !matches!(e, SketchEntity::Text { .. } | SketchEntity::Rectangle { .. })
@@ -441,7 +456,7 @@ impl Workspace {
             return Some(CurveDrag { start: at, point: Some(point), ..drag(entity, Grab::Point) });
         }
         let (Pick::SketchEntity { sketch, entity }, _) = self.pick_at(p)? else { return None };
-        if sketch != sk.id {
+        if sketch != sk.id || linked.contains(&entity) {
             return None;
         }
         let grab = match sk.entities.get(entity as usize)? {
@@ -2827,6 +2842,338 @@ mod tests {
             let snap = ws.sketch_snap().unwrap();
             assert!(snap.curve.is_some() && snap.p.distance(DVec2::new(0.0, -10.0)) < 1e-9, "{:?}", snap.p);
             assert_eq!(snap.guides.len(), 1, "the guide back to (-7, -10)");
+        }
+
+        /// A 40 by 20 box 30 high on the origin and a sketch seen square from the front: on its front face (`on`), or 40
+        /// in front of it. Its upright edge on the right of that face shows on the sketch at u = 20, from v = 0 to 30.
+        fn before_a_box(on: bool) -> (Workspace, egui::Context, Pick) {
+            use glam::DVec3;
+            use shapecraft_render::{Camera, StandardView};
+
+            let mut s = shapecraft_engine::Session::new(std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Sides");
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 40, "width": 20, "height": 30})).unwrap();
+            let y = if on { -10.0 } else { -50.0 };
+            s.execute("sketch", &json!({"origin": [0, y, 0], "normal": [0, -1, 0], "x_dir": [1, 0, 0]})).unwrap();
+            s.selection.clear();
+            let mut ws = Workspace::new(s, crate::settings::Settings::default());
+            ws.camera = Camera::standard(StandardView::Front, DVec3::new(0.0, y, 15.0), 200.0);
+            let ctx = egui::Context::default();
+            frame(&ctx, &mut ws, Vec::new());
+            let m = &ws.session.doc.bodies[0].mesh;
+            let upright = |l: &Vec<[f32; 3]>| l.iter().all(|p| (p[0] - 20.0).abs() < 1e-3 && (p[1] + 10.0).abs() < 1e-3);
+            let edge = m.edges.iter().zip(&m.edge_ids).find(|(l, _)| upright(l)).map(|(_, e)| *e).unwrap();
+            let side = Pick::Edge { body: ws.session.doc.bodies[0].id, edge };
+            (ws, ctx, side)
+        }
+
+        fn linked_lines(ws: &Workspace) -> usize {
+            shapecraft_doc::constraints::projected_lines(&ws.session.active_sketch().unwrap().constraints).len()
+        }
+
+        fn entity(ws: &Workspace, entity: u32) -> Pick {
+            Pick::SketchEntity { sketch: ws.session.active_sketch.unwrap(), entity }
+        }
+
+        /// A line at 20 degrees to the upright side, up and to the right of it.
+        fn line_beside(ws: &mut Workspace) {
+            let d = DVec2::from_angle(70f64.to_radians()) * 20.0;
+            ws.session.execute("line", &json!({"a": [30, 10], "b": [30.0 + d.x, 10.0 + d.y]})).unwrap();
+            ws.session.selection.clear();
+        }
+
+        fn angles(ws: &Workspace) -> Vec<f64> {
+            let angle = |c: &shapecraft_doc::Constraint| match c {
+                shapecraft_doc::Constraint::Angle { value, .. } => Some(*value),
+                _ => None,
+            };
+            ws.session.active_sketch().unwrap().constraints.iter().filter_map(angle).collect()
+        }
+
+        #[test]
+        fn a_circles_center_and_a_side_show_a_live_distance() {
+            use crate::workspace::viewport::dimensions::{DimEdit, DimKind};
+            for on in [true, false] {
+                let (mut ws, ctx, side) = before_a_box(on);
+                ws.session.execute("circle", &json!({"center": [40, 15], "radius": 5})).unwrap();
+                let sketch = ws.session.active_sketch.unwrap();
+                ws.session.selection = vec![Pick::SketchPoint { sketch, entity: 0, index: 0 }, side];
+                frame(&ctx, &mut ws, Vec::new());
+                let dims = ws.point_dims();
+                let [dim] = dims.as_slice() else { panic!("{on}: {} distances", dims.len()) };
+                assert!(dim.live && (dim.value - 20.0).abs() < 1e-6, "{on}: {}", dim.value);
+                let edit = DimEdit { sketch, entity: u32::MAX, kind: DimKind::PointDistance, other: None, pair: Some((dim.a, dim.b)) };
+                ws.apply_dim(edit, 30.0);
+                let SketchEntity::Circle { center, .. } = ws.session.active_sketch().unwrap().entities[0] else { panic!("no circle") };
+                assert!(center.distance(DVec2::new(50.0, 15.0)) < 1e-5, "{on}: {center}");
+                assert!(ws.session.selection.is_empty(), "{on}");
+                assert_eq!(linked_lines(&ws), usize::from(!on), "{on}");
+            }
+        }
+
+        #[test]
+        fn a_line_and_a_side_show_their_angle() {
+            for on in [true, false] {
+                let (mut ws, ctx, side) = before_a_box(on);
+                ws.settings.always_show_dimensions = false;
+                line_beside(&mut ws);
+                ws.session.selection = vec![entity(&ws, 0), side];
+                frame(&ctx, &mut ws, Vec::new());
+                let dims = ws.angle_dims();
+                let [angle] = dims.as_slice() else { panic!("{on}: {} angles", dims.len()) };
+                assert!((angle.degrees - 20.0).abs() < 1e-6, "{on}: {}", angle.degrees);
+                assert!(ws.shown_entity_dims().is_empty(), "{on}");
+                ws.apply_dim(angle.edit(), 30.0);
+                assert_eq!(angles(&ws), [30.0], "{on}");
+                assert_eq!(linked_lines(&ws), usize::from(!on), "{on}");
+                ws.session.selection.clear();
+                frame(&ctx, &mut ws, Vec::new());
+                assert!(ws.angle_dims().is_empty(), "{on}: hidden with nothing picked");
+                ws.session.selection = vec![entity(&ws, 0)];
+                frame(&ctx, &mut ws, Vec::new());
+                let dims = ws.angle_dims();
+                let [angle] = dims.as_slice() else { panic!("{on}: {} angles once the line is picked", dims.len()) };
+                assert!((angle.degrees - 30.0).abs() < 1e-6, "{on}: {}", angle.degrees);
+            }
+        }
+
+        #[test]
+        fn a_line_parallel_to_a_side_shows_the_distance() {
+            for on in [true, false] {
+                let (mut ws, ctx, side) = before_a_box(on);
+                ws.session.execute("line", &json!({"a": [40, 5], "b": [40, 25]})).unwrap();
+                ws.session.selection = vec![entity(&ws, 0), side];
+                frame(&ctx, &mut ws, Vec::new());
+                assert!(ws.picked_corner().is_none(), "{on}");
+                assert!(ws.picked_distance().is_some(), "{on}");
+            }
+        }
+
+        #[test]
+        fn a_side_off_the_plane_shows_a_dimension_only_when_seen_square() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            line_beside(&mut ws);
+            ws.session.execute("circle", &json!({"center": [60, 15], "radius": 5})).unwrap();
+            let sketch = ws.session.active_sketch.unwrap();
+            let shown = |ws: &mut Workspace| {
+                ws.session.selection = vec![Pick::SketchPoint { sketch, entity: 1, index: 0 }, side];
+                let distance = ws.picked_distance().is_some();
+                ws.session.selection = vec![entity(ws, 0), side];
+                (distance, ws.picked_corner().is_some())
+            };
+            assert_eq!(shown(&mut ws), (true, true));
+            ws.camera.orbit(20f64.to_radians() / 0.008, 0.0);
+            frame(&ctx, &mut ws, Vec::new());
+            assert_eq!(shown(&mut ws), (false, false));
+        }
+
+        #[test]
+        fn a_live_angle_with_a_side_can_be_dragged_before_typing() {
+            use crate::workspace::viewport::dimensions::DimKind;
+            for on in [true, false] {
+                let (mut ws, ctx, side) = before_a_box(on);
+                line_beside(&mut ws);
+                ws.session.selection = vec![entity(&ws, 0), side];
+                frame(&ctx, &mut ws, Vec::new());
+                let label = ws.movable_labels().into_iter().find(|l| l.opens.kind == DimKind::Angle).unwrap();
+                let to = label.center + vec2(0.0, -40.0);
+                drag(&ctx, &mut ws, label.center, to);
+                let at = ws.angle_dims()[0].label;
+                assert!(at.distance(to) < 1.0, "{on}: dragged to {at:?}, not {to:?}");
+                let angle_spot = |c: &shapecraft_doc::Constraint| match c {
+                    shapecraft_doc::Constraint::Angle { spot, .. } => *spot,
+                    _ => None,
+                };
+                let [(_, moved)] = &ws.label_spots[..] else { panic!("{on}: {:?}", ws.label_spots) };
+                let moved = angle_spot(moved).unwrap();
+                ws.apply_dim(label.opens, 30.0);
+                frame(&ctx, &mut ws, Vec::new());
+                let spot = ws.session.active_sketch().unwrap().constraints.iter().find_map(angle_spot);
+                assert_eq!(spot, Some(moved), "{on}: kept where it was dragged");
+            }
+        }
+
+        #[test]
+        fn a_click_on_a_linked_side_picks_the_line() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            line_beside(&mut ws);
+            ws.session.selection = vec![entity(&ws, 0), side];
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            ws.apply_dim(angle.edit(), 30.0);
+            assert_eq!(linked_lines(&ws), 1);
+            let linked = *shapecraft_doc::constraints::projected_lines(&ws.session.active_sketch().unwrap().constraints).first().unwrap();
+            ws.session.selection.clear();
+            let at = ws.to_screen(glam::DVec3::new(20.0, -10.0, 12.0)).unwrap();
+            assert!(matches!(ws.pick_at(at), Some((Pick::SketchEntity { entity: e, .. }, _)) if e == linked));
+            tap(&ctx, &mut ws, at);
+            assert_eq!(ws.session.selection, [entity(&ws, linked)]);
+            let count = ws.session.active_sketch().unwrap().entities.len();
+            ws.run("delete", json!({})).unwrap();
+            assert_eq!(ws.session.active_sketch().unwrap().entities.len(), count - 1);
+            assert_eq!(linked_lines(&ws), 0);
+        }
+
+        #[test]
+        fn a_drag_on_a_linked_line_leaves_it_in_place() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            line_beside(&mut ws);
+            ws.session.selection = vec![entity(&ws, 0), side];
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            ws.apply_dim(angle.edit(), 30.0);
+            let linked = *shapecraft_doc::constraints::projected_lines(&ws.session.active_sketch().unwrap().constraints).first().unwrap();
+            let was = ws.session.active_sketch().unwrap().entities[linked as usize].clone();
+            ws.session.selection.clear();
+            let from = ws.to_screen(glam::DVec3::new(20.0, -50.0, 12.0)).unwrap();
+            drag(&ctx, &mut ws, from, from + vec2(60.0, 20.0));
+            assert_eq!(ws.session.active_sketch().unwrap().entities[linked as usize], was);
+        }
+
+        #[test]
+        fn a_side_is_read_once_while_the_plane_and_the_body_stay() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            line_beside(&mut ws);
+            ws.session.selection = vec![entity(&ws, 0), side];
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(ws.picked_corner().is_some());
+            let Pick::Edge { body, edge } = side else { panic!() };
+            assert_eq!(ws.side_shapes.borrow().1.keys().copied().collect::<Vec<_>>(), [(body, edge)]);
+            // What was found is what is used: nothing asks again.
+            ws.side_shapes.borrow_mut().1.insert((body, edge), None);
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(ws.picked_corner().is_none());
+            // A new plane asks again.
+            let sketch = ws.session.active_sketch.unwrap();
+            ws.session.doc.sketch_mut(sketch).unwrap().plane.origin.y = -60.0;
+            assert!(ws.picked_corner().is_some());
+        }
+
+        #[test]
+        fn three_picks_read_no_side() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            ws.session.execute("circle", &json!({"center": [60, 15], "radius": 5})).unwrap();
+            let sketch = ws.session.active_sketch.unwrap();
+            let Pick::Edge { body, edge } = side else { panic!() };
+            let other = ws.session.doc.bodies[0].mesh.edge_ids.iter().copied().find(|e| *e != edge).unwrap();
+            ws.session.selection = vec![Pick::SketchPoint { sketch, entity: 0, index: 0 }, side, Pick::Edge { body, edge: other }];
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(ws.picked_distance().is_none());
+            assert!(ws.side_shapes.borrow().1.is_empty());
+        }
+
+        #[test]
+        fn a_side_on_the_plane_shows_dimensions_from_any_view() {
+            let (mut ws, ctx, side) = before_a_box(true);
+            line_beside(&mut ws);
+            ws.session.execute("circle", &json!({"center": [60, 15], "radius": 5})).unwrap();
+            let sketch = ws.session.active_sketch.unwrap();
+            ws.camera.orbit(20f64.to_radians() / 0.008, 0.0);
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(!ws.looks_square_at(&ws.sketch_plane().unwrap()));
+            ws.session.selection = vec![Pick::SketchPoint { sketch, entity: 1, index: 0 }, side];
+            assert!(ws.picked_distance().is_some());
+            ws.session.selection = vec![entity(&ws, 0), side];
+            assert!(ws.picked_corner().is_some());
+        }
+
+        #[test]
+        fn a_side_off_the_plane_shows_no_dimension_in_perspective() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            line_beside(&mut ws);
+            ws.session.execute("circle", &json!({"center": [60, 15], "radius": 5})).unwrap();
+            let sketch = ws.session.active_sketch.unwrap();
+            ws.camera.ortho = 0.0;
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(!ws.camera.is_ortho() && ws.camera.back().cross(glam::DVec3::NEG_Y).length() < 1e-9, "square, in perspective");
+            ws.session.selection = vec![Pick::SketchPoint { sketch, entity: 1, index: 0 }, side];
+            assert!(ws.picked_distance().is_none());
+            ws.session.selection = vec![entity(&ws, 0), side];
+            assert!(ws.picked_corner().is_none());
+        }
+
+        #[test]
+        fn a_live_gap_to_a_side_can_be_dragged_before_typing() {
+            use crate::workspace::viewport::dimensions::DimKind;
+            for on in [true, false] {
+                let (mut ws, ctx, side) = before_a_box(on);
+                ws.session.execute("line", &json!({"a": [40, 5], "b": [40, 25]})).unwrap();
+                ws.session.selection = vec![entity(&ws, 0), side];
+                frame(&ctx, &mut ws, Vec::new());
+                let label = ws.movable_labels().into_iter().find(|l| l.opens.kind == DimKind::PointDistance).unwrap();
+                drag(&ctx, &mut ws, label.center, label.center + vec2(0.0, -60.0));
+                let [(_, moved)] = &ws.label_spots[..] else { panic!("{on}: {:?}", ws.label_spots) };
+                let moved = moved.clone();
+                ws.apply_dim(label.opens, 30.0);
+                let sk = ws.session.active_sketch().unwrap();
+                let kept = sk.constraints.iter().find(|c| matches!(c, shapecraft_doc::Constraint::PointDistance { .. })).unwrap();
+                let at = |c: &shapecraft_doc::Constraint| c.placed(&sk.entities).map(|p| p.label);
+                let (now, want) = (at(kept), at(&moved));
+                assert!(now.is_some() && want.is_some(), "{on}: kept where it was dragged: {kept:?}");
+                assert!(now.unwrap().distance(want.unwrap()) < 1e-6, "{on}: {now:?} not {want:?}");
+            }
+        }
+
+        /// The linked line, the end of it at the top of the side, and a plain line drawn from there or none.
+        fn linked_with(line: bool) -> (Workspace, egui::Context, u32, DVec2) {
+            let (mut ws, ctx, side) = before_a_box(false);
+            line_beside(&mut ws);
+            ws.session.selection = vec![entity(&ws, 0), side];
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            ws.apply_dim(angle.edit(), 30.0);
+            let linked = *shapecraft_doc::constraints::projected_lines(&ws.session.active_sketch().unwrap().constraints).first().unwrap();
+            let top = DVec2::new(20.0, 30.0);
+            if line {
+                ws.session.execute("line", &json!({"a": top.to_array(), "b": [50, 45], "hold": false})).unwrap();
+            }
+            ws.session.selection.clear();
+            frame(&ctx, &mut ws, Vec::new());
+            (ws, ctx, linked, top)
+        }
+
+        #[test]
+        fn a_press_on_a_linked_lines_end_moves_the_line_drawn_from_there() {
+            let (mut ws, ctx, linked, top) = linked_with(true);
+            let was = ws.session.active_sketch().unwrap().entities.clone();
+            let drawn = was.len() - 1;
+            let to = top + DVec2::new(-10.0, 10.0);
+            let (from, to_px) = (screen(&ws, top), screen(&ws, to));
+            drag(&ctx, &mut ws, from, to_px);
+            let now = &ws.session.active_sketch().unwrap().entities;
+            assert_eq!(now[linked as usize], was[linked as usize]);
+            let SketchEntity::Line { a, b } = now[drawn] else { panic!() };
+            assert!(a.distance(to) < 0.5 && b == DVec2::new(50.0, 45.0), "{a} {b}");
+        }
+
+        /// A constraint solved on the line drawn from the linked end leaves the two ends a hair apart: still one place.
+        #[test]
+        fn a_press_on_a_linked_lines_end_moves_a_solved_line_drawn_from_there() {
+            let (mut ws, ctx, linked, top) = linked_with(true);
+            let drawn = ws.session.active_sketch().unwrap().entities.len() - 1;
+            ws.session.execute("constrain", &json!({"kind": "horizontal_vertical", "entities": [drawn]})).unwrap();
+            ws.session.selection.clear();
+            frame(&ctx, &mut ws, Vec::new());
+            let was = ws.session.active_sketch().unwrap().entities.clone();
+            let (SketchEntity::Line { a: end, .. }, SketchEntity::Line { b: linked_end, .. }) = (&was[drawn], &was[linked as usize]) else {
+                panic!()
+            };
+            assert!(end.distance(*linked_end) > 1e-9 && end.distance(*linked_end) < 1e-6, "{end} {linked_end}");
+            let to = top + DVec2::new(-10.0, 10.0);
+            let (from, to_px) = (screen(&ws, top), screen(&ws, to));
+            drag(&ctx, &mut ws, from, to_px);
+            let now = &ws.session.active_sketch().unwrap().entities;
+            assert_eq!(now[linked as usize], was[linked as usize]);
+            let SketchEntity::Line { a, .. } = now[drawn] else { panic!() };
+            assert!(a.distance(to) < 0.5, "{a}");
+        }
+
+        #[test]
+        fn a_press_on_a_linked_lines_end_alone_moves_nothing() {
+            let (mut ws, ctx, _, top) = linked_with(false);
+            let was = ws.session.active_sketch().unwrap().entities.clone();
+            let (from, to) = (screen(&ws, top), screen(&ws, top + DVec2::new(-10.0, 10.0)));
+            drag(&ctx, &mut ws, from, to);
+            assert_eq!(ws.session.active_sketch().unwrap().entities, was);
         }
     }
 }

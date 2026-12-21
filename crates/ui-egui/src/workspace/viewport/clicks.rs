@@ -427,7 +427,7 @@ impl Workspace {
                 return Some(DimEdit { sketch: d.sketch, entity: u32::MAX, kind: DimKind::Offset, other: None, pair: Some(d.pair) });
             }
             if let Some(a) = self.angle_dims().into_iter().find(|a| hit_angle(self, &painter, a, cursor)) {
-                return Some(DimEdit { sketch: a.sketch, entity: a.first, kind: DimKind::Angle, other: Some(a.second), pair: None });
+                return Some(a.edit());
             }
         }
         if self.picked_corner().is_some() {
