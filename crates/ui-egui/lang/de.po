@@ -7987,6 +7987,10 @@ msgstr "Text…"
 msgid "Thank you. You'll get GitHub's notifications when someone answers."
 msgstr "Danke. Du bekommst Nachricht von GitHub, sobald jemand antwortet."
 
+#: crates/ui-egui/src/workspace/browser_bridge.rs
+msgid "That download holds no model files, only pictures or documents. Pick one of the model's own files instead."
+msgstr "Dieser Download enthält keine Modelldateien, nur Bilder oder Dokumente. Wähle stattdessen eine der Dateien des Modells."
+
 #: crates/ui-egui/src/plugins.rs
 msgid "That file isn't a plugin this ShapeCraft can use: {}"
 msgstr "Diese Datei ist kein Plugin, das dieses ShapeCraft verwenden kann: {}"

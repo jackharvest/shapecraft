@@ -11,6 +11,7 @@ use crate::{EngineError, Params, Result, Session};
 mod drawing;
 mod export;
 mod import;
+pub use import::zip_has_model;
 mod measure;
 mod shapr;
 

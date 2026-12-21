@@ -718,6 +718,26 @@ const ZIP_ORDER: &[&[&str]] = &[
 const ZIP_MOST_FILES: usize = 200;
 const ZIP_MOST_BYTES: u64 = 4 << 30;
 
+/// Whether a ZIP holds anything import would bring in (a model site's download can be only pictures or print files).
+/// Reads the names only.
+pub fn zip_has_model(path: &std::path::Path) -> std::result::Result<bool, String> {
+    let file = File::open(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+    let mut zip =
+        zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|_| "that isn't a ZIP file ShapeCraft can open".to_string())?;
+    for i in 0..zip.len() {
+        let Ok(entry) = zip.by_index_raw(i) else { continue };
+        let Some(rel) = entry.enclosed_name() else { continue };
+        if entry.is_dir() || rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with("__MACOSX")) {
+            continue;
+        }
+        let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if ZIP_ORDER.iter().any(|k| k.contains(&ext.as_str())) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A ZIP of models (as model sites hand them out): unpacked into a folder of its own under the temporary folder
 /// (the file itself is never written), then every file of the best kind inside is imported.
 fn import_zip(s: &mut Session, p: &Params, path: &std::path::Path) -> Result<Value> {

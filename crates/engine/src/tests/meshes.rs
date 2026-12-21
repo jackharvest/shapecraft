@@ -372,3 +372,25 @@ fn real_model_downloads_import() {
         );
     }
 }
+
+#[test]
+fn a_zip_of_only_pictures_holds_no_model() {
+    use std::io::Write;
+    let d = dir("zip-pictures");
+    let stl = std::fs::read(cube_stl(&d, "a.stl", [0.0; 3])).unwrap();
+    let make = |name: &str, files: &[(&str, &[u8])]| {
+        let path = d.join(name);
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for (n, bytes) in files {
+            z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        z.finish().unwrap();
+        path
+    };
+    let pictures = make("renders.zip", &[("render 1.png", b"png"), ("__MACOSX/a.stl", &stl), ("../b.stl", &stl)]);
+    assert_eq!(crate::zip_has_model(&pictures), Ok(false));
+    let model = make("model.zip", &[("render.png", b"png"), ("parts/a.stl", &stl)]);
+    assert_eq!(crate::zip_has_model(&model), Ok(true));
+    assert!(crate::zip_has_model(std::path::Path::new(&cube_stl(&d, "not-a-zip.stl", [0.0; 3]))).is_err());
+}

@@ -268,6 +268,10 @@ fn keep(lib: &Library, sent: &Sent, (store, store_name): (String, String)) -> Re
     if meta.len() > wh::MOST_FILE {
         return Err("The file is bigger than 4 GB".into());
     }
+    // A site's "download all" can be only pictures: say so before it's kept.
+    if ext == "zip" && !shapecraft_engine::zip_has_model(&path)? {
+        return Err("That download holds no model files, only pictures or documents. Pick one of the model's own files instead.".into());
+    }
     let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let name = wh::safe_rel(&file).unwrap_or_else(|| format!("model.{ext}"));
     let id = if sent.page.url.is_empty() { path.to_string_lossy().into_owned() } else { format!("{}|{name}", sent.page.url) };
