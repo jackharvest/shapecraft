@@ -260,3 +260,58 @@ fn generative_render_with_a_local_comfyui() -> Result<(), Error> {
     assert!(matches!(&err, Err(Error::Plugin(m)) if m.contains("Pick the faces")), "{err:?}");
     Ok(())
 }
+
+/// Shape Warehouse's browser stores answer a search with the site's address, without the network.
+#[test]
+fn browser_stores_open_their_sites() -> Result<(), Error> {
+    let Some(pkgs) = packages() else { return Ok(()) };
+    let lib = Library::new(scratch("browser-stores"));
+    for (id, wanted) in [
+        ("grabcad", "https://grabcad.com/library?query=caster%20wheel"),
+        ("printables", "https://www.printables.com/search/models?q=caster%20wheel"),
+        ("thingiverse", "https://www.thingiverse.com/search?q=caster%20wheel&type=things"),
+        ("makerworld", "https://makerworld.com/en/search/models?keyword=caster%20wheel"),
+        ("free3d", "https://free3d.io/#gsc.tab=0&gsc.q=caster%20wheel"),
+    ] {
+        let installed = lib.install(&library::read_package(&pkgs.join(format!("{id}-0.1.0.scplugin")))?, false)?;
+        assert!(installed.manifest.store.as_ref().is_some_and(|s| s.browser), "{id}");
+        let p = lib.start(&installed)?;
+        let page = shapecraft_plugin_host::warehouse::Page::parse(&p.run("store.search", &json!({"query": "caster wheel"}), None).wait()?)
+            .map_err(Error::Plugin)?;
+        assert_eq!(page.open.as_deref(), Some(wanted), "{id}");
+    }
+    Ok(())
+}
+
+/// The stores with an API, against the real sites (SHAPECRAFT_TEST_NETWORK=1): a search finds models with
+/// pictures, and the first one's files download into the library.
+#[test]
+fn api_stores_search_and_download() -> Result<(), Error> {
+    use shapecraft_plugin_host::warehouse::{self, Files, Page};
+    let Some(pkgs) = packages() else { return Ok(()) };
+    if std::env::var_os("SHAPECRAFT_TEST_NETWORK").is_none() {
+        eprintln!("SHAPECRAFT_TEST_NETWORK not set: the stores' sites aren't tried");
+        return Ok(());
+    }
+    let lib = Library::new(scratch("api-stores"));
+    for (id, query) in [("poly-haven", "table"), ("smithsonian-3d", "chair"), ("nasa-3d", "apollo")] {
+        let installed = lib.install(&library::read_package(&pkgs.join(format!("{id}-0.1.0.scplugin")))?, false)?;
+        let perms = installed.manifest.permissions.clone();
+        let p = lib.start(&installed)?;
+        let page = Page::parse(&p.run("store.search", &json!({"query": query}), None).wait()?).map_err(Error::Plugin)?;
+        assert!(!page.items.is_empty(), "{id}: nothing found");
+        let first = &page.items[0];
+        eprintln!("{id}: {} found, first {:?} ({})", page.items.len(), first.title, first.detail);
+        let thumb = warehouse::get_small(&perms, &first.thumbnail).map_err(Error::Plugin)?;
+        assert!(thumb.len() > 100, "{id}: thumbnail");
+        let files = Files::parse(&p.run("store.files", &json!({"id": first.id}), None).wait()?).map_err(Error::Plugin)?;
+        let dir = scratch(&format!("dl-{id}"));
+        for f in &files.files {
+            let n = warehouse::download(&perms, &f.url, &dir.join(&f.name), &mut |_, _| true).map_err(Error::Plugin)?;
+            assert!(n > 0, "{id}: {} empty", f.name);
+        }
+        assert!(dir.join(&files.main).is_file(), "{id}: main file");
+        eprintln!("{id}: {} files, main {}, units {:?}", files.files.len(), files.main, files.units);
+    }
+    Ok(())
+}

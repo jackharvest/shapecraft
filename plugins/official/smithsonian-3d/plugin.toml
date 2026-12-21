@@ -1,0 +1,18 @@
+id = "smithsonian-3d"
+name = "Smithsonian 3D"
+version = "0.1.0"
+api = "0.1"
+description = "Shape Warehouse store: scans of objects in the Smithsonian's museums (Open Access, free for any use). No account needed."
+authors = ["ShapeCraft"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jackharvest/shapecraft"
+icon = "warehouse"
+
+[permissions]
+network = ["3d-api.si.edu"]
+
+[store]
+tab = "Smithsonian"
+site = "https://3d.si.edu"
+formats = ["glb"]
+license = "Free for any use (CC0)"

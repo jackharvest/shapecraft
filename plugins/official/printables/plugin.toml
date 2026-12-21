@@ -1,0 +1,16 @@
+id = "printables"
+name = "Printables"
+version = "0.1.0"
+api = "0.1"
+description = "Shape Warehouse store: Printables' 3D-printing models. Searches open in your browser."
+authors = ["ShapeCraft"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jackharvest/shapecraft"
+icon = "warehouse"
+
+[store]
+tab = "Printables"
+site = "https://www.printables.com/model"
+formats = ["stl", "3mf", "step", "zip"]
+license = "As each model's page says"
+browser = true

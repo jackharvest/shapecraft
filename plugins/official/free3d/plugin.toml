@@ -1,0 +1,16 @@
+id = "free3d"
+name = "Free3D"
+version = "0.1.0"
+api = "0.1"
+description = "Shape Warehouse store: Free3D's furniture, interior and decor models. Searches open in your browser."
+authors = ["ShapeCraft"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jackharvest/shapecraft"
+icon = "warehouse"
+
+[store]
+tab = "Free3D"
+site = "https://free3d.io"
+formats = ["obj", "fbx", "glb", "stl"]
+license = "As each model's page says"
+browser = true

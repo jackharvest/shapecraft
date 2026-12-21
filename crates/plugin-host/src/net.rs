@@ -93,7 +93,7 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
+pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
     // The system's own certificate check everywhere but Android, where it needs Java set up that the app doesn't
     // have; there the roots ship inside (Mozilla's list).
     let roots = if cfg!(target_os = "android") { ureq::tls::RootCerts::WebPki } else { ureq::tls::RootCerts::PlatformVerifier };
@@ -109,7 +109,7 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
-fn describe(e: &ureq::Error, host: &str) -> String {
+pub(crate) fn describe(e: &ureq::Error, host: &str) -> String {
     match e {
         ureq::Error::Timeout(_) => format!("{host} took too long to answer"),
         ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => format!("{host} took too long to answer"),

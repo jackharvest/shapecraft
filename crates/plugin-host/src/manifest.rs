@@ -34,6 +34,31 @@ pub struct Manifest {
     pub permissions: Permissions,
     #[serde(default)]
     pub commands: Vec<CommandDef>,
+    /// A Shape Warehouse store: a tab of models to search and bring in (docs/plugins.md, "Stores").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<StoreDef>,
+}
+
+/// What a store plugin is, for the Shape Warehouse's tab.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct StoreDef {
+    /// The tab's name ("Poly Haven"); the plugin's name when left out.
+    #[serde(default)]
+    pub tab: String,
+    /// The site's home page (https), shown under the tab.
+    #[serde(default)]
+    pub site: String,
+    /// The kinds of file it hands out ("glb", "step"), for the tab's format filter.
+    #[serde(default)]
+    pub formats: Vec<String>,
+    /// What its models may be used for, in a few words ("Free for anything (CC0)").
+    #[serde(default)]
+    pub license: String,
+    /// Searching opens the site in the browser (it has no API); what's downloaded there comes in through Shape
+    /// Warehouse's "From Browser" tab.
+    #[serde(default)]
+    pub browser: bool,
 }
 
 /// What the plugin may ask the host for. Anything not listed here is refused.
@@ -77,7 +102,7 @@ pub struct CommandDef {
 }
 
 /// Icons the app can draw for a plugin.
-pub const ICONS: [&str; 4] = ["plugin", "sparkle", "image", "cube"];
+pub const ICONS: [&str; 5] = ["plugin", "sparkle", "image", "cube", "warehouse"];
 
 /// Places a command can show.
 pub const PLACES: [&str; 2] = ["", "visualization"];
@@ -127,6 +152,22 @@ impl Manifest {
                 return bad(format!("command \"{}\": unknown place \"{}\"", c.id, c.place));
             }
         }
+        if let Some(st) = &self.store {
+            if st.tab.chars().count() > 24 {
+                return bad("store tab is longer than 24 characters".into());
+            }
+            if !st.site.is_empty() && !st.site.starts_with("https://") {
+                return bad("store site must be an https:// address".into());
+            }
+            if st.formats.len() > 24
+                || st.formats.iter().any(|f| f.is_empty() || f.len() > 8 || !f.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            {
+                return bad("store formats are file extensions without the dot (\"glb\", \"step\")".into());
+            }
+            if st.license.chars().count() > 80 {
+                return bad("store license is longer than 80 characters".into());
+            }
+        }
         Ok(())
     }
 
@@ -150,6 +191,13 @@ impl Manifest {
         }
         if p.sign_in {
             out.push("Sign you in through your browser".to_string());
+        }
+        if let Some(st) = &self.store {
+            out.push(if st.browser {
+                "Open its site in your browser when you search".to_string()
+            } else {
+                "Download the models you pick into Shape Warehouse".to_string()
+            });
         }
         if out.is_empty() {
             out.push("Nothing beyond its own settings".to_string());
@@ -232,6 +280,25 @@ place = "visualization"
         let lines = m.permission_lines();
         assert_eq!(lines[0], "Talk to openrouter.ai and api.openai.com");
         assert_eq!(lines.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn reads_a_store() -> Result<()> {
+        let text = GOOD.replace("icon = \"sparkle\"", "icon = \"warehouse\"")
+            + "\n[store]\ntab = \"Poly Haven\"\nsite = \"https://polyhaven.com\"\nformats = [\"gltf\"]\nlicense = \"CC0\"\n";
+        let m = Manifest::parse(&text)?;
+        let st = m.store.as_ref().map(|s| (s.tab.as_str(), s.browser));
+        assert_eq!(st, Some(("Poly Haven", false)));
+        assert!(m.permission_lines().iter().any(|l| l.contains("Shape Warehouse")));
+        let cases = [
+            text.replace("https://polyhaven.com", "http://polyhaven.com"),
+            text.replace("[\"gltf\"]", "[\".glb\"]"),
+            text.replace("license = \"CC0\"", "license = \"CC0\"\nbrowse = true"),
+        ];
+        for c in cases {
+            assert!(Manifest::parse(&c).is_err(), "accepted:\n{c}");
+        }
         Ok(())
     }
 

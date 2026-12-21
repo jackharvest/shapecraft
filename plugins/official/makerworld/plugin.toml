@@ -1,0 +1,16 @@
+id = "makerworld"
+name = "MakerWorld"
+version = "0.1.0"
+api = "0.1"
+description = "Shape Warehouse store: MakerWorld's 3D-printing models. Searches open in your browser."
+authors = ["ShapeCraft"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jackharvest/shapecraft"
+icon = "warehouse"
+
+[store]
+tab = "MakerWorld"
+site = "https://makerworld.com/en"
+formats = ["stl", "3mf", "step"]
+license = "As each model's page says"
+browser = true

@@ -1,0 +1,16 @@
+id = "thingiverse"
+name = "Thingiverse"
+version = "0.1.0"
+api = "0.1"
+description = "Shape Warehouse store: Thingiverse's 3D-printing models. Searches open in your browser."
+authors = ["ShapeCraft"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jackharvest/shapecraft"
+icon = "warehouse"
+
+[store]
+tab = "Thingiverse"
+site = "https://www.thingiverse.com"
+formats = ["stl", "obj", "zip"]
+license = "As each model's page says"
+browser = true

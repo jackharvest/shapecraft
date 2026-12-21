@@ -1,0 +1,18 @@
+id = "poly-haven"
+name = "Poly Haven"
+version = "0.1.0"
+api = "0.1"
+description = "Shape Warehouse store: free furniture, props and decor from Poly Haven, free for any use (CC0). No account needed."
+authors = ["ShapeCraft"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jackharvest/shapecraft"
+icon = "warehouse"
+
+[permissions]
+network = ["api.polyhaven.com", "dl.polyhaven.org", "cdn.polyhaven.com"]
+
+[store]
+tab = "Poly Haven"
+site = "https://polyhaven.com/models"
+formats = ["gltf"]
+license = "Free for any use (CC0)"

@@ -1,0 +1,16 @@
+id = "grabcad"
+name = "GrabCAD"
+version = "0.1.0"
+api = "0.1"
+description = "Shape Warehouse store: GrabCAD's library of engineering parts. Searches open in your browser (GrabCAD asks you to sign in to download)."
+authors = ["ShapeCraft"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jackharvest/shapecraft"
+icon = "warehouse"
+
+[store]
+tab = "GrabCAD"
+site = "https://grabcad.com/library"
+formats = ["step", "stl", "igs", "x_t", "zip"]
+license = "As each model's page says"
+browser = true

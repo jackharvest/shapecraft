@@ -17,6 +17,7 @@ pub mod results;
 pub mod runtime;
 pub mod signin;
 pub mod store;
+pub mod warehouse;
 pub mod worker;
 
 pub use library::{Installed, Library, Package};
