@@ -57,8 +57,14 @@
       const cc = document.querySelector('a[href*="creativecommons.org/"]');
       license = SC.licenseFromUrl(cc?.href);
     }
+    // The model's own address, the same from any of its tabs (Printables' "Files" tab names its model page).
+    let url = location.origin + location.pathname;
+    try {
+      const og = new URL(meta("og:url") || "", location.href);
+      if (og.protocol === "https:" && og.hostname === location.hostname && site.model.test(og.pathname)) url = og.origin + og.pathname;
+    } catch { /* not given: this page's address */ }
     return {
-      url: location.origin + location.pathname,
+      url,
       title: (ld.name && ld.name.length <= 120 ? ld.name : tidy.title) || str(document.title),
       author: author.slice(0, 80),
       license,
