@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use shapecraft_doc::constraints::{error, holds_at, placed, points, projected_lines, residuals, solve, with_point};
+use shapecraft_doc::constraints::{error, holds_at, placed, points, projected_lines, residuals, segment_of, solve, with_point};
 use shapecraft_doc::sketch_ops::lies_on;
 use shapecraft_doc::{Body, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
 use shapecraft_kernel::EdgeCurve;
@@ -191,6 +191,26 @@ pub(crate) fn record_dimension(s: &mut Session, p: &Params, a: Element, b: Eleme
 pub(crate) fn record_linked(s: &mut Session, p: &Params, sketch: ItemId, a: Element, line: u32) {
     let Some(side) = s.doc.sketch(sketch).and_then(|sk| linked_sides(sk).find(|(n, _)| *n == line)).map(|(_, side)| side) else { return };
     log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, side])), ("line".into(), json!(line))]));
+}
+
+/// [`record_dimension`] or [`record_linked`], by what the new dimension from `a` runs to.
+pub(crate) fn record_side(s: &mut Session, p: &Params, sketch: ItemId, a: Element, side: Element) {
+    match side {
+        Element::Segment { entity, .. } => record_linked(s, p, sketch, a, entity),
+        _ => record_dimension(s, p, a, side),
+    }
+}
+
+/// The side and the `line` of a recorded angle, as they were once it was set.
+pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, line: Element) -> Option<[(DVec2, DVec2); 2]> {
+    let holds: Vec<Element> = parsed(p.raw("holds").filter(|_| s.replaying))?;
+    let side = holds.into_iter().find(|e| e.on_body())?;
+    let to: Vec<(u32, SketchEntity)> = parsed(p.raw("to")).unwrap_or_default();
+    let left = to.into_iter().find(|(k, _)| *k == line.entity()).map(|(_, e)| vec![e]);
+    let entities = &s.doc.sketch(sketch)?.entities;
+    // (One that didn't move isn't in there.)
+    let line = left.and_then(|e| segment_of(&e, line.with_entity(0))).or_else(|| segment_of(entities, line))?;
+    Some([segment_of(entities, side)?, line])
 }
 
 /// The sketch's linked lines, by number, and the edges they are held on.
@@ -954,8 +974,9 @@ fn edited_again(
     match sizes {
         Some(sizes) => {
             for c in &mut constraints {
-                if let Some(size) = sizes.iter().find(|z| alike(z, c)) {
-                    c.clone_from(size);
+                // (On a body's edge, that is where the body is now.)
+                if let Some(size) = sizes.iter().find(|z| alike(z, c) || same_link(z, c)) {
+                    *c = size.with_elements(&c.elements()).unwrap_or_else(|| size.clone());
                 }
             }
         }

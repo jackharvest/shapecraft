@@ -219,7 +219,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Tie the selected sketch elements together; the sketch keeps it from then on",
-            params: r#"{"kind": "parallel"|"perpendicular"|"tangent"|"coincident"|"midpoint"|"concentric"|"horizontal_vertical"|"equal"|"symmetry"|"lock"|"distance"|"radius"|"angle"|"point_distance"|"offset", "sketch": id?, "entities": [n]? (default: the selected elements, in selection order; symmetry takes two elements and then the axis line; with one selected body edge on the sketch plane and one sketch element, concentric, tangent, equal, parallel, perpendicular and coincident hold that edge still), "value": n? (dimensions; offset: the new distance of the offset that "entities" is a copy in), "along": "absolute"|"horizontal"|"vertical"? (distance), "elements": [{"kind": "point", "entity", "index"}, {"kind": "point"|"segment", …}]? (point_distance; default: the picked points, then a picked line; or two parallel lines, which it keeps parallel; one of the two can be a body edge that shows as a line on the sketch plane: one off the plane comes in as a line that follows it; horizontal_vertical with two points lines them up; lock: "elements" gives the points to hold where they are, besides the curves in "entities", which default to the selected ones)}"#,
+            params: r#"{"kind": "parallel"|"perpendicular"|"tangent"|"coincident"|"midpoint"|"concentric"|"horizontal_vertical"|"equal"|"symmetry"|"lock"|"distance"|"radius"|"angle"|"point_distance"|"offset", "sketch": id?, "entities": [n]? (default: the selected elements, in selection order; symmetry takes two elements and then the axis line; with one selected body edge on the sketch plane and one sketch element, concentric, tangent, equal, parallel, perpendicular and coincident hold that edge still), "value": n? (dimensions; offset: the new distance of the offset that "entities" is a copy in), "along": "absolute"|"horizontal"|"vertical"? (distance), "elements": [{"kind": "point", "entity", "index"}, {"kind": "point"|"segment", …}]? (point_distance; default: the picked points, then a picked line; or two parallel lines, which it keeps parallel; one of the two can be a body edge that shows as a line on the sketch plane: one off the plane comes in as a line that follows it; angle: two lines, or a line and such an edge, which holds still; horizontal_vertical with two points lines them up; lock: "elements" gives the points to hold where they are, besides the curves in "entities", which default to the selected ones)}"#,
             modifies: true,
             enabled: in_sketch,
             run: constrain,
@@ -544,7 +544,13 @@ fn set_entity(s: &mut Session, p: &Params) -> Result<Value> {
 
 /// An element edited outright keeps its driving dimension in step (its new length or radius in `entities`).
 pub(crate) fn keep_sizes(constraints: &mut [Constraint], entities: &[SketchEntity], edits: &[(u32, SketchEntity)]) {
+    use shapecraft_doc::constraints::{angle_rays, ray_angle, segment_of};
     let edited = |entity: u32| edits.iter().any(|(i, _)| *i == entity);
+    // A linked line goes back to its edge, so an angle is measured to that.
+    let side = |c: &Constraint| if let Constraint::Projected { a, b } = *c { Some((a, b)) } else { None };
+    let sides: Vec<(Element, Element)> = constraints.iter().filter_map(side).collect();
+    let turned = |el: &Element| edited(el.entity()) && !sides.iter().any(|(a, _)| a == el);
+    let line = |el: Element| segment_of(entities, sides.iter().find(|(a, _)| *a == el).map_or(el, |(_, b)| *b));
     for c in constraints {
         match c {
             Constraint::Distance { a, value, along, .. } if edited(a.entity()) => {
@@ -561,12 +567,10 @@ pub(crate) fn keep_sizes(constraints: &mut [Constraint], entities: &[SketchEntit
                 }
                 _ => {}
             },
-            Constraint::Angle { a, b, value, .. } if edited(a.entity()) || edited(b.entity()) => {
-                if let (Some(SketchEntity::Line { a: p, b: q }), Some(SketchEntity::Line { a: r, b: t })) =
-                    (entities.get(a.entity() as usize), entities.get(b.entity() as usize))
-                {
-                    let (_, d1, d2) = shapecraft_doc::constraints::angle_rays((*p, *q), (*r, *t), Some(*value));
-                    *value = shapecraft_doc::constraints::ray_angle(d1, d2).to_degrees();
+            Constraint::Angle { a, b, value, .. } if turned(a) || turned(b) => {
+                if let (Some(s), Some(t)) = (line(*a), line(*b)) {
+                    let (_, d1, d2) = angle_rays(s, t, Some(*value));
+                    *value = ray_angle(d1, d2).to_degrees();
                 }
             }
             _ => {}
@@ -878,7 +882,15 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
     if matches!(kind, "coincident" | "midpoint") && !p.has("entities") && (p.has("elements") || !picked_points(s, p)?.is_empty()) {
         return point_on(s, p, kind);
     }
-    let (id, ents) = picked_entities(s, p)?;
+    let (id, ents, angle) = if kind == "angle" {
+        // (The edge is gone at this step: the angle goes with it.)
+        let Some(lines) = angle_lines(s, p)? else { return Ok(json!({ "kind": "Angle" })) };
+        (target_sketch(s, p)?, lines.0.iter().flat_map(|e| e.curves()).collect(), Some(lines))
+    } else {
+        let (id, ents) = picked_entities(s, p)?;
+        (id, ents, None)
+    };
+    let left = angle.filter(|(_, to_side)| *to_side).and_then(|([_, line], _)| crate::links::angle_left(s, p, id, line));
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     let c = match kind {
         // Driving dimensions: a line's length (or a side's: "index"), a circle's radius.
@@ -902,36 +914,59 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
                 Constraint::Radius { a: shapecraft_doc::constraints::Element::Curve { entity }, value, spot: None }
             }
         }
-        // The angle between two lines (degrees): the later-picked line turns about the corner they share, keeping
-        // its length (s15-009), the ends joined to it coming along, before the solver checks the rest.
+        // The angle between two lines (degrees): the later-picked line, or the one that isn't a body's side, turns about
+        // the corner they share, keeping its length (s15-009), the ends joined to it coming along, before the solver
+        // checks the rest.
         "angle" => {
             let value = p.f64("value")?;
             if !(value.is_finite() && value > 1e-6 && value < 180.0 - 1e-6) {
                 return Err(EngineError::BadParams("an angle must be between 0° and 180°".into()));
             }
-            let (Some(&ea), Some(&eb)) = (ents.first(), ents.get(1)) else {
-                return Err(EngineError::NotAvailable("select two lines first".into()));
+            use shapecraft_doc::constraints::{angle_rays, holds_at, points, segment_of, share_corner, with_point};
+            let Some(([side, line], to_side)) = angle else { return Err(EngineError::NotAvailable("select two lines first".into())) };
+            let eb = line.entity();
+            let straight = |e: Element| {
+                let is_line = matches!(sketch.entities.get(e.entity() as usize), Some(SketchEntity::Line { .. }));
+                segment_of(&sketch.entities, e).filter(|_| is_line || e.on_body())
             };
-            let (Some(SketchEntity::Line { a: p0, b: p1 }), Some(SketchEntity::Line { a: q0, b: q1 })) =
-                (sketch.entities.get(ea as usize).cloned(), sketch.entities.get(eb as usize).cloned())
-            else {
+            let (Some((p0, p1)), Some((q0, q1))) = (straight(side), straight(line)) else {
                 return Err(EngineError::NotAvailable("pick two straight lines".into()));
             };
+            let c = Constraint::Angle { a: side, b: line, value, spot: None };
+            s.adding = Some(c.clone());
             // (Typed again, it's the angle that shows that changes.)
-            let kept = sketch.constraints.iter().find_map(|c| match c {
-                Constraint::Angle { a, b, value, .. } if [(ea, eb), (eb, ea)].contains(&(a.entity(), b.entity())) => Some(*value),
+            let kept = sketch.constraints.iter().find_map(|c| match *c {
+                Constraint::Angle { a, b, value, .. } if [(side, line), (line, side)].contains(&(a, b)) => Some(value),
                 _ => None,
             });
-            let (corner, d1, d2) = shapecraft_doc::constraints::angle_rays((p0, p1), (q0, q1), kept);
-            if d1.length() < 1e-9 || d2.length() < 1e-9 {
+            // A replay reads the angle to a body's side off the two as they were left, however far the side has turned since.
+            let ([was_side, was_line], kept) = match left {
+                Some(was) => (was, Some(value)),
+                None => ([(p0, p1), (q0, q1)], kept),
+            };
+            let (corner, d1, d2) = angle_rays(was_side, was_line, kept);
+            if d1.length() < 1e-9 || d2.length() < 1e-9 || p0.distance(p1) < 1e-9 {
                 return Err(EngineError::NotAvailable("pick two straight lines".into()));
             }
-            // Keep the side the second line is on. It turns about the corner, or its own middle when the two don't touch.
-            let side = if d1.perp_dot(d2) < 0.0 { -1.0 } else { 1.0 };
-            let dir = DVec2::from_angle(d1.to_angle() + side * value.to_radians()) * d2.length();
-            let near = if q0.distance(corner) <= q1.distance(corner) { q0 } else { q1 };
-            let start = if shapecraft_doc::constraints::share_corner((p0, p1), (q0, q1)) { near } else { q0.midpoint(q1) - dir / 2.0 };
-            let (a, b) = if near == q0 { (start, start + dir) } else { (start + dir, start) };
+            // Keep the side the second line is on.
+            let turn = if d1.perp_dot(d2) < 0.0 { -value } else { value };
+            let along = if (p1 - p0).dot(d1) < 0.0 { p0 - p1 } else { p1 - p0 };
+            let dir = DVec2::from_angle(along.to_angle() + turn.to_radians()) * q0.distance(q1);
+            let first_near = was_line.0.distance(corner) <= was_line.1.distance(corner);
+            let (near, far) = if first_near { (q0, q1) } else { (q1, q0) };
+            // It turns about the corner; when the two don't touch, about its one end held on a curve or a body if the other
+            // is a body's side, else about its own middle.
+            let held = |index| to_side && !holds_at(&sketch.entities, &sketch.constraints, eb, index).is_empty();
+            let (near_held, far_held) = if first_near { (held(0), held(1)) } else { (held(1), held(0)) };
+            let (start, end) = if share_corner((p0, p1), (q0, q1)) || (near_held && !far_held) {
+                (near, near + dir)
+            } else if far_held && !near_held {
+                (far - dir, far)
+            } else {
+                let start = q0.midpoint(q1) - dir / 2.0;
+                (start, start + dir)
+            };
+            let (a, b) = if first_near { (start, end) } else { (end, start) };
             let turned = SketchEntity::Line { a, b };
             let drawn = sketch.entities.clone();
             if let Some(slot) = sketch.entities.get_mut(eb as usize) {
@@ -939,9 +974,12 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
             }
             // The ends joined to the turned line come along with it, so the solver still sees those corners as
             // joined (it works joins out from where the ends are), as after a drag.
-            use shapecraft_doc::constraints::{points, with_point};
             let size = sketch.entities.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length()));
             let eps = size * 1e-7;
+            let locked = |i: usize| sketch.constraints.iter().any(|c| matches!(c, Constraint::Lock { entity } if *entity as usize == i));
+            if to_side && locked(eb as usize) && a.distance(q0).max(b.distance(q1)) > eps {
+                return Err(EngineError::NotAvailable("Angle can't be added: it conflicts with the sketch's other constraints".into()));
+            }
             'joined: for (i, e) in sketch.entities.iter_mut().enumerate() {
                 if i == eb as usize || matches!(e, SketchEntity::Text { .. }) {
                     continue;
@@ -956,9 +994,7 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
                     };
                     // A locked element can't come along, and the join can't break: the line goes back as drawn, and
                     // the solver looks for another way to the angle.
-                    if p.distance(to) > eps
-                        && sketch.constraints.iter().any(|c| matches!(c, Constraint::Lock { entity } if *entity as usize == i))
-                    {
+                    if p.distance(to) > eps && locked(i) {
                         sketch.entities = drawn;
                         break 'joined;
                     }
@@ -967,12 +1003,7 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
                     }
                 }
             }
-            Constraint::Angle {
-                a: shapecraft_doc::constraints::Element::Segment { entity: ea, index: 0 },
-                b: shapecraft_doc::constraints::Element::Segment { entity: eb, index: 0 },
-                value,
-                spot: None,
-            }
+            c
         }
         _ => shapecraft_doc::constraints::constraint_for(kind, &sketch.entities, &ents).map_err(|m| EngineError::NotAvailable(m.into()))?,
     };
@@ -1008,7 +1039,47 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
     .ok_or_else(|| EngineError::NotAvailable(format!("{} can't be added: it conflicts with the sketch's other constraints", c.label())))?;
     sketch.entities = solved;
     sketch.constraints = all;
-    Ok(json!({ "constraint": sketch.constraints.len() - 1, "kind": c.label() }))
+    let index = sketch.constraints.len() - 1;
+    if let Some(([side, line], true)) = angle
+        && !s.replaying
+    {
+        crate::links::record_side(s, p, id, line, side);
+    }
+    Ok(json!({ "constraint": index, "kind": c.label() }))
+}
+
+/// The two lines of a new angle, the one that turns last, and whether the first is a body's side: an edge on the sketch's
+/// plane or a linked line. `None` when a replay finds the edge gone.
+fn angle_lines(s: &mut Session, p: &Params) -> Result<Option<([Element; 2], bool)>> {
+    let id = target_sketch(s, p)?;
+    let els: Vec<Element> = if s.replaying && p.has("holds") {
+        p.parse("holds")?
+    } else if p.has("elements") && !p.has("entities") {
+        p.parse("elements")?
+    } else {
+        let mut els: Vec<Element> = picked_entities(s, p)?.1.into_iter().map(|entity| Element::Segment { entity, index: 0 }).collect();
+        if els.len() == 1 && !p.has("entities") {
+            els.extend(s.selection.iter().filter_map(picked_side));
+        }
+        els
+    };
+    let sk = s.doc.sketch(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
+    let projected = shapecraft_doc::constraints::projected_lines(&sk.constraints);
+    let linked = |e: Element| projected.contains(&e.entity());
+    let (side, line, to_side) = match els[..] {
+        [a @ Element::Segment { .. }, b @ Element::BodyEdge { .. }] | [b @ Element::BodyEdge { .. }, a @ Element::Segment { .. }] => {
+            let kept = sk.constraints.iter().any(|c| matches!(*c, Constraint::Angle { a: x, b: y, .. } if (x, y) == (b, a)));
+            let Some(side) = side_of(s, p, id, a, b, kept)? else { return Ok(None) };
+            (side, a, true)
+        }
+        [a @ Element::Segment { .. }, b @ Element::Segment { .. }, ..] if linked(b) => (b, a, true),
+        [a @ Element::Segment { .. }, b @ Element::Segment { .. }, ..] => (a, b, linked(a)),
+        _ => return Err(EngineError::NotAvailable("select two lines first".into())),
+    };
+    if linked(line) {
+        return Err(EngineError::NotAvailable("pick a line that isn't held on a body's edge".into()));
+    }
+    Ok(Some(([side, line], to_side)))
 }
 
 /// Concentric, Tangent, Equal, Parallel, Perpendicular or Coincident between one picked element of the sketch and one
@@ -1309,12 +1380,42 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
     Ok(json!({ "constraint": sketch.constraints.len() - 1, "kind": c.label() }))
 }
 
+/// A picked body edge as an element. [`side_of`] reads its shape.
+fn picked_side(pick: &Pick) -> Option<Element> {
+    let Pick::Edge { body, edge } = *pick else { return None };
+    Some(Element::BodyEdge { body, edge, shape: shapecraft_doc::EdgeShape::Line([0; 4]) })
+}
+
+/// What a constraint from `a` to the body edge `b` runs to: the edge as it is now, or for one off the sketch's plane its
+/// linked line. `kept` when the sketch has the constraint already. `None` when a replay finds the edge gone.
+fn side_of(s: &mut Session, p: &Params, id: ItemId, a: Element, b: Element, kept: bool) -> Result<Option<Element>> {
+    use shapecraft_doc::EdgeShape;
+    let refuse = || EngineError::NotAvailable("pick a straight body edge".into());
+    let Element::BodyEdge { body, edge, .. } = b else { return Err(refuse()) };
+    let recorded = s.replaying && p.has("holds");
+    if if recorded { p.has("line") } else { !kept && crate::links::off_plane(s, id, body, edge) } {
+        let entity = crate::links::linked_line(s, p, id, body, edge, Some(a))?;
+        return Ok(Some(Element::Segment { entity, index: 0 }));
+    }
+    let now = if recorded {
+        (!s.links_off).then(|| crate::links::now(s, id, b)).flatten()
+    } else if kept {
+        Some(b)
+    } else {
+        crate::links::dimension_edge(s, id, body, edge)
+    };
+    match now {
+        Some(Element::BodyEdge { shape: EdgeShape::Line(_), .. }) => Ok(now),
+        _ if recorded => Ok(None),
+        _ => Err(refuse()),
+    }
+}
+
 /// A driving distance from a point: to another point (aligned) or square to a straight line; or
 /// between two parallel lines, kept parallel from then on. One of the two can be a body's edge that shows as a line on the
 /// sketch's plane: one off the plane comes in as a linked line. The elements come from `elements` or the selection (picked
 /// points, then picked lines); the second one moves to meet the value, the first holds still.
 fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
-    use shapecraft_doc::EdgeShape;
     use shapecraft_doc::constraints::{Element, keeps_gap, line_gap, projected_lines, segment_of, solve};
     let id = target_sketch(s, p)?;
     let value = p.f64("value")?;
@@ -1330,60 +1431,37 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
         let pts = picked_points(s, p)?.into_iter();
         let lines = s.selection.iter().filter_map(|pk| match *pk {
             Pick::SketchEntity { sketch, entity } if sketch == id => Some(Element::Segment { entity, index: 0 }),
-            // (Its shape is read below.)
-            Pick::Edge { body, edge } => Some(Element::BodyEdge { body, edge, shape: EdgeShape::Line([0; 4]) }),
-            _ => None,
+            _ => picked_side(pk),
         });
         pts.chain(lines).collect()
     };
     let is_point = |e: &Element| matches!(e, Element::Point { .. } | Element::Origin { .. } | Element::Center { .. });
-    let kept = |s: &Session, a, b| {
-        s.doc
-            .sketch(id)
-            .is_some_and(|sk| sk.constraints.iter().any(|c| matches!(*c, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b))))
-    };
-    // A side off the plane: the distance runs to its linked line, which holds still.
-    let (els, linked) = match els[..] {
-        [a, b @ Element::BodyEdge { body, edge, .. }] | [b @ Element::BodyEdge { body, edge, .. }, a]
-            if if recorded { p.has("line") } else { !kept(s, a, b) && crate::links::off_plane(s, id, body, edge) } =>
-        {
-            let line = crate::links::linked_line(s, p, id, body, edge, Some(a))?;
-            let side = Element::Segment { entity: line, index: 0 };
-            (if is_point(&a) { vec![a, side] } else { vec![side, a] }, Some((a, line)))
+    // The distance runs to a side, or to its linked line, which holds still.
+    let (els, side) = match els[..] {
+        [a, b @ Element::BodyEdge { .. }] | [b @ Element::BodyEdge { .. }, a] if is_point(&a) || matches!(a, Element::Segment { .. }) => {
+            let same = |c: &Constraint| matches!(*c, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b));
+            let kept = s.doc.sketch(id).is_some_and(|sk| sk.constraints.iter().any(same));
+            let Some(side) = side_of(s, p, id, a, b, kept)? else { return Ok(json!({ "kind": "Distance" })) };
+            (if is_point(&a) || side.on_body() { vec![a, side] } else { vec![side, a] }, Some((a, side)))
         }
         _ => (els, None),
-    };
-    let body_distance = match els[..] {
-        [a, b @ Element::BodyEdge { body, edge, .. }] | [b @ Element::BodyEdge { body, edge, .. }, a]
-            if is_point(&a) || matches!(a, Element::Segment { .. }) =>
-        {
-            let current = if recorded {
-                (!s.links_off).then(|| crate::links::now(s, id, b)).flatten()
-            } else if !kept(s, a, b) {
-                crate::links::dimension_edge(s, id, body, edge)
-            } else {
-                Some(b)
-            };
-            match current {
-                Some(b @ Element::BodyEdge { shape: EdgeShape::Line(_), .. }) => Some((a, b)),
-                _ if recorded => return Ok(json!({ "kind": "Distance" })),
-                _ => return Err(EngineError::NotAvailable("pick a straight body edge".into())),
-            }
-        }
-        _ => None,
     };
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     let ok_point = |e: &Element| is_point_of(&sketch.entities, e);
     let ok_line = |e: &Element| matches!(*e, Element::Segment { entity, index } if index == 0 && matches!(sketch.entities.get(entity as usize), Some(SketchEntity::Line { .. })));
     let same = |o: &Constraint, a, b| matches!(*o, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b) || (x, y) == (b, a));
     let is_kept = |a, b| sketch.constraints.iter().any(|o| same(o, a, b));
-    let (a, b) = match (body_distance, els.as_slice()) {
-        (Some((a, b)), _) if ok_point(&a) || (ok_line(&a) && (recorded || line_gap(&sketch.entities, a, b).is_some() || is_kept(a, b))) => {
+    let (a, b) = match els[..] {
+        [a, b]
+            if side.is_some()
+                && b.on_body()
+                && (ok_point(&a) || (ok_line(&a) && (recorded || line_gap(&sketch.entities, a, b).is_some() || is_kept(a, b)))) =>
+        {
             (a, b)
         }
-        (None, &[a, b]) if ok_point(&a) && (ok_point(&b) || ok_line(&b)) && a != b => (a, b),
+        [a, b] if ok_point(&a) && (ok_point(&b) || ok_line(&b)) && a != b => (a, b),
         // A distance kept between two lines can be typed again even if they have turned: it makes them parallel.
-        (None, &[a, b]) if ok_line(&a) && ok_line(&b) && a != b && (line_gap(&sketch.entities, a, b).is_some() || is_kept(a, b)) => (a, b),
+        [a, b] if ok_line(&a) && ok_line(&b) && a != b && (line_gap(&sketch.entities, a, b).is_some() || is_kept(a, b)) => (a, b),
         _ => return Err(EngineError::NotAvailable("pick two points, a point and a line, or two parallel lines".into())),
     };
     let between_sketch_lines = ok_line(&a) && ok_line(&b);
@@ -1401,7 +1479,7 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
     all.push(c);
     // A linked line holds still, whichever of the two it is.
     let mut on_side = projected_lines(&all);
-    on_side.extend(linked.map(|(_, line)| line));
+    on_side.extend(side.into_iter().flat_map(|(_, side)| side.curves()));
     on_side.retain(|line| [a, b].iter().any(|e| e.curves().contains(line)));
     let to_side = b.on_body() || !on_side.is_empty();
     let pinned = if to_side { on_side } else { pinned_curves(&[a], &[b]) };
@@ -1418,12 +1496,10 @@ fn point_distance(s: &mut Session, p: &Params) -> Result<Value> {
     sketch.entities = solved;
     sketch.constraints = all;
     let index = sketch.constraints.len() - 1;
-    if !s.replaying {
-        match linked {
-            Some((a, line)) => crate::links::record_linked(s, p, id, a, line),
-            None if b.on_body() => crate::links::record_dimension(s, p, a, b),
-            None => {}
-        }
+    if let Some((a, side)) = side
+        && !s.replaying
+    {
+        crate::links::record_side(s, p, id, a, side);
     }
     Ok(json!({ "constraint": index, "kind": "Distance" }))
 }
