@@ -56,6 +56,17 @@ enum Grab {
     Group,
 }
 
+/// The line end at corner `k` of the rectangle made of `lines` in `base`.
+fn rectangle_corner_end(base: &[SketchEntity], lines: [u32; 4], k: usize) -> Option<Element> {
+    let corner = shapecraft_doc::rectangle_frame(base, lines)?.corners()[k];
+    let ends = lines.into_iter().flat_map(|entity| [0, 1].map(move |index| (entity, index)));
+    let off = |(entity, index): (u32, u32)| {
+        Some(shapecraft_doc::constraints::points(base.get(entity as usize)?).get(index as usize)?.distance(corner))
+    };
+    let (entity, index) = ends.min_by(|x, y| off(*x).unwrap_or(f64::INFINITY).total_cmp(&off(*y).unwrap_or(f64::INFINITY)))?;
+    Some(Element::Point { entity, index })
+}
+
 impl CurveDrag {
     /// Whether this grab takes hold of a point a lock keeps in place: the point itself, or a rectangle's corner.
     fn grabs_locked_point(&self, sk: &shapecraft_doc::Sketch) -> bool {
@@ -555,21 +566,25 @@ impl Workspace {
                     self.session.drop_last_step();
                 }
             }
-            // A center, or a polygon's corner or a spline's end, dropped on a body's point links to it, the drag and the
-            // link one undo. (A line's or an arc's end links as it's dropped.)
-            if resp.drag_stopped() && dropped && !nothing && drag.grab == Grab::Point {
-                let center = match picked {
-                    Pick::SketchCenter { .. } => self.session.doc.sketch(drag.sketch).and_then(|sk| picked.point_element(sk)),
-                    Pick::SketchPoint { entity, index, .. } => match (drag.base.get(entity as usize), index) {
-                        (Some(SketchEntity::Circle { .. } | SketchEntity::Ellipse { .. } | SketchEntity::Polygon { .. }), 0)
-                        | (Some(SketchEntity::Arc { .. }), 2) => Some(Element::Point { entity, index }),
-                        (
-                            Some(e @ (SketchEntity::Polygon { .. } | SketchEntity::Spline { .. } | SketchEntity::ControlSpline { .. })),
-                            _,
-                        ) if crate::workspace::tools::shape_ends(e).contains(&index) => Some(Element::Point { entity, index }),
+            // A center, a rectangle's or a polygon's corner, or a spline's end, dropped on a body's point links to it, the
+            // drag and the link one undo. (A line's or an arc's end links as it's dropped; a rectangle's corner doesn't
+            // slide along an edge.)
+            if resp.drag_stopped() && dropped && !nothing && matches!(drag.grab, Grab::Point | Grab::Corner(..)) {
+                let center = match (drag.grab, picked) {
+                    (Grab::Corner(lines, k), _) => rectangle_corner_end(&drag.base, lines, k),
+                    (_, picked) => match picked {
+                        Pick::SketchCenter { .. } => self.session.doc.sketch(drag.sketch).and_then(|sk| picked.point_element(sk)),
+                        Pick::SketchPoint { entity, index, .. } => match (drag.base.get(entity as usize), index) {
+                            (Some(SketchEntity::Circle { .. } | SketchEntity::Ellipse { .. } | SketchEntity::Polygon { .. }), 0)
+                            | (Some(SketchEntity::Arc { .. }), 2) => Some(Element::Point { entity, index }),
+                            (
+                                Some(e @ (SketchEntity::Polygon { .. } | SketchEntity::Spline { .. } | SketchEntity::ControlSpline { .. })),
+                                _,
+                            ) if crate::workspace::tools::shape_ends(e).contains(&index) => Some(Element::Point { entity, index }),
+                            _ => None,
+                        },
                         _ => None,
                     },
-                    _ => None,
                 };
                 if let Some(center) = center {
                     self.link_point(drag.sketch, center);
@@ -3985,9 +4000,9 @@ mod tests {
         }
 
         #[test]
-        fn a_polygons_corner_or_a_splines_end_dropped_on_a_body_point_links() {
+        fn a_rectangles_or_polygons_corner_or_a_splines_end_dropped_on_a_body_point_links() {
             for enabled in [false, true] {
-                for shape in 0..3 {
+                for shape in 0..4 {
                     let (mut ws, ctx) = on_holed_board();
                     ws.settings.auto_constrain = enabled;
                     let (c, hole) = (uv(&ws, -50.0, 40.0), uv(&ws, 50.0, 0.0));
@@ -3995,6 +4010,7 @@ mod tests {
                     let (command, params) = match shape {
                         0 => ("polygon", json!({"center": c.to_array(), "radius": 20, "sides": 6, "angle": 0})),
                         1 => ("spline", json!({"points": [a.to_array(), b.to_array(), c.to_array()]})),
+                        2 => ("rectangle", json!({"corner": (a - 10.0).to_array(), "opposite": a.to_array()})),
                         _ => ("spline", json!({"points": [a.to_array(), b.to_array(), c.to_array()], "control": true})),
                     };
                     ws.session.execute(command, &params).unwrap();
@@ -4004,7 +4020,7 @@ mod tests {
                     drag(&ctx, &mut ws, from, onto);
                     let sk = ws.session.active_sketch().unwrap();
                     assert!(
-                        shapecraft_doc::constraints::points(&sk.entities[0]).iter().any(|p| p.distance(hole) < 1e-3),
+                        sk.entities.iter().flat_map(shapecraft_doc::constraints::points).any(|p| p.distance(hole) < 1e-3),
                         "{shape}: dropped there"
                     );
                     assert_eq!(link_count(&ws), usize::from(enabled), "{shape}");
