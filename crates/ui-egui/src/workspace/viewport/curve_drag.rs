@@ -2931,6 +2931,9 @@ mod tests {
             ws.camera = Camera::standard(StandardView::Front, DVec3::new(0.0, y, 15.0), 200.0);
             let ctx = egui::Context::default();
             frame(&ctx, &mut ws, Vec::new());
+            // The side columns have slid in: until then, what a click lands on changes from frame to frame.
+            super::super::super::in_app::pass(&ctx, &mut ws, 2.0);
+            frame(&ctx, &mut ws, Vec::new());
             let m = &ws.session.doc.bodies[0].mesh;
             let upright = |l: &Vec<[f32; 3]>| l.iter().all(|p| (p[0] - 20.0).abs() < 1e-3 && (p[1] + 10.0).abs() < 1e-3);
             let edge = m.edges.iter().zip(&m.edge_ids).find(|(l, _)| upright(l)).map(|(_, e)| *e).unwrap();
