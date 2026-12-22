@@ -1287,6 +1287,8 @@ fn point_on_body(s: &mut Session, p: &Params) -> Result<Value> {
     };
     let sketch = s.doc.sketch_mut(id).ok_or_else(no_sketch)?;
     let mut all = sketch.constraints.clone();
+    // A point drawn onto the origin was held there; the body's point there holds it instead.
+    all.retain(|c| !matches!(c, Constraint::Coincident { a: held, b: Element::Origin { .. } } if *held == a));
     all.push(link.clone());
     let solved = solve_added(&sketch.entities, &all, &BTreeSet::new()).ok_or_else(|| {
         EngineError::NotAvailable(format!("{} can't be added: it conflicts with the sketch's other constraints", link.label()))
@@ -1447,7 +1449,7 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
         Element::Origin { .. } => true,
         Element::Center { .. } => shapecraft_doc::constraints::point_of(&sketch.entities, *e).is_some(),
         // A body's edge is only ever linked by drawing onto it, never named by a caller.
-        Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } => false,
+        Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } | Element::BodyFace { .. } => false,
     };
     let is_point = |e: &Element| matches!(e, Element::Point { .. } | Element::Origin { .. } | Element::Center { .. });
     let (a, b) = match els[..] {

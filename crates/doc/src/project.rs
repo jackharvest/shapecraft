@@ -235,12 +235,13 @@ pub fn save_split(doc: &Document, kernel: &dyn Kernel, dir: &Path, parts_from: u
 }
 
 /// Whether an earlier version can't read the constraint: a line held on a body's edge, a point's distance to one, an
-/// angle against one (a line's distance to an edge it reads), or anything held on a body's center or crossing.
+/// angle against one (a line's distance to an edge it reads), or anything held on a body's center, crossing or face's
+/// middle.
 fn on_body_edge(c: &crate::Constraint) -> bool {
     use crate::Element;
     let els = c.elements();
     let edge = els.iter().any(|e| matches!(e, Element::BodyEdge { .. }));
-    if els.iter().any(|e| matches!(e, Element::BodyPoint { .. })) {
+    if els.iter().any(|e| matches!(e, Element::BodyPoint { .. } | Element::BodyFace { .. })) {
         return true;
     }
     match c {
@@ -267,7 +268,7 @@ fn holds_on_body_edge(e: &crate::LogEntry) -> bool {
     let Some(holds) = e.params["holds"].as_array() else { return false };
     let on = |kind: &str, els: &[&serde_json::Value]| {
         let edge = els.iter().any(|v| v["kind"] == "body_edge");
-        if els.iter().any(|v| v["kind"] == "body_point") {
+        if els.iter().any(|v| v["kind"] == "body_point" || v["kind"] == "body_face") {
             return true;
         }
         match kind {
@@ -1826,6 +1827,8 @@ mod file_ops_tests {
         assert_eq!(held(Constraint::LockPoint { a: point, at: glam::DVec2::ZERO }), 8);
         let spot = Element::BodyPoint { body: crate::ItemId(1), edge: 2, at: crate::BodySpot::Crossing, u: 0, v: 0 };
         assert_eq!(held(Constraint::Coincident { a: point, b: spot }), 9);
+        let face = Element::BodyFace { body: crate::ItemId(1), face: 3, u: 0, v: 0 };
+        assert_eq!(held(Constraint::Coincident { a: point, b: face }), 9);
         // In a recorded step, in `history` or `future`.
         let step = |command: &str, params| HistoryStep {
             entries: vec![crate::LogEntry {
@@ -1838,7 +1841,7 @@ mod file_ops_tests {
             ..Default::default()
         };
         let (line, point, edge) = (serde_json::json!(line), serde_json::json!(point), serde_json::to_value(edge).unwrap());
-        let spot = serde_json::to_value(spot).unwrap();
+        let (spot, face) = (serde_json::to_value(spot).unwrap(), serde_json::to_value(face).unwrap());
         let cases = [
             ("line", serde_json::json!({"holds": [{"kind": "projected", "a": line, "b": edge}]}), 9),
             ("line", serde_json::json!({"holds": [{"kind": "point_distance", "a": point, "b": edge, "value": 1.0}]}), 9),
@@ -1847,6 +1850,8 @@ mod file_ops_tests {
             ("line", serde_json::json!({"holds": [{"kind": "coincident", "a": point, "b": spot}]}), 9),
             ("set_entity", serde_json::json!({"hold": [0, 0], "holds": [{"kind": "coincident", "a": point, "b": spot}]}), 9),
             ("constrain", serde_json::json!({"kind": "coincident", "holds": [point, spot]}), 9),
+            ("line", serde_json::json!({"holds": [{"kind": "coincident", "a": point, "b": face}]}), 9),
+            ("constrain", serde_json::json!({"kind": "coincident", "holds": [point, face]}), 9),
             ("constrain", serde_json::json!({"kind": "coincident", "elements": [point], "on_body": true, "holds": [point, edge]}), 9),
             ("constrain", serde_json::json!({"kind": "coincident", "holds": [point, edge]}), 2),
             ("constrain", serde_json::json!({"kind": "projected", "holds": [line, edge]}), 9),

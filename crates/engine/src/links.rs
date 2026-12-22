@@ -2,7 +2,7 @@
 //! on its middle stays there, on a corner is held there. A replay draws the curve again from what was recorded about its
 //! links, at the edges as they are then.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
@@ -72,6 +72,44 @@ fn edges_of(s: &Session, b: &Body, plane: &SketchPlane, near: Option<(DVec3, f64
             Some(BodyEdgeOn { body: b.id, edge, curve })
         })
         .collect()
+}
+
+/// Whether a body's mesh point `p` lies on `plane`, to within what single-precision mesh points carry. Not further: a
+/// board's silkscreen and pads 0.002 mm above its face show no points while the parts standing on the face do.
+pub fn mesh_point_on(plane: &SketchPlane, p: DVec3) -> bool {
+    (p - plane.origin).dot(plane.normal()).abs() < 5e-4 + 1e-6 * p.length()
+}
+
+/// The area-weighted middles of body `b`'s faces that lie flat on `plane`, by face, in its coordinates. Triangles the mesh
+/// gives no face count as one face, numbered `u32::MAX`.
+pub fn face_centers_on(b: &Body, plane: &SketchPlane) -> Vec<(u32, DVec2)> {
+    let on = |p: DVec3| mesh_point_on(plane, p);
+    let m = &b.mesh;
+    let at = |i: u32| m.positions.get(i as usize).map(|p| DVec3::from(p.map(f64::from)));
+    // (Most bodies have nothing on the plane: a look at their vertices settles it.)
+    if !m.positions.iter().any(|p| on(DVec3::from(p.map(f64::from)))) {
+        return Vec::new();
+    }
+    let mut faces: BTreeMap<u32, (f64, DVec3, bool)> = BTreeMap::new();
+    for (t, tri) in m.indices.as_chunks::<3>().0.iter().enumerate() {
+        let (Some(a), Some(b), Some(c)) = (at(tri[0]), at(tri[1]), at(tri[2])) else { continue };
+        let face = m.triangle_faces.get(t).copied().unwrap_or(u32::MAX);
+        let area = (b - a).cross(c - a).length() / 2.0;
+        let e = faces.entry(face).or_insert((0.0, DVec3::ZERO, true));
+        e.0 += area;
+        e.1 += (a + b + c) / 3.0 * area;
+        e.2 &= on(a) && on(b) && on(c);
+    }
+    faces
+        .into_iter()
+        .filter(|(_, (area, _, flat))| *flat && *area > 1e-12)
+        .map(|(f, (area, sum, _))| (f, plane.to_local(sum / area)))
+        .collect()
+}
+
+/// The area-weighted middle of body `b`'s face `face`, in `plane`'s coordinates; `None` unless the face lies flat on it.
+pub fn face_center_on(b: &Body, face: u32, plane: &SketchPlane) -> Option<DVec2> {
+    face_centers_on(b, plane).into_iter().find(|(f, _)| *f == face).map(|(_, p)| p)
 }
 
 /// A point where a sketch's plane cuts through a body's edge, in the plane's coordinates.
@@ -269,8 +307,9 @@ fn same_place(a: &EdgeShape, b: &EdgeShape) -> bool {
 }
 
 /// What the end `a`, at `at`, links to, and exactly where that puts it: of the sketch's own body first, then of the others,
-/// a corner, else a middle, a center, a crossing, else anywhere along an edge. While the sketch is edited in the past, that's
-/// an edge or a point which the body has at the sketch's own step and still has in the same place after every step.
+/// a corner, else a middle, a center, a crossing, a face's middle, else anywhere along an edge. While the sketch is edited
+/// in the past, that's an edge or a point which the body has at the sketch's own step and still has in the same place after
+/// every step.
 pub(crate) fn link_at(s: &Session, sketch: ItemId, a: Element, at: DVec2) -> Option<(Constraint, DVec2)> {
     let sk = s.doc.sketch(sketch)?;
     let world = sk.plane.to_world(at);
@@ -301,6 +340,7 @@ pub(crate) fn link_at(s: &Session, sketch: ItemId, a: Element, at: DVec2) -> Opt
             .find_map(|(body, t)| key_point_on(*body, t, a, at, reach))
             .or_else(|| spot(BodySpot::Center))
             .or_else(|| spot(BodySpot::Crossing))
+            .or_else(|| bodies.iter().find_map(|b| face_link(s, b, &sk.plane, a, at, reach)))
             .or_else(|| touching.iter().find_map(|(body, t)| along(*body, t, a)))
     };
     let (own, others): (Vec<&Body>, Vec<&Body>) = bodies.iter().partition(|b| Some(b.id) == sk.on_body);
@@ -339,6 +379,27 @@ fn spot_link(s: &Session, b: &Body, plane: &SketchPlane, kind: BodySpot, a: Elem
     let (edge, p) = found.into_iter().min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at)))?;
     let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };
     Some((Constraint::Coincident { a, b: Element::BodyPoint { body: b.id, edge, at: kind, u, v } }, spot(u, v)))
+}
+
+/// The end `a`, at `at`, held on the middle of body `b`'s face there, and exactly where that is. Not a middle on the
+/// origin: the snap there says "Origin", so an end there stays on it.
+fn face_link(s: &Session, b: &Body, plane: &SketchPlane, a: Element, at: DVec2, reach: f64) -> Option<(Constraint, DVec2)> {
+    if b.is_mesh() || !s.doc.item_shown(b.id) {
+        return None;
+    }
+    let origin = plane.to_local(DVec3::ZERO);
+    let near = |b: &Body, reach: f64| -> Vec<(u32, DVec2)> {
+        let middles = face_centers_on(b, plane).into_iter().filter(|(face, p)| *face != u32::MAX && p.distance(origin) >= 1e-6);
+        middles.filter(|(_, p)| p.distance(at) <= reach).collect()
+    };
+    let mut found = near(b, reach);
+    if s.editing_past() && !found.is_empty() {
+        let shown = s.doc.body(b.id).map(|b| near(b, reach + 1e-5)).unwrap_or_default();
+        found.retain(|(_, p)| shown.iter().any(|(_, q)| q.distance(*p) < 1e-5));
+    }
+    let (face, p) = found.into_iter().min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at)))?;
+    let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };
+    Some((Constraint::Coincident { a, b: Element::BodyFace { body: b.id, face, u, v } }, spot(u, v)))
 }
 
 /// The straight edge a new dimension can use at this sketch's step.
@@ -1026,8 +1087,8 @@ pub(crate) fn recorded(s: &mut Session, p: &Params, sketch: ItemId, drawn: &Sket
     (holds.iter().all(fits) && joins.iter().all(there)).then_some((holds, joins))
 }
 
-/// What the recorded element `el` is now: a body's edge or corner, or the origin, where it lies in the sketch as the
-/// model is at this point of the replay. `None` when the link has to let go.
+/// What the recorded element `el` is now: a body's edge, a point of one or a face's middle, or the origin, where it lies in
+/// the sketch as the model is at this point of the replay. `None` when the link has to let go.
 pub(crate) fn now(s: &Session, sketch: ItemId, el: Element) -> Option<Element> {
     let plane = s.doc.sketch(sketch)?.plane;
     let shape = |body, edge| {
@@ -1077,6 +1138,14 @@ pub(crate) fn now(s: &Session, sketch: ItemId, el: Element) -> Option<Element> {
             };
             let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };
             Some(Element::BodyPoint { body, edge, at, u, v })
+        }
+        Element::BodyFace { body, face, .. } => {
+            if s.lost_faces.contains(&(body, face)) {
+                return None;
+            }
+            let p = face_center_on(s.doc.body(body)?, face, &plane)?;
+            let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };
+            Some(Element::BodyFace { body, face, u, v })
         }
         Element::Point { .. } | Element::Segment { .. } | Element::Curve { .. } | Element::Center { .. } => Some(el),
     }
@@ -1613,6 +1682,7 @@ fn same_link(c: &Constraint, was: &Constraint) -> bool {
     let same = |(x, y): (&Element, &Element)| match (x, y) {
         (Element::BodyEdge { body, edge, .. }, Element::BodyEdge { body: b, edge: e, .. }) => (body, edge) == (b, e),
         (Element::BodyPoint { body, edge, at, .. }, Element::BodyPoint { body: b, edge: e, at: a, .. }) => (body, edge, at) == (b, e, a),
+        (Element::BodyFace { body, face, .. }, Element::BodyFace { body: b, face: f, .. }) => (body, face) == (b, f),
         _ => x == y,
     };
     let (ours, theirs) = (c.elements(), was.elements());

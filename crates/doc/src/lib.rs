@@ -777,12 +777,14 @@ pub struct TopoRef {
     pub dir: Option<[f64; 3]>,
     /// Area or length.
     pub size: f64,
-    /// For an edge a sketch is linked to: the faces beside it, which tell it from an edge that only looks like it.
+    /// For an edge a sketch is linked to: the faces beside it, which tell it from an edge that only looks like it. For a
+    /// face whose middle a sketch is linked to: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sides: Option<Box<EdgeSides>>,
 }
 
-/// The faces beside an edge, and how many edges could be taken for it.
+/// The faces beside an edge, and how many edges could be taken for it. An empty one (no faces) on a face's [`TopoRef`]
+/// marks a face whose middle a sketch is linked to, so whoever reads `sides` must also check [`TopoRef::edge`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub faces: Vec<TopoRef>,

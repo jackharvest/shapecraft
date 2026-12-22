@@ -112,13 +112,11 @@ fn an_arcs_ends_link_too() {
 }
 
 #[test]
-fn nothing_links_without_hold_or_at_the_center() {
+fn nothing_links_without_hold() {
     let mut s = session();
     board(&mut s);
     let (a, b) = (uv(&s, -200.0, 30.0), uv(&s, -50.0, 10.0));
     s.execute("line", &json!({"a": [a.x, a.y], "b": [b.x, b.y]})).unwrap();
-    assert_eq!(links(&s), 0);
-    draw(&mut s, [0.0, 0.0], [50.0, 30.0]);
     assert_eq!(links(&s), 0);
 }
 
@@ -617,7 +615,7 @@ fn a_lost_edge_and_a_found_one_never_share_a_number() {
     assert!(holds.contains(&from) && holds.contains(&to), "{holds}");
     let holds = holds.replace(&from, "\"edge\":77,").replace(&to, &from);
     entry.params["holds"] = serde_json::from_str(&holds).unwrap();
-    let lost = crate::refs::remap(&s, &mut entry);
+    let (lost, _) = crate::refs::remap(&s, &mut entry);
     let [(_, free)] = lost.iter().copied().collect::<Vec<_>>()[..] else { panic!("{lost:?}") };
     assert!(free != left && free > 1000, "{free}");
     assert_eq!((entry.refs[0].index, entry.refs[1].index), (left, free));
@@ -4994,4 +4992,222 @@ fn a_disconnected_rectangle_middle_stays_free() {
         rebuild_unchanged(&mut s);
         assert_eq!(links(&s), 0);
     }
+}
+
+/// A sketch on a fixed plane at z = 20, where (u, v) is world (x, y).
+fn sketch_at_20(s: &mut Session) -> ItemId {
+    s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+    s.active_sketch.unwrap()
+}
+
+/// A 400 x 200 x 20 board with its top's middle at (100, 0, 20), off the origin (step 0).
+fn board_off_middle(s: &mut Session) -> ItemId {
+    solid(s, json!({"kind": "box", "at": [100, 0, 0], "length": 400, "width": 200, "height": 20}))
+}
+
+/// The middles of body 0's faces on the open sketch's plane, in the world, by face.
+fn face_middles(s: &Session) -> Vec<(u32, DVec2)> {
+    let plane = s.active_sketch().unwrap().plane;
+    let world = |p: DVec2| {
+        let w = plane.to_world(p);
+        DVec2::new(w.x, w.y)
+    };
+    crate::links::face_centers_on(&s.doc.bodies[0], &plane).into_iter().map(|(f, p)| (f, world(p))).collect()
+}
+
+/// The middle of body 0's top face, in the world.
+fn top_middle(s: &mut Session) -> DVec2 {
+    let face = u32::try_from(top_face(s)).unwrap();
+    face_middles(s).into_iter().find(|(f, _)| *f == face).unwrap().1
+}
+
+/// The face that end `index` of line 0 is linked to the middle of.
+fn linked_face_of(s: &Session, index: u32) -> u32 {
+    match links_of(s, 0, index)[..] {
+        [Constraint::Coincident { b: Element::BodyFace { face, .. }, .. }] => face,
+        _ => panic!("{:?}", links_of(s, 0, index)),
+    }
+}
+
+fn linked_face(s: &Session) -> u32 {
+    linked_face_of(s, 0)
+}
+
+#[test]
+fn an_end_or_center_on_a_faces_center_links_and_follows_it() {
+    let mut s = session();
+    board_off_middle(&mut s);
+    sketch_at_20(&mut s);
+    draw(&mut s, [100.0, 0.0], [160.0, 30.0]);
+    assert_eq!(u64::from(linked_face(&s)), top_face(&mut s));
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 0, "params": {"at": [30, 40, 0]}})).unwrap();
+    no_errors(&s);
+    reopen(&mut s);
+    assert_end(&s, 0, 0, 30.0, 40.0);
+    assert_eq!(links(&s), 1);
+
+    let mut s = session();
+    board_off_middle(&mut s);
+    sketch_at_20(&mut s);
+    s.execute("circle", &json!({"center": [100, 0], "radius": 8})).unwrap();
+    link_point(&mut s, center_of(0)).unwrap();
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyFace { .. }, .. }]));
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 0, "params": {"at": [30, 40, 0]}})).unwrap();
+    no_errors(&s);
+    reopen(&mut s);
+    assert_eq!(links(&s), 1);
+    assert_circle_at(&s, DVec3::new(30.0, 40.0, 20.0));
+}
+
+#[test]
+fn the_origin_wins_over_a_faces_center_there() {
+    // The board's top has its middle on the origin.
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    sketch_at_20(&mut s);
+    s.execute("circle", &json!({"center": [0, 0], "radius": 8})).unwrap();
+    assert_eq!(origin_holds(&s), 1);
+    refused(link_point(&mut s, center_of(0)));
+    assert_eq!((origin_holds(&s), links(&s)), (1, 0));
+    // A line's end drawn there with "hold" stays on the origin too.
+    draw(&mut s, [0.0, 0.0], [60.0, 30.0]);
+    assert_eq!((origin_holds(&s), links(&s)), (2, 0));
+    // The face's middle is still a point there.
+    assert!(face_middles(&s).iter().any(|(_, p)| p.length() < 1e-6), "{:?}", face_middles(&s));
+}
+
+#[test]
+fn a_faces_center_link_follows_a_new_hole() {
+    let mut s = session();
+    board_off_middle(&mut s);
+    solid(&mut s, json!({"kind": "cylinder", "at": [150, 0, -5], "diameter": 10, "height": 40, "result": "subtract"}));
+    s.execute("suppress_step", &json!({"step": 1, "suppressed": true})).unwrap();
+    sketch_at_20(&mut s);
+    draw(&mut s, [100.0, 0.0], [160.0, 30.0]);
+    let was = linked_face(&s);
+    turn_step_1(&mut s, true);
+    assert_eq!(links(&s), 1);
+    let now = linked_face(&s);
+    assert_ne!(now, was, "the cut gives the top another number");
+    assert_eq!(u64::from(now), top_face(&mut s));
+    let middle = top_middle(&mut s);
+    // The hole, 10 wide at x = 150, pulls the face's middle about 0.049 the other way.
+    assert!((middle.x - 100.0 + 0.049).abs() < 2e-3 && middle.y.abs() < 1e-4, "{middle:?}");
+    assert_end(&s, 0, 0, middle.x, middle.y);
+}
+
+#[test]
+fn a_link_to_a_removed_face_lets_go() {
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    // A block beside the board, its top level with the board's.
+    solid(&mut s, json!({"kind": "box", "at": [300, 0, 0], "length": 50, "width": 50, "height": 20}));
+    assert_eq!(s.doc.bodies.len(), 2);
+    sketch_at_20(&mut s);
+    draw(&mut s, [300.0, 0.0], [260.0, 30.0]);
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyFace { .. }, .. }]));
+    turn_step_1(&mut s, false);
+    no_errors(&s);
+    assert_eq!(links(&s), 0);
+    assert_end(&s, 0, 0, 300.0, 0.0);
+}
+
+/// The step that drew line 0, with its faces and edges.
+fn line_step(s: &Session) -> shapecraft_doc::LogEntry {
+    s.doc.history.iter().flat_map(|h| &h.entries).find(|e| e.command == "line").unwrap().clone()
+}
+
+#[test]
+fn a_link_to_a_face_gone_from_its_body_lets_go() {
+    let mut s = session();
+    // A pointed cone and a block on it (step 1): the block's top is the body's only face looking up.
+    solid(&mut s, json!({"kind": "cone", "at": [100, 0, 0], "base_diameter": 40, "top_diameter": 0, "height": 15}));
+    solid(&mut s, json!({"kind": "box", "at": [100, 0, 10], "length": 50, "width": 50, "height": 10, "result": "union"}));
+    assert_eq!(s.doc.bodies.len(), 1);
+    sketch_at_20(&mut s);
+    draw(&mut s, [100.0, 0.0], [160.0, 30.0]);
+    let face = linked_face(&s);
+    turn_step_1(&mut s, false);
+    no_errors(&s);
+    assert_eq!(s.doc.bodies.len(), 1, "the body stays");
+    assert_eq!(links(&s), 0);
+    assert_end(&s, 0, 0, 100.0, 0.0);
+    // No face of the cone passes for the block's top.
+    let (_, lost) = crate::refs::remap(&s, &mut line_step(&s));
+    assert_eq!(lost.into_iter().collect::<Vec<_>>(), [(s.doc.bodies[0].id, face)]);
+}
+
+#[test]
+fn a_lost_face_whose_number_another_face_took_gets_a_free_one() {
+    let mut s = session();
+    // A groove across the board's middle (step 1) parts its top in two.
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 10], "length": 20, "width": 300, "height": 20, "result": "subtract"}));
+    sketch_at_20(&mut s);
+    let middles = face_middles(&s);
+    assert_eq!(middles.len(), 2, "{middles:?}");
+    draw(&mut s, middles[0].1.to_array(), middles[1].1.to_array());
+    let (left, right) = (linked_face_of(&s, 0), linked_face_of(&s, 1));
+    let mut entry = line_step(&s);
+    let at = |entry: &shapecraft_doc::LogEntry, n: u32| entry.refs.iter().position(|r| !r.edge && r.index == n).unwrap();
+    let (l, r) = (at(&entry, left), at(&entry, right));
+    // As if the first face had been number 77, and the second one, which no face passes for any more, had the first's.
+    entry.refs[l].index = 77;
+    entry.refs[r].index = left;
+    entry.refs[r].kind = "curved".into();
+    let holds = entry.params["holds"].to_string();
+    let (from, to) = (format!("\"face\":{left},"), format!("\"face\":{right},"));
+    assert!(holds.contains(&from) && holds.contains(&to), "{holds}");
+    let holds = holds.replace(&from, "\"face\":77,").replace(&to, &from);
+    entry.params["holds"] = serde_json::from_str(&holds).unwrap();
+    let (edges, lost) = crate::refs::remap(&s, &mut entry);
+    assert!(edges.is_empty(), "{edges:?}");
+    let [(_, free)] = lost.iter().copied().collect::<Vec<_>>()[..] else { panic!("{lost:?}") };
+    assert!(free != left && free > 1000, "{free}");
+    assert_eq!((entry.refs[l].index, entry.refs[r].index), (left, free));
+    let holds = entry.params["holds"].to_string();
+    assert!(holds.contains(&from) && holds.contains(&format!("\"face\":{free},")), "{holds}");
+}
+
+#[test]
+fn an_unlinked_face_center_stays_unlinked() {
+    let mut s = session();
+    board_off_middle(&mut s);
+    let id = sketch_at_20(&mut s);
+    draw(&mut s, [100.0, 0.0], [160.0, 30.0]);
+    assert_eq!(links(&s), 1);
+    s.selection = vec![shapecraft_doc::Pick::SketchPoint { sketch: id, entity: 0, index: 0 }];
+    assert_eq!(s.execute("disconnect", &json!({})).unwrap().value["removed"], 1);
+    assert_eq!(links(&s), 0);
+    rebuild_unchanged(&mut s);
+    assert_eq!(links(&s), 0);
+}
+
+#[test]
+fn a_hole_center_wins_over_a_faces_center() {
+    let mut s = session();
+    board_off_middle(&mut s);
+    solid(&mut s, json!({"kind": "cylinder", "at": [100, 0, -5], "diameter": 10, "height": 40, "result": "subtract"}));
+    sketch_at_20(&mut s);
+    draw(&mut s, [100.0, 0.0], [160.0, 30.0]);
+    let found = links_of(&s, 0, 0);
+    assert!(matches!(found[..], [Constraint::Coincident { b: Element::BodyPoint { at: BodySpot::Center, .. }, .. }]), "{found:?}");
+}
+
+#[test]
+fn a_center_on_a_corner_at_the_origin_lets_go_of_the_origin() {
+    let mut s = session();
+    // The board's front left corner on the origin.
+    solid(&mut s, json!({"kind": "box", "at": [200, 100, 0], "length": 400, "width": 200, "height": 20}));
+    sketch_at_20(&mut s);
+    s.execute("circle", &json!({"center": [0, 0], "radius": 8})).unwrap();
+    assert_eq!(origin_holds(&s), 1);
+    link_point(&mut s, center_of(0)).unwrap();
+    assert!(matches!(links_of(&s, 0, 0)[..], [Constraint::Coincident { b: Element::BodyCorner { .. }, .. }]));
+    assert_eq!(origin_holds(&s), 0);
+    edit_first_step(&mut s, json!({"length": 500}));
+    assert_eq!((origin_holds(&s), links(&s)), (0, 1));
+    assert_circle_at(&s, DVec3::new(-50.0, 0.0, 20.0));
 }

@@ -92,6 +92,8 @@ pub struct Session {
     pub(crate) present_slow: bool,
     /// The body edges that sketch links of the command being replayed point at and that can't be found for certain.
     pub(crate) lost_links: BTreeSet<(ItemId, u32)>,
+    /// The body faces whose middles sketch links of the command being replayed hold points on and that can't be found.
+    pub(crate) lost_faces: BTreeSet<(ItemId, u32)>,
     /// Those that met another edge at both ends when their links were made.
     pub(crate) looped_links: BTreeSet<(ItemId, u32)>,
     /// Where the crossings that the command being replayed holds points on are now (see [`links::follow_points`]), by the
@@ -153,6 +155,7 @@ impl Session {
             keep_sketches: false,
             present_slow: false,
             lost_links: BTreeSet::new(),
+            lost_faces: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             crossings_now: Vec::new(),
             links_off: false,
@@ -211,6 +214,7 @@ impl Session {
             keep_sketches: self.keep_sketches,
             present_slow: false,
             lost_links: BTreeSet::new(),
+            lost_faces: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             crossings_now: Vec::new(),
             links_off: false,
@@ -251,6 +255,7 @@ impl Session {
             keep_sketches: self.keep_sketches,
             present_slow: false,
             lost_links: BTreeSet::new(),
+            lost_faces: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             crossings_now: Vec::new(),
             links_off: false,

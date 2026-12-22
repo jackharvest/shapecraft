@@ -4,7 +4,7 @@
 //! where they sit in the body's bounding box, size), and a replay points it at the ones that look most alike.
 //!
 //! The edges a sketch's links hold ends on are matched more strictly, by the faces beside them: a link that can't be
-//! sure of its edge lets go rather than move to another one.
+//! sure of its edge lets go rather than move to another one. A face whose middle holds an end is matched as a pick is.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -65,21 +65,27 @@ pub(crate) fn collect(s: &Session, params: &Value, selection: &[Pick]) -> Vec<To
 }
 
 /// The body edges that a command's recorded sketch constraints (`holds`) name, as they look in `bodies`, with the faces
-/// beside them.
+/// beside them, and the faces they name, with no faces beside them (which tells them from the command's other picks).
 pub(crate) fn of_links(s: &Session, bodies: &[Body], holds: &Value) -> Vec<TopoRef> {
     let edge_ref = |(id, edge): (ItemId, u32)| {
         let b = bodies.iter().find(|b| b.id == id)?;
         let faces: Option<Vec<TopoRef>> = beside(b, edge)?.into_iter().filter(|f| *f != u32::MAX).map(|f| look(s, b, false, f)).collect();
         sided(b, look(s, b, true, edge)?, faces?)
     };
-    edges_in(holds).into_iter().filter_map(edge_ref).collect()
+    let face_ref = |(id, face): (ItemId, u32)| {
+        let b = bodies.iter().find(|b| b.id == id)?;
+        let sides = EdgeSides { faces: Vec::new(), shared: 0, alike: 0, looped: false };
+        Some(TopoRef { sides: Some(Box::new(sides)), ..look(s, b, false, face)? })
+    };
+    let edges = named_in(holds, true).into_iter().filter_map(edge_ref);
+    edges.chain(named_in(holds, false).into_iter().filter_map(face_ref)).collect()
 }
 
-/// Every body edge named in `holds`.
-fn edges_in(holds: &Value) -> BTreeSet<(ItemId, u32)> {
+/// Every body edge named in `holds`, or with `edge` false every face.
+fn named_in(holds: &Value, edge: bool) -> BTreeSet<(ItemId, u32)> {
     let mut out = BTreeSet::new();
-    walk(&mut holds.clone(), &mut |body, edge, n| {
-        if let Some(n) = n.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|_| edge) {
+    walk(&mut holds.clone(), &mut |body, is_edge, n| {
+        if let Some(n) = n.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|_| is_edge == edge) {
             out.insert((body, n));
         }
     });
@@ -289,64 +295,76 @@ fn find_linked(s: &Session, r: &TopoRef) -> Option<TopoRef> {
     (now.shared == sides.shared && (unmoved || certain())).then_some(found)
 }
 
-/// [`remap`] for the edges that `holds` names, which `also` names the same way. An edge that can't be found keeps its
-/// number, so its link comes back when the edge does, unless that's now the number of another one here: then it gets one
-/// that no edge has.
-fn remap_links(s: &Session, refs: &mut [TopoRef], holds: &mut Value, also: &mut Value) -> BTreeSet<(ItemId, u32)> {
-    let mut found: BTreeMap<(ItemId, u32), (Option<usize>, Option<TopoRef>)> = BTreeMap::new();
-    for key in edges_in(holds) {
-        let at = refs.iter().position(|r| r.sides.is_some() && (r.body, r.index) == key);
-        let now = at.and_then(|i| refs.get(i)).and_then(|r| find_linked(s, r));
-        found.insert(key, (at, now));
-    }
-    // Two edges that now look like the same one: there's no telling which of them it is.
-    let mut uses: BTreeMap<(ItemId, u32), u32> = BTreeMap::new();
-    for (_, now) in found.values() {
-        if let Some(now) = now {
-            *uses.entry((now.body, now.index)).or_default() += 1;
+/// Body edges or faces, by body and number, that a replay can't find.
+pub(crate) type Lost = BTreeSet<(ItemId, u32)>;
+
+/// A link's edge or face as it is now, when it's found.
+type Found = Option<TopoRef>;
+
+/// [`remap`] for the edges and faces that `holds` names, which `also` names the same way. An edge or a face that can't be
+/// found keeps its number, so its link comes back when it does, unless that's now the number of another one here: then it
+/// gets one that none has. Returns the edges, then the faces, that can't be found.
+fn remap_links(s: &Session, refs: &mut [TopoRef], holds: &mut Value, also: &mut Value) -> (Lost, Lost) {
+    // By body, edge or face and number: where its ref is among `refs`, and what it is now.
+    let mut found: BTreeMap<(ItemId, bool, u32), (Option<usize>, Found)> = BTreeMap::new();
+    for edge in [true, false] {
+        for (body, n) in named_in(holds, edge) {
+            let at = refs.iter().position(|r| r.edge == edge && r.sides.is_some() && (r.body, r.index) == (body, n));
+            let now = at.and_then(|i| refs.get(i)).and_then(|r| match edge {
+                true => find_linked(s, r),
+                false => find(s, r).map(|f| TopoRef { sides: r.sides.clone(), ..f }),
+            });
+            found.insert((body, edge, n), (at, now));
         }
     }
-    let mut taken: BTreeSet<(ItemId, u32)> = uses.keys().copied().collect();
-    let (mut lost, mut moved) = (BTreeSet::new(), BTreeMap::new());
-    for ((body, n), (at, now)) in found {
+    // Two edges or faces that now look like the same one: there's no telling which of them it is.
+    let mut uses: BTreeMap<(ItemId, bool, u32), u32> = BTreeMap::new();
+    for (_, now) in found.values() {
+        if let Some(now) = now {
+            *uses.entry((now.body, now.edge, now.index)).or_default() += 1;
+        }
+    }
+    let mut taken: BTreeSet<(ItemId, bool, u32)> = uses.keys().copied().collect();
+    let (mut lost, mut lost_faces, mut moved) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
+    for ((body, edge, n), (at, now)) in found {
         let slot = at.and_then(|i| refs.get_mut(i));
-        let to = match now.filter(|e| uses.get(&(body, e.index)) == Some(&1)) {
-            Some(edge) => {
-                let to = edge.index;
+        let to = match now.filter(|e| uses.get(&(body, edge, e.index)) == Some(&1)) {
+            Some(r) => {
+                let to = r.index;
                 if let Some(slot) = slot {
-                    *slot = edge;
+                    *slot = r;
                 }
                 to
             }
             None => {
-                let free = std::iter::once(n).chain((0..u32::MAX).rev()).find(|k| !taken.contains(&(body, *k))).unwrap_or(n);
-                taken.insert((body, free));
-                lost.insert((body, free));
+                let free = std::iter::once(n).chain((0..u32::MAX).rev()).find(|k| !taken.contains(&(body, edge, *k))).unwrap_or(n);
+                taken.insert((body, edge, free));
+                if edge { &mut lost } else { &mut lost_faces }.insert((body, free));
                 if let Some(slot) = slot {
                     slot.index = free;
                 }
                 free
             }
         };
-        moved.insert((body, n), to);
+        moved.insert((body, edge, n), to);
     }
     for v in [holds, also] {
         walk(v, &mut |body, edge, n| {
-            if let Some(to) = n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|_| edge).and_then(|i| moved.get(&(body, i))) {
+            if let Some(to) = n.as_u64().and_then(|i| u32::try_from(i).ok()).and_then(|i| moved.get(&(body, edge, i))) {
                 *n = Value::from(*to);
             }
         });
     }
-    lost
+    (lost, lost_faces)
 }
 
 /// Points a logged command at the faces and edges that look like the ones it used, in the model as it is now (a
 /// replay, just before the command runs again), and remembers them as they look now. Returns the edges of its sketch
-/// links that can't be found for certain.
-pub(crate) fn remap(s: &Session, e: &mut LogEntry) -> BTreeSet<(ItemId, u32)> {
+/// links that can't be found for certain, then the faces that can't be found.
+pub(crate) fn remap(s: &Session, e: &mut LogEntry) -> (Lost, Lost) {
     let Some(mut holds) = e.params.get_mut("holds").map(Value::take) else {
         remap_picks(s, e);
-        return BTreeSet::new();
+        return (BTreeSet::new(), BTreeSet::new());
     };
     // (With the links, and where their crossings were, out of the way: what the command's other picks find is no match
     // for them.)

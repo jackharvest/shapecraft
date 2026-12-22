@@ -186,10 +186,7 @@ impl Workspace {
     }
 
     fn find_body_points_on(&self, plane: &SketchPlane) -> Vec<PlanePoint> {
-        let n = plane.normal();
-        // On the plane to within what single-precision mesh points carry. Not further: as observed, a board's
-        // silkscreen and pads 0.002 mm above its face show no points while the parts standing on the face do.
-        let on = |p: DVec3| (p - plane.origin).dot(n).abs() < 5e-4 + 1e-6 * p.length();
+        let on = |p: DVec3| shapecraft_engine::links::mesh_point_on(plane, p);
         let mut out: Vec<PlanePoint> = Vec::new();
         // Points closer than 1e-6 are one: found through a grid of that size (the cell and its neighbours).
         let mut seen: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
@@ -262,23 +259,10 @@ impl Workspace {
         for c in shapecraft_engine::links::crossings_on(&self.session, &self.session.doc.bodies, plane) {
             push(c.at, "Plane Intersection", false);
         }
-        for m in touching.iter().map(|b| &b.mesh) {
-            // Faces flat on the plane: their area-weighted middle.
-            let mut faces: std::collections::BTreeMap<u32, (f64, DVec3, bool)> = std::collections::BTreeMap::new();
-            for (t, tri) in m.indices.as_chunks::<3>().0.iter().enumerate() {
-                let v = |i: u32| m.positions.get(i as usize).map(|p| DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64));
-                let (Some(a), Some(b), Some(c)) = (v(tri[0]), v(tri[1]), v(tri[2])) else { continue };
-                let face = m.triangle_faces.get(t).copied().unwrap_or(u32::MAX);
-                let area = (b - a).cross(c - a).length() / 2.0;
-                let e = faces.entry(face).or_insert((0.0, DVec3::ZERO, true));
-                e.0 += area;
-                e.1 += (a + b + c) / 3.0 * area;
-                e.2 &= on(a) && on(b) && on(c);
-            }
-            for (area, sum, flat) in faces.into_values() {
-                if flat && area > 1e-12 {
-                    push(plane.to_local(sum / area), "Center", false);
-                }
+        // Faces flat on the plane: their area-weighted middle.
+        for b in &touching {
+            for (_, p) in shapecraft_engine::links::face_centers_on(b, plane) {
+                push(p, "Center", false);
             }
         }
         out

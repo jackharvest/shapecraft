@@ -35,6 +35,9 @@ pub enum Element {
     /// A point of a body's edge that isn't an end of it, in nanometres along the sketch's axes, as for a corner: a point
     /// drawn onto it is held there.
     BodyPoint { body: ItemId, edge: u32, at: BodySpot, u: i64, v: i64 },
+    /// The middle of a body's flat face on the sketch's plane, in nanometres along the sketch's axes, as for a corner: a
+    /// point drawn onto it is held there.
+    BodyFace { body: ItemId, face: u32, u: i64, v: i64 },
 }
 
 /// Which point of a body's edge an [`Element::BodyPoint`] is.
@@ -111,7 +114,11 @@ impl Element {
         match self {
             Element::Point { entity, .. } | Element::Segment { entity, .. } | Element::Curve { entity } => entity,
             Element::Center { lines } => lines[0],
-            Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } => NO_ENTITY,
+            Element::Origin { .. }
+            | Element::BodyEdge { .. }
+            | Element::BodyCorner { .. }
+            | Element::BodyPoint { .. }
+            | Element::BodyFace { .. } => NO_ENTITY,
         }
     }
 
@@ -122,12 +129,19 @@ impl Element {
 
     /// Whether it is a fixed place in the sketch that belongs to no curve: the origin, a body's edge or a point of it.
     pub fn is_fixed(self) -> bool {
-        matches!(self, Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. })
+        matches!(
+            self,
+            Element::Origin { .. }
+                | Element::BodyEdge { .. }
+                | Element::BodyCorner { .. }
+                | Element::BodyPoint { .. }
+                | Element::BodyFace { .. }
+        )
     }
 
-    /// Whether it is a body's edge or a point of one.
+    /// Whether it is a body's edge, a point of one or a face's middle.
     pub fn on_body(self) -> bool {
-        matches!(self, Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. })
+        matches!(self, Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } | Element::BodyFace { .. })
     }
 
     /// The same point, side or curve of element `e`. Fixed elements belong to no element and stay as they are.
@@ -141,14 +155,19 @@ impl Element {
             | Element::Origin { .. }
             | Element::BodyEdge { .. }
             | Element::BodyCorner { .. }
-            | Element::BodyPoint { .. } => self,
+            | Element::BodyPoint { .. }
+            | Element::BodyFace { .. } => self,
         }
     }
 
     /// The curves it belongs to: its own, a rectangle's four for its middle, none for the origin or a body's edge.
     pub fn curves(self) -> Vec<u32> {
         match self {
-            Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } => Vec::new(),
+            Element::Origin { .. }
+            | Element::BodyEdge { .. }
+            | Element::BodyCorner { .. }
+            | Element::BodyPoint { .. }
+            | Element::BodyFace { .. } => Vec::new(),
             Element::Center { lines } => lines.to_vec(),
             _ => vec![self.entity()],
         }
@@ -157,7 +176,11 @@ impl Element {
     /// The same element on renumbered curves, or `None` when its curve is gone.
     pub fn remapped(self, map: &dyn Fn(u32) -> Option<u32>) -> Option<Element> {
         match self {
-            Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } => Some(self),
+            Element::Origin { .. }
+            | Element::BodyEdge { .. }
+            | Element::BodyCorner { .. }
+            | Element::BodyPoint { .. }
+            | Element::BodyFace { .. } => Some(self),
             Element::Center { lines } => {
                 let mut l = [map(lines[0])?, map(lines[1])?, map(lines[2])?, map(lines[3])?];
                 l.sort_unstable();
@@ -1166,7 +1189,9 @@ pub fn point_of(es: &[SketchEntity], el: Element) -> Option<DVec2> {
         Element::Point { entity, index } => points(es.get(entity as usize)?).get(index as usize).copied(),
         Element::Curve { entity } => curve(es.get(entity as usize)?).map(|c| c.0),
         Element::Segment { entity, index } => segments(es.get(entity as usize)?).get(index as usize).map(|s| (s.0 + s.1) / 2.0),
-        Element::Origin { u, v } | Element::BodyCorner { u, v, .. } | Element::BodyPoint { u, v, .. } => Some(DVec2::new(mm(u), mm(v))),
+        Element::Origin { u, v } | Element::BodyCorner { u, v, .. } | Element::BodyPoint { u, v, .. } | Element::BodyFace { u, v, .. } => {
+            Some(DVec2::new(mm(u), mm(v)))
+        }
         Element::BodyEdge { .. } => None,
         Element::Center { lines } => {
             let mut sum = DVec2::ZERO;
@@ -1280,7 +1305,8 @@ pub fn residuals(es: &[SketchEntity], c: &Constraint) -> Option<Vec<f64>> {
                 | Element::Origin { .. }
                 | Element::Center { .. }
                 | Element::BodyCorner { .. }
-                | Element::BodyPoint { .. } => {
+                | Element::BodyPoint { .. }
+                | Element::BodyFace { .. } => {
                     let q = point_of(es, b)?;
                     vec![p.x - q.x, p.y - q.y]
                 }
@@ -1574,9 +1600,11 @@ pub fn placed(c: &Constraint, p: DVec2, now: Element) -> Option<DVec2> {
     };
     match (c, old, now) {
         (Constraint::Midpoint { .. }, _, Element::BodyEdge { shape, .. }) => shape.middle(),
-        (Constraint::Coincident { .. }, _, Element::BodyCorner { u, v, .. } | Element::BodyPoint { u, v, .. }) => {
-            Some(DVec2::new(mm(u), mm(v)))
-        }
+        (
+            Constraint::Coincident { .. },
+            _,
+            Element::BodyCorner { u, v, .. } | Element::BodyPoint { u, v, .. } | Element::BodyFace { u, v, .. },
+        ) => Some(DVec2::new(mm(u), mm(v))),
         (Constraint::Coincident { .. }, Element::BodyEdge { shape: was, .. }, Element::BodyEdge { shape: to, .. }) => {
             match (was.entity(), to.entity()) {
                 (SketchEntity::Line { a, b }, SketchEntity::Line { a: na, b: nb }) => {
