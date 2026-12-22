@@ -1666,6 +1666,33 @@ pub fn error(es: &[SketchEntity], cs: &[Constraint]) -> f64 {
     cs.iter().filter_map(|c| residuals(es, c)).flatten().map(|r| r * r).sum::<f64>().sqrt()
 }
 
+/// Whether the point `el` is held still on the body: on a corner, an edge's middle, a round edge's center, a crossing,
+/// a face's middle or a linked line's end, itself or through any point at the same place. An end that only slides along
+/// an edge isn't.
+pub fn held_on_body(es: &[SketchEntity], cs: &[Constraint], el: Element) -> bool {
+    // Most sketches hold nothing on a body: don't measure them for it.
+    if !cs.iter().any(Constraint::on_body) {
+        return false;
+    }
+    let Some(at) = point_of(es, el) else { return false };
+    let size = es.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length()));
+    let here = |x: Element| point_of(es, x).is_some_and(|p| p.distance(at) <= size * 1e-7);
+    let center = |entity: u32| match es.get(entity as usize) {
+        Some(SketchEntity::Circle { .. }) => Some(0),
+        Some(SketchEntity::Arc { .. }) => Some(2),
+        _ => None,
+    };
+    let linked = projected_lines(cs);
+    cs.iter().any(|c| match *c {
+        Constraint::Coincident { a, b: Element::BodyCorner { .. } | Element::BodyPoint { .. } | Element::BodyFace { .. } } => here(a),
+        Constraint::Midpoint { a, b: Element::BodyEdge { .. } } => here(a),
+        Constraint::Concentric { a: Element::Curve { entity }, b } if b.on_body() => {
+            center(entity).is_some_and(|index| here(Element::Point { entity, index }))
+        }
+        _ => false,
+    }) || linked.iter().any(|&entity| (0..2).any(|index| here(Element::Point { entity, index })))
+}
+
 /// The index of the point lock that holds the point `el` is at (so either end of a joined corner reads locked).
 pub fn locked_at(es: &[SketchEntity], cs: &[Constraint], el: Element) -> Option<usize> {
     locked_near(es, cs, point_of(es, el)?)
@@ -2284,6 +2311,37 @@ mod tests {
     fn edge(a: [f64; 2], b: [f64; 2]) -> Element {
         let e = SketchEntity::Line { a: a.into(), b: b.into() };
         Element::BodyEdge { body: ItemId(1), edge: 3, shape: EdgeShape::of(&e).unwrap() }
+    }
+
+    #[test]
+    fn what_is_held_still_on_the_body() {
+        let pt = |entity, index| Element::Point { entity, index };
+        let (body, at) = (ItemId(1), |x: f64, y: f64| (nm(x).unwrap(), nm(y).unwrap()));
+        let held = |es: &[SketchEntity], c: Constraint, el| held_on_body(es, &[c], el);
+        let lines = [line((0.0, 0.0), (10.0, 0.0)), line((0.0, 0.0), (0.0, 5.0)), line((3.0, 3.0), (4.0, 4.0))];
+        // On a corner: that end, and another end at the same place, but not the far ends or another line.
+        let (u, v) = at(0.0, 0.0);
+        let corner = Constraint::Coincident { a: pt(0, 0), b: Element::BodyCorner { body, edges: [1, 2], u, v } };
+        assert!(held(&lines, corner.clone(), pt(0, 0)) && held(&lines, corner.clone(), pt(1, 0)));
+        assert!(!held(&lines, corner.clone(), pt(0, 1)) && !held(&lines, corner, pt(2, 0)));
+        // On an edge's middle.
+        let middle = Constraint::Midpoint { a: pt(0, 1), b: edge([10.0, -4.0], [10.0, 4.0]) };
+        assert!(held(&lines, middle.clone(), pt(0, 1)) && !held(&lines, middle, pt(0, 0)));
+        // Only sliding along an edge.
+        let along = Constraint::Coincident { a: pt(0, 1), b: edge([10.0, -4.0], [10.0, 4.0]) };
+        assert!(!held(&lines, along, pt(0, 1)));
+        // An arc's center on a round edge's: index 2, not its ends.
+        let arc = [SketchEntity::Arc { a: DVec2::new(5.0, 0.0), mid: DVec2::new(0.0, 5.0), b: DVec2::new(-5.0, 0.0) }];
+        let round =
+            Element::BodyEdge { body, edge: 4, shape: EdgeShape::of(&SketchEntity::Circle { center: DVec2::ZERO, radius: 5.0 }).unwrap() };
+        let concentric = Constraint::Concentric { a: Element::Curve { entity: 0 }, b: round };
+        assert!(held(&arc, concentric.clone(), pt(0, 2)) && !held(&arc, concentric, pt(0, 0)));
+        // A rectangle's center on a face's middle.
+        let (es, mut cs) = rect_and_ellipse();
+        let center = Element::Center { lines: [0, 1, 2, 3] };
+        let (u, v) = at(5.0, 3.0);
+        cs.push(Constraint::Coincident { a: center, b: Element::BodyFace { body, face: 2, u, v } });
+        assert!(held_on_body(&es, &cs, center) && !held_on_body(&es, &cs, pt(0, 0)));
     }
 
     /// A 10 × 6 rectangle of four lines from the origin, its corners joined, and an ellipse at (30, 3) as entity 4.

@@ -710,14 +710,12 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
         } else {
             c.sketch_point
         };
-        // A locked point keeps its shape and turns green.
+        // A locked point, or one held still on the body, keeps its shape and turns green.
         let locked_color = |index: usize, color: Rgba| {
-            if shapecraft_doc::constraints::locked_at(
-                &sketch.entities,
-                &sketch.constraints,
-                shapecraft_doc::Element::Point { entity: i as u32, index: index as u32 },
-            )
-            .is_some()
+            let el = shapecraft_doc::Element::Point { entity: i as u32, index: index as u32 };
+            if !linked
+                && (shapecraft_doc::constraints::locked_at(&sketch.entities, &sketch.constraints, el).is_some()
+                    || shapecraft_doc::constraints::held_on_body(&sketch.entities, &sketch.constraints, el))
             {
                 DEFINED
             } else {
@@ -785,7 +783,8 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
                         out.sketch_dot(m, c.selected_pre, POINT, 0.0, c);
                     } else {
                         let el = shapecraft_doc::Element::Center { lines: lp };
-                        let locked = shapecraft_doc::constraints::locked_at(&sketch.entities, &sketch.constraints, el).is_some();
+                        let locked = shapecraft_doc::constraints::locked_at(&sketch.entities, &sketch.constraints, el).is_some()
+                            || shapecraft_doc::constraints::held_on_body(&sketch.entities, &sketch.constraints, el);
                         out.sketch_dot(m, if locked { DEFINED } else { point_color }, POINT, 0.0, c);
                     }
                 }
@@ -1325,6 +1324,24 @@ mod tests {
         let picked = [Pick::SketchEntity { sketch: id, entity: 0 }];
         let built = built_of(&SceneInput { linked: &[true], ..scene_of(&doc, id, &picked) });
         assert_eq!(line(&built), [c.sketch_selected]);
+    }
+
+    #[test]
+    fn an_end_held_on_a_body_point_is_a_green_dot() {
+        use shapecraft_doc::{BodySpot, Constraint, Element};
+        let (a, b) = (DVec2::new(0.0, 0.0), DVec2::new(10.0, 0.0));
+        let c = SceneColors::default();
+        let body = ItemId(1);
+        let face = Element::BodyFace { body, face: 2, u: 0, v: 0 };
+        let point = Element::BodyPoint { body, edge: 3, at: BodySpot::Center, u: 0, v: 0 };
+        let side = Element::BodyEdge { body, edge: 4, shape: shapecraft_doc::EdgeShape::Line([-5_000_000, 0, 5_000_000, 0]) };
+        for (held, green) in [(face, true), (point, true), (side, false)] {
+            let (mut doc, id) = locked_doc(&[(a, b)], &[]);
+            doc.sketches[0].constraints = vec![Constraint::Coincident { a: Element::Point { entity: 0, index: 0 }, b: held }];
+            let built = built_of(&scene_of(&doc, id, &[]));
+            assert_eq!(dots_at(&built, a).iter().any(|d| d.color == DEFINED), green, "{held:?}");
+            assert!(dots_at(&built, b).iter().any(|d| d.color == c.sketch_point), "{held:?}");
+        }
     }
 
     #[test]

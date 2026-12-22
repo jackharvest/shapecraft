@@ -1039,7 +1039,8 @@ mod tests {
             assert_eq!(ws.constraint_badges().len(), 1);
             ws.session.selection = vec![shapecraft_doc::Pick::SketchPoint { sketch, entity: 0, index: 0 }];
             assert!(ws.constraint_applies("disconnect"));
-            let button_at = pad_center(&ws, a, -POINT_BUTTON_PAIR);
+            // Held still on the board's edge middle: the button alone, with no padlock beside it.
+            let button_at = pad_center(&ws, a, 0.0);
             assert_eq!(ws.link_button().unwrap().0.center(), button_at);
             tap(&ctx, &mut ws, button_at);
             assert_eq!(link_count(&ws), 1);
@@ -2987,6 +2988,165 @@ mod tests {
             }
         }
 
+        /// Whether the whole value, at its drawn size, sits between the tool columns' buttons and off every label the
+        /// last frame drew beside them.
+        fn clear_of_the_toolbars(ws: &Workspace, ctx: &egui::Context, angle: &super::super::super::dimensions::AngleDim) -> bool {
+            use super::super::super::dimensions::format_degrees;
+            use super::super::super::paint::{angle_quad, value_size};
+            assert!(!ws.drawn_chips.is_empty(), "the columns' labels are drawn");
+            let quad = angle_quad(ws, angle, value_size(ctx, &format_degrees(angle.degrees), false)).unwrap();
+            let value = egui::Rect::from_points(&quad);
+            let (vp, column) = (ws.viewport_rect, 5.0 + crate::theme::Tokens::tool_button());
+            let between = vp.with_min_x(vp.left() + column).with_max_x(vp.right() - column);
+            between.contains_rect(value) && ws.drawn_chips.iter().all(|c| !c.intersects(value))
+        }
+
+        fn side_angle(a: [f64; 2], b: [f64; 2]) -> (Workspace, egui::Context, super::super::super::dimensions::AngleDim) {
+            let (mut ws, ctx, side) = before_a_box(true);
+            ws.session.execute("line", &json!({"a": a, "b": b})).unwrap();
+            ws.session.selection = vec![entity(&ws, 0), side];
+            // The labels are read from the frame before, laid out once the view has its size.
+            frame(&ctx, &mut ws, Vec::new());
+            frame(&ctx, &mut ws, Vec::new());
+            let mut dims = ws.angle_dims();
+            assert_eq!(dims.len(), 1, "{a:?} {b:?}");
+            let angle = dims.remove(0);
+            (ws, ctx, angle)
+        }
+
+        /// A line whose middle is at the crossing, or a short one, still gets an arc of the usual size.
+        #[test]
+        fn an_angle_to_a_side_keeps_its_arc_when_the_middle_is_near() {
+            for (a, b) in [([10.0, 20.0], [30.0, 24.0]), ([18.5, 10.0], [19.5, 10.5])] {
+                let (ws, _, angle) = side_angle(a, b);
+                let least = f64::from(super::super::super::dimensions::ANGLE_RADIUS) * ws.camera.world_per_pixel(ws.size().y);
+                assert!(angle.arc.radius >= least * 0.99, "{a:?}: {} < {least}", angle.arc.radius);
+                // On the arc, or, with no clear place on it beside the right column, just outside it.
+                assert!(angle.text.anchor.distance(angle.arc.center) >= angle.arc.radius - 1e-6, "{a:?}");
+            }
+        }
+
+        /// Where the middle of the arc would be under a tool column or its labels, the value moves along the arc into the
+        /// clear area: also from under the constraint chips' widest label, Horizontal/Vertical.
+        #[test]
+        fn an_angle_to_a_side_keeps_its_value_clear_of_the_toolbars() {
+            for (a, b) in [([20.4, -18.0], [21.4, -40.0]), ([-80.0, 40.0], [-70.0, 41.0]), ([25.0, 20.0], [35.0, 10.0])] {
+                let (ws, ctx, angle) = side_angle(a, b);
+                if a[0] == 20.4 {
+                    let middle = screen(&ws, angle.arc.at(0.5));
+                    let under = ws.drawn_chips.iter().find(|c| c.contains(middle));
+                    assert!(under.is_some_and(|c| c.width() > 200.0), "the arc's middle is under Horizontal/Vertical: {under:?}");
+                }
+                assert!(clear_of_the_toolbars(&ws, &ctx, &angle), "{a:?}: {:?}", angle.label);
+                let r = angle.text.anchor.distance(angle.arc.center);
+                assert!((r - angle.arc.radius).abs() < 1e-6, "the value stays on the arc: {r} {}", angle.arc.radius);
+            }
+        }
+
+        /// A moved value past the side: the thin line out to the arc runs along the side.
+        #[test]
+        fn a_moved_angle_to_a_side_leads_along_the_side() {
+            use shapecraft_doc::Constraint;
+            let (mut ws, ctx, side) = before_a_box(true);
+            ws.session.execute("line", &json!({"a": [-15, 5], "b": [-10, 8]})).unwrap();
+            ws.session.selection = vec![entity(&ws, 0), side];
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            ws.apply_dim(angle.edit(), angle.degrees);
+            let sketch = ws.session.active_sketch.unwrap();
+            let sk = ws.session.doc.sketches.iter_mut().find(|s| s.id == sketch).unwrap();
+            let Some(Constraint::Angle { spot, a, .. }) = sk.constraints.iter_mut().find(|c| matches!(c, Constraint::Angle { .. })) else {
+                panic!()
+            };
+            let past = if a.on_body() { -0.5 } else { 1.5 };
+            *spot = Some(shapecraft_doc::AngleSpot { out: 35.0, along: past });
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            let foot = screen(&ws, DVec2::new(20.0, 0.0));
+            let lead = angle.leads.iter().flatten().find(|l| l[0].distance(foot) < 0.5).expect("a lead from the side's end");
+            assert!((lead[1].x - foot.x).abs() < 0.5 && lead[1].y > foot.y + 10.0, "{lead:?}");
+        }
+
+        /// Kept as the angle on the far side of the crossing, the arc still reaches the drawn line's middle, not its
+        /// extension.
+        #[test]
+        fn a_flipped_angle_to_a_side_reaches_the_lines_middle() {
+            use shapecraft_doc::{Constraint, Element};
+            let (mut ws, ctx, side) = before_a_box(true);
+            ws.session.execute("line", &json!({"a": [-15, 5], "b": [-10, 8]})).unwrap();
+            let sketch = ws.session.active_sketch.unwrap();
+            let Pick::Edge { body, edge } = side else { panic!() };
+            let shape = shapecraft_doc::EdgeShape::Line([20_000_000, 0, 20_000_000, 30_000_000]);
+            let angle = Constraint::Angle {
+                a: Element::Segment { entity: 0, index: 0 },
+                b: Element::BodyEdge { body, edge, shape },
+                value: 180.0 - (90.0 - 3f64.atan2(5.0).to_degrees()),
+                spot: None,
+            };
+            ws.session.doc.sketches.iter_mut().find(|s| s.id == sketch).unwrap().constraints.push(angle);
+            ws.settings.always_show_dimensions = true;
+            frame(&ctx, &mut ws, Vec::new());
+            let dims = ws.angle_dims();
+            let [angle] = dims.as_slice() else { panic!("{} angles", dims.len()) };
+            let middle = DVec2::new(-12.5, 6.5);
+            let toward = (middle - angle.arc.center).normalize();
+            let ends = [angle.arc.at(0.0), angle.arc.at(1.0)].map(|p| (p - angle.arc.center).normalize());
+            assert!(ends.iter().any(|e| e.distance(toward) < 1e-6), "{ends:?} {toward}");
+            assert!(angle.text.anchor.distance(angle.arc.center) > 30.0, "{}", angle.arc.radius);
+            // The side's end of the arc lies past the crossing, off the side: a thin line runs out to it.
+            assert!(angle.leads[1].is_some());
+        }
+
+        /// A side angle's value dragged away keeps sitting on its arc: the arc doesn't jump inside it.
+        #[test]
+        fn a_moved_angle_to_a_side_keeps_its_value_on_the_arc() {
+            use shapecraft_doc::Constraint;
+            let (mut ws, ctx, side) = before_a_box(true);
+            ws.session.execute("line", &json!({"a": [-15, 5], "b": [-10, 8]})).unwrap();
+            ws.session.selection = vec![entity(&ws, 0), side];
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            ws.apply_dim(angle.edit(), angle.degrees);
+            let sketch = ws.session.active_sketch.unwrap();
+            let sk = ws.session.doc.sketches.iter_mut().find(|s| s.id == sketch).unwrap();
+            let Some(Constraint::Angle { spot, .. }) = sk.constraints.iter_mut().find(|c| matches!(c, Constraint::Angle { .. })) else {
+                panic!()
+            };
+            *spot = Some(shapecraft_doc::AngleSpot { out: 20.0, along: 0.5 });
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            let r = angle.text.anchor.distance(angle.arc.center);
+            assert!((r - angle.arc.radius).abs() < 1e-6 && (r - 20.0).abs() < 1e-6, "{r} {}", angle.arc.radius);
+        }
+
+        /// Centered on where the two meet, the arc reaches the drawn line's middle, with the value on it, also with
+        /// the line far from the side; two sketch lines keep their arc.
+        #[test]
+        fn an_angle_to_a_side_reaches_the_lines_middle() {
+            for on in [true, false] {
+                let (mut ws, ctx, side) = before_a_box(on);
+                ws.session.execute("line", &json!({"a": [-15, 5], "b": [-10, 8]})).unwrap();
+                ws.session.selection = vec![entity(&ws, 0), side];
+                frame(&ctx, &mut ws, Vec::new());
+                let dims = ws.angle_dims();
+                let [angle] = dims.as_slice() else { panic!("{on}: {} angles", dims.len()) };
+                let middle = DVec2::new(-12.5, 6.5);
+                assert!(angle.arc.center.distance(DVec2::new(20.0, 26.0)) < 1e-6, "{on}: {:?}", angle.arc.center);
+                assert!((angle.arc.radius - angle.arc.center.distance(middle)).abs() < 1e-6, "{on}: {}", angle.arc.radius);
+                let on_arc = angle.arc.at(0.5);
+                assert!(angle.text.anchor.distance(on_arc) < 1e-6, "{on}: the value sits on the arc");
+                assert!(clear_of_the_toolbars(&ws, &ctx, angle), "{on}: {:?}", angle.label);
+            }
+            let (mut ws, ctx, _) = before_a_box(true);
+            ws.session.execute("line", &json!({"a": [-15, 5], "b": [-10, 8]})).unwrap();
+            ws.session.execute("line", &json!({"a": [20, 0], "b": [20, 10]})).unwrap();
+            ws.session.selection = vec![entity(&ws, 0), entity(&ws, 1)];
+            frame(&ctx, &mut ws, Vec::new());
+            let dims = ws.angle_dims();
+            let [angle] = dims.as_slice() else { panic!("{} angles", dims.len()) };
+            assert!(angle.arc.radius < 10.0, "two sketch lines keep the small arc: {}", angle.arc.radius);
+        }
+
         #[test]
         fn a_line_parallel_to_a_side_shows_the_distance() {
             for on in [true, false] {
@@ -3078,6 +3238,41 @@ mod tests {
             let from = ws.to_screen(glam::DVec3::new(20.0, -50.0, 12.0)).unwrap();
             drag(&ctx, &mut ws, from, from + vec2(60.0, 20.0));
             assert_eq!(ws.session.active_sketch().unwrap().entities[linked as usize], was);
+        }
+
+        #[test]
+        fn a_picked_linked_line_has_no_arrow_to_push_it() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            line_beside(&mut ws);
+            ws.session.selection = vec![entity(&ws, 0), side];
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            ws.apply_dim(angle.edit(), 30.0);
+            let linked = *shapecraft_doc::constraints::projected_lines(&ws.session.active_sketch().unwrap().constraints).first().unwrap();
+            ws.session.selection = vec![entity(&ws, 0)];
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(ws.side_handle().is_some(), "the drawn line has its arrow");
+            ws.session.selection = vec![entity(&ws, linked)];
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(ws.side_handle().is_none());
+        }
+
+        #[test]
+        fn a_linked_lines_end_has_no_padlock() {
+            let (mut ws, ctx, side) = before_a_box(false);
+            line_beside(&mut ws);
+            ws.session.selection = vec![entity(&ws, 0), side];
+            frame(&ctx, &mut ws, Vec::new());
+            let angle = ws.angle_dims().remove(0);
+            ws.apply_dim(angle.edit(), 30.0);
+            let linked = *shapecraft_doc::constraints::projected_lines(&ws.session.active_sketch().unwrap().constraints).first().unwrap();
+            let sketch = ws.session.active_sketch.unwrap();
+            ws.session.selection = vec![Pick::SketchPoint { sketch, entity: 0, index: 0 }];
+            assert!(ws.lock_button().is_some(), "the drawn line's free end keeps its padlock");
+            for index in [0, 1] {
+                ws.session.selection = vec![Pick::SketchPoint { sketch, entity: linked, index }];
+                assert!(ws.lock_button().is_none(), "end {index}");
+            }
         }
 
         #[test]
@@ -3324,6 +3519,44 @@ mod tests {
             let first = ws.projected_edges_on(&plane);
             frame(&ctx, &mut ws, Vec::new());
             assert!(std::sync::Arc::ptr_eq(&first, &ws.projected_edges_on(&plane)));
+        }
+
+        #[test]
+        fn a_body_point_under_a_sketch_point_leaves_it_in_view() {
+            use shapecraft_render::{Overlay, Rgba};
+            let (mut ws, ctx, _) = before_a_box(true);
+            let plane = ws.sketch_plane().unwrap();
+            let held = ws.body_points_on(&plane)[0].0;
+            ws.session.execute("line", &json!({"a": held.to_array(), "b": (held + DVec2::new(3.0, 4.0)).to_array()})).unwrap();
+            frame(&ctx, &mut ws, Vec::new());
+            let purple: Vec<DVec2> = ws
+                .overlays()
+                .iter()
+                .filter_map(|o| match *o {
+                    Overlay::Point { p, color, .. } if color == Rgba::hex(0xb266ff) => Some(plane.to_local(p)),
+                    _ => None,
+                })
+                .collect();
+            assert!(purple.len() > 1 && purple.iter().all(|p| p.distance(held) > 1e-6), "{purple:?}");
+        }
+
+        #[test]
+        fn a_side_snapped_to_lights_in_the_hover_color() {
+            use shapecraft_render::{Overlay, SceneColors};
+            let (mut ws, ctx, _) = before_a_box(false);
+            ws.tool = crate::workspace::tools::Tool::Line { first: None, last: None };
+            let snap = snap_near(&mut ws, &ctx, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+            assert!(snap.body_edge.is_some());
+            let hover = if crate::theme::is_light() { SceneColors::light() } else { SceneColors::default() }.hover;
+            let lit: Vec<_> = ws
+                .overlays()
+                .iter()
+                .filter_map(|o| match *o {
+                    Overlay::Line { color, width, .. } if width == 2.0 => Some(color),
+                    _ => None,
+                })
+                .collect();
+            assert!(!lit.is_empty() && lit.iter().all(|c| *c == hover), "{lit:?}");
         }
 
         #[test]
@@ -3720,7 +3953,7 @@ mod tests {
             ws.session.selection = vec![Pick::SketchCenter { sketch, entity: 0 }];
             assert!(ws.constraint_applies("disconnect"));
             let button = ws.link_button().unwrap().0.center();
-            assert_eq!(button, screen(&ws, hole) + vec2(-POINT_BUTTON_PAIR, POINT_BUTTON_BELOW));
+            assert_eq!(button, screen(&ws, hole) + vec2(0.0, POINT_BUTTON_BELOW));
             let before = ws.session.active_sketch().unwrap().entities.clone();
             tap(&ctx, &mut ws, button);
             assert_eq!(link_count(&ws), 0);
@@ -3746,6 +3979,21 @@ mod tests {
             // (It lands where the grid puts it.)
             assert!(center(&ws).distance(to) < 1.0, "{:?}", center(&ws));
             assert_eq!(link_count(&ws), 0);
+        }
+
+        #[test]
+        fn a_center_linked_to_the_body_shows_the_unlink_button_alone() {
+            use crate::workspace::constraints::POINT_BUTTON_BELOW;
+            let (mut ws, _ctx) = on_holed_board();
+            let hole = uv(&ws, 50.0, 0.0);
+            ws.add_circle(hole, 8.0);
+            assert_eq!(link_count(&ws), 1);
+            ws.tool = crate::workspace::tools::Tool::Idle;
+            let sketch = ws.session.active_sketch.unwrap();
+            ws.session.selection = vec![Pick::SketchPoint { sketch, entity: 0, index: 0 }];
+            assert!(ws.lock_button().is_none());
+            let link = ws.link_button().unwrap().0.center();
+            assert!(link.distance(screen(&ws, hole) + vec2(0.0, POINT_BUTTON_BELOW)) < 1e-3, "{link:?}");
         }
     }
 }

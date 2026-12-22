@@ -547,9 +547,11 @@ impl Workspace {
             .and_then(|s| s.body_edge.as_ref())
             .filter(|_| self.tool.is_sketch_tool() || self.curve_drag.as_ref().is_some_and(|d| d.snaps_as_point()));
         if let (Some(pl), Some(edge)) = (plane, body_edge) {
+            // Lit as a body edge under the pointer is.
+            let lit = if theme::is_light() { SceneColors::light() } else { SceneColors::default() }.hover;
             for outline in edge.outlines() {
                 for w in outline.windows(2) {
-                    out.push(Overlay::Line { a: pl.to_world(w[0]), b: pl.to_world(w[1]), color: Rgba::hex(0x2e68ff), width: 2.0 });
+                    out.push(Overlay::Line { a: pl.to_world(w[0]), b: pl.to_world(w[1]), color: lit, width: 2.0 });
                 }
             }
         }
@@ -570,7 +572,13 @@ impl Workspace {
             }
         }
         if let Some(pl) = plane {
-            for &(p, ..) in self.body_points_on(&pl).iter() {
+            // A sketch point on one shows instead, in its own color.
+            let drawn: Vec<DVec2> = self
+                .session
+                .active_sketch()
+                .map(|sk| sk.entities.iter().flat_map(shapecraft_doc::constraints::points).collect())
+                .unwrap_or_default();
+            for &(p, ..) in self.body_points_on(&pl).iter().filter(|(p, ..)| !drawn.iter().any(|d| d.distance(*p) < 1e-6)) {
                 out.push(Overlay::Point { p: pl.to_world(p), color: Rgba::hex(0xb266ff), size: 4.5 });
             }
             // Where a drawing tool finds the other sketches' points (too many would only hide the view).

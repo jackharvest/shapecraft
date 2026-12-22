@@ -728,6 +728,15 @@ impl Workspace {
         }
     }
 
+    /// Whether a value whose corners are `quad` can be read on the view: wholly between the tool columns' buttons and
+    /// off every label the last frame drew beside them.
+    fn value_clear(&self, quad: [Pos2; 4]) -> bool {
+        let (vp, column) = (self.viewport_rect, 5.0 + crate::theme::Tokens::tool_button());
+        let value = egui::Rect::from_points(&quad);
+        vp.with_min_x(vp.left() + column).with_max_x(vp.right() - column).contains_rect(value)
+            && self.drawn_chips.iter().all(|c| !c.intersects(value))
+    }
+
     /// Angle dimensions as drawn: the sketches' driving angles, and the live one between two picked lines.
     pub(super) fn angle_dims(&self) -> Vec<AngleDim> {
         let mut out = Vec::new();
@@ -751,6 +760,7 @@ impl Workspace {
                 })
                 .collect();
             let same = |x, y| same_place(sk, x, y);
+            let linked = shapecraft_doc::constraints::projected_lines(&sk.constraints);
             if let Some((s, a, b)) = picked
                 && s == sk.id
                 && !pairs.iter().any(|&(x, y, _)| (same(x, a) && same(y, b)) || (same(x, b) && same(y, a)))
@@ -761,6 +771,15 @@ impl Workspace {
                 let segment = |el| shapecraft_doc::constraints::segment_of(&sk.entities, el);
                 let (Some((p, q)), Some((r, t))) = (segment(a), segment(b)) else { continue };
                 let (c, d1, d2) = shapecraft_doc::constraints::angle_rays((p, q), (r, t), kept);
+                // To a body's side, the arc reaches the drawn line's middle. Where the line's ray runs away from it (a
+                // kept angle read across the crossing), the same angle on the middle's side is drawn instead.
+                let side = |el: Element| el.on_body() || matches!(el, Element::Segment { entity, .. } if linked.contains(&entity));
+                let middle = match (side(a), side(b)) {
+                    (true, false) => Some(((r + t) / 2.0, d2)),
+                    (false, true) => Some(((p + q) / 2.0, d1)),
+                    _ => None,
+                };
+                let (d1, d2) = if middle.is_some_and(|(m, d)| (m - c).dot(d) < 0.0) { (-d1, -d2) } else { (d1, d2) };
                 let Some(projection) = PlaneProjection::new(self, sk.plane, c) else { continue };
                 let (Some(u1), Some(u2)) = (d1.try_normalize(), d2.try_normalize()) else { continue };
                 let sweep = u1.perp_dot(u2).atan2(u1.dot(u2));
@@ -771,25 +790,51 @@ impl Workspace {
                 let mut arc =
                     PlaneArc { center: c, start: u1.to_angle(), sweep, radius: f64::from(ANGLE_RADIUS) * projection.mm_per_point };
                 let mut text = arc.label(14.0 * projection.mm_per_point);
+                // The value sits on such an arc, never smaller than the usual one, and slides along it to stay clear of
+                // the tool columns; with no room anywhere on it, the usual arc is drawn.
+                if let Some((m, _)) = middle {
+                    let wide = PlaneArc { radius: arc.radius.max(m.distance(c)), ..arc };
+                    // Mono 12 px, about 7.2 points a character, with a little room around it.
+                    let size = egui::vec2(format_degrees(degrees).chars().count() as f32 * 7.2 + 8.0, 20.0);
+                    let on = |t: f64| {
+                        let at = wide.at(t);
+                        PlaneLabel { anchor: at, along: (at - c).normalize_or_zero().perp() }
+                    };
+                    let seen = |t: f64| projection.label_quad(on(t), size).is_some_and(|q| self.value_clear(q));
+                    if let Some(t) = (0..=32).flat_map(|k| [0.5 - f64::from(k) / 64.0, 0.5 + f64::from(k) / 64.0]).find(|&t| seen(t)) {
+                        arc = wide;
+                        text = on(t);
+                    }
+                }
                 let (mut sides, mut opposite) = ([arc.start, arc.start + arc.sweep], false);
                 let bare = Constraint::Angle { a, b, value: degrees, spot: None };
                 let kept_angle = sk.constraints.iter().find(|c| c.same_dimension(&bare)).unwrap_or(&bare);
                 if let Some(at) = self.moved_arc(sk, kept_angle) {
-                    // The value sits just outside its arc, as it does unmoved.
-                    let radius = (at.radius - 14.0 * projection.mm_per_point).max(6.0 * projection.mm_per_point);
+                    // The value sits just outside its arc, or on it to a body's side, as it does unmoved.
+                    let lift = if middle.is_some() { 0.0 } else { 14.0 * projection.mm_per_point };
+                    let radius = (at.radius - lift).max(6.0 * projection.mm_per_point);
                     arc = PlaneArc { center: at.center, start: at.start, sweep: at.sweep, radius };
                     let ray = (at.label - at.center).normalize_or_zero();
                     text = PlaneLabel { anchor: at.label, along: ray.perp() };
                     (sides, opposite) = (at.sides, at.opposite);
                 }
                 if let (Some(label), Some(path)) = (projection.project(text.anchor), arc.project(&projection, 32)) {
-                    // Thin lines from sides that stop short of the corner to it.
-                    let lead = |p: DVec2, q: DVec2, d: DVec2| {
-                        let near = if (q - p).dot(d) >= 0.0 { p } else { q };
-                        let short = (near - c).dot(d) > 1e-6 * (1.0 + d.length_squared());
-                        short.then(|| Some([projection.project(near)?, projection.project(c)?])).flatten()
+                    // Thin lines from sides that stop short of the corner to it; to a body's side, also from a side
+                    // that ends short of its end of the arc out to it.
+                    let lead = |p: DVec2, q: DVec2, d: DVec2, end: DVec2| {
+                        let (near, far) = if (q - p).dot(d) >= 0.0 { (p, q) } else { (q, p) };
+                        let tiny = 1e-6 * (1.0 + d.length_squared());
+                        if (near - c).dot(d) > tiny {
+                            Some([projection.project(near)?, projection.project(c)?])
+                        } else if middle.is_some() && (end - far).dot(d) > tiny {
+                            Some([projection.project(far)?, projection.project(end)?])
+                        } else {
+                            None
+                        }
                     };
-                    let leads = [lead(p, q, d1), lead(r, t, d2)];
+                    // The arc's ends on the sides' rays, also where a moved value draws it past them.
+                    let end = |angle: f64| arc.center + DVec2::from_angle(angle) * arc.radius;
+                    let leads = [lead(p, q, d1, end(sides[0])), lead(r, t, d2, end(sides[1]))];
                     out.push(AngleDim {
                         sketch: sk.id,
                         first: a,

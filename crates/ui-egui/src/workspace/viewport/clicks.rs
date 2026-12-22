@@ -453,7 +453,8 @@ impl Workspace {
         }
         let sk = self.session.active_sketch()?;
         let [Pick::SketchEntity { sketch, entity }] = self.session.selection[..] else { return None };
-        if sketch != sk.id {
+        // A linked line follows the body and can't be pushed.
+        if sketch != sk.id || shapecraft_doc::constraints::projected_lines(&sk.constraints).contains(&entity) {
             return None;
         }
         let Some(&SketchEntity::Line { a, b }) = sk.entities.get(entity as usize) else { return None };

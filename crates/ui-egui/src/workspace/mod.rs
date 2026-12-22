@@ -470,6 +470,8 @@ pub struct Workspace {
     /// column's labels top to bottom (with their sub-labels), and the bottom row's buttons.
     pub(crate) seen_banner: String,
     pub(crate) seen_column: Vec<String>,
+    /// The labels the last frame drew beside the tool columns' buttons, on screen.
+    pub(crate) drawn_chips: Vec<Rect>,
     /// A left-column button to press on the next frame (control channel `ui.press`).
     pub(crate) press_label: Option<String>,
     pub(crate) seen_bottom: Vec<String>,
@@ -1108,6 +1110,7 @@ impl Workspace {
             font_list: None,
             seen_banner: String::new(),
             seen_column: Vec::new(),
+            drawn_chips: Vec::new(),
             press_label: None,
             seen_bottom: Vec::new(),
             aim_hold: None,
@@ -1451,6 +1454,7 @@ impl Workspace {
     pub fn ui(&mut self, ui: &mut egui::Ui, render_state: Option<&egui_wgpu::RenderState>) {
         shapecraft_doc::set_display_formats(self.feet_architectural, self.degrees_fractional);
         self.now = ui.input(|i| i.time);
+        self.drawn_chips = toolbar::take_drawn_chips(ui.ctx());
         // A button or row holding egui's keyboard focus (Tab, or an accessibility client on macOS) would take every
         // key from a running tool, and Return would click it: a focused Cancel cancelled the pull (#138). While a
         // tool runs only text fields keep the focus.

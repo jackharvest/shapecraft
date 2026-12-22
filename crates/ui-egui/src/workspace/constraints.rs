@@ -108,12 +108,19 @@ impl Workspace {
         let sk = self.session.active_sketch()?;
         let el = pick.point_element(sk)?;
         let at = self.to_screen(sk.plane.to_world(constraints::point_of(&sk.entities, el)?))?;
-        // Beside the padlock, which is shown for every point.
-        Some((point_button(at + vec2(-POINT_BUTTON_PAIR, POINT_BUTTON_BELOW)), *sketch, el))
+        // Beside the padlock, else alone under the point.
+        let dx = if self.point_on_body(sk, el) { 0.0 } else { -POINT_BUTTON_PAIR };
+        Some((point_button(at + vec2(dx, POINT_BUTTON_BELOW)), *sketch, el))
+    }
+
+    /// A point held still on the body, and not locked: it has no padlock, since nothing can move it.
+    fn point_on_body(&self, sk: &shapecraft_doc::Sketch, el: Element) -> bool {
+        constraints::held_on_body(&sk.entities, &sk.constraints, el) && constraints::locked_at(&sk.entities, &sk.constraints, el).is_none()
     }
 
     /// The padlock button under the one picked point or rectangle center: its rect, the sketch, the point, and
-    /// whether the point is locked. Shown under the same conditions as the link button.
+    /// whether the point is locked. Shown under the same conditions as the link button, but not for a point held still
+    /// on the body.
     pub(super) fn lock_button(&self) -> Option<(Rect, ItemId, Element, bool)> {
         if !matches!(self.tool, super::tools::Tool::Idle) || self.dragging_handle() || self.sketch_drag.is_some() || self.area.is_some() {
             return None;
@@ -123,6 +130,9 @@ impl Workspace {
         };
         let sk = self.session.active_sketch()?;
         let el = pick.point_element(sk)?;
+        if self.point_on_body(sk, el) {
+            return None;
+        }
         let at = self.to_screen(sk.plane.to_world(constraints::point_of(&sk.entities, el)?))?;
         let dx = if self.link_button().is_some() { POINT_BUTTON_PAIR } else { 0.0 };
         let locked = constraints::locked_at(&sk.entities, &sk.constraints, el).is_some();

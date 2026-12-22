@@ -3,7 +3,7 @@
 //! Sets and order are as observed (the middle group is contextual).
 
 use crate::theme::menu_chip_scale;
-use egui::{Align2, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use shapecraft_kernel::Feature;
 
@@ -993,7 +993,16 @@ pub fn chip_full(ui: &Ui, anchor: Pos2, def: &ToolDef, sub_text: Option<&str>, l
             painter.circle_filled(pos2(c.x + dx, y), 1.6, Tokens::text_dim());
         }
     }
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<Rect>>(Id::unique(DRAWN_CHIPS)).push(rect));
     rect
+}
+
+/// Where the chips drawn since the last call to [`take_drawn_chips`] are kept.
+const DRAWN_CHIPS: &str = "drawn chips";
+
+/// The chips drawn since the last call: each label beside a column's button, as drawn.
+pub(crate) fn take_drawn_chips(ctx: &egui::Context) -> Vec<Rect> {
+    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<Rect>>(Id::unique(DRAWN_CHIPS))))
 }
 
 /// A group of stacked buttons in one rounded container. Returns the clicked index.
