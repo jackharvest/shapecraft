@@ -3671,6 +3671,33 @@ mod tests {
         }
 
         #[test]
+        fn a_retry_after_a_refused_shape_still_links_the_side() {
+            use crate::workspace::tools::Tool;
+            for arc in [false, true] {
+                let (mut ws, ctx, _) = before_a_box(false);
+                ws.tool = if arc { Tool::Arc { a: None, b: None } } else { Tool::Line { first: None, last: None } };
+                tap_at(&ctx, &mut ws, DVec2::new(20.0, 8.0), vec2(3.0, 0.0));
+                let on = match ws.tool {
+                    Tool::Arc { a: Some(a), .. } => a,
+                    Tool::Line { first: Some(f), .. } => f,
+                    _ => panic!("{arc}: no first point"),
+                };
+                if arc {
+                    ws.add_arc(on, DVec2::new(30.0, 20.0), on);
+                } else {
+                    assert!(!ws.add_line(on, on));
+                }
+                assert!(ws.snapped_sides.1.iter().any(|(p, _)| *p == on), "{arc}: the side is still kept");
+                if arc {
+                    ws.add_arc(on, DVec2::new(30.0, 20.0), DVec2::new(40.0, 8.0));
+                } else {
+                    assert!(ws.add_line(on, DVec2::new(26.0, 24.0)));
+                }
+                assert_eq!(linked_lines(&ws), 1, "{arc}");
+            }
+        }
+
+        #[test]
         fn a_shape_that_fails_after_its_side_came_in_leaves_nothing() {
             use crate::workspace::tools::Tool;
             for arc in [false, true] {
@@ -3884,6 +3911,37 @@ mod tests {
                     ws.session.execute("undo", &json!({})).unwrap();
                     assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "{shape}: one undo");
                 }
+            }
+        }
+
+        #[test]
+        fn a_center_rectangle_drawn_on_a_holes_center_links() {
+            for enabled in [false, true] {
+                let (mut ws, _ctx) = on_holed_board();
+                ws.settings.auto_constrain = enabled;
+                ws.variants.insert("Rectangle".into(), 0);
+                let hole = uv(&ws, 50.0, 0.0);
+                ws.add_rectangle(hole, hole + DVec2::new(20.0, 10.0));
+                assert_eq!(ws.session.active_sketch().unwrap().entities.len(), 4);
+                assert_eq!(link_count(&ws), usize::from(enabled), "{enabled}");
+                ws.session.execute("undo", &json!({})).unwrap();
+                assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "{enabled}: one undo");
+            }
+        }
+
+        #[test]
+        fn a_slot_drawn_on_a_body_slots_centers_links_both_ends() {
+            for enabled in [false, true] {
+                let board = json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20});
+                let hole = |y: f64| json!({"kind": "cylinder", "at": [50, y, -5], "diameter": 10, "height": 40, "result": "subtract"});
+                let (mut ws, _ctx) = on_bodies(&[board, hole(0.0), hole(30.0)], 850.0);
+                ws.settings.auto_constrain = enabled;
+                let (a, b) = (uv(&ws, 50.0, 0.0), uv(&ws, 50.0, 30.0));
+                ws.add_slot(false, a, b, 8.0, None, false);
+                assert_eq!(ws.session.active_sketch().unwrap().entities.len(), 5);
+                assert_eq!(link_count(&ws), 2 * usize::from(enabled), "{enabled}");
+                ws.session.execute("undo", &json!({})).unwrap();
+                assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "{enabled}: one undo");
             }
         }
 

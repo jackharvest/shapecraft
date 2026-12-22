@@ -1287,7 +1287,8 @@ fn point_on_body(s: &mut Session, p: &Params) -> Result<Value> {
     };
     let sketch = s.doc.sketch_mut(id).ok_or_else(no_sketch)?;
     let mut all = sketch.constraints.clone();
-    // A point drawn onto the origin was held there; the body's point there holds it instead.
+    // A point drawn onto the origin was held there; the body's point there holds it instead. This is for a circle's
+    // center: its `joint` is empty, so `is_held` doesn't see it held on the origin.
     all.retain(|c| !matches!(c, Constraint::Coincident { a: held, b: Element::Origin { .. } } if *held == a));
     all.push(link.clone());
     let solved = solve_added(&sketch.entities, &all, &BTreeSet::new()).ok_or_else(|| {

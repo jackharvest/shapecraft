@@ -578,7 +578,7 @@ impl Workspace {
                 .active_sketch()
                 .map(|sk| sk.entities.iter().flat_map(shapecraft_doc::constraints::points).collect())
                 .unwrap_or_default();
-            for &(p, ..) in self.body_points_on(&pl).iter().filter(|(p, ..)| !drawn.iter().any(|d| d.distance(*p) < 1e-6)) {
+            for p in clear_of(self.body_points_on(&pl).iter().map(|&(p, ..)| p), &drawn) {
                 out.push(Overlay::Point { p: pl.to_world(p), color: Rgba::hex(0xb266ff), size: 4.5 });
             }
             // Where a drawing tool finds the other sketches' points (too many would only hide the view).
@@ -1097,5 +1097,46 @@ impl Workspace {
                 }
             }
         }
+    }
+}
+
+/// The `points` that no point of `drawn` lies on (closer than 1e-6), found through a grid of that size (the cell and
+/// its neighbours).
+fn clear_of(points: impl Iterator<Item = DVec2>, drawn: &[DVec2]) -> Vec<DVec2> {
+    let cell = |q: DVec2| ((q.x * 1e6).floor() as i64, (q.y * 1e6).floor() as i64);
+    let mut grid: std::collections::HashMap<(i64, i64), Vec<DVec2>> = std::collections::HashMap::new();
+    for &d in drawn {
+        grid.entry(cell(d)).or_default().push(d);
+    }
+    let on_drawn = |p: DVec2| {
+        let (x, y) = cell(p);
+        (-1..=1).any(|dx| (-1..=1).any(|dy| grid.get(&(x + dx, y + dy)).is_some_and(|ds| ds.iter().any(|d| d.distance(p) < 1e-6))))
+    };
+    points.filter(|&p| !on_drawn(p)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_point_under_a_drawn_point_hides_across_grid_cells() {
+        let cell = 1e-6;
+        let drawn = [DVec2::new(5.0 * cell - 1e-9, -3.0 * cell + 1e-9), DVec2::new(40.0, -12.5), DVec2::new(-7.0, 2.0)];
+        let body = [
+            // Across a cell's side from a drawn point, and across a corner.
+            DVec2::new(5.0 * cell + 1e-9, -3.0 * cell + 1e-9),
+            DVec2::new(5.0 * cell + 1e-9, -3.0 * cell - 1e-9),
+            DVec2::new(40.0 + 0.5 * cell, -12.5 - 0.5 * cell),
+            // Two cells off: shown.
+            DVec2::new(5.0 * cell + 1.5 * cell, -3.0 * cell),
+            DVec2::new(-7.0 - 2.0 * cell, 2.0),
+            DVec2::new(100.0, 100.0),
+        ];
+        let each = |p: &DVec2| !drawn.iter().any(|d| d.distance(*p) < 1e-6);
+        let want: Vec<DVec2> = body.iter().copied().filter(each).collect();
+        assert_eq!(want.len(), 3);
+        assert_eq!(clear_of(body.iter().copied(), &drawn), want);
+        assert_eq!(clear_of(body.iter().copied(), &[]), body);
     }
 }

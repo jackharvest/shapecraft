@@ -748,7 +748,8 @@ impl Workspace {
     /// the engine knows where it was started).
     pub(in crate::workspace) fn add_rectangle(&mut self, first: DVec2, cursor: DVec2) {
         self.rect_width = None;
-        let params = if self.variant("Rectangle") == 0 {
+        let centered = self.variant("Rectangle") == 0;
+        let params = if centered {
             let size = (cursor - first).abs() * 2.0;
             json!({ "center": [first.x, first.y], "size": [size.x, size.y] })
         } else {
@@ -756,6 +757,15 @@ impl Workspace {
         };
         if let Some(v) = self.run("rectangle", params) {
             self.select_new_entity(&v);
+            // Drawn from its middle: that links to the body's point under it.
+            let lines = v["entities"].as_array().into_iter().flatten().filter_map(|n| u32::try_from(n.as_u64()?).ok());
+            if centered
+                && let Some(sketch) = v["sketch"].as_u64()
+                && let Ok(mut lines) = <[u32; 4]>::try_from(lines.collect::<Vec<_>>())
+            {
+                lines.sort_unstable();
+                self.link_center(ItemId(sketch), shapecraft_doc::Element::Center { lines });
+            }
             self.tool = Tool::Rectangle { first: None };
         }
     }
@@ -794,6 +804,21 @@ impl Workspace {
         let first = if middle { "middle" } else { "a" };
         if let Some(v) = self.run("slot", json!({ first: [a.x, a.y], "b": [b.x, b.y], "radius": r })) {
             self.select_new_entity(&v);
+            // Its arcs' centers link to the body's points under them.
+            if let Some(sketch) = v["sketch"].as_u64().map(ItemId) {
+                let arcs: Vec<u32> = self.session.doc.sketch(sketch).map_or_else(Vec::new, |sk| {
+                    v["entities"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|n| u32::try_from(n.as_u64()?).ok())
+                        .filter(|&e| matches!(sk.entities.get(e as usize), Some(SketchEntity::Arc { .. })))
+                        .collect()
+                });
+                for entity in arcs {
+                    self.link_center(sketch, shapecraft_doc::Element::Point { entity, index: 2 });
+                }
+            }
             self.tool = Tool::Slot { middle, a: None, b: None, length: None, radius: None };
             if let Some(len) = length {
                 // The center line: the one whose middle is the slot's.
@@ -874,6 +899,8 @@ impl Workspace {
                 self.session.join_last_step();
             } else {
                 self.session.drop_last_step();
+                // The side came in and went again: what was kept for this shape still names it, for a retry.
+                self.snapped_sides.0 = self.session.content_revision;
             }
         }
     }

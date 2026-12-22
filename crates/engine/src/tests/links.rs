@@ -4739,6 +4739,21 @@ fn a_crossing_recorded_without_its_place_in_space_goes_to_the_nearest() {
 }
 
 #[test]
+fn a_crossing_is_found_again_on_a_hidden_body() {
+    let mut s = session();
+    sketch_across(&mut s);
+    let body = s.doc.bodies[0].id;
+    draw_xz(&mut s, [-200.0, 20.0], [-100.0, 60.0]);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("show_hide", &json!({"items": [body], "visible": false})).unwrap();
+    // The body is hidden before the sketch is made now.
+    let hide = s.doc.history.len() - 1;
+    s.execute("move_step", &json!({"step": hide, "before": 1})).unwrap();
+    assert!(!s.doc.body(body).unwrap().visible);
+    assert_eq!(s.doc.sketches[0].constraints.iter().filter(|c| c.on_body()).count(), 1);
+}
+
+#[test]
 fn a_later_bodys_corner_wins_over_an_edge() {
     let mut s = session();
     solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
@@ -5076,6 +5091,19 @@ fn the_origin_wins_over_a_faces_center_there() {
     assert_eq!((origin_holds(&s), links(&s)), (2, 0));
     // The face's middle is still a point there.
     assert!(face_middles(&s).iter().any(|(_, p)| p.length() < 1e-6), "{:?}", face_middles(&s));
+}
+
+#[test]
+fn the_origin_wins_over_a_faces_center_a_hair_off_it() {
+    // The board's top has its middle 0.0001 off the origin, well inside the reach of a link.
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0.0001, 0, 0], "length": 400, "width": 200, "height": 20}));
+    sketch_at_20(&mut s);
+    s.execute("circle", &json!({"center": [0, 0], "radius": 8})).unwrap();
+    assert_eq!(origin_holds(&s), 1);
+    refused(link_point(&mut s, center_of(0)));
+    assert_eq!((origin_holds(&s), links(&s)), (1, 0));
+    assert!(face_middles(&s).iter().any(|(_, p)| (p.length() - 1e-4).abs() < 1e-5), "{:?}", face_middles(&s));
 }
 
 #[test]

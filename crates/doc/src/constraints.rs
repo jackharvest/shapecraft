@@ -1668,29 +1668,48 @@ pub fn error(es: &[SketchEntity], cs: &[Constraint]) -> f64 {
 
 /// Whether the point `el` is held still on the body: on a corner, an edge's middle, a round edge's center, a crossing,
 /// a face's middle or a linked line's end, itself or through any point at the same place. An end that only slides along
-/// an edge isn't.
+/// an edge isn't. For many points of one sketch, work it out once with [`HeldOnBody::of`].
 pub fn held_on_body(es: &[SketchEntity], cs: &[Constraint], el: Element) -> bool {
-    // Most sketches hold nothing on a body: don't measure them for it.
-    if !cs.iter().any(Constraint::on_body) {
-        return false;
-    }
-    let Some(at) = point_of(es, el) else { return false };
-    let size = es.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length()));
-    let here = |x: Element| point_of(es, x).is_some_and(|p| p.distance(at) <= size * 1e-7);
-    let center = |entity: u32| match es.get(entity as usize) {
-        Some(SketchEntity::Circle { .. }) => Some(0),
-        Some(SketchEntity::Arc { .. }) => Some(2),
-        _ => None,
-    };
-    let linked = projected_lines(cs);
-    cs.iter().any(|c| match *c {
-        Constraint::Coincident { a, b: Element::BodyCorner { .. } | Element::BodyPoint { .. } | Element::BodyFace { .. } } => here(a),
-        Constraint::Midpoint { a, b: Element::BodyEdge { .. } } => here(a),
-        Constraint::Concentric { a: Element::Curve { entity }, b } if b.on_body() => {
-            center(entity).is_some_and(|index| here(Element::Point { entity, index }))
+    HeldOnBody::of(es, cs).holds(es, el)
+}
+
+/// The places in a sketch where points are held still on the body (see [`held_on_body`]).
+pub struct HeldOnBody {
+    at: Vec<DVec2>,
+    near: f64,
+}
+
+impl HeldOnBody {
+    pub fn of(es: &[SketchEntity], cs: &[Constraint]) -> Self {
+        let center = |entity: u32| match es.get(entity as usize) {
+            Some(SketchEntity::Circle { .. }) => Some(0),
+            Some(SketchEntity::Arc { .. }) => Some(2),
+            _ => None,
+        };
+        let held = |c: &Constraint| match *c {
+            Constraint::Coincident { a, b: Element::BodyCorner { .. } | Element::BodyPoint { .. } | Element::BodyFace { .. } }
+            | Constraint::Midpoint { a, b: Element::BodyEdge { .. } } => [Some(a), None],
+            Constraint::Concentric { a: Element::Curve { entity }, b } if b.on_body() => {
+                [center(entity).map(|index| Element::Point { entity, index }), None]
+            }
+            Constraint::Projected { a: Element::Segment { entity, .. }, .. } => {
+                [Some(Element::Point { entity, index: 0 }), Some(Element::Point { entity, index: 1 })]
+            }
+            _ => [None, None],
+        };
+        // Most sketches hold nothing on a body: don't measure them for it.
+        if !cs.iter().any(|c| held(c)[0].is_some()) {
+            return Self { at: Vec::new(), near: 0.0 };
         }
-        _ => false,
-    }) || linked.iter().any(|&entity| (0..2).any(|index| here(Element::Point { entity, index })))
+        let size = es.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length()));
+        let at = cs.iter().flat_map(held).flatten().filter_map(|el| point_of(es, el)).collect();
+        Self { at, near: size * 1e-7 }
+    }
+
+    /// Whether the point `el` of the same sketch is held still on the body.
+    pub fn holds(&self, es: &[SketchEntity], el: Element) -> bool {
+        !self.at.is_empty() && point_of(es, el).is_some_and(|p| self.at.iter().any(|q| q.distance(p) <= self.near))
+    }
 }
 
 /// The index of the point lock that holds the point `el` is at (so either end of a joined corner reads locked).
@@ -2342,6 +2361,69 @@ mod tests {
         let (u, v) = at(5.0, 3.0);
         cs.push(Constraint::Coincident { a: center, b: Element::BodyFace { body, face: 2, u, v } });
         assert!(held_on_body(&es, &cs, center) && !held_on_body(&es, &cs, pt(0, 0)));
+    }
+
+    #[test]
+    fn what_is_held_on_the_body_is_worked_out_once_per_sketch() {
+        // The answer point by point, measured afresh for each point.
+        fn each_point(es: &[SketchEntity], cs: &[Constraint], el: Element) -> bool {
+            let Some(at) = point_of(es, el) else { return false };
+            let size = es.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length()));
+            let here = |x: Element| point_of(es, x).is_some_and(|p| p.distance(at) <= size * 1e-7);
+            let center = |entity: u32| match es.get(entity as usize) {
+                Some(SketchEntity::Circle { .. }) => Some(0),
+                Some(SketchEntity::Arc { .. }) => Some(2),
+                _ => None,
+            };
+            cs.iter().any(|c| match *c {
+                Constraint::Coincident { a, b: Element::BodyCorner { .. } | Element::BodyPoint { .. } | Element::BodyFace { .. } } => {
+                    here(a)
+                }
+                Constraint::Midpoint { a, b: Element::BodyEdge { .. } } => here(a),
+                Constraint::Concentric { a: Element::Curve { entity }, b } if b.on_body() => {
+                    center(entity).is_some_and(|index| here(Element::Point { entity, index }))
+                }
+                _ => false,
+            }) || projected_lines(cs).iter().any(|&entity| (0..2).any(|index| here(Element::Point { entity, index })))
+        }
+        let pt = |entity, index| Element::Point { entity, index };
+        let (body, at) = (ItemId(1), |x: f64, y: f64| (nm(x).unwrap(), nm(y).unwrap()));
+        let (mut es, mut cs) = rect_and_ellipse();
+        // 5: a line from the rectangle's far corner, 6: an arc, 7: a circle, 8: a linked line, 9: a free line.
+        es.push(line((10.0, 6.0), (20.0, 6.0)));
+        es.push(SketchEntity::Arc { a: DVec2::new(45.0, 0.0), mid: DVec2::new(40.0, 5.0), b: DVec2::new(35.0, 0.0) });
+        es.push(SketchEntity::Circle { center: DVec2::new(0.0, 20.0), radius: 2.0 });
+        es.push(line((-5.0, -5.0), (-5.0, 5.0)));
+        es.push(line((50.0, 50.0), (60.0, 60.0)));
+        let round = Element::BodyEdge {
+            body,
+            edge: 4,
+            shape: EdgeShape::of(&SketchEntity::Circle { center: DVec2::new(40.0, 0.0), radius: 5.0 }).unwrap(),
+        };
+        let (u, v) = at(10.0, 6.0);
+        let (fu, fv) = at(5.0, 3.0);
+        cs.extend([
+            Constraint::Coincident { a: pt(5, 0), b: Element::BodyCorner { body, edges: [1, 2], u, v } },
+            Constraint::Midpoint { a: pt(5, 1), b: edge([20.0, 0.0], [20.0, 12.0]) },
+            Constraint::Concentric { a: Element::Curve { entity: 6 }, b: round },
+            Constraint::Concentric { a: Element::Curve { entity: 7 }, b: Element::Curve { entity: 6 } },
+            Constraint::Coincident { a: Element::Center { lines: [0, 1, 2, 3] }, b: Element::BodyFace { body, face: 2, u: fu, v: fv } },
+            Constraint::Projected { a: Element::Segment { entity: 8, index: 0 }, b: edge([-5.0, -5.0], [-5.0, 5.0]) },
+            Constraint::Coincident { a: pt(9, 0), b: edge([50.0, 0.0], [50.0, 90.0]) },
+            Constraint::Horizontal { a: Element::Segment { entity: 9, index: 0 } },
+        ]);
+        let held = HeldOnBody::of(&es, &cs);
+        let mut els: Vec<Element> =
+            es.iter().enumerate().flat_map(|(i, e)| (0..points(e).len() as u32).map(move |index| pt(i as u32, index))).collect();
+        els.push(Element::Center { lines: [0, 1, 2, 3] });
+        let some = els.iter().filter(|&&el| each_point(&es, &cs, el)).count();
+        assert!(some > 4 && some < els.len(), "{some} of {}", els.len());
+        for el in els {
+            assert_eq!(held.holds(&es, el), each_point(&es, &cs, el), "{el:?}");
+            assert_eq!(held_on_body(&es, &cs, el), each_point(&es, &cs, el), "{el:?}");
+        }
+        // Nothing held on the body: nothing is held.
+        assert!(!HeldOnBody::of(&es, &cs[..4]).holds(&es, pt(5, 0)));
     }
 
     /// A 10 × 6 rectangle of four lines from the origin, its corners joined, and an ellipse at (30, 3) as entity 4.

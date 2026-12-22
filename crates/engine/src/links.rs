@@ -125,9 +125,21 @@ pub fn crossings_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<Cr
     crossings_near(s, bodies, plane, None)
 }
 
-/// [`crossings_on`]; with `near` (a world point and a reach), only on edges whose polyline's box, grown by its own diagonal
-/// and the reach, holds the point, so the kernel isn't asked for the others' curves.
+/// [`crossings_on`], shown bodies only (a held point is followed on a hidden one by [`crossings_at`]); with `near` (a
+/// world point and a reach), only on edges whose polyline's box, grown by its own diagonal and the reach, holds the
+/// point, so the kernel isn't asked for the others' curves.
 fn crossings_near(s: &Session, bodies: &[Body], plane: &SketchPlane, near: Option<(DVec3, f64)>) -> Vec<CrossingOn> {
+    let shown = bodies.iter().filter(|b| s.doc.item_shown(b.id));
+    shown.flat_map(|b| crossings_in(s, b, plane, |_, line| near.is_none_or(|n| close(line, n)))).collect()
+}
+
+/// Where `plane` cuts through edge `edge` of body `b`, shown or not: a link holds on a hidden body too.
+fn crossings_at(s: &Session, b: &Body, edge: u32, plane: &SketchPlane) -> impl Iterator<Item = DVec2> + use<> {
+    crossings_in(s, b, plane, |e, _| e == edge).into_iter().map(|c| c.at)
+}
+
+/// Where `plane` cuts through the edges of body `b` that `wanted` takes, by number and mesh points.
+fn crossings_in(s: &Session, b: &Body, plane: &SketchPlane, wanted: impl Fn(u32, &[[f32; 3]]) -> bool) -> Vec<CrossingOn> {
     let n = plane.normal();
     // -1, 0 or 1: below the plane, on it within what single-precision mesh points carry, or above it.
     let side = |p: &[f32; 3]| {
@@ -137,14 +149,12 @@ fn crossings_near(s: &Session, bodies: &[Body], plane: &SketchPlane, near: Optio
     };
     let cut = |points: &[[f32; 3]]| points.iter().any(|p| side(p) < 0) && points.iter().any(|p| side(p) > 0);
     let mut out = Vec::new();
-    for b in bodies.iter().filter(|b| !b.is_mesh() && s.doc.item_shown(b.id)) {
-        if !cut(&b.mesh.positions) {
-            continue;
-        }
-        for (_, &edge) in b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, _)| cut(line) && near.is_none_or(|n| close(line, n))) {
-            let Ok(curve) = s.kernel.edge_curve(&b.shape, edge) else { continue };
-            out.extend(crossings_of(&curve, plane).into_iter().map(|at| CrossingOn { body: b.id, edge, at }));
-        }
+    if b.is_mesh() || !cut(&b.mesh.positions) {
+        return out;
+    }
+    for (_, &edge) in b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, edge)| wanted(**edge, line) && cut(line)) {
+        let Ok(curve) = s.kernel.edge_curve(&b.shape, edge) else { continue };
+        out.extend(crossings_of(&curve, plane).into_iter().map(|at| CrossingOn { body: b.id, edge, at }));
     }
     out
 }
@@ -388,8 +398,9 @@ fn face_link(s: &Session, b: &Body, plane: &SketchPlane, a: Element, at: DVec2, 
         return None;
     }
     let origin = plane.to_local(DVec3::ZERO);
+    let reach_at = |p: DVec2| self::reach(plane.to_world(p));
     let near = |b: &Body, reach: f64| -> Vec<(u32, DVec2)> {
-        let middles = face_centers_on(b, plane).into_iter().filter(|(face, p)| *face != u32::MAX && p.distance(origin) >= 1e-6);
+        let middles = face_centers_on(b, plane).into_iter().filter(|(face, p)| *face != u32::MAX && p.distance(origin) >= reach_at(*p));
         middles.filter(|(_, p)| p.distance(at) <= reach).collect()
     };
     let mut found = near(b, reach);
@@ -711,9 +722,8 @@ pub(crate) fn follow_points(s: &mut Session, e: &mut LogEntry) {
         let from = b.and_then(|b| anchor(&s.kernel.edge_curve(&b.shape, held.edge).ok()?)).filter(usable);
         let now = b.zip(from).filter(|_| usable(&last.at) && usable(&last.from)).and_then(|(b, from)| {
             let was = last.at - last.from;
-            let found = crossings_on(s, std::slice::from_ref(b), &plane).into_iter().filter(|c| c.edge == held.edge);
-            let at =
-                found.map(|c| plane.to_world(c.at)).min_by(|p, q| (*p - from - was).length().total_cmp(&(*q - from - was).length()))?;
+            let found = crossings_at(s, b, held.edge, &plane);
+            let at = found.map(|at| plane.to_world(at)).min_by(|p, q| (*p - from - was).length().total_cmp(&(*q - from - was).length()))?;
             Some((at, from))
         });
         if let Some((at, from)) = now {
@@ -1129,11 +1139,7 @@ pub(crate) fn now(s: &Session, sketch: ItemId, el: Element) -> Option<Element> {
                 BodySpot::Crossing => match s.crossings_now.iter().find(|(held, _)| *held == HeldPoint { body, edge, u, v }) {
                     Some((_, now)) => plane.to_local((*now)?),
                     // A step recorded without where its crossings were: the one nearest its place.
-                    None => crossings_on(s, std::slice::from_ref(b), &plane)
-                        .into_iter()
-                        .filter(|c| c.edge == edge)
-                        .map(|c| c.at)
-                        .min_by(|p, q| p.distance(spot(u, v)).total_cmp(&q.distance(spot(u, v))))?,
+                    None => crossings_at(s, b, edge, &plane).min_by(|p, q| p.distance(spot(u, v)).total_cmp(&q.distance(spot(u, v))))?,
                 },
             };
             let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };

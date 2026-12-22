@@ -687,6 +687,7 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
             }
         }
     }
+    let on_body = shapecraft_doc::constraints::HeldOnBody::of(&sketch.entities, &sketch.constraints);
     for (i, e) in sketch.entities.iter().enumerate() {
         let pick = Pick::SketchEntity { sketch: sketch.id, entity: i as u32 };
         let selected = scene.selection.contains(&pick);
@@ -715,7 +716,7 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
             let el = shapecraft_doc::Element::Point { entity: i as u32, index: index as u32 };
             if !linked
                 && (shapecraft_doc::constraints::locked_at(&sketch.entities, &sketch.constraints, el).is_some()
-                    || shapecraft_doc::constraints::held_on_body(&sketch.entities, &sketch.constraints, el))
+                    || on_body.holds(&sketch.entities, el))
             {
                 DEFINED
             } else {
@@ -784,7 +785,7 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
                     } else {
                         let el = shapecraft_doc::Element::Center { lines: lp };
                         let locked = shapecraft_doc::constraints::locked_at(&sketch.entities, &sketch.constraints, el).is_some()
-                            || shapecraft_doc::constraints::held_on_body(&sketch.entities, &sketch.constraints, el);
+                            || on_body.holds(&sketch.entities, el);
                         out.sketch_dot(m, if locked { DEFINED } else { point_color }, POINT, 0.0, c);
                     }
                 }

@@ -299,8 +299,13 @@ fn version_of(doc: &Document) -> u32 {
         e.command == "unlock"
             || (e.command == "constrain" && e.params["kind"] == "lock" && e.params["elements"].as_array().is_some_and(|a| !a.is_empty()))
     };
+    // Unlinking a rectangle's middle: an earlier version ignores `centers` and drops a picked middle.
+    let unlinks_center = |e: &crate::LogEntry| {
+        e.command == "disconnect"
+            && (e.params.get("centers").is_some() || e.selection.iter().any(|p| matches!(p, crate::Pick::SketchCenter { .. })))
+    };
     let steps = || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries);
-    if doc.sketches.iter().flat_map(|s| &s.constraints).any(on_body_edge) || steps().any(holds_on_body_edge) {
+    if doc.sketches.iter().flat_map(|s| &s.constraints).any(on_body_edge) || steps().any(|e| holds_on_body_edge(e) || unlinks_center(e)) {
         FILE_VERSION
     } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
         || steps().any(locks_points)
@@ -1864,6 +1869,8 @@ mod file_ops_tests {
             ("constrain", serde_json::json!({"kind": "projected", "value": 1}), 2),
             ("project", serde_json::json!({"edges": [{"body": 1, "edge": 4}], "linked": true, "holds": [edge], "line": 0}), 9),
             ("project", serde_json::json!({"edges": [{"body": 1, "edge": 4}]}), 2),
+            ("disconnect", serde_json::json!({"centers": [[0, 1, 2, 3]]}), 9),
+            ("disconnect", serde_json::json!({"points": [[0, 0]]}), 2),
         ];
         for (command, params, version) in cases {
             let mut doc = point_locked_doc();
@@ -1873,6 +1880,13 @@ mod file_ops_tests {
             doc.future = std::mem::take(&mut doc.history);
             assert_eq!(file_of(&doc).version, version, "future {command} {params}");
         }
+        // A rectangle's middle picked for `disconnect`.
+        let mut doc = point_locked_doc();
+        doc.sketches[0].constraints.clear();
+        let mut picked = step("disconnect", serde_json::json!({}));
+        picked.entries[0].selection = vec![crate::Pick::SketchCenter { sketch: crate::ItemId(1), entity: 0 }];
+        doc.history = vec![picked];
+        assert_eq!(file_of(&doc).version, 9);
     }
 
     #[test]
