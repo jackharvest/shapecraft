@@ -555,19 +555,24 @@ impl Workspace {
                     self.session.drop_last_step();
                 }
             }
-            // A center dropped on a body's point links to it, the drag and the link one undo.
+            // A center, or a polygon's corner or a spline's end, dropped on a body's point links to it, the drag and the
+            // link one undo. (A line's or an arc's end links as it's dropped.)
             if resp.drag_stopped() && dropped && !nothing && drag.grab == Grab::Point {
                 let center = match picked {
                     Pick::SketchCenter { .. } => self.session.doc.sketch(drag.sketch).and_then(|sk| picked.point_element(sk)),
                     Pick::SketchPoint { entity, index, .. } => match (drag.base.get(entity as usize), index) {
                         (Some(SketchEntity::Circle { .. } | SketchEntity::Ellipse { .. } | SketchEntity::Polygon { .. }), 0)
                         | (Some(SketchEntity::Arc { .. }), 2) => Some(Element::Point { entity, index }),
+                        (
+                            Some(e @ (SketchEntity::Polygon { .. } | SketchEntity::Spline { .. } | SketchEntity::ControlSpline { .. })),
+                            _,
+                        ) if crate::workspace::tools::shape_ends(e).contains(&index) => Some(Element::Point { entity, index }),
                         _ => None,
                     },
                     _ => None,
                 };
                 if let Some(center) = center {
-                    self.link_center(drag.sketch, center);
+                    self.link_point(drag.sketch, center);
                 }
             }
             let held = !nothing && self.session.doc.sketch(drag.sketch).is_none_or(|sk| unmoved(&drag.base, &sk.entities));
@@ -3942,6 +3947,70 @@ mod tests {
                 assert_eq!(link_count(&ws), 2 * usize::from(enabled), "{enabled}");
                 ws.session.execute("undo", &json!({})).unwrap();
                 assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "{enabled}: one undo");
+            }
+        }
+
+        #[test]
+        fn a_shapes_corner_or_end_drawn_on_a_body_point_links() {
+            // Rectangles by two corners, by their middle and by three points, a polygon, and splines through points and
+            // by poles: one corner or end on the hole's center, then on the box's corner.
+            for enabled in [false, true] {
+                for on_corner in [false, true] {
+                    for shape in 0..6 {
+                        let (mut ws, _ctx) = on_holed_board();
+                        ws.settings.auto_constrain = enabled;
+                        let p = if on_corner { uv(&ws, -200.0, -100.0) } else { uv(&ws, 50.0, 0.0) };
+                        let out = (uv(&ws, -150.0, -60.0) - uv(&ws, -200.0, -100.0)).normalize() * 30.0;
+                        match shape {
+                            0 => {
+                                ws.variants.insert("Rectangle".into(), 1);
+                                ws.add_rectangle(p, p + out);
+                            }
+                            1 => {
+                                ws.variants.insert("Rectangle".into(), 0);
+                                ws.add_rectangle(p + out, p + out * 2.0);
+                            }
+                            2 => ws.add_rect3(p, p + out, p + out + out.perp()),
+                            3 => ws.add_polygon(p + out, out.length(), (-out).to_angle()),
+                            4 => ws.finish_spline(vec![p, p + out, p + out + out.perp()], false),
+                            _ => ws.finish_spline(vec![p + out + out.perp(), p + out, p], true),
+                        }
+                        assert!(!ws.session.active_sketch().unwrap().entities.is_empty(), "{shape}");
+                        assert_eq!(link_count(&ws), usize::from(enabled), "{shape}, on the corner: {on_corner}");
+                        ws.session.execute("undo", &json!({})).unwrap();
+                        assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "{shape}: one undo");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn a_polygons_corner_or_a_splines_end_dropped_on_a_body_point_links() {
+            for enabled in [false, true] {
+                for shape in 0..3 {
+                    let (mut ws, ctx) = on_holed_board();
+                    ws.settings.auto_constrain = enabled;
+                    let (c, hole) = (uv(&ws, -50.0, 40.0), uv(&ws, 50.0, 0.0));
+                    let (a, b) = (c + DVec2::new(20.0, 0.0), c + DVec2::new(0.0, 20.0));
+                    let (command, params) = match shape {
+                        0 => ("polygon", json!({"center": c.to_array(), "radius": 20, "sides": 6, "angle": 0})),
+                        1 => ("spline", json!({"points": [a.to_array(), b.to_array(), c.to_array()]})),
+                        _ => ("spline", json!({"points": [a.to_array(), b.to_array(), c.to_array()], "control": true})),
+                    };
+                    ws.session.execute(command, &params).unwrap();
+                    ws.session.selection.clear();
+                    let before = ws.session.active_sketch().unwrap().entities.clone();
+                    let (from, onto) = (screen(&ws, a), screen(&ws, hole));
+                    drag(&ctx, &mut ws, from, onto);
+                    let sk = ws.session.active_sketch().unwrap();
+                    assert!(
+                        shapecraft_doc::constraints::points(&sk.entities[0]).iter().any(|p| p.distance(hole) < 1e-3),
+                        "{shape}: dropped there"
+                    );
+                    assert_eq!(link_count(&ws), usize::from(enabled), "{shape}");
+                    ws.session.execute("undo", &json!({})).unwrap();
+                    assert_eq!(ws.session.active_sketch().unwrap().entities, before, "{shape}: one undo");
+                }
             }
         }
 

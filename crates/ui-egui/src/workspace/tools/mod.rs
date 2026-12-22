@@ -15,6 +15,7 @@ use super::toolbar::ToolKind;
 mod commit;
 mod setup;
 
+pub(in crate::workspace) use commit::shape_ends;
 pub(crate) use setup::{first_scale_handle, on_curve, picked_faces};
 use setup::{selected_items_bounds, v3, with_items};
 

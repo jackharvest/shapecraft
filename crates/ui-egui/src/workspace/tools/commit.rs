@@ -757,6 +757,7 @@ impl Workspace {
         };
         if let Some(v) = self.run("rectangle", params) {
             self.select_new_entity(&v);
+            self.link_drawn_ends(&v);
             // Drawn from its middle: that links to the body's point under it.
             let lines = v["entities"].as_array().into_iter().flatten().filter_map(|n| u32::try_from(n.as_u64()?).ok());
             if centered
@@ -764,7 +765,7 @@ impl Workspace {
                 && let Ok(mut lines) = <[u32; 4]>::try_from(lines.collect::<Vec<_>>())
             {
                 lines.sort_unstable();
-                self.link_center(ItemId(sketch), shapecraft_doc::Element::Center { lines });
+                self.link_point(ItemId(sketch), shapecraft_doc::Element::Center { lines });
             }
             self.tool = Tool::Rectangle { first: None };
         }
@@ -792,6 +793,7 @@ impl Workspace {
     pub(in crate::workspace) fn add_rect3(&mut self, a: DVec2, b: DVec2, c: DVec2) {
         if let Some(v) = self.run("rectangle", json!({ "points": [[a.x, a.y], [b.x, b.y], [c.x, c.y]] })) {
             self.select_new_entity(&v);
+            self.link_drawn_ends(&v);
             self.tool = Tool::Rect3 { a: None, b: None };
         }
     }
@@ -816,7 +818,7 @@ impl Workspace {
                         .collect()
                 });
                 for entity in arcs {
-                    self.link_center(sketch, shapecraft_doc::Element::Point { entity, index: 2 });
+                    self.link_point(sketch, shapecraft_doc::Element::Point { entity, index: 2 });
                 }
             }
             self.tool = Tool::Slot { middle, a: None, b: None, length: None, radius: None };
@@ -851,6 +853,7 @@ impl Workspace {
         {
             self.select_new_entity(&v);
             self.link_drawn_center(&v);
+            self.link_drawn_ends(&v);
             self.tool = Tool::Polygon { center: None };
         }
     }
@@ -905,9 +908,9 @@ impl Workspace {
         }
     }
 
-    /// With Auto-constraining on, links `center` to the body's point under it, if there is one, and one undo takes that
+    /// With Auto-constraining on, links `center` (a center, a corner or an end) to the body's point under it, if there is one, and one undo takes that
     /// with the step before. A refusal says nothing, and what's picked stays picked.
-    pub(in crate::workspace) fn link_center(&mut self, sketch: ItemId, center: shapecraft_doc::Element) {
+    pub(in crate::workspace) fn link_point(&mut self, sketch: ItemId, center: shapecraft_doc::Element) {
         if !self.settings.auto_constrain {
             return;
         }
@@ -920,10 +923,25 @@ impl Workspace {
         self.session.selection = keep;
     }
 
-    /// [`Self::link_center`] for the center of the circle, ellipse or polygon just drawn (`v` is what drawing it gave).
+    /// [`Self::link_point`] for the center of the circle, ellipse or polygon just drawn (`v` is what drawing it gave).
     fn link_drawn_center(&mut self, v: &serde_json::Value) {
         if let (Some(sketch), Some(entity)) = (v["sketch"].as_u64(), v["entity"].as_u64().and_then(|n| u32::try_from(n).ok())) {
-            self.link_center(ItemId(sketch), shapecraft_doc::Element::Point { entity, index: 0 });
+            self.link_point(ItemId(sketch), shapecraft_doc::Element::Point { entity, index: 0 });
+        }
+    }
+
+    /// [`Self::link_point`] for each corner and end of the shapes just drawn (`v` is what drawing them gave).
+    fn link_drawn_ends(&mut self, v: &serde_json::Value) {
+        let Some(sketch) = v["sketch"].as_u64().map(ItemId) else { return };
+        let drawn: Vec<u64> = match v["entities"].as_array() {
+            Some(list) => list.iter().filter_map(serde_json::Value::as_u64).collect(),
+            None => v["entity"].as_u64().into_iter().collect(),
+        };
+        for entity in drawn.into_iter().filter_map(|n| u32::try_from(n).ok()) {
+            let ends = self.session.doc.sketch(sketch).and_then(|sk| sk.entities.get(entity as usize)).map(shape_ends).unwrap_or_default();
+            for index in ends {
+                self.link_point(sketch, shapecraft_doc::Element::Point { entity, index });
+            }
         }
     }
 
@@ -947,6 +965,7 @@ impl Workspace {
             let params = if control { json!({ "points": pts, "control": true }) } else { json!({ "points": pts }) };
             if let Some(v) = self.run("spline", params) {
                 self.select_new_entity(&v);
+                self.link_drawn_ends(&v);
             }
         }
         self.tool = Tool::Spline { points: Vec::new(), control };
@@ -1012,5 +1031,21 @@ impl Workspace {
             }
             None => false,
         }
+    }
+}
+
+/// The numbers (as in `shapecraft_doc::constraints::points`) of a shape's corners and ends, the points of it that link to
+/// a body's point when drawn or dropped there: a line's ends, a rectangle's or a polygon's corners, a spline's first and
+/// last points.
+pub(in crate::workspace) fn shape_ends(e: &SketchEntity) -> Vec<u32> {
+    match e {
+        SketchEntity::Line { .. } => vec![0, 1],
+        SketchEntity::Rectangle { .. } => (0..4).collect(),
+        SketchEntity::Polygon { sides, .. } => (1..=*sides).collect(),
+        SketchEntity::Spline { points } | SketchEntity::ControlSpline { poles: points } => match u32::try_from(points.len()) {
+            Ok(n @ 2..) => vec![0, n - 1],
+            _ => Vec::new(),
+        },
+        SketchEntity::Circle { .. } | SketchEntity::Ellipse { .. } | SketchEntity::Arc { .. } | SketchEntity::Text { .. } => Vec::new(),
     }
 }
