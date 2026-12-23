@@ -1162,3 +1162,317 @@ fn a_fillet_only_needs_the_edges_of_the_first_body_picked() {
         assert!(!failed(&s, 5), "whole body first: {whole_first}");
     }
 }
+
+/// Whether a step failed or is marked, and with what.
+fn state(s: &Session, step: usize) -> (Option<&str>, Option<&str>) {
+    let h = &s.doc.history[step];
+    (h.error.as_deref(), h.missing.as_deref())
+}
+
+const FINE: (Option<&str>, Option<&str>) = (None, None);
+const MARKED: (Option<&str>, Option<&str>) = (None, Some(crate::refs::GONE));
+const FAILED: (Option<&str>, Option<&str>) = (Some(crate::refs::GONE), None);
+
+/// The board with two holes and a fillet (step 3) on its corner and on the second hole's edge.
+fn filleted_twice() -> Session {
+    let mut s = built(&two_holes());
+    let edges = [edge_at(&s, CORNERS[0]), edge_at(&s, HOLE_2)];
+    run(&mut s, &("fillet", json!({"body": 1, "edges": edges, "radius": 2})));
+    s
+}
+
+/// The size of the board without the second hole, with only its corner rounded.
+fn only_the_corner() -> f64 {
+    let mut s = built(&two_holes()[..2]);
+    let feature = rounded(&s, "fillet", CORNERS[0]);
+    run(&mut s, &feature);
+    super::volume(&mut s)
+}
+
+fn assert_volume(s: &mut Session, want: f64) {
+    let got = super::volume(s);
+    assert!((got - want).abs() < 1e-6, "{got} instead of {want}");
+}
+
+#[test]
+fn the_rest_of_a_fillet_stays() {
+    let mut s = filleted_twice();
+    let (whole, saved) = (super::volume(&mut s), s.doc.history[3].entries[0].params.clone());
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), MARKED);
+    assert_volume(&mut s, only_the_corner());
+    let kept = &s.doc.history[3].entries[0].params["edges"];
+    assert_eq!(kept.as_array().unwrap().len(), 2, "the step keeps its picks: {kept}");
+    run(&mut s, &back(2));
+    assert_eq!(state(&s, 3), FINE);
+    assert_volume(&mut s, whole);
+    assert_eq!(s.doc.history[3].entries[0].params, saved);
+
+    // The same with the edges selected.
+    let mut s = built(&two_holes());
+    let body = s.doc.bodies[0].id;
+    s.selection = [HOLE_2, CORNERS[0]].map(|at| Pick::Edge { body, edge: edge_at(&s, at) }).to_vec();
+    run(&mut s, &("fillet", json!({"radius": 2})));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), MARKED);
+    assert_volume(&mut s, only_the_corner());
+    assert_eq!(s.doc.history[3].entries[0].selection.len(), 2);
+    run(&mut s, &back(2));
+    assert_eq!(state(&s, 3), FINE);
+    assert_volume(&mut s, whole);
+}
+
+#[test]
+fn a_fillet_with_nothing_left_fails() {
+    let mut s = filleted();
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), FAILED);
+}
+
+#[test]
+fn a_step_that_needs_one_of_them_fails() {
+    let wall = [95.0, 0.0, 10.0];
+    let to = |s: &Session| json!({"body": 1, "face": face_at(s, wall)});
+
+    let mut s = built(&two_holes());
+    run(&mut s, &("sketch", json!({"origin": [-300, 0, 60], "normal": [1, 0, 0]})));
+    run(&mut s, &("rectangle", json!({"center": [0, 0], "size": [10, 10]})));
+    let sketch = s.active_sketch.unwrap().0;
+    let extrude = json!({"sketch": sketch, "region": 0, "distance": 1, "extent": "to_object", "to": to(&s), "result": "new"});
+    run(&mut s, &("extrude", extrude));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 4), FAILED, "up to a face");
+
+    let mut s = built(&two_holes());
+    let about = json!({"body": 1, "edge": edge_at(&s, HOLE_2)});
+    run(&mut s, &("rotate", json!({"items": [1], "about": about, "angle": 30})));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), FAILED, "about an edge");
+
+    let mut s = built(&two_holes());
+    let faces = [face_at(&s, wall)];
+    run(&mut s, &("offset_face", json!({"body": 1, "faces": faces, "distance": -5})));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), FAILED, "the only face");
+
+    // Each of the two planes is needed.
+    let mut s = built(&two_holes());
+    let body = s.doc.bodies[0].id;
+    s.selection = [[200.0, 0.0, 10.0], wall].map(|at| Pick::Face { body, face: face_at(&s, at) }).to_vec();
+    run(&mut s, &("midplane", json!({})));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), FAILED, "between two faces");
+}
+
+#[test]
+fn a_step_without_what_is_gone() {
+    use crate::refs::Gone;
+    let body = shapecraft_doc::ItemId(1);
+    let gone = [Gone::Face(body, 90), Gone::Edge(body, 91)].into();
+    let (face, edge) = (|face| Pick::Face { body, face }, |edge| Pick::Edge { body, edge });
+    let left = |command: &str, params: Value, selection: Vec<Pick>| {
+        let e = shapecraft_doc::LogEntry { command: command.into(), params, selection, active_sketch: None, refs: Vec::new() };
+        crate::refs::without(&e, &gone).map(|e| e.params)
+    };
+    let cases = [
+        ("numbers", json!({"body": 1, "edges": [91, 2]}), Some(json!({"body": 1, "edges": [2]}))),
+        ("a face's number isn't an edge's", json!({"body": 1, "edges": [90]}), Some(json!({"body": 1, "edges": [90]}))),
+        ("another body's", json!({"body": 2, "faces": [90]}), Some(json!({"body": 2, "faces": [90]}))),
+        ("an empty list", json!({"body": 1, "faces": []}), Some(json!({"body": 1, "faces": []}))),
+        ("the only number", json!({"body": 1, "faces": [90]}), None),
+        (
+            "objects",
+            json!({"items": [{"body": 1, "face": 90}, {"body": 1, "edge": 2}, {"body": 1, "edge": 91}]}),
+            Some(json!({"items": [{"body": 1, "edge": 2}]})),
+        ),
+        ("the only object", json!({"items": [1], "edges": [{"body": 1, "edge": 91}]}), None),
+        ("a single one", json!({"body": 1, "edges": [2], "face": 90}), None),
+        ("a target", json!({"body": 1, "faces": [2], "to": {"body": 1, "face": 90}}), None),
+        ("an object in one that's in a list", json!({"list": [{"to": {"body": 1, "face": 90}}, {"to": {"body": 1, "face": 2}}]}), None),
+    ];
+    for (name, params, want) in cases {
+        assert_eq!(left("any", params, Vec::new()), want, "{name}");
+    }
+    let along = json!({"path": {"body": 1, "edge": 2}});
+    for (command, params, selection, runs) in [
+        ("sweep", json!({}), vec![face(90), edge(2)], false),
+        ("sweep", json!({}), vec![face(2), edge(91)], false),
+        ("sweep", json!({}), vec![face(2), edge(91), edge(3)], true),
+        ("sweep", along, vec![face(2), edge(91)], true),
+        ("axis_2planes", json!({}), vec![face(2), face(90)], false),
+        ("loft", json!({}), vec![face(2), face(90), face(3)], true),
+        ("primitive", json!({}), vec![edge(91)], true),
+    ] {
+        assert_eq!(left(command, params, selection.clone()).is_some(), runs, "{command} {selection:?}");
+    }
+}
+
+#[test]
+fn a_step_whose_rest_fails_has_no_mark() {
+    let block = |z: f64| ("primitive", json!({"kind": "box", "at": [0, 0, z], "length": 20, "width": 20, "height": 10, "result": "new"}));
+    let mut s = built(&[block(0.0), block(60.0)]);
+    let face = |s: &Session, k: usize, z: f64| {
+        let b = &s.doc.bodies[k];
+        let at = |f: &u32| (s.kernel.measure(&b.shape, SubShape::Face(*f)).unwrap().1.z - z).abs() < 1e-6;
+        json!({"body": b.id.0, "face": (0..6).find(at).unwrap()})
+    };
+    let profiles = [face(&s, 0, 10.0), face(&s, 1, 60.0)];
+    run(&mut s, &("loft", json!({"profiles": profiles, "result": "new"})));
+    assert_eq!(state(&s, 2), FINE);
+    run(&mut s, &out(1));
+    let (error, missing) = state(&s, 2);
+    assert!(error.is_some() && missing.is_none(), "{error:?} {missing:?}");
+    run(&mut s, &back(1));
+    assert_eq!(state(&s, 2), FINE);
+}
+
+#[test]
+fn a_fillet_never_goes_on_to_another_body() {
+    let other = |s: &mut Session| {
+        run(s, &("primitive", json!({"kind": "box", "at": [0, 400, 0], "length": 50, "width": 50, "height": 20, "result": "new"})));
+    };
+    // Each time on an edge of the hole first, then on one of the other body: alone, or before another one of the board.
+    for (more, want) in [(false, FAILED), (true, MARKED)] {
+        let mut s = built(&two_holes());
+        other(&mut s);
+        let (a, b) = (s.doc.bodies[0].id, s.doc.bodies[1].id);
+        s.selection = vec![Pick::Edge { body: a, edge: edge_at(&s, HOLE_2) }, Pick::Edge { body: b, edge: 0 }, Pick::Body { body: b }];
+        if more {
+            s.selection.push(Pick::Edge { body: a, edge: edge_at(&s, CORNERS[0]) });
+        }
+        run(&mut s, &("fillet", json!({"radius": 2})));
+        run(&mut s, &out(2));
+        assert_eq!(state(&s, 4), want);
+        assert_eq!(s.kernel.edge_count(&s.doc.bodies[1].shape).unwrap(), 12, "the other body is as it was");
+        assert_volume(&mut s, 50.0 * 50.0 * 20.0 + if more { only_the_corner() } else { 400.0 * 200.0 * 20.0 - 60.0 * 60.0 * 20.0 });
+    }
+}
+
+#[test]
+fn a_number_taken_over_is_used_once() {
+    // An edge of the hole whose number goes to another edge of the board once the hole is out.
+    let edges = |s: &Session| -> Vec<DVec3> {
+        let shape = &s.doc.bodies[0].shape;
+        (0..s.kernel.edge_count(shape).unwrap()).map(|e| s.kernel.measure(shape, SubShape::Edge(e)).unwrap().1).collect()
+    };
+    let with = edges(&built(&two_holes()));
+    let without = edges(&built(&two_holes()[..2]));
+    let in_hole = |at: &DVec3| (at.x - 80.0).abs() < 15.1 && at.y.abs() < 15.1;
+    let (lost, found) = with
+        .iter()
+        .enumerate()
+        .filter(|(_, at)| in_hole(at))
+        .find_map(|(n, _)| {
+            let now = without.get(n).filter(|at| (at.z - 10.0).abs() < 1e-6)?;
+            Some((n, with.iter().position(|at| at.distance(*now) < 1e-6)?))
+        })
+        .expect("a number that is taken over");
+    assert_ne!(lost, found);
+    let mut s = built(&two_holes());
+    run(&mut s, &("fillet", json!({"body": 1, "edges": [lost, found], "radius": 2})));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), MARKED);
+    let mut one = built(&two_holes()[..2]);
+    let feature = rounded(&one, "fillet", without[lost].to_array());
+    run(&mut one, &feature);
+    let want = super::volume(&mut one);
+    assert_volume(&mut s, want);
+}
+
+#[test]
+fn the_mark_is_kept() {
+    let mut s = filleted_twice();
+    run(&mut s, &out(2));
+    run(&mut s, &("primitive", json!({"kind": "box", "at": [0, 400, 0], "length": 50, "width": 50, "height": 20, "result": "new"})));
+    assert_eq!(state(&s, 3), MARKED);
+    // (The fillet's own model is taken from the last rebuild.)
+    run(&mut s, &edit(4, json!({"length": 60})));
+    assert_eq!(state(&s, 3), MARKED);
+    run(&mut s, &("undo", json!({})));
+    assert_eq!(state(&s, 3), MARKED);
+    run(&mut s, &("redo", json!({})));
+    assert_eq!(state(&s, 3), MARKED);
+    let mut s = reopened(&mut s, "marked", |saved| assert_eq!(saved["history"][3]["missing"], crate::refs::GONE));
+    assert_eq!(state(&s, 3), MARKED);
+    run(&mut s, &edit(4, json!({"length": 70})));
+    assert_eq!(state(&s, 3), MARKED);
+    run(&mut s, &back(2));
+    assert_eq!(state(&s, 3), FINE);
+    run(&mut s, &("undo", json!({})));
+    assert_eq!(state(&s, 3), MARKED);
+    let saved = reopened(&mut s, "unmarked", |_| {});
+    assert_eq!(state(&saved, 3), MARKED);
+    run(&mut s, &out(3));
+    assert_eq!(state(&s, 3), FINE, "a suppressed step");
+}
+
+#[test]
+fn a_marked_sketch_stays_marked_as_it_grows() {
+    let mut s = built(&two_holes());
+    let wall = face_at(&s, [95.0, 0.0, 10.0]);
+    run(&mut s, &("sketch", json!({"body": 1, "face": wall})));
+    run(&mut s, &("line", json!({"a": [0, 5], "b": [5, 5]})));
+    run(&mut s, &("exit_sketching", json!({})));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), MARKED);
+    run(&mut s, &("edit_sketch_step", json!({"step": 3})));
+    run(&mut s, &("line", json!({"a": [0, 0], "b": [5, 5]})));
+    assert_eq!(state(&s, 3), MARKED);
+    run(&mut s, &("exit_sketching", json!({})));
+    run(&mut s, &("primitive", json!({"kind": "box", "at": [0, 400, 0], "length": 50, "width": 50, "height": 20, "result": "new"})));
+    run(&mut s, &edit(4, json!({"length": 60})));
+    assert_eq!(state(&s, 3), MARKED);
+}
+
+#[test]
+fn a_marked_step_does_not_refuse_an_edit() {
+    let mut s = filleted_twice();
+    // Over the board's end: the corner that was picked is no more.
+    run(&mut s, &edit(2, json!({"at": [205, 0, -10]})));
+    assert_eq!(state(&s, 3), MARKED);
+    assert_volume(&mut s, only_the_corner() - 10.0 * 30.0 * 20.0);
+}
+
+#[test]
+fn selected_edges_that_the_command_did_not_use_do_not_count() {
+    let mut s = built(&two_holes());
+    s.selection = vec![Pick::Edge { body: s.doc.bodies[0].id, edge: edge_at(&s, HOLE_2) }];
+    run(&mut s, &("translate", json!({"items": [1], "by": [50, 0, 0]})));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), FINE);
+}
+
+#[test]
+fn a_painted_face_that_is_gone_is_left_out() {
+    let mut s = built(&two_holes());
+    let walls = [[95.0, 0.0, 10.0], [-50.0, 0.0, 10.0]].map(|at| face_at(&s, at));
+    run(&mut s, &("set_face_color", json!({"body": 1, "faces": [walls[0]], "color": [1, 0, 0]})));
+    run(&mut s, &("set_face_color", json!({"body": 1, "faces": walls, "color": [0, 1, 0]})));
+    run(&mut s, &out(2));
+    assert_eq!((state(&s, 3), state(&s, 4)), (FINE, FINE));
+    let painted: Vec<u32> = s.doc.bodies[0].face_colors.iter().map(|(f, _)| *f).collect();
+    assert_eq!(painted, [face_at(&s, [-50.0, 0.0, 10.0])]);
+    run(&mut s, &back(2));
+    assert_eq!(s.doc.bodies[0].face_colors.len(), 2);
+}
+
+#[test]
+fn a_dimension_to_a_gone_edge_leaves_no_mark() {
+    let mut s = built(&two_holes());
+    let top = super::face_facing(&s, DVec3::Z);
+    run(&mut s, &("sketch", json!({"body": 1, "face": top})));
+    let plane = s.active_sketch().unwrap().plane;
+    let [a, b] = [[140.0, -30.0, 20.0], [140.0, 30.0, 20.0]].map(|p| plane.to_local(DVec3::from(p)));
+    run(&mut s, &("line", json!({"a": [a.x, a.y], "b": [b.x, b.y]})));
+    let edge = json!({"kind": "body_edge", "body": 1, "edge": edge_at(&s, [95.0, 0.0, 20.0]), "shape": {"line": [0, 0, 1, 1]}});
+    let elements = json!([{"kind": "segment", "entity": 0, "index": 0}, edge]);
+    for value in [40, 50] {
+        run(&mut s, &("constrain", json!({"kind": "point_distance", "elements": elements, "value": value})));
+    }
+    let placed = s.active_sketch().unwrap().constraints.iter().find(|c| c.on_body()).unwrap().elements();
+    run(&mut s, &("place_dimension", json!({"kind": "point_distance", "elements": placed, "along": 0.25, "out": -8})));
+    run(&mut s, &("exit_sketching", json!({})));
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), FINE);
+    assert!(s.doc.sketches[0].constraints.iter().all(|c| !c.on_body()));
+}

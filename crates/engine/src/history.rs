@@ -785,7 +785,15 @@ impl Session {
         let mut doc = self.doc.clone();
         doc.bodies = bodies;
         doc.future.clear();
-        kept.push(Replayed { key, doc, active_sketch: self.active_sketch, error: None, ids: step.ids, traced: None.into() });
+        kept.push(Replayed {
+            key,
+            doc,
+            active_sketch: self.active_sketch,
+            error: None,
+            missing: step.missing.clone(),
+            ids: step.ids,
+            traced: None.into(),
+        });
         Some(kept)
     }
 
@@ -959,6 +967,7 @@ impl Session {
             doc: self.doc.clone(),
             active_sketch: self.active_sketch,
             error: None,
+            missing: step.missing.clone(),
             ids: step.ids,
             traced: self.live.of(&self.doc).zip(step.number).map(|(origins, n)| (n, origins.clone())).into(),
         });
@@ -991,6 +1000,7 @@ impl Session {
                 break;
             }
             step.error = was.error.clone();
+            step.missing = was.missing.clone();
             step.ids = was.ids;
             key = k;
             kept.push(was.clone());
@@ -1005,6 +1015,7 @@ impl Session {
         let mut names = fresh.doc.name_counters();
         for step in steps.iter_mut().skip(kept.len()) {
             step.error = None;
+            step.missing = None;
             // (Unless an item made upstream took them meanwhile: then from the next free id, as usual.)
             let own = step.first_id > 0 && fresh.doc.ids_free(step.first_id, step.ids.max(step.first_id + 1));
             fresh.doc.set_next_id(if own { step.first_id } else { high });
@@ -1022,8 +1033,9 @@ impl Session {
                 }
                 #[cfg(test)]
                 STEPS_RUN.with(|n| n.set(n.get() + 1));
-                if let Err(err) = fresh.run_traced(step, &mut origins) {
-                    step.error = Some(err.to_string());
+                match fresh.run_traced(step, &mut origins) {
+                    Ok(()) => step.missing = fresh.missing.then(|| crate::refs::GONE.into()),
+                    Err(err) => step.error = Some(err.to_string()),
                 }
             }
             if step.error.is_none() && !step.suppressed {
@@ -1044,6 +1056,7 @@ impl Session {
                     doc: fresh.doc.clone(),
                     active_sketch: fresh.active_sketch,
                     error: step.error.clone(),
+                    missing: step.missing.clone(),
                     ids: step.ids,
                     traced: origins.clone().zip(step.number).map(|(origins, n)| (n, origins)).into(),
                 });
@@ -1101,6 +1114,7 @@ pub(crate) struct Replayed {
     doc: shapecraft_doc::Document,
     active_sketch: Option<ItemId>,
     error: Option<String>,
+    missing: Option<String>,
     ids: u64,
     traced: TracedModel,
 }
@@ -1366,7 +1380,9 @@ impl Session {
         Err(first)
     }
 
+    /// Runs a replayed step's commands without what is gone; `missing` says afterwards whether anything was.
     fn run_entries(&mut self, step: &mut HistoryStep) -> Result<()> {
+        self.missing = false;
         // (What a feature uses a sketch for doesn't depend on the sketch's links.)
         let in_sketch = step.sketch.is_some() || feature(&step.kind).is_none();
         for e in &mut step.entries {
@@ -1374,15 +1390,16 @@ impl Session {
             // look like what it picked, and remember them as they are now.
             let gone = self.aim(e);
             self.active_sketch = e.active_sketch;
-            if !gone.is_empty() {
-                if QUIET.contains(&e.command.as_str()) {
-                    continue;
-                }
-                // (A sketch runs on the plane it kept.)
-                if e.command != "sketch" {
-                    return Err(EngineError::NotAvailable(crate::refs::GONE.into()));
-                }
-            }
+            let quiet = QUIET.contains(&e.command.as_str());
+            self.missing |= !gone.is_empty() && !quiet;
+            // (A sketch runs on the plane it kept.)
+            let left = if gone.is_empty() || e.command == "sketch" { None } else { Some(crate::refs::without(e, &gone)) };
+            let e = match &left {
+                None => &*e,
+                Some(Some(left)) => left,
+                Some(None) if quiet => continue,
+                Some(None) => return Err(EngineError::NotAvailable(crate::refs::GONE.into())),
+            };
             if in_sketch {
                 self.run_letting_go(e)?;
             } else {
