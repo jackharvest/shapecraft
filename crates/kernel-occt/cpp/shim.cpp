@@ -4057,6 +4057,19 @@ int sk_move_rim(const SkShape* s, uint32_t edge, const double* m, SkShape** out)
         far_ws[k] = BRepBuilderAPI_MakeWire(to).Wire();
       }
     }
+    // A flat end that lands past the wall's other end, or faces it the other way, would turn the body inside out.
+    if ((a == Beside::Disc) != (b == Beside::Disc)) {
+      TopTools_IndexedMapOfShape edges;
+      TopExp::MapShapes(far_ws[a == Beside::Disc ? 1 : 0], TopAbs_EDGE, edges);
+      gp_Circ was, is, far_c;
+      if (edges.Extent() == 1 && closed_circle(BRepAdaptor_Curve(e), was) && closed_circle(BRepAdaptor_Curve(rim), is) &&
+          closed_circle(BRepAdaptor_Curve(TopoDS::Edge(edges(1))), far_c)) {
+        const gp_Vec before(was.Axis().Direction());
+        const gp_Vec after = before.Transformed(tr);
+        if (gp_Vec(far_c.Location(), was.Location()).Dot(before) * gp_Vec(far_c.Location(), is.Location()).Dot(after) <= 0.0)
+          return fail("the edge can't move that far: the body would cross itself");
+      }
+    }
     const TopoDS_Wire rim_w = BRepBuilderAPI_MakeWire(rim).Wire();
     BRepBuilderAPI_Sewing sew(1e-4);
     for (TopExp_Explorer x(s->shape, TopAbs_FACE); x.More(); x.Next())

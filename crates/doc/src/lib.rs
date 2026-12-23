@@ -782,6 +782,10 @@ pub struct TopoRef {
     /// For an edge a sketch is linked to: the faces beside it, which tell it from an edge that only looks like it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sides: Option<Box<EdgeSides>>,
+    /// The `mark` of the Move Edge step just before, when that step left this edge picked: the edge is followed there,
+    /// wherever that step now puts it. 0: none did.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub moved: u64,
 }
 
 /// The faces beside an edge, and how many edges could be taken for it.

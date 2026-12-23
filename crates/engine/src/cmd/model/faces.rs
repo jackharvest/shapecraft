@@ -809,14 +809,12 @@ fn is_closed(mesh: &Mesh, edge: u32) -> bool {
 }
 
 /// Whether a face beside one of `edges` passes through another face of the body.
-// ponytail: every triangle of the two faces against every triangle of the body; a grid if big bodies drag slowly.
 fn crosses_itself(mesh: &Mesh, edges: &[u32]) -> bool {
     let beside: Vec<u32> =
         mesh.edge_ids.iter().zip(&mesh.edge_faces).filter(|(id, _)| edges.contains(id)).flat_map(|(_, faces)| *faces).collect();
     let size = mesh.bounds().map_or(1.0, |(lo, hi)| Vec3::from(lo).distance(Vec3::from(hi))) as f64;
-    let near = 1e-5 * size;
     let at = |i: u32| mesh.positions.get(i as usize).map(|p| Vec3::from(*p).as_dvec3());
-    let all: Vec<(u32, [DVec3; 3])> = mesh
+    let all: Vec<(u32, Triangle)> = mesh
         .indices
         .as_chunks::<3>()
         .0
@@ -824,22 +822,47 @@ fn crosses_itself(mesh: &Mesh, edges: &[u32]) -> bool {
         .zip(&mesh.triangle_faces)
         .filter_map(|(t, f)| Some((*f, [at(t[0])?, at(t[1])?, at(t[2])?])))
         .collect();
-    let apart = |a: &[DVec3; 3], b: &[DVec3; 3]| {
-        let (lo, hi) = (|t: &[DVec3; 3]| t[0].min(t[1]).min(t[2]), |t: &[DVec3; 3]| t[0].max(t[1]).max(t[2]));
-        lo(a).cmpgt(hi(b)).any() || lo(b).cmpgt(hi(a)).any()
-    };
-    all.iter().filter(|(f, _)| beside.contains(f)).any(|(_, a)| {
-        all.iter().any(|(_, b)| {
-            !apart(a, b)
-                && !a.iter().any(|p| b.iter().any(|q| p.distance(*q) < near))
-                && (side_through(a, b, near) || side_through(b, a, near))
-        })
-    })
+    let mut own: Vec<Triangle> = all.iter().filter(|(f, _)| beside.contains(f)).map(|(_, t)| *t).collect();
+    let mut all: Vec<Triangle> = all.into_iter().map(|(_, t)| t).collect();
+    any_crossing(&mut own, &mut all, 1e-5 * size)
+}
+
+type Triangle = [DVec3; 3];
+
+/// The box round some triangles.
+fn box_of(list: &[Triangle]) -> (DVec3, DVec3) {
+    list.iter().flatten().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
+}
+
+/// Whether a triangle of `a` passes through one of `b`: the longer list is halved along its box until the boxes are
+/// apart or few are left. Triangles that meet at a corner don't count.
+fn any_crossing(a: &mut [Triangle], b: &mut [Triangle], near: f64) -> bool {
+    let ((alo, ahi), (blo, bhi)) = (box_of(a), box_of(b));
+    if alo.cmpgt(bhi).any() || blo.cmpgt(ahi).any() {
+        return false;
+    }
+    if a.len().max(b.len()) <= 8 {
+        return a.iter().any(|t| {
+            b.iter().any(|u| {
+                let ((tlo, thi), (ulo, uhi)) = (box_of(&[*t]), box_of(&[*u]));
+                !(tlo.cmpgt(uhi).any() || ulo.cmpgt(thi).any())
+                    && !t.iter().any(|p| u.iter().any(|q| p.distance(*q) < near))
+                    && (side_through(t, u, near) || side_through(u, t, near))
+            })
+        });
+    }
+    let split_a = a.len() >= b.len();
+    let (long, other, size) = if split_a { (a, b, ahi - alo) } else { (b, a, bhi - blo) };
+    let axis = size.max_position();
+    let middle = long.len() / 2;
+    long.select_nth_unstable_by(middle, |t, u| (t[0] + t[1] + t[2])[axis].total_cmp(&(u[0] + u[1] + u[2])[axis]));
+    let (low, high) = long.split_at_mut(middle);
+    any_crossing(low, other, near) || any_crossing(high, other, near)
 }
 
 /// Whether a side of triangle `a` passes through triangle `b` (its own sides count), both ends `near` or more from its
 /// plane.
-fn side_through(a: &[DVec3; 3], b: &[DVec3; 3], near: f64) -> bool {
+fn side_through(a: &Triangle, b: &Triangle, near: f64) -> bool {
     let normal = (b[1] - b[0]).cross(b[2] - b[0]).normalize_or_zero();
     [(a[0], a[1]), (a[1], a[2]), (a[2], a[0])].into_iter().any(|(p, q)| {
         let (dp, dq) = ((p - b[0]).dot(normal), (q - b[0]).dot(normal));
@@ -849,6 +872,27 @@ fn side_through(a: &[DVec3; 3], b: &[DVec3; 3], near: f64) -> bool {
         let hit = p + (q - p) * (dp / (dp - dq));
         [(b[0], b[1]), (b[1], b[2]), (b[2], b[0])].into_iter().all(|(u, v)| normal.cross((v - u).normalize_or_zero()).dot(hit - u) > -near)
     })
+}
+
+/// Leaves the moved edge picked, and known to the next step as the one this step moved: the step keeps a `mark` of its
+/// own, which the next one remembers.
+fn pick_moved(s: &mut Session, p: &Params, body: ItemId, now: Option<u32>) -> Result<()> {
+    const MARK: &str = "mark";
+    let mark = if p.has(MARK) {
+        p.f64(MARK)? as u64
+    } else {
+        let steps = s.doc.history.iter().chain(&s.doc.future);
+        let marks = steps.flat_map(|h| &h.entries).filter_map(|e| e.params.get(MARK)?.as_u64());
+        marks.max().unwrap_or(0).saturating_add(1)
+    };
+    let mut logged = p.all().clone();
+    if let Some(params) = logged.as_object_mut() {
+        params.insert(MARK.into(), json!(mark));
+    }
+    s.log_params = Some(logged);
+    s.selection = now.map(|edge| Pick::Edge { body, edge }).into_iter().collect();
+    s.moved_edge = now.zip(s.doc.body(body)).map(|(edge, b)| (body, edge, mark, b.mesh.clone()));
+    Ok(())
 }
 
 /// Moves an edge of a body. A round one moves alone, the faces beside it running straight to it. A straight one: each
@@ -864,6 +908,14 @@ pub(super) fn move_edge(s: &mut Session, p: &Params) -> Result<Value> {
             _ => return Err(EngineError::NotAvailable("select one edge to move".into())),
         }
     };
+    if let Some(b) = s.doc.body(body)
+        && !is_closed(&b.mesh, edge)
+        && super::unround::is_part_of_ring(s, b, edge)?
+    {
+        return Err(EngineError::NotAvailable(
+            "this is only part of the fillet's edge, which a turn can split: undo the turn to move the edge further".into(),
+        ));
+    }
     // A turn ("origin", "axis", "angle" in degrees): the edge's ends (or the whole rim) go round the axis and the
     // faces round them follow.
     if p.has("angle") {
@@ -872,7 +924,7 @@ pub(super) fn move_edge(s: &mut Session, p: &Params) -> Result<Value> {
             return Err(EngineError::BadParams("a turn needs a finite origin, axis and angle".into()));
         }
         let now = turn_edge(s, body, edge, shapecraft_kernel::Axis::new(origin, axis.normalize()), angle)?;
-        s.selection = now.map(|edge| Pick::Edge { body, edge }).into_iter().collect();
+        pick_moved(s, p, body, now)?;
         return Ok(json!({ "body": body.0 }));
     }
     let by = p.vec3("by")?;
@@ -891,7 +943,7 @@ pub(super) fn move_edge(s: &mut Session, p: &Params) -> Result<Value> {
     let (Some(&a), Some(&e)) = (pts.first(), pts.last()) else { return Err(EngineError::NotAvailable(CANT.into())) };
     if is_closed(&m, edge) {
         let now = move_one_edge(s, body, edge, glam::DMat3::IDENTITY, by)?;
-        s.selection = now.map(|edge| Pick::Edge { body, edge }).into_iter().collect();
+        pick_moved(s, p, body, now)?;
         return Ok(json!({ "body": body.0 }));
     }
     let dir = (e - a).normalize_or_zero();
