@@ -547,3 +547,15 @@ fn a_solid_cylinder_grows_with_its_edge() {
     assert!((v / 150000.0 - 1.0).abs() < TOL, "{v}");
     assert_eq!(K.face_count(&up).unwrap(), 3);
 }
+
+#[test]
+fn a_tube_edge_moves_alone_when_the_other_starts_elsewhere() {
+    let outer = K.extrude_circle(DVec3::ZERO, 50.0, DVec3::Z * 50.0).unwrap();
+    let inner = K.extrude_circle(DVec3::ZERO, 40.0, DVec3::Z * 50.0).unwrap();
+    let inner = K.rotate(&inner, shapecraft_kernel::Axis::new(DVec3::ZERO, DVec3::Z), 0.7).unwrap();
+    let t = K.boolean(shapecraft_kernel::BoolOp::Subtract, &outer, &inner).unwrap();
+    let down = moved(&t, 50.0, 40.0, [0.0, 0.0, -10.0]).unwrap();
+    check_tube(&down, 122000.0 / 3.0, 1);
+    check_tube(&moved(&down, 50.0, 50.0, [0.0, 0.0, -10.0]).unwrap(), 36000.0, 2);
+    check_tube(&moved(&t, 50.0, 40.0, [5.0, 0.0, -10.0]).unwrap(), 122000.0 / 3.0, 1);
+}
