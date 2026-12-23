@@ -100,6 +100,11 @@ impl Extent {
         (p - self.lo) / (self.hi - self.lo).max(DVec3::splat(SAME))
     }
 
+    /// Whether `other` lies in it.
+    fn holds(&self, other: &Extent) -> bool {
+        (self.lo - other.lo).max(other.hi - self.hi).max_element() <= OVERLAP
+    }
+
     /// Whether the boxes touch, and along how many axes they share more than that.
     fn shared(&self, other: &Extent) -> Option<usize> {
         let over = (self.hi.min(other.hi) - self.lo.max(other.lo)).to_array();
@@ -167,8 +172,8 @@ impl Origins {
         } else {
             // A body that stands as it did wasn't cut or joined: what touches it doesn't come from it.
             let others = || self.bodies.iter().filter(|(id, _)| **id != body.id && !standing.contains(id)).map(|(_, t)| t);
-            let other_faces = Before::new(others().flat_map(|t| t.faces.iter()), true);
-            let other_edges = Before::new(others().flat_map(|t| t.edges.iter()), true);
+            let other_faces = Before::new(others().flat_map(|t| t.faces.iter()));
+            let other_edges = Before::new(others().flat_map(|t| t.edges.iter()));
             let faces_beside = Beside { now: beside(edges.iter()), old: beside(own_edges.iter().map(|s| &s.form)) };
             let (was, from_faces) = match_faces(&faces, own_faces, &faces_beside, &other_faces);
             (from_faces, match_edges(&edges, own_edges, &was, &other_edges))
@@ -361,26 +366,45 @@ struct Before<'a> {
     subs: Vec<&'a Sub>,
     /// By the cell their center is in.
     cells: HashMap<[i64; 3], Vec<usize>>,
-    /// They're of other bodies: the walls that a tool cuts look the other way than its own.
-    cut: bool,
 }
 
 impl<'a> Before<'a> {
-    fn new(subs: impl Iterator<Item = &'a Sub>, cut: bool) -> Self {
+    fn new(subs: impl Iterator<Item = &'a Sub>) -> Self {
         let subs: Vec<&Sub> = subs.collect();
         let mut cells: HashMap<[i64; 3], Vec<usize>> = HashMap::with_capacity(subs.len());
         for (i, s) in subs.iter().enumerate() {
             cells.entry(cell(DVec3::from(s.form.look.center))).or_default().push(i);
         }
-        Self { subs, cells, cut }
+        Self { subs, cells }
     }
 
     /// The one `form` was: in the same place, else trimmed or grown.
     fn find(&self, form: &Form) -> Option<usize> {
-        let on = |either_way: bool| {
-            nearest(self.subs.iter().enumerate().filter(|(_, s)| trimmed(&s.form, form, either_way)).map(|(i, s)| (i, *s)), form)
-        };
-        self.unmoved(form).or_else(|| on(false)).or_else(|| if self.cut { on(true) } else { None })
+        self.unmoved(form).or_else(|| self.grown(form))
+    }
+
+    fn grown(&self, form: &Form) -> Option<usize> {
+        nearest(self.subs.iter().enumerate().filter(|(_, s)| trimmed(&s.form, form, false)).map(|(i, s)| (i, *s)), form)
+    }
+
+    /// The one of another body that `form` was. `Some(None)`: it was one of several, and there's no telling which.
+    fn find_elsewhere(&self, form: &Form) -> Option<Option<&'a Sub>> {
+        let get = |i: usize| self.subs.get(i).copied();
+        if let Some(same) = self.unmoved(form).and_then(get) {
+            return Some(Some(same));
+        }
+        self.cut_from(form).or_else(|| self.grown(form).and_then(get).map(Some))
+    }
+
+    /// The flat face that `form` is a piece of. A cut or a join only takes away from a tool's faces, and the walls it cuts
+    /// look the other way than its own.
+    fn cut_from(&self, form: &Form) -> Option<Option<&'a Sub>> {
+        let On::Flat(piece) = &form.on else { return None };
+        let holds = |s: &Sub| matches!(&s.form.on, On::Flat(whole) if whole.holds(piece)) && trimmed(&s.form, form, true);
+        let wholes: Vec<(f64, &Sub)> = self.subs.iter().filter(|s| holds(s)).map(|s| (apart(&s.form.look, &form.look), *s)).collect();
+        let (near, from) = *wholes.iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let rival = wholes.iter().any(|(d, s)| *d < near + SAME && s.origin != from.origin);
+        Some((!rival).then_some(from))
     }
 
     fn unmoved(&self, form: &Form) -> Option<usize> {
@@ -399,10 +423,6 @@ impl<'a> Before<'a> {
             }
         }
         None
-    }
-
-    fn get(&self, form: &Form) -> Option<&'a Sub> {
-        self.find(form).and_then(|i| self.subs.get(i)).copied()
     }
 }
 
@@ -429,9 +449,10 @@ fn beside<'a>(edges: impl Iterator<Item = &'a Form>) -> HashMap<u32, BTreeSet<u3
 /// The old faces that a body's new ones were: the numbers of its own (new to old), and for each new face the one whose
 /// origin it takes.
 fn match_faces<'a>(faces: &[Form], own: &'a [Sub], beside: &Beside, others: &Before<'a>) -> (BTreeMap<u32, u32>, Vec<Option<&'a Sub>>) {
-    let before = Before::new(own.iter(), false);
+    let before = Before::new(own.iter());
     let mut was: Vec<Option<usize>> = faces.iter().map(|f| before.find(f)).collect();
-    let elsewhere: Vec<Option<&Sub>> = faces.iter().zip(&was).map(|(f, w)| if w.is_none() { others.get(f) } else { None }).collect();
+    let elsewhere: Vec<Option<Option<&Sub>>> =
+        faces.iter().zip(&was).map(|(f, w)| if w.is_none() { others.find_elsewhere(f) } else { None }).collect();
     let numbers = |was: &[Option<usize>]| -> BTreeMap<u32, u32> {
         faces.iter().zip(was).filter_map(|(f, w)| Some((f.look.index, own.get((*w)?)?.form.look.index))).collect()
     };
@@ -451,7 +472,7 @@ fn match_faces<'a>(faces: &[Form], own: &'a [Sub], beside: &Beside, others: &Bef
             }
         },
     );
-    let from = was.iter().zip(elsewhere).map(|(w, elsewhere)| w.and_then(|i| own.get(i)).or(elsewhere)).collect();
+    let from = was.iter().zip(elsewhere).map(|(w, elsewhere)| w.and_then(|i| own.get(i)).or(elsewhere.flatten())).collect();
     (numbers(&was), from)
 }
 
@@ -547,7 +568,7 @@ fn same_way(a: &TopoRef, b: &TopoRef) -> bool {
 
 /// The old edge that each of a body's new ones was; `faces`: the numbers of its faces, new to old.
 fn match_edges<'a>(edges: &[Form], own: &'a [Sub], faces: &BTreeMap<u32, u32>, others: &Before<'a>) -> Vec<Option<&'a Sub>> {
-    let before = Before::new(own.iter(), false);
+    let before = Before::new(own.iter());
     let mut was: Vec<Option<usize>> = edges.iter().map(|e| before.find(e)).collect();
     let old_face = |f: u32| if f == u32::MAX { Some(f) } else { faces.get(&f).copied() };
     let old_sides = |[f, g]: [u32; 2]| {
@@ -562,7 +583,7 @@ fn match_edges<'a>(edges: &[Form], own: &'a [Sub], faces: &BTreeMap<u32, u32>, o
         |_| true,
         |_| |edge: &Form, old: &Form| (old.sides.is_some() && edge.sides.and_then(old_sides) == old.sides).then_some(0),
     );
-    edges.iter().zip(was).map(|(e, was)| was.and_then(|i| own.get(i)).or_else(|| others.get(e))).collect()
+    edges.iter().zip(was).map(|(e, was)| was.and_then(|i| own.get(i)).or_else(|| others.find_elsewhere(e).flatten())).collect()
 }
 
 /// What the faces and edges that a step made in a body have in common.

@@ -211,6 +211,54 @@ fn a_subtracted_body_brings_its_walls() {
     assert_eq!(face_origin(&s, &origins, [200.0, 0.0, 10.0]).step, 1);
 }
 
+/// The board (step 1) and two square boxes as bodies of their own (steps 2 and 3), `[x, width, bottom, top]`, then
+/// `command` on the board with both, in either order (step 4). `want`: the step of the face nearest each place.
+fn two_tools(command: &str, boxes: [[f64; 4]; 2], want: &[([f64; 3], u32)]) {
+    for tools in [[2, 3], [3, 2]] {
+        let mut s = session();
+        s.execute("primitive", &board()).unwrap();
+        for [x, width, bottom, top] in boxes {
+            let params = json!({"kind": "box", "at": [x, 0, bottom], "length": width, "width": width, "height": top - bottom});
+            s.execute("primitive", &params).unwrap();
+        }
+        s.execute(command, &json!({"target": 1, "tools": tools})).unwrap();
+        assert_eq!(s.doc.bodies.len(), 1);
+        let origins = traced(&s);
+        for (at, step) in want {
+            assert_eq!(face_origin(&s, &origins, *at).step, *step, "{command} {boxes:?} as {tools:?}: the face at {at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_stepped_hole_is_told_apart_by_its_tools() {
+    for x in [0.0, 12.0] {
+        let lower = [([x + 10.0, 0.0, 5.0], 3), ([x - 10.0, 0.0, 5.0], 3), ([x, 10.0, 5.0], 3), ([x, -10.0, 5.0], 3)];
+        let upper = [([0.0, 0.0, 10.0], 2), ([30.0, 0.0, 15.0], 2), ([0.0, -30.0, 15.0], 2)];
+        two_tools("subtract", [[0.0, 60.0, 10.0, 40.0], [x, 20.0, -10.0, 10.0]], &[lower.as_slice(), &upper].concat());
+    }
+}
+
+#[test]
+fn a_wall_that_two_tools_cut_is_new() {
+    let same = [0.0, 30.0, -10.0, 30.0];
+    two_tools("subtract", [same, same], &[([15.0, 0.0, 10.0], 4), ([0.0, -15.0, 10.0], 4), ([200.0, 0.0, 10.0], 1)]);
+}
+
+#[test]
+fn joined_tools_on_each_other_keep_their_faces() {
+    let walls =
+        |half: f64, z: f64, step: u32| [([half, 0.0, z], step), ([-half, 0.0, z], step), ([0.0, half, z], step), ([0.0, -half, z], step)];
+    let narrower = [walls(30.0, 30.0, 2), walls(10.0, 50.0, 3)].concat();
+    // The step between them is the lower one's top.
+    let tops = [([0.0, 0.0, 40.0], 2), ([0.0, 0.0, 60.0], 3), ([0.0, 0.0, 20.0], 1)];
+    two_tools("union", [[0.0, 60.0, 20.0, 40.0], [0.0, 20.0, 40.0, 60.0]], &[narrower.as_slice(), &tops].concat());
+    let wider = [walls(10.0, 30.0, 2), walls(30.0, 50.0, 3)].concat();
+    // Now it's the upper one's bottom.
+    let tops = [([0.0, 0.0, 40.0], 3), ([0.0, 0.0, 60.0], 3), ([0.0, 0.0, 20.0], 1)];
+    two_tools("union", [[0.0, 20.0, 20.0, 40.0], [0.0, 60.0, 40.0, 60.0]], &[wider.as_slice(), &tops].concat());
+}
+
 #[test]
 fn an_untouched_neighbor_gives_no_origins() {
     let mut s = session();
