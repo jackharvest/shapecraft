@@ -1806,3 +1806,439 @@ fn speed_of_many_picks() {
     let last = s.doc.history.len() - 1;
     timed(&mut s, "1000 edges", last);
 }
+
+const LINE_LOST: (Option<&str>, Option<&str>) = (None, Some(crate::refs::LINE_GONE));
+
+/// A corner of the pocket's board, on its top.
+type Corner = [f64; 2];
+/// What part A of the pocket adds to the line projected from the hole's edge.
+const PART_A: [Corner; 4] = [[2.5, 2.5], [-2.0, 2.5], [-2.0, -2.5], [2.5, -2.5]];
+const PART_B: [Corner; 5] = [[-8.0, -6.0], [-5.0, -6.0], [-5.0, -3.5], [-8.0, -3.5], [-8.0, -6.0]];
+const LARGE_B: [Corner; 5] = [[-9.0, 3.0], [0.0, 3.0], [0.0, 7.5], [-9.0, 7.5], [-9.0, 3.0]];
+/// The pocket's board with its hole.
+const HOLED: f64 = 20.0 * 16.0 * 5.0 - 5.0 * 5.0 * 5.0;
+
+/// Draws lines from corner to corner in the open sketch.
+fn draw(s: &mut Session, corners: &[Corner]) {
+    let plane = s.active_sketch().unwrap().plane;
+    for w in corners.windows(2) {
+        let [a, b] = [w[0], w[1]].map(|[x, y]| plane.to_local(DVec3::new(x, y, plane.origin.z)).to_array());
+        run(s, &("line", json!({"a": a, "b": b})));
+    }
+}
+
+/// The number of the first sketch's area of this size.
+fn area(s: &Session, size: f64) -> u32 {
+    s.doc.sketches[0].regions().iter().find(|r| (r.area - size).abs() < 1e-6).expect("an area of that size").index
+}
+
+/// A board with a square hole (step 1) and a sketch (step 2) on its top: the rectangle `b`, then the line projected from
+/// the hole's left edge (`LINE`) with three more that close part A. The sketch is still open.
+fn pocket_sketch(b: &[Corner; 5]) -> Session {
+    let mut s = built(&[
+        ("primitive", json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 16, "height": 5})),
+        ("primitive", cut([5.0, 0.0], 5.0, 5.0)),
+    ]);
+    let top = super::face_facing(&s, DVec3::Z);
+    run(&mut s, &("sketch", json!({"body": 1, "face": top})));
+    draw(&mut s, b);
+    let edge = edge_at(&s, [2.5, 0.0, 5.0]);
+    run(&mut s, &("project", json!({"edges": [{"body": 1, "edge": edge}]})));
+    draw(&mut s, &PART_A);
+    s
+}
+
+const LINE: u32 = 4;
+const PART_A_SIZE: f64 = 4.5 * 5.0;
+
+/// [`pocket_sketch`] with 2 mm cut into part A (step 3) and the rectangle (step 4).
+fn pocket(b: &[Corner; 5], b_size: f64) -> Session {
+    let mut s = pocket_sketch(b);
+    run(&mut s, &("exit_sketching", json!({})));
+    for size in [PART_A_SIZE, b_size] {
+        let region = area(&s, size);
+        let sketch = sketch_id(&s);
+        run(&mut s, &("extrude", json!({"sketch": sketch, "region": region, "distance": -2, "result": "subtract"})));
+    }
+    assert_volume(&mut s, HOLED - 2.0 * (PART_A_SIZE + b_size));
+    s
+}
+
+fn sketch_id(s: &Session) -> u64 {
+    s.doc.sketches[0].id.0
+}
+
+fn lost(s: &Session) -> Vec<u32> {
+    s.doc.sketches[0].lost.iter().copied().collect()
+}
+
+fn only_part_a_goes(b: &[Corner; 5], b_size: f64) {
+    let mut s = pocket(b, b_size);
+    let was = s.doc.sketches[0].clone();
+    run(&mut s, &out(1));
+    assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![LINE]));
+    assert_eq!((state(&s, 3), state(&s, 4)), (FAILED, FINE));
+    assert_volume(&mut s, 20.0 * 16.0 * 5.0 - 2.0 * b_size);
+    let now = &s.doc.sketches[0];
+    assert_eq!((&now.entities, &now.constraints), (&was.entities, &was.constraints));
+    run(&mut s, &back(1));
+    assert!((2..5).all(|step| state(&s, step) == FINE) && lost(&s).is_empty());
+    assert_volume(&mut s, HOLED - 2.0 * (PART_A_SIZE + b_size));
+}
+
+#[test]
+fn only_what_the_lost_line_closed_goes() {
+    only_part_a_goes(&PART_B, 7.5);
+}
+
+#[test]
+fn areas_keep_their_numbers() {
+    only_part_a_goes(&LARGE_B, 40.5);
+}
+
+#[test]
+fn a_lost_area_counts_however_it_was_named() {
+    let whole = 20.0 * 16.0 * 5.0;
+    for way in ["regions", "selection", "neither"] {
+        let mut s = pocket_sketch(&PART_B);
+        run(&mut s, &("exit_sketching", json!({})));
+        let (a, id) = (area(&s, PART_A_SIZE), sketch_id(&s));
+        let mut params = json!({"distance": -2, "result": "subtract"});
+        match way {
+            "selection" => s.selection = vec![Pick::Region { sketch: s.doc.sketches[0].id, region: a }],
+            _ => params["sketch"] = json!(id),
+        }
+        if way == "regions" {
+            params["regions"] = json!([a]);
+        }
+        run(&mut s, &("extrude", params));
+        assert_volume(&mut s, HOLED - 2.0 * PART_A_SIZE);
+        run(&mut s, &out(1));
+        assert_eq!(state(&s, 3), FAILED, "{way}");
+        assert_volume(&mut s, whole);
+        run(&mut s, &back(1));
+        assert_eq!(state(&s, 3), FINE, "{way}");
+        assert_volume(&mut s, HOLED - 2.0 * PART_A_SIZE);
+    }
+    // Both at once: the other one is still cut.
+    for selected in [false, true] {
+        let mut s = pocket_sketch(&PART_B);
+        run(&mut s, &("exit_sketching", json!({})));
+        let both = [area(&s, PART_A_SIZE), area(&s, 7.5)];
+        let mut params = json!({"distance": -2, "result": "subtract"});
+        if selected {
+            s.selection = both.map(|region| Pick::Region { sketch: s.doc.sketches[0].id, region }).to_vec();
+        } else {
+            params["sketch"] = json!(sketch_id(&s));
+            params["regions"] = json!(both);
+        }
+        run(&mut s, &("extrude", params));
+        run(&mut s, &out(1));
+        assert_eq!(state(&s, 3), MARKED, "selected: {selected}");
+        assert_volume(&mut s, whole - 2.0 * 7.5);
+        run(&mut s, &back(1));
+        assert_volume(&mut s, HOLED - 2.0 * (PART_A_SIZE + 7.5));
+    }
+}
+
+#[test]
+fn a_feature_made_while_a_line_is_lost_stays() {
+    let mut s = pocket(&PART_B, 7.5);
+    run(&mut s, &out(1));
+    run(&mut s, &("edit_sketch_step", json!({"step": 2})));
+    draw(&mut s, &[[6.0, 4.0], [8.0, 4.0], [8.0, 6.0], [6.0, 6.0], [6.0, 4.0]]);
+    run(&mut s, &("exit_sketching", json!({})));
+    assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![LINE]));
+    let region = area(&s, 4.0);
+    let sketch = sketch_id(&s);
+    run(&mut s, &("extrude", json!({"sketch": sketch, "region": region, "distance": -2, "result": "subtract"})));
+    assert_volume(&mut s, 20.0 * 16.0 * 5.0 - 2.0 * (7.5 + 4.0));
+    run(&mut s, &back(1));
+    assert_eq!(area(&s, 4.0), region);
+    assert!((2..6).all(|step| state(&s, step) == FINE));
+    assert_volume(&mut s, HOLED - 2.0 * (PART_A_SIZE + 7.5 + 4.0));
+}
+
+#[test]
+fn own_lines_do_not_move() {
+    let mut s = pocket_sketch(&PART_B);
+    let point = |entity: u32, index: u32| json!({"kind": "point", "entity": entity, "index": index});
+    // The three lines hang on the projected one, and on each other.
+    let ends = shapecraft_doc::constraints::points(&s.doc.sketches[0].entities[LINE as usize]);
+    let first = shapecraft_doc::constraints::points(&s.doc.sketches[0].entities[LINE as usize + 1])[0];
+    let near = u32::from(ends[1].distance(first) < ends[0].distance(first));
+    for elements in
+        [[point(LINE + 1, 0), point(LINE, near)], [point(LINE + 1, 1), point(LINE + 2, 0)], [point(LINE + 3, 1), point(LINE, 1 - near)]]
+    {
+        run(&mut s, &("constrain", json!({"kind": "coincident", "elements": elements})));
+    }
+    run(&mut s, &("exit_sketching", json!({})));
+    let was = s.doc.sketches[0].clone();
+    assert!(was.constraints.len() >= 3);
+    for change in [out(1), back(1)] {
+        run(&mut s, &change);
+        let now = &s.doc.sketches[0];
+        assert_eq!((&now.entities, &now.constraints), (&was.entities, &was.constraints));
+    }
+}
+
+#[test]
+fn lines_drawn_later_keep_their_numbers() {
+    let mut s = pocket_sketch(&PART_B);
+    let id = s.doc.sketches[0].id;
+    // The last line is moved, then one of the rectangle's is deleted: both by number.
+    s.selection = vec![Pick::SketchEntity { sketch: id, entity: LINE + 3 }];
+    run(&mut s, &("translate", json!({"by": [0, -1, 0]})));
+    s.selection = vec![Pick::SketchEntity { sketch: id, entity: 1 }];
+    run(&mut s, &("delete", json!({})));
+    run(&mut s, &("exit_sketching", json!({})));
+    let was = s.doc.sketches[0].entities.clone();
+    run(&mut s, &out(1));
+    assert_eq!((state(&s, 2), &s.doc.sketches[0].entities, lost(&s)), (LINE_LOST, &was, vec![LINE - 1]));
+    run(&mut s, &back(1));
+    assert_eq!((state(&s, 2), &s.doc.sketches[0].entities), (FINE, &was));
+}
+
+#[test]
+fn deleting_the_lost_line_clears_the_mark() {
+    let mut s = pocket_sketch(&PART_B);
+    run(&mut s, &("exit_sketching", json!({})));
+    run(&mut s, &out(1));
+    run(&mut s, &("primitive", json!({"kind": "box", "at": [0, 400, 0], "length": 50, "width": 50, "height": 20, "result": "new"})));
+    // In the past, and as the latest step.
+    for later in [true, false] {
+        if !later {
+            run(&mut s, &delete(3));
+        }
+        run(&mut s, &("edit_sketch_step", json!({"step": 2})));
+        assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![LINE]));
+        s.selection = vec![Pick::SketchEntity { sketch: s.doc.sketches[0].id, entity: LINE }];
+        run(&mut s, &("delete", json!({})));
+        assert_eq!((state(&s, 2), lost(&s)), (FINE, vec![]), "still open, a step after it: {later}");
+        run(&mut s, &("undo", json!({})));
+        assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![LINE]));
+        run(&mut s, &("redo", json!({})));
+        run(&mut s, &("exit_sketching", json!({})));
+        assert_eq!((state(&s, 2), lost(&s)), (FINE, vec![]), "closed, a step after it: {later}");
+        // (Rebuilt from the start of the sketch.)
+        run(&mut s, &edit(0, json!({"height": if later { 6 } else { 7 }})));
+        assert_eq!((state(&s, 2), lost(&s)), (FINE, vec![]), "rebuilt, a step after it: {later}");
+        while !lost(&s).contains(&LINE) {
+            run(&mut s, &("undo", json!({})));
+        }
+        if s.active_sketch.is_some() {
+            run(&mut s, &("exit_sketching", json!({})));
+        }
+    }
+}
+
+#[test]
+fn deleting_another_line_keeps_the_lost_one() {
+    let trimmed = |s: &Session| {
+        let shapecraft_doc::SketchEntity::Line { a, b } = s.doc.sketches[0].entities[1] else { panic!("a line") };
+        ("trim", json!({"entity": 1, "at": ((a + b) / 2.0).to_array()}))
+    };
+    for trim in [false, true] {
+        let mut s = pocket_sketch(&PART_B);
+        run(&mut s, &("exit_sketching", json!({})));
+        run(&mut s, &out(1));
+        run(&mut s, &("edit_sketch_step", json!({"step": 2})));
+        let change = if trim { trimmed(&s) } else { ("delete", json!({})) };
+        s.selection = vec![Pick::SketchEntity { sketch: s.doc.sketches[0].id, entity: 1 }];
+        run(&mut s, &change);
+        assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![LINE - 1]), "trim: {trim}");
+        run(&mut s, &("exit_sketching", json!({})));
+        assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![LINE - 1]), "trim: {trim}");
+    }
+}
+
+#[test]
+fn a_broken_or_rounded_line_is_still_lost() {
+    let line = |s: &Session| s.doc.sketches[0].entities[LINE as usize].ends();
+    for (command, extra) in [("break_curve", 1), ("sketch_fillet", 0)] {
+        let mut s = pocket_sketch(&PART_B);
+        let [a, b] = line(&s)[..] else { panic!("two ends") };
+        let params = match command {
+            "break_curve" => json!({"entity": LINE, "at": ((a + b) / 2.0).to_array()}),
+            _ => json!({"corners": [a.to_array()], "radius": 0.5}),
+        };
+        run(&mut s, &(command, params));
+        // (One before it, too.)
+        let first = s.doc.sketches[0].entities[1].ends();
+        run(&mut s, &("break_curve", json!({"entity": 1, "at": ((first[0] + first[1]) / 2.0).to_array()})));
+        run(&mut s, &("exit_sketching", json!({})));
+        let was = s.doc.sketches[0].entities.clone();
+        run(&mut s, &out(1));
+        assert_eq!((state(&s, 2), &s.doc.sketches[0].entities), (LINE_LOST, &was), "{command}");
+        assert_eq!(lost(&s), (LINE + 1..=LINE + 1 + extra).collect::<Vec<_>>(), "{command}");
+        run(&mut s, &back(1));
+        assert_eq!((state(&s, 2), &s.doc.sketches[0].entities, lost(&s)), (FINE, &was, vec![]), "{command}");
+    }
+}
+
+#[test]
+fn a_lost_line_is_saved() {
+    let mut s = pocket(&PART_B, 7.5);
+    run(&mut s, &out(1));
+    let mut s = reopened(&mut s, "lost", |saved| assert_eq!(saved["sketches"][0]["lost"], json!([LINE])));
+    assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![LINE]));
+    assert!(s.doc.sketches[0].regions().iter().all(|r| (r.area - PART_A_SIZE).abs() > 1e-6));
+    run(&mut s, &back(1));
+    assert!((2..5).all(|step| state(&s, step) == FINE) && lost(&s).is_empty());
+    assert_volume(&mut s, HOLED - 2.0 * (PART_A_SIZE + 7.5));
+    let _ = reopened(&mut s, "whole", |saved| assert!(saved["sketches"][0].get("lost").is_none()));
+}
+
+#[test]
+fn a_lost_line_is_not_exported() {
+    let mut s = pocket_sketch(&PART_B);
+    run(&mut s, &("exit_sketching", json!({})));
+    let path = std::env::temp_dir().join(format!("shapecraft-lost-line-{}.dxf", std::process::id()));
+    let lines = |s: &mut Session| {
+        let sketch = sketch_id(s);
+        let out = s.execute("export_sketch", &json!({"path": path, "sketch": sketch})).unwrap().value;
+        std::fs::remove_file(&path).unwrap();
+        out["elements"].as_u64().unwrap()
+    };
+    let all = lines(&mut s);
+    run(&mut s, &out(1));
+    assert_eq!(lines(&mut s), all - 1);
+}
+
+#[test]
+fn a_projected_face_and_a_projected_sketch() {
+    let holed = || {
+        built(&[
+            ("primitive", json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 16, "height": 5})),
+            ("primitive", cut([5.0, 0.0], 5.0, 5.0)),
+        ])
+    };
+    let above = json!({"origin": [0, 0, 30], "normal": [0, 0, 1]});
+    let wall = json!({"body": 1, "face": face_at(&holed(), [2.5, 0.0, 2.5])});
+    let edge = json!({"body": 1, "edge": edge_at(&holed(), [2.5, 0.0, 5.0])});
+    let board_edge = json!({"body": 1, "edge": edge_at(&holed(), [10.0, 0.0, 5.0])});
+    for (command, params, gone) in [
+        ("project", json!({"faces": [wall]}), None),
+        ("project_sketch", json!({"items": [edge], "to": above}), None),
+        // (Edges come first, whatever the order.)
+        ("project_sketch", json!({"items": [wall, board_edge], "to": above}), Some(1)),
+    ] {
+        let mut s = holed();
+        if command == "project" {
+            run(&mut s, &("sketch", above.clone()));
+        }
+        run(&mut s, &(command, params));
+        if command == "project" {
+            run(&mut s, &("exit_sketching", json!({})));
+        }
+        let was = s.doc.sketches[0].entities.clone();
+        assert!(!was.is_empty());
+        run(&mut s, &out(1));
+        assert_eq!((state(&s, 2), &s.doc.sketches[0].entities), (LINE_LOST, &was), "{command}");
+        assert_eq!(lost(&s), (gone.unwrap_or(0)..was.len() as u32).collect::<Vec<_>>(), "{command}");
+        run(&mut s, &back(1));
+        assert_eq!((state(&s, 2), &s.doc.sketches[0].entities, lost(&s)), (FINE, &was, vec![]), "{command}");
+    }
+}
+
+#[test]
+fn an_offset_of_body_edges() {
+    let mut s = pocket_sketch(&PART_B);
+    let rim = [[2.5, 0.0, 5.0], [7.5, 0.0, 5.0], [5.0, 2.5, 5.0], [5.0, -2.5, 5.0]];
+    let edges: Vec<Value> = rim.iter().map(|at| json!({"body": 1, "edge": edge_at(&s, *at)})).collect();
+    let first = s.doc.sketches[0].entities.len() as u32;
+    run(&mut s, &("offset_edge", json!({"edges": edges, "distance": 1})));
+    draw(&mut s, &[[-9.0, 7.0], [-6.0, 7.0]]);
+    run(&mut s, &("exit_sketching", json!({})));
+    let was = s.doc.sketches[0].entities.clone();
+    let last = was.len() as u32 - 1;
+    assert!(last - first >= 4);
+    run(&mut s, &out(1));
+    assert_eq!((state(&s, 2), &s.doc.sketches[0].entities), (LINE_LOST, &was));
+    assert_eq!(lost(&s), [LINE].into_iter().chain(first..last).collect::<Vec<_>>());
+    run(&mut s, &back(1));
+    assert_eq!((state(&s, 2), &s.doc.sketches[0].entities, lost(&s)), (FINE, &was, vec![]));
+}
+
+#[test]
+fn what_a_sketch_made_of_a_lost_area_stays() {
+    let mut s = pocket_sketch(&PART_B);
+    let id = s.doc.sketches[0].id;
+    let region = area(&s, PART_A_SIZE);
+    run(&mut s, &("offset_edge", json!({"sketch": id.0, "region": region, "distance": 0.5, "dimension": true})));
+    s.selection = vec![Pick::Region { sketch: id, region: area(&s, PART_A_SIZE) }];
+    run(&mut s, &("translate", json!({"by": [0, 9, 0], "copy": true})));
+    run(&mut s, &("exit_sketching", json!({})));
+    let was = s.doc.sketches[0].clone();
+    assert!(was.entities.len() > LINE as usize + 8, "{}", was.entities.len());
+    for (change, want) in [(out(1), LINE_LOST), (back(1), FINE)] {
+        run(&mut s, &change);
+        let now = &s.doc.sketches[0];
+        assert_eq!((state(&s, 2), &now.entities, &now.constraints), (want, &was.entities, &was.constraints));
+    }
+}
+
+#[test]
+fn a_resized_hole_comes_back_with_its_new_line() {
+    let mut s = pocket_sketch(&PART_B);
+    run(&mut s, &("exit_sketching", json!({})));
+    run(&mut s, &out(1));
+    run(&mut s, &edit(1, json!({"width": 6})));
+    assert_eq!(lost(&s), [LINE]);
+    run(&mut s, &back(1));
+    assert_eq!((state(&s, 2), lost(&s)), (FINE, vec![]));
+    let shapecraft_doc::SketchEntity::Line { a, b } = s.doc.sketches[0].entities[LINE as usize] else { panic!("a line") };
+    assert!((a.distance(b) - 6.0).abs() < 1e-9);
+}
+
+/// The board with the hole, a sketch above it and the hole's edge projected from the selection.
+fn projected_from_the_selection() -> Session {
+    let mut s = built(&two_holes());
+    run(&mut s, &("sketch", json!({"origin": [0, 0, 30], "normal": [0, 0, 1]})));
+    s.selection = vec![Pick::Edge { body: s.doc.bodies[0].id, edge: edge_at(&s, [95.0, 0.0, 20.0]) }];
+    run(&mut s, &("project", json!({})));
+    run(&mut s, &("exit_sketching", json!({})));
+    s
+}
+
+#[test]
+fn an_older_project_step_learns_its_lines() {
+    let mut s = projected_from_the_selection();
+    let was = s.doc.sketches[0].entities.clone();
+    let mut s = reopened(&mut s, "older-project", |saved| {
+        let params = &mut saved["history"][3]["entries"][1]["params"];
+        assert_eq!(params["edges"][0]["made"].as_array().map(Vec::len), Some(1));
+        *params = json!({});
+    });
+    run(&mut s, &edit(1, json!({"length": 50})));
+    let edges = &s.doc.history[3].entries[1].params["edges"];
+    assert_eq!(edges[0]["made"].as_array().map(Vec::len), Some(1), "{edges}");
+    run(&mut s, &out(2));
+    assert_eq!((state(&s, 3), &s.doc.sketches[0].entities, lost(&s)), (LINE_LOST, &was, vec![0]));
+    run(&mut s, &back(2));
+    assert_eq!((state(&s, 3), &s.doc.sketches[0].entities, lost(&s)), (FINE, &was, vec![]));
+}
+
+#[test]
+fn damaged_lost_lines_do_no_harm() {
+    let line = json!({"Line": {"a": [0, 0], "b": [1, 0]}});
+    let bad = [
+        json!([{"Line": {"a": [null, 0], "b": [1, 0]}}]),
+        json!([{"Line": {"a": [1e300, 0], "b": [1, 0]}}]),
+        json!(vec![line; 100_001]),
+        json!("lines"),
+    ];
+    for (k, made) in bad.into_iter().enumerate() {
+        let mut s = projected_from_the_selection();
+        run(&mut s, &out(2));
+        let mut s = reopened(&mut s, &format!("damaged-{k}"), |saved| {
+            saved["sketches"][0]["lost"] = json!([0, 4_294_967_295_u32]);
+            saved["history"][3]["entries"][1]["params"]["edges"][0]["made"] = made;
+        });
+        assert_eq!(lost(&s), [0]);
+        run(&mut s, &edit(1, json!({"length": 50})));
+        assert_eq!((state(&s, 3), s.doc.sketches[0].entities.len()), (MARKED, 0), "{k}");
+        run(&mut s, &back(2));
+        assert_eq!((state(&s, 3), s.doc.sketches[0].entities.len()), (FINE, 1), "{k}");
+    }
+}

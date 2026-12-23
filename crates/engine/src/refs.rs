@@ -21,11 +21,16 @@ use crate::origins::{Origins, unlike_born, unmoved};
 /// What a step says when something it used is gone.
 pub(crate) const GONE: &str = "a face or edge this step used isn't there any more";
 
-/// A face or edge that a command used and that isn't there any more, by the number the command has for it now.
+/// What a sketch's step says when the edge one of its lines was made from is gone.
+pub(crate) const LINE_GONE: &str = "an edge that a line of this sketch was made from isn't there any more";
+
+/// A face, edge or area that a command used and that isn't there any more, by the number the command has for it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Gone {
     Face(ItemId, u32),
     Edge(ItemId, u32),
+    /// An area of a sketch that needed a lost line.
+    Region(ItemId, u32),
 }
 
 /// The most faces and edges of one command that are followed, and the most of a body that one is looked for among.
@@ -33,6 +38,17 @@ const MAX_FOLLOWED: usize = 5000;
 
 /// The parameters that number a `"body"`'s faces and edges, and whether it's edges.
 const NUMBERED: [(&str, bool); 4] = [("face", false), ("faces", false), ("edge", true), ("edges", true)];
+
+/// The parameters that number the parts of what the one before them names, and what such a part is when it's gone.
+type Part = (&'static str, &'static str, fn(ItemId, u32) -> Gone);
+const PARTS: [Part; 6] = [
+    ("body", "face", Gone::Face),
+    ("body", "faces", Gone::Face),
+    ("body", "edge", Gone::Edge),
+    ("body", "edges", Gone::Edge),
+    ("sketch", "region", Gone::Region),
+    ("sketch", "regions", Gone::Region),
+];
 
 /// Calls `f` with every face or edge number in `v`: `"face"`, `"faces"`, `"edge"` or `"edges"` next to a `"body"`.
 fn walk(v: &mut Value, f: &mut impl FnMut(ItemId, bool, &mut Value)) {
@@ -500,7 +516,15 @@ fn used_picks(e: &LogEntry) -> Option<Vec<Vec<usize>>> {
     let plane = |p: &Pick| matches!(p, Pick::Face { .. } | Pick::Plane { .. } | Pick::Region { .. } | Pick::Sketch { .. });
     const ALL: usize = usize::MAX;
     Some(vec![match e.command.as_str() {
-        "extrude" | "revolve" if !has(&["sketch", "body"]) => take(profile, 1),
+        // (All the areas picked in a sketch go up together.)
+        "extrude" if !has(&["sketch", "body"]) => match e.selection.iter().find(|p| profile(p)) {
+            Some(Pick::Region { sketch, .. }) => {
+                let of = |p: &Pick| matches!(p, Pick::Region { sketch: k, .. } if k == sketch);
+                e.selection.iter().enumerate().filter(|(_, p)| of(p)).map(|(i, _)| i).collect()
+            }
+            _ => take(profile, 1),
+        },
+        "revolve" if !has(&["sketch", "body"]) => take(profile, 1),
         "sweep" => {
             let along = if has(&["path"]) { Vec::new() } else { take(edge, ALL) };
             let shape = if has(&["profile"]) { Vec::new() } else { take(profile, 1) };
@@ -517,7 +541,12 @@ fn used_picks(e: &LogEntry) -> Option<Vec<Vec<usize>>> {
         "fillet" | "chamfer" if !has(&["body"]) => on_first(edge),
         "shell" | "replace_face" | "thread" if !has(&["body"]) => on_first(face),
         "offset_face" | "move_faces" | "set_face_color" if !has(&["body"]) => take(face, ALL),
-        "wrap_emboss" | "axis_cylinder" if !has(&["body"]) => take(face, 1),
+        "wrap_emboss" => {
+            let areas = if has(&["sketch"]) { Vec::new() } else { take(|p| matches!(p, Pick::Region { .. }), ALL) };
+            let onto = if has(&["body"]) { Vec::new() } else { take(face, 1) };
+            return Some(vec![areas, onto]);
+        }
+        "axis_cylinder" if !has(&["body"]) => take(face, 1),
         "pattern" | "pattern_circular" if !has(&["items", "body"]) && any(face) => take(face, ALL),
         "delete" if !has(&["items"]) => take(face, ALL),
         "move_edge" if !has(&["edge"]) => take(edge, 1),
@@ -547,8 +576,14 @@ pub(crate) fn without(e: &LogEntry, gone: &BTreeSet<Gone>) -> Option<LogEntry> {
     let lost = |i: &usize| match e.selection.get(*i) {
         Some(&Pick::Face { body, face }) => gone.contains(&Gone::Face(body, face)),
         Some(&Pick::Edge { body, edge }) => gone.contains(&Gone::Edge(body, edge)),
+        Some(&Pick::Region { sketch, region }) => gone.contains(&Gone::Region(sketch, region)),
         _ => false,
     };
+    // (These have the last lines they made of what is gone. Only what they're made on is needed.)
+    if crate::cmd::makes_body_lines(e) {
+        let mut on = e.params.get("to").cloned().unwrap_or_default();
+        return take_out(&mut on, gone).map(|_| e.clone());
+    }
     if used_picks(e).iter().flatten().any(|list| !list.is_empty() && list.iter().all(lost)) {
         return None;
     }
@@ -557,32 +592,30 @@ pub(crate) fn without(e: &LogEntry, gone: &BTreeSet<Gone>) -> Option<LogEntry> {
 }
 
 /// The lists that say together what a step works on: it does the rest while one of them has something left.
-const WORKS_ON: [&str; 5] = ["faces", "edges", "items", "more", "curves"];
+const WORKS_ON: [&str; 6] = ["faces", "edges", "items", "more", "curves", "regions"];
 
 /// Takes what is `gone` out of the lists in `v`, and whether that leaves it something. `None` when one is gone that isn't in
 /// a list, or all of a list that is needed by itself.
 fn take_out(v: &mut Value, gone: &BTreeSet<Gone>) -> Option<bool> {
-    let is_gone = |body: ItemId, edge: bool, n: &Value| {
-        let n = n.as_u64().and_then(|n| u32::try_from(n).ok());
-        n.is_some_and(|n| gone.contains(&if edge { Gone::Edge(body, n) } else { Gone::Face(body, n) }))
+    let is_gone = |of: ItemId, part: fn(ItemId, u32) -> Gone, n: &Value| {
+        n.as_u64().and_then(|n| u32::try_from(n).ok()).is_some_and(|n| gone.contains(&part(of, n)))
     };
-    let body_of = |v: &Value| v.get("body").and_then(Value::as_u64).map(ItemId);
+    let id = |v: Option<&Value>| v.and_then(Value::as_u64).map(ItemId);
     // Whether it names one that's gone, not in a list.
     let own = |v: &Value| {
-        let at = |(key, edge): (&str, bool)| Some(is_gone(body_of(v)?, edge, v.get(key)?));
-        NUMBERED.into_iter().any(|k| at(k) == Some(true))
+        let at = |(of, key, part): Part| Some(is_gone(id(v.get(of))?, part, v.get(key)?));
+        PARTS.into_iter().any(|k| at(k) == Some(true))
     };
     match v {
         Value::Object(_) if own(v) => None,
         Value::Object(_) => {
-            let body = body_of(v);
             let Value::Object(m) = v else { return Some(true) };
             let works =
                 |m: &Map<String, Value>| WORKS_ON.iter().any(|k| m.get(*k).and_then(Value::as_array).is_some_and(|l| !l.is_empty()));
             let had = works(m);
-            for (key, edge) in NUMBERED {
-                if let (Some(body), Some(Value::Array(list))) = (body, m.get_mut(key)) {
-                    list.retain(|n| !is_gone(body, edge, n));
+            for (of, key, part) in PARTS {
+                if let (Some(of), Some(Value::Array(list))) = (id(m.get(of)), m.get_mut(key)) {
+                    list.retain(|n| !is_gone(of, part, n));
                 }
             }
             for (key, child) in m.iter_mut() {
@@ -605,10 +638,62 @@ fn take_out(v: &mut Value, gone: &BTreeSet<Gone>) -> Option<bool> {
 }
 
 /// Whether the body has a face or edge with this number now, or may have one: the kernel can't always tell.
-fn has(s: &Session, body: ItemId, edge: bool, n: u32) -> bool {
+pub(crate) fn has(s: &Session, body: ItemId, edge: bool, n: u32) -> bool {
     let Some(b) = s.doc.body(body) else { return false };
     let count = if edge { s.kernel.edge_count(&b.shape) } else { s.kernel.face_count(&b.shape) };
     !count.is_ok_and(|count| n >= count)
+}
+
+/// The areas a command about to be replayed uses that its sketch doesn't have, for want of a lost line.
+pub(crate) fn lost_areas(s: &Session, e: &mut LogEntry) -> BTreeSet<Gone> {
+    if s.doc.sketches.iter().all(|k| k.lost.is_empty()) {
+        return BTreeSet::new();
+    }
+    // (Without a number it's the first area.)
+    let numbered = |v: &mut Value| {
+        let given = |m: &Map<String, Value>, k: &str| m.get(k).is_some_and(|v| !v.is_null());
+        if let Some(m) =
+            v.as_object_mut().filter(|m| given(m, "sketch") && !["region", "regions", "entity", "entities"].iter().any(|k| given(m, k)))
+        {
+            m.insert("region".into(), 0.into());
+        }
+    };
+    if matches!(e.command.as_str(), "extrude" | "revolve" | "wrap_emboss") {
+        numbered(&mut e.params);
+    }
+    for key in ["profile", "profiles"] {
+        match e.params.get_mut(key) {
+            Some(Value::Array(list)) => list.iter_mut().for_each(numbered),
+            Some(v) => numbered(v),
+            None => {}
+        }
+    }
+    let mut named = Vec::new();
+    areas_in(&e.params, &mut named);
+    if matches!(e.command.as_str(), "extrude" | "revolve" | "sweep" | "loft" | "wrap_emboss") {
+        named.extend(used_picks(e).into_iter().flatten().flatten().filter_map(|i| match e.selection.get(i) {
+            Some(&Pick::Region { sketch, region }) => Some((sketch, region)),
+            _ => None,
+        }));
+    }
+    let lost = |(sketch, region): &(ItemId, u32)| s.doc.sketch(*sketch).is_some_and(|k| !k.lost.is_empty() && k.region(*region).is_none());
+    named.into_iter().filter(lost).map(|(sketch, region)| Gone::Region(sketch, region)).collect()
+}
+
+/// Every area that `v` names: `"region"` or `"regions"` next to a `"sketch"`.
+fn areas_in(v: &Value, out: &mut Vec<(ItemId, u32)>) {
+    match v {
+        Value::Object(m) => {
+            if let Some(sketch) = m.get("sketch").and_then(Value::as_u64).map(ItemId) {
+                let one = m.get("region").into_iter();
+                let all = one.chain(m.get("regions").and_then(Value::as_array).into_iter().flatten());
+                out.extend(all.filter_map(|n| Some((sketch, u32::try_from(n.as_u64()?).ok()?))));
+            }
+            m.values().for_each(|v| areas_in(v, out));
+        }
+        Value::Array(list) => list.iter().for_each(|v| areas_in(v, out)),
+        _ => {}
+    }
 }
 
 /// [`remap`] for everything but the sketch links. Returns the faces and edges the command used that aren't there any
