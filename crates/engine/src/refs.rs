@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use glam::DVec3;
 use serde_json::Value;
 use shapecraft_doc::{Body, EdgeSides, ItemId, LogEntry, Pick, TopoRef};
-use shapecraft_kernel::{EdgeCurve, SubShape};
+use shapecraft_kernel::{Aabb, EdgeCurve, Kernel, SubShape};
 
 use crate::Session;
 
@@ -185,23 +185,25 @@ fn direction(line: &[[f32; 3]]) -> Option<DVec3> {
 
 /// What face or edge `index` of `body` looks like.
 fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
+    look_in(s.kernel.as_ref(), body, edge, index, &s.kernel.bounds(&body.shape).ok()?)
+}
+
+/// [`look`] for a caller that already has the body's bounding box.
+pub(crate) fn look_in(kernel: &dyn Kernel, body: &Body, edge: bool, index: u32, bb: &Aabb) -> Option<TopoRef> {
     let shape = &body.shape;
-    let bb = s.kernel.bounds(shape).ok()?;
     let sub = if edge { SubShape::Edge(index) } else { SubShape::Face(index) };
-    let (size, center) = s.kernel.measure(shape, sub).ok()?;
-    let ext = (bb.max - bb.min).max(DVec3::splat(1e-9));
-    let rel = (center - bb.min) / ext;
+    let (size, center) = kernel.measure(shape, sub).ok()?;
     let (kind, dir) = if edge {
-        match s.kernel.edge_curve(shape, index).ok()? {
+        match kernel.edge_curve(shape, index).ok()? {
             EdgeCurve::Line { a, b } => ("line", Some((b - a).normalize_or_zero())),
             EdgeCurve::Circle { normal, .. } => ("circle", Some(normal.normalize_or_zero())),
             EdgeCurve::Arc { a, mid, b } => ("arc", Some((mid - a).cross(b - a).normalize_or_zero())),
             EdgeCurve::Other { .. } => ("curve", None),
         }
     } else {
-        match s.kernel.face_plane(shape, index).ok().flatten() {
+        match kernel.face_plane(shape, index).ok().flatten() {
             Some(fp) => ("plane", Some(fp.normal.normalize_or_zero())),
-            None => match s.kernel.axis_of(shape, SubShape::Face(index)).ok().flatten() {
+            None => match kernel.axis_of(shape, SubShape::Face(index)).ok().flatten() {
                 Some(ax) => ("round", Some(ax.dir.normalize_or_zero())),
                 None => ("curved", None),
             },
@@ -213,11 +215,17 @@ fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
         index,
         kind: kind.into(),
         center: center.to_array(),
-        rel: rel.to_array(),
+        rel: rel_in(bb, center).to_array(),
         dir: dir.map(|d| d.to_array()),
         size,
         sides: None,
+        origin: None,
     })
+}
+
+/// Where `p` is in the box (0–1 each way).
+pub(crate) fn rel_in(bb: &Aabb, p: DVec3) -> DVec3 {
+    (p - bb.min) / (bb.max - bb.min).max(DVec3::splat(1e-9))
 }
 
 /// How unlike two faces or edges are: 0 for the same, about 1 for "the same kind and direction, but elsewhere",

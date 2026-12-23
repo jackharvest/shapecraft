@@ -735,6 +735,9 @@ pub struct HistoryStep {
     pub counters: Option<[u32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_counters: Option<[u32; 4]>,
+    /// What the origins of faces and edges call the step ([`Origin::step`]): it stays when steps are moved or deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
 }
 
 /// A History group as its member steps carry it: every member holds the same id and name.
@@ -782,6 +785,29 @@ pub struct TopoRef {
     /// For an edge a sketch is linked to: the faces beside it, which tell it from an edge that only looks like it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sides: Option<Box<EdgeSides>>,
+    /// Where it comes from, which tells it from another one that only looks like it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Box<Origin>>,
+}
+
+/// The step that made a face or edge, and how it looked then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Origin {
+    /// The step's [`HistoryStep::number`].
+    pub step: u32,
+    /// As [`TopoRef::kind`].
+    pub kind: String,
+    /// Its own direction, then those of the two faces beside an edge (zero: none).
+    pub dirs: [[f64; 3]; 3],
+    /// Where it lay among the faces and edges the step made (0–1 each way).
+    pub rel: [f64; 3],
+}
+
+impl Origin {
+    /// Whether it can be compared at all: a damaged file can hold anything.
+    pub fn usable(&self) -> bool {
+        self.step > 0 && self.dirs.iter().flatten().chain(&self.rel).all(|v| v.is_finite())
+    }
 }
 
 /// The faces beside an edge, and how many edges could be taken for it.
