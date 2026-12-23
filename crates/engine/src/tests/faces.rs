@@ -1603,3 +1603,115 @@ fn a_sloped_ring_offsets() {
     let want = before + 900.0 * std::f64::consts::PI * 2.0 * std::f64::consts::SQRT_2;
     assert!(near(volume(&mut s), want), "{} vs {want}", volume(&mut s));
 }
+
+/// The wide tube with its outer top edge rounded by 5.
+fn filleted_tube() -> Session {
+    let mut s = wide_tube();
+    let edge = rim_at(&s, 50.0, 50.0);
+    s.execute("fillet", &json!({"body": 1, "edges": [edge], "radius": 5})).unwrap();
+    assert!(near(volume(&mut s), 139723.84), "{}", volume(&mut s));
+    s
+}
+
+/// The radii of the first body's fillets.
+fn blends(s: &Session) -> Vec<f64> {
+    let shape = &s.doc.bodies[0].shape;
+    (0..s.kernel.face_count(shape).unwrap()).filter_map(|f| s.kernel.blend_of(shape, f).unwrap()).map(|(r, _)| r).collect()
+}
+
+/// Asserts the picked edge is a circle about the z axis at this height, this far across.
+fn assert_picked(s: &Session, z: f64, across: f64) {
+    let (center, radius) = picked_rim(s);
+    assert!(center.distance(glam::DVec3::Z * z) < 1e-3 && (radius * 2.0 - across).abs() < 1e-2, "{center} {radius}");
+}
+
+#[test]
+fn a_filleted_tube_edge_keeps_its_fillet() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    for (by, left, across, z) in [(-2, 137412.4, 91.96, 48.804), (2, 141739.86, 88.04, 50.804)] {
+        let mut s = filleted_tube();
+        pick_rim(&mut s, 50.0, 45.0);
+        s.execute("move_edge", &json!({"by": [0, 0, by]})).unwrap();
+        assert!(near(volume(&mut s), left), "{by}: {}", volume(&mut s));
+        assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 5);
+        assert_picked(&s, z, across);
+        assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-6), "{:?}", blends(&s));
+        if by == -2 {
+            rim_at(&s, 43.901, 50.0);
+        }
+    }
+}
+
+#[test]
+fn a_filleted_tube_edge_moves_again() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rim(&mut s, 50.0, 45.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    s.execute("move_edge", &json!({"by": [0, 0, 2]})).unwrap();
+    assert!(near(volume(&mut s), 139723.84), "{}", volume(&mut s));
+    assert_picked(&s, 50.0, 90.0);
+}
+
+#[test]
+fn a_fillets_lower_edge_moves_the_same_corner() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rim(&mut s, 45.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    assert!(near(volume(&mut s), 137412.4), "{}", volume(&mut s));
+    assert_picked(&s, 43.901, 100.0);
+}
+
+#[test]
+fn a_filleted_solid_cylinder_grows_with_its_fillet() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    let edge = rim_at(&s, 50.0, 50.0);
+    s.execute("fillet", &json!({"body": 1, "edges": [edge], "radius": 5})).unwrap();
+    let before = volume(&mut s);
+    pick_rim(&mut s, 50.0, 45.0);
+    s.execute("move_edge", &json!({"by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), before + 25000.0 * std::f64::consts::PI), "{}", volume(&mut s));
+    assert_picked(&s, 60.0, 90.0);
+    assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-6), "{:?}", blends(&s));
+}
+
+#[test]
+fn a_fillet_that_no_longer_fits_is_refused() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    // 0.1 of the wall is left, and the fillet needs 0.5 of it.
+    let mut s = filleted_tube();
+    pick_rim(&mut s, 50.0, 45.0);
+    let e = s.execute("move_edge", &json!({"by": [0, 0, -49.9]})).unwrap_err().to_string();
+    assert!(e.contains("fillet beside this edge"), "{e}");
+    assert!(near(volume(&mut s), 139723.84), "{}", volume(&mut s));
+}
+
+#[test]
+fn a_filleted_tube_edge_moves_again_from_anywhere() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    for by in [[0, 0, 15], [0, 0, -20], [3, 0, 0], [3, 0, -3]] {
+        let mut s = filleted_tube();
+        pick_rim(&mut s, 50.0, 45.0);
+        s.execute("move_edge", &json!({"by": by})).unwrap();
+        let back = by.map(|v| -v);
+        s.execute("move_edge", &json!({"by": back})).unwrap_or_else(|e| panic!("{by:?}: {e}"));
+        assert!(near(volume(&mut s), 139723.84), "{by:?}: {}", volume(&mut s));
+        assert_picked(&s, 50.0, 90.0);
+        assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-6), "{by:?}: {:?}", blends(&s));
+    }
+}

@@ -760,23 +760,27 @@ pub(super) fn turn_edge(s: &mut Session, body: ItemId, edge: u32, axis: shapecra
 /// the edge's number afterwards when it can be found.
 fn move_one_edge(s: &mut Session, body: ItemId, edge: u32, linear: glam::DMat3, offset: DVec3) -> Result<Option<u32>> {
     let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
-    let (length, center) = length_and_center(s, &b.shape, edge)?;
     let round = is_closed(&b.mesh, edge);
-    let moved = s.kernel.move_rim(&b.shape, edge, linear, offset)?;
-    let now = edge_like(s, &moved, length, linear * center + offset)?;
+    let under = if round { super::unround::move_under_round(s, b, edge, linear, offset)? } else { None };
+    let (moved, now) = match under {
+        Some(done) => done,
+        None => {
+            let (length, center) = length_and_center(s, &b.shape, edge)?;
+            let moved = s.kernel.move_rim(&b.shape, edge, linear, offset)?;
+            let now = edge_like(s, &moved, length, linear * center + offset)?;
+            (moved, now.into_iter().collect())
+        }
+    };
     set_body_shape(s, body, moved)?;
-    let mesh = s.doc.body(body).map(|b| b.mesh.clone());
-    if let (true, Some(now), Some(mesh)) = (round, now, mesh)
-        && crosses_itself(&mesh, now)
-    {
+    if round && s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &now)) {
         return Err(EngineError::NotAvailable("the edge can't move that far: the body would cross itself".into()));
     }
-    Ok(now)
+    Ok(now.first().copied())
 }
 
 /// The edge with this length and center: a move or a turn keeps the one and carries the other along, and two circles
 /// about one center differ in length.
-fn edge_like(s: &Session, shape: &Shape, length: f64, center: DVec3) -> Result<Option<u32>> {
+pub(super) fn edge_like(s: &Session, shape: &Shape, length: f64, center: DVec3) -> Result<Option<u32>> {
     let near = 1e-4 * (1.0 + length);
     for e in 0..s.kernel.edge_count(shape)? {
         let (l, c) = length_and_center(s, shape, e)?;
@@ -788,7 +792,7 @@ fn edge_like(s: &Session, shape: &Shape, length: f64, center: DVec3) -> Result<O
 }
 
 /// An edge's length and its center (a circle's own, whatever point the kernel measures it at).
-fn length_and_center(s: &Session, shape: &Shape, edge: u32) -> Result<(f64, DVec3)> {
+pub(super) fn length_and_center(s: &Session, shape: &Shape, edge: u32) -> Result<(f64, DVec3)> {
     let (length, middle) = s.kernel.measure(shape, SubShape::Edge(edge))?;
     Ok(match s.kernel.edge_curve(shape, edge)? {
         EdgeCurve::Circle { center, .. } => (length, center),
@@ -804,11 +808,11 @@ fn is_closed(mesh: &Mesh, edge: u32) -> bool {
     })
 }
 
-/// Whether a face beside `edge` passes through another face of the body.
+/// Whether a face beside one of `edges` passes through another face of the body.
 // ponytail: every triangle of the two faces against every triangle of the body; a grid if big bodies drag slowly.
-fn crosses_itself(mesh: &Mesh, edge: u32) -> bool {
+fn crosses_itself(mesh: &Mesh, edges: &[u32]) -> bool {
     let beside: Vec<u32> =
-        mesh.edge_ids.iter().zip(&mesh.edge_faces).filter(|(id, _)| **id == edge).flat_map(|(_, faces)| *faces).collect();
+        mesh.edge_ids.iter().zip(&mesh.edge_faces).filter(|(id, _)| edges.contains(id)).flat_map(|(_, faces)| *faces).collect();
     let size = mesh.bounds().map_or(1.0, |(lo, hi)| Vec3::from(lo).distance(Vec3::from(hi))) as f64;
     let near = 1e-5 * size;
     let at = |i: u32| mesh.positions.get(i as usize).map(|p| Vec3::from(*p).as_dvec3());

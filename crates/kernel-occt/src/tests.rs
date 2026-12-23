@@ -2409,3 +2409,29 @@ fn a_revolved_tube_edge_turns_alone() {
     let high = k().bounds(&tilted).unwrap().max.z;
     assert!((high - (50.0 + 40.0 * 10f64.to_radians().sin())).abs() < 1e-3, "{high}");
 }
+
+#[test]
+fn a_fillet_between_a_slope_and_a_wall_reads_as_one() {
+    // Straight above its old place the fillet is a ring about the axis, its edges circles; pushed sideways it isn't.
+    for (by, round) in [([0.0, 0.0, -2.0], true), ([3.0, 0.0, -3.0], false)] {
+        let sloped = moved(&tube(), 50.0, 50.0, by).unwrap();
+        let corner = rim_at(&sloped, 50.0 + by[2], 50.0);
+        let done = k().fillet_edges(&sloped, &[corner], 5.0).unwrap();
+        let fillets: Vec<(u32, (f64, bool))> =
+            (0..k().face_count(&done).unwrap()).filter_map(|f| k().blend_of(&done, f).unwrap().map(|b| (f, b))).collect();
+        let [(face, (radius, convex))] = fillets[..] else { panic!("one fillet: {fillets:?}") };
+        assert!((radius - 5.0).abs() < 1e-6 && convex, "{by:?}: {radius} {convex}");
+        if round {
+            let across: Vec<f64> = k()
+                .face_edges(&done, face)
+                .unwrap()
+                .into_iter()
+                .filter_map(|e| match k().edge_curve(&done, e).unwrap() {
+                    shapecraft_kernel::EdgeCurve::Circle { radius, .. } => Some(radius),
+                    _ => None,
+                })
+                .collect();
+            assert!(across.iter().any(|r| (r - 50.0).abs() < 1e-6) && across.iter().any(|r| (r - 45.98058).abs() < 1e-4), "{across:?}");
+        }
+    }
+}

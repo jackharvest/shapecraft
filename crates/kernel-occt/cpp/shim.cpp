@@ -100,6 +100,7 @@
 #include <BRepTools_Modification.hxx>
 #include <BRepTools_Modifier.hxx>
 #include <GeomConvert.hxx>
+#include <GeomConvert_CurveToAnaCurve.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_BezierSurface.hxx>
 #include <Geom_BSplineCurve.hxx>
@@ -3674,6 +3675,36 @@ TopoDS_Shape sewn_solid(BRepBuilderAPI_Sewing& sew) {
   return TopoDS_Shape();
 }
 
+// Whether a closed curve is a circle whatever it is stored as (a fillet beside a cone has free-form edges).
+bool closed_circle(const BRepAdaptor_Curve& c, gp_Circ& circle) {
+  double t0 = c.FirstParameter(), t1 = c.LastParameter();
+  auto at = [&](double k) { return c.Value(t0 + (t1 - t0) * k); };
+  if (at(0).Distance(at(1)) > 1e-7 || !GeomConvert_CurveToAnaCurve::GetCircle(circle, at(0), at(1.0 / 3.0), at(2.0 / 3.0))) return false;
+  for (int i = 1; i < 24; ++i)
+    if (circle.Distance(at(i / 24.0)) > 1e-6 * (1.0 + circle.Radius())) return false;
+  return true;
+}
+
+// Whether a free-form face runs straight one way, whatever degree it is stored at.
+bool runs_straight(const BRepAdaptor_Surface& sf) {
+  double u0 = sf.FirstUParameter(), u1 = sf.LastUParameter(), v0 = sf.FirstVParameter(), v1 = sf.LastVParameter();
+  for (bool along_u : {true, false}) {
+    auto at = [&](double section, double k) {
+      double a = along_u ? k : section, b = along_u ? section : k;
+      return sf.Value(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b);
+    };
+    bool straight = true;
+    for (int i = 0; i < 8 && straight; ++i) {
+      gp_Pnt a = at(i / 8.0, 0), b = at(i / 8.0, 1);
+      double len = a.Distance(b);
+      straight = len > 1e-9;
+      for (int j = 1; j < 8 && straight; ++j) straight = gp_Lin(a, gp_Dir(gp_Vec(a, b))).Distance(at(i / 8.0, j / 8.0)) < 1e-6 * (1.0 + len);
+    }
+    if (straight) return true;
+  }
+  return false;
+}
+
 // What a face beside a moved rim is to it: a disc (flat, the rim its only edge), a band (running straight between the
 // rim and one other loop, `far`), flat with other edges as well, or any other face.
 enum class Beside { Disc, Band, Flat, Curved };
@@ -3683,7 +3714,7 @@ Beside beside_rim(const TopoDS_Face& f, const TopoDS_Edge& rim, TopoDS_Wire& far
   const GeomAbs_SurfaceType kind = a.GetType();
   const bool flat = kind == GeomAbs_Plane;
   const bool straight = flat || kind == GeomAbs_Cylinder || kind == GeomAbs_Cone ||
-                        (kind == GeomAbs_BSplineSurface && (a.UDegree() == 1 || a.VDegree() == 1));
+                        (kind == GeomAbs_BSplineSurface && runs_straight(BRepAdaptor_Surface(f)));
   if (flat) {
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(f, TopAbs_EDGE, edges);
@@ -3708,9 +3739,10 @@ TopoDS_Face round_band(const TopoDS_Wire& far_w, const TopoDS_Wire& rim_w, doubl
     TopExp::MapShapes(w, TopAbs_EDGE, edges);
     if (edges.Extent() != 1) return TopoDS_Face();
     BRepAdaptor_Curve c(TopoDS::Edge(edges(1)));
-    if (c.GetType() != GeomAbs_Circle) return TopoDS_Face();
+    gp_Circ was;
+    if (c.GetType() == GeomAbs_Circle) was = c.Circle();
+    else if (!closed_circle(c, was)) return TopoDS_Face();
     // Written from its start, both running the same way round.
-    const gp_Circ was = c.Circle();
     gp_Dir z = was.Axis().Direction();
     if (n == 1 && z.Dot(circles[0].Axis().Direction()) < 0) z.Reverse();
     circles[n++] = gp_Circ(gp_Ax2(was.Location(), z, gp_Dir(gp_Vec(was.Location(), c.Value(c.FirstParameter())))), was.Radius());
@@ -4151,6 +4183,36 @@ double blend_radius(const TopoDS_Face& f) {
   if (sf.GetType() == GeomAbs_Torus) return sf.Torus().MinorRadius();
   if (sf.GetType() == GeomAbs_Cylinder) return sf.Cylinder().Radius();
   return -1.0;
+}
+
+// A free-form face whose sections one way are all arcs of one radius: a fillet's, its radius and the middle section's
+// center.
+bool freeform_blend(const BRepAdaptor_Surface& sf, double& radius, gp_Pnt& center) {
+  if (sf.GetType() != GeomAbs_BSplineSurface) return false;
+  double u0 = sf.FirstUParameter(), u1 = sf.LastUParameter(), v0 = sf.FirstVParameter(), v1 = sf.LastVParameter();
+  for (bool along_u : {true, false}) {
+    auto at = [&](double section, double k) {
+      double a = along_u ? k : section, b = along_u ? section : k;
+      return sf.Value(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b);
+    };
+    bool same = true;
+    // The middle section first: the others are held against its radius.
+    for (double section : {0.5, 0.0, 0.2, 0.35, 0.65, 0.8, 1.0}) {
+      gp_Circ arc;
+      if (!GeomConvert_CurveToAnaCurve::GetCircle(arc, at(section, 0), at(section, 0.5), at(section, 1))) { same = false; break; }
+      if (section == 0.5) {
+        radius = arc.Radius();
+        center = arc.Location();
+      }
+      double near = 1e-4 * radius;  // the kernel's fillets are exact at a few sections, near enough between them
+      if (std::abs(arc.Radius() - radius) > near || arc.Distance(at(section, 0.25)) > near || arc.Distance(at(section, 0.75)) > near) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return true;
+  }
+  return false;
 }
 
 // Moving flat faces that have fillets running along them, the way a direct modeler does: the fillets come off, the
@@ -5693,7 +5755,9 @@ int sk_blend_of(const SkShape* s, uint32_t index, double* radius, int* convex, i
     if (!sub_shape(s->shape, 1, index, sub)) return fail("no such face");
     TopoDS_Face f = TopoDS::Face(sub);
     double r = blend_radius(f);
-    if (r <= 0.0) return 0;
+    gp_Pnt c;
+    bool freeform = r <= 0.0;
+    if (freeform && !freeform_blend(BRepAdaptor_Surface(f), r, c)) return 0;
     // Smooth on two sides (a hole's wall or a boss isn't).
     TopTools_IndexedDataMapOfShapeListOfShape edge_faces;
     TopExp::MapShapesAndAncestors(s->shape, TopAbs_EDGE, TopAbs_FACE, edge_faces);
@@ -5714,12 +5778,11 @@ int sk_blend_of(const SkShape* s, uint32_t index, double* radius, int* convex, i
     gp_Vec n;
     gf.Normal((u0 + u1) / 2, (v0 + v1) / 2, p, n);
     BRepAdaptor_Surface sf(f);
-    gp_Pnt c;
     if (sf.GetType() == GeomAbs_Cylinder) {
       gp_Ax1 ax = sf.Cylinder().Axis();
       gp_Vec v(ax.Location(), p);
       c = ax.Location().Translated(gp_Vec(ax.Direction()) * v.Dot(gp_Vec(ax.Direction())));
-    } else {
+    } else if (!freeform) {
       gp_Torus t = sf.Torus();
       gp_Ax1 ax = t.Axis();
       gp_Vec v(ax.Location(), p);
@@ -5752,6 +5815,9 @@ int sk_axis_of(const SkShape* s, int kind, uint32_t index, double* out, int* fou
         }
       } else if (c.GetType() == GeomAbs_Circle) {
         ax = c.Circle().Axis();
+        ok = true;
+      } else if (gp_Circ circle; closed_circle(c, circle)) {
+        ax = circle.Axis();
         ok = true;
       } else {
         // A non-uniform scale leaves straight edges as B-splines: still a line if every sample lies on the chord.
@@ -5918,6 +5984,13 @@ int sk_edge_curve(const SkShape* s, uint32_t edge, int* kind, double* fixed, dou
         put3(3, c.Value((t0 + t1) / 2.0).XYZ());
         put3(6, c.Value(t1).XYZ());
       }
+      return 0;
+    }
+    if (gp_Circ circle; closed_circle(c, circle)) {
+      *kind = 1;
+      put3(0, circle.Location().XYZ());
+      put3(3, circle.Axis().Direction().XYZ());
+      fixed[6] = circle.Radius();
       return 0;
     }
     *kind = 3;
