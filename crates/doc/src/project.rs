@@ -195,6 +195,8 @@ struct SketchRecord {
     starts: Vec<crate::Element>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     construction: std::collections::BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    lost: std::collections::BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     patterns: Vec<crate::SketchPattern>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -306,6 +308,7 @@ fn file_of(doc: &Document) -> ProjectFile {
                 constraints: s.constraints.clone(),
                 starts: s.starts.clone(),
                 construction: s.construction.clone(),
+                lost: s.lost.clone(),
                 patterns: s.patterns.clone(),
                 bounds: s.bounds.clone(),
             })
@@ -966,6 +969,7 @@ fn build(
             sk.constraints = s.constraints;
             sk.starts = s.starts;
             sk.construction = s.construction;
+            sk.lost = s.lost.into_iter().filter(|i| (*i as usize) < sk.entities.len()).collect();
             sk.patterns = s.patterns;
             sk.bounds = s.bounds.into_iter().take(10_000).collect();
             sk

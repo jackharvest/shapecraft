@@ -351,6 +351,7 @@ impl Session {
                         refs.extend(refs::of_links(self, &bodies, holds));
                     }
                     self.record(spec.id, spec.label, &logged, selection_before.clone(), before.active_sketch, refs);
+                    self.clear_line_mark();
                     if traced {
                         self.trace_step();
                     }
@@ -913,8 +914,28 @@ fn entity_length(e: &shapecraft_doc::SketchEntity) -> f64 {
     }
 }
 
+/// The areas of a sketch. With lost lines they're numbered as if those were still there, so a step that names one by its
+/// number finds the same one, and those that need a lost line are left out.
 fn compute_regions(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch) -> Vec<shapecraft_doc::Region> {
-    let curves = sk.curves();
+    let mut regions = areas_with_lost(kernel, sk);
+    if !sk.lost.is_empty() {
+        let live = areas_of(kernel, sk, sk.curves());
+        regions.retain(|r| live.iter().any(|o| same_area(r, o)));
+    }
+    regions
+}
+
+/// The areas of a sketch as if its lost lines were still there.
+pub(crate) fn areas_with_lost(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch) -> Vec<shapecraft_doc::Region> {
+    areas_of(kernel, sk, sk.curves_with_lost())
+}
+
+fn same_area(a: &shapecraft_doc::Region, b: &shapecraft_doc::Region) -> bool {
+    let tol = 1e-6 * (1.0 + a.area.abs());
+    (a.area - b.area).abs() <= tol && a.centroid.distance(b.centroid) <= 1e-6 * (1.0 + a.centroid.length())
+}
+
+fn areas_of(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch, curves: Vec<shapecraft_kernel::PlanarCurve>) -> Vec<shapecraft_doc::Region> {
     if curves.is_empty() {
         return Vec::new();
     }
@@ -926,13 +947,9 @@ fn compute_regions(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch) -> Vec<shap
     // as they were. The face alone (what its edges close with nothing drawn) isn't a region.
     let bounds = sk.bounds_curves();
     if !bounds.is_empty() {
-        let same = |a: &shapecraft_doc::Region, b: &shapecraft_doc::Region| {
-            let tol = 1e-6 * (1.0 + a.area.abs());
-            (a.area - b.area).abs() <= tol && a.centroid.distance(b.centroid) <= 1e-6 * (1.0 + a.centroid.length())
-        };
         let face = region_cells(kernel, sk, &bounds);
         let mut closed = region_cells(kernel, sk, &[curves, bounds].concat());
-        closed.retain(|r| !regions.iter().chain(&face).any(|o| same(r, o)));
+        closed.retain(|r| !regions.iter().chain(&face).any(|o| same_area(r, o)));
         closed.sort_by(|a, b| b.area.total_cmp(&a.area));
         regions.extend(closed);
     }

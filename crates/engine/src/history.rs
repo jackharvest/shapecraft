@@ -1049,8 +1049,9 @@ impl Session {
                 }
                 #[cfg(test)]
                 STEPS_RUN.with(|n| n.set(n.get() + 1));
+                let lost = lost_lines(&fresh.doc);
                 match fresh.run_traced(step, &mut origins) {
-                    Ok(()) => step.missing = fresh.missing.then(|| crate::refs::GONE.into()),
+                    Ok(()) => step.missing = fresh.missing.then(|| crate::refs::GONE.into()).or_else(|| line_mark(step, lost, &fresh.doc)),
                     Err(err) => step.error = Some(err.to_string()),
                 }
             }
@@ -1200,6 +1201,17 @@ fn only_sketches(e: &LogEntry) -> bool {
             && takes_picked_curves(&e.params)
             && !e.selection.is_empty()
             && e.selection.iter().all(in_a_sketch))
+}
+
+/// How many lost lines the sketches hold.
+fn lost_lines(doc: &shapecraft_doc::Document) -> usize {
+    doc.sketches.iter().map(|k| k.lost.len()).sum()
+}
+
+/// The mark of a step that left lost lines in a sketch of `doc`, the model after it. `before`: how many there were already.
+fn line_mark(step: &HistoryStep, before: usize, doc: &shapecraft_doc::Document) -> Option<String> {
+    let mark = lost_lines(doc) > before && step.entries.iter().any(crate::cmd::makes_body_lines);
+    mark.then(|| crate::refs::LINE_GONE.into())
 }
 
 /// What a rebuild starts from, hashed: the settings every step sees.
@@ -1408,13 +1420,23 @@ impl Session {
         self.missing = false;
         // (What a feature uses a sketch for doesn't depend on the sketch's links.)
         let in_sketch = step.sketch.is_some() || feature(&step.kind).is_none();
+        let sketch = step.sketch;
         for e in &mut step.entries {
             // Faces and edges are numbered afresh by every change upstream: point the step at the ones that
             // look like what it picked, and remember them as they are now.
-            let gone = self.aim(e);
+            let mut gone = self.aim(e);
             self.active_sketch = e.active_sketch;
             let quiet = QUIET.contains(&e.command.as_str());
-            self.missing |= !gone.is_empty() && !quiet;
+            if let Some(sketch) = sketch {
+                self.show_every_area(sketch);
+            } else {
+                let areas = crate::refs::lost_areas(self, e);
+                self.selection.retain(|p| !matches!(*p, Pick::Region { sketch, region } if areas.contains(&Gone::Region(sketch, region))));
+                gone.extend(areas);
+            }
+            // (A lost line marks its step as long as the sketch holds it.)
+            let unknown_line = crate::cmd::follow_body_lines(self, e);
+            self.missing |= unknown_line.unwrap_or(!gone.is_empty() && !quiet);
             // (A sketch runs on the plane it kept.)
             let left = if gone.is_empty() || e.command == "sketch" { None } else { Some(crate::refs::without(e, &gone)) };
             let e = match &left {
@@ -1429,7 +1451,31 @@ impl Session {
                 self.execute(&e.command, &e.params)?;
             }
         }
+        self.refresh_regions();
         Ok(())
+    }
+
+    /// Lets a sketch's own next command use the areas that need a lost line, as it did when it first ran.
+    fn show_every_area(&mut self, sketch: ItemId) {
+        let kernel = self.kernel.clone();
+        if let Some(sk) = self.doc.sketch_mut(sketch).filter(|k| !k.lost.is_empty()) {
+            sk.regions = std::sync::Arc::new(crate::areas_with_lost(kernel.as_ref(), sk));
+            sk.regions_for = 0;
+        }
+    }
+
+    /// After a command in a sketch: no mark for a lost line that the sketch doesn't hold any more.
+    pub(crate) fn clear_line_mark(&mut self) {
+        let before = match self.doc.history.len() {
+            0 | 1 => Some(0),
+            n => self.replayed.get(n - 2).map(|k| lost_lines(&k.doc)),
+        };
+        if let Some(step) = self.doc.history.last().filter(|h| h.missing.as_deref() == Some(crate::refs::LINE_GONE))
+            && before.is_some_and(|before| line_mark(step, before, &self.doc).is_none())
+            && let Some(step) = self.doc.history.last_mut()
+        {
+            step.missing = None;
+        }
     }
 
     /// Runs a replayed command; if it fails, lets go of one curve's links at a time until it works.

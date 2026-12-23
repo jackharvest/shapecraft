@@ -266,7 +266,7 @@ fn export_sketch(s: &mut Session, p: &Params) -> Result<Value> {
         .or(picked)
         .or_else(|| s.doc.sketches.iter().find(|k| !k.entities.is_empty() && s.doc.item_shown(k.id)).map(|k| k.id));
     let sk = id.and_then(|i| s.doc.sketch(i)).ok_or_else(|| EngineError::NotAvailable("there's no sketch to export".into()))?;
-    let ents: Vec<_> = sk.entities.iter().enumerate().map(|(i, e)| (e.clone(), sk.construction.contains(&(i as u32)))).collect();
+    let ents: Vec<_> = drawn(sk).collect();
     // A .dwg path writes an AutoCAD drawing; anything else the DXF.
     if dwg {
         write_file(&path, &formats::write_dwg(&ents).map_err(EngineError::BadParams)?)?;
@@ -287,7 +287,7 @@ fn export_sketch_planes(s: &mut Session, p: &Params, path: &std::path::Path, dwg
         let same = |q: &shapecraft_doc::SketchPlane| {
             q.normal().dot(k.plane.normal()) > 1.0 - 1e-9 && (q.origin - k.plane.origin).dot(q.normal()).abs() < 1e-6
         };
-        let own = k.entities.iter().enumerate().map(|(i, e)| (e.clone(), k.construction.contains(&(i as u32))));
+        let own = drawn(k);
         match planes.iter_mut().find(|(q, _)| same(q)) {
             Some((q, (_, ents))) => {
                 let m = formats::plane_to_plane(&k.plane, q);
@@ -375,13 +375,17 @@ fn export_sketch_svg(s: &mut Session, p: &Params, path: &std::path::Path) -> Res
 /// A named drawing: its curves, each with whether it's construction geometry.
 type Drawing = (String, Vec<(SketchEntity, bool)>);
 
+/// A sketch's curves without its lost lines, each with whether it's construction geometry.
+fn drawn(k: &shapecraft_doc::Sketch) -> impl Iterator<Item = (SketchEntity, bool)> + '_ {
+    let all = (0..).zip(&k.entities).filter(|(i, _)| !k.lost.contains(i));
+    all.map(|(i, e)| (e.clone(), k.construction.contains(&i)))
+}
+
 /// What an SVG export draws, each a name and its curves (with whether each is construction) in its own plane:
 /// the given sketch or faces, else the selected sketches, curves, regions and flat faces when `selected`, else every
 /// visible sketch (hidden ones too with `hidden`).
 fn svg_drawings(s: &Session, p: &Params) -> Result<Vec<Drawing>> {
-    let of_sketch = |k: &shapecraft_doc::Sketch| {
-        (k.name.clone(), k.entities.iter().enumerate().map(|(i, e)| (e.clone(), k.construction.contains(&(i as u32)))).collect())
-    };
+    let of_sketch = |k: &shapecraft_doc::Sketch| (k.name.clone(), drawn(k).collect());
     if let Some(id) = p.opt_id("sketch") {
         return Ok(vec![of_sketch(s.doc.sketch(id).ok_or_else(|| EngineError::BadParams("no such sketch".into()))?)]);
     }
@@ -442,7 +446,11 @@ fn svg_drawings(s: &Session, p: &Params) -> Result<Vec<Drawing>> {
     }
     for (sketch, list) in curves {
         let Some(k) = s.doc.sketch(sketch).filter(|_| !whole.contains(&sketch)) else { continue };
-        let ents = list.iter().filter_map(|&i| k.entities.get(i as usize).map(|e| (e.clone(), k.construction.contains(&i)))).collect();
+        let ents = list
+            .iter()
+            .filter(|i| !k.lost.contains(i))
+            .filter_map(|&i| k.entities.get(i as usize).map(|e| (e.clone(), k.construction.contains(&i))))
+            .collect();
         out.push((k.name.clone(), ents));
     }
     if out.is_empty() {
