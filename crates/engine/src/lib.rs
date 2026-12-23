@@ -915,12 +915,18 @@ fn entity_length(e: &shapecraft_doc::SketchEntity) -> f64 {
 }
 
 /// The areas of a sketch. With lost lines they're numbered as if those were still there, so a step that names one by its
-/// number finds the same one, and those that need a lost line are left out.
+/// number finds the same one, and those that need a lost line are left out. Those that close only without them come last.
 fn compute_regions(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch) -> Vec<shapecraft_doc::Region> {
     let mut regions = areas_with_lost(kernel, sk);
     if !sk.lost.is_empty() {
         let live = areas_of(kernel, sk, sk.curves());
+        let own: Vec<_> = live.iter().filter(|o| !regions.iter().any(|r| same_area(r, o))).cloned().collect();
         regions.retain(|r| live.iter().any(|o| same_area(r, o)));
+        // Those that close only without the lost lines get numbers of their own, others for other lost lines: what names
+        // one finds nothing once a line is back, instead of another area.
+        let lines = sk.lost.iter().fold(own.len() as u32, |n, l| n.wrapping_mul(31).wrapping_add(l.wrapping_add(1)));
+        let first = (1 << 31) + (lines % (1 << 20)) * (1 << 10);
+        regions.extend(own.into_iter().zip(first..).map(|(r, index)| shapecraft_doc::Region { index, ..r }));
     }
     regions
 }

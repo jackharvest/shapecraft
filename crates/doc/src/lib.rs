@@ -798,6 +798,18 @@ pub struct TopoRef {
     /// Where it comes from, which tells it from another one that only looks like it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Box<Origin>>,
+    /// The others that step made which could be taken for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twins: Option<Twins>,
+}
+
+/// How many faces or edges of a step could be taken for one of them by their directions.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Twins {
+    /// That one included.
+    pub count: u32,
+    /// How far the nearest other one was from it (millimeters; 0: there's none).
+    pub gap: f64,
 }
 
 /// The step that made a face or edge, and how it looked then.

@@ -100,7 +100,7 @@ pub(crate) fn named(params: &Value, selection: &[Pick]) -> Vec<(ItemId, bool, u3
 impl Session {
     /// What a face looks like now, to find it with [`Session::face_now`] once the model has changed.
     pub fn face_look(&self, body: ItemId, face: u32) -> Option<TopoRef> {
-        look(self, self.doc.body(body)?, false, face)
+        look_to_keep(self, self.doc.body(body)?, false, face)
     }
 
     /// The number of the face that looks most like `was`, as a history step finds its faces again.
@@ -111,7 +111,7 @@ impl Session {
 
 /// The faces and edges a command is about to use (its parameters and the selection), as they look now.
 pub(crate) fn collect(s: &Session, params: &Value, selection: &[Pick]) -> Vec<TopoRef> {
-    named(params, selection).into_iter().filter_map(|(body, edge, n)| look(s, s.doc.body(body)?, edge, n)).collect()
+    named(params, selection).into_iter().filter_map(|(body, edge, n)| look_to_keep(s, s.doc.body(body)?, edge, n)).collect()
 }
 
 /// After an edit changed what a logged command names: what it no longer names isn't followed any more, and what is new
@@ -125,7 +125,7 @@ pub(crate) fn follow_edit(s: &Session, e: &mut LogEntry) {
     let known: HashSet<_> = e.refs.iter().filter(|r| r.sides.is_none()).map(|r| (r.body, r.edge, r.index)).collect();
     for (body, edge, n) in named {
         if !known.contains(&(body, edge, n))
-            && let Some(new) = s.doc.body(body).and_then(|b| look(s, b, edge, n))
+            && let Some(new) = s.doc.body(body).and_then(|b| look_to_keep(s, b, edge, n))
         {
             e.refs.push(new);
         }
@@ -140,8 +140,9 @@ pub(crate) fn follow_edit(s: &Session, e: &mut LogEntry) {
 pub(crate) fn of_links(s: &Session, bodies: &[Body], holds: &Value) -> Vec<TopoRef> {
     let edge_ref = |(id, edge): (ItemId, u32)| {
         let b = bodies.iter().find(|b| b.id == id)?;
-        let faces: Option<Vec<TopoRef>> = beside(b, edge)?.into_iter().filter(|f| *f != u32::MAX).map(|f| look(s, b, false, f)).collect();
-        sided(b, look(s, b, true, edge)?, faces?)
+        let faces: Option<Vec<TopoRef>> =
+            beside(b, edge)?.into_iter().filter(|f| *f != u32::MAX).map(|f| look_to_keep(s, b, false, f)).collect();
+        sided(b, look_to_keep(s, b, true, edge)?, faces?)
     };
     edges_in(holds).into_iter().filter_map(edge_ref).collect()
 }
@@ -229,6 +230,13 @@ fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
     look_in(s.kernel.as_ref(), body, edge, index, &s.kernel.bounds(&body.shape).ok()?)
 }
 
+/// [`look`] for a record: with how many could be taken for it.
+fn look_to_keep(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
+    let look = look(s, body, edge, index)?;
+    let twins = look.origin.as_deref().and_then(|o| s.live.origins.twins(look.body, edge, o));
+    Some(TopoRef { twins, ..look })
+}
+
 /// [`look`] for a caller that already has the body's bounding box.
 pub(crate) fn look_in(kernel: &dyn Kernel, body: &Body, edge: bool, index: u32, bb: &Aabb) -> Option<TopoRef> {
     let shape = &body.shape;
@@ -261,6 +269,7 @@ pub(crate) fn look_in(kernel: &dyn Kernel, body: &Body, edge: bool, index: u32, 
         size,
         sides: None,
         origin: None,
+        twins: None,
     })
 }
 
@@ -301,6 +310,7 @@ pub(crate) fn record_origins(r: &mut TopoRef, origins: &Origins) {
         && let Some(now) = origins.last_look(r.body, r.edge, r.index)
         && unlike(r, &now) < 1e-3
     {
+        r.twins = now.origin.as_deref().and_then(|o| origins.twins(r.body, r.edge, o));
         r.origin = now.origin;
     }
     for face in r.sides.iter_mut().flat_map(|s| &mut s.faces) {
@@ -310,8 +320,8 @@ pub(crate) fn record_origins(r: &mut TopoRef, origins: &Origins) {
 
 /// `r` as it looked, without where it and the faces beside it come from.
 pub(crate) fn without_origin(r: &TopoRef) -> TopoRef {
-    let mut look = TopoRef { origin: None, ..r.clone() };
-    look.sides.iter_mut().flat_map(|s| &mut s.faces).for_each(|f| f.origin = None);
+    let mut look = TopoRef { origin: None, twins: None, ..r.clone() };
+    look.sides.iter_mut().flat_map(|s| &mut s.faces).for_each(|f| (f.origin, f.twins) = (None, None));
     look
 }
 
@@ -323,34 +333,94 @@ struct Found {
     borrowed: bool,
 }
 
-/// Which of `subs` the face or edge `r` with this origin is: of those that the same step made, one in exactly the same
-/// place, or the one most alike at birth (then the one most alike now); else another step's in exactly the same place.
-fn recognize<'a>(r: &TopoRef, origin: &Origin, subs: impl Iterator<Item = (&'a TopoRef, &'a Origin)> + Clone) -> Option<Found> {
-    let unlike = |(now, from): &(&TopoRef, &Origin)| {
-        let born = unlike_born(origin, from).filter(|_| from.step == origin.step)?;
-        // (A pattern's copies get other places among each other when there are more of them.)
-        let born = if unmoved(r, now) { 0.0 } else { born };
-        Some(born + 1e-3 * unlike(r, now).min(9.0) + if now.index == r.index { 0.0 } else { 1e-6 })
+/// Which of `subs`, those that are `free`, the face or edge `r` with this origin is: one that the same step made in exactly
+/// the same place, else what is left of its own birth; else another step's in exactly the same place.
+fn recognize<'a>(
+    origins: &'a Origins,
+    r: &TopoRef,
+    origin: &'a Origin,
+    subs: impl Iterator<Item = (&'a TopoRef, &'a Origin)> + Clone,
+    free: impl Fn(u32) -> bool,
+) -> Option<Found> {
+    let nearest = |a: &(&TopoRef, &Origin), b: &(&TopoRef, &Origin)| {
+        let off = |now: &TopoRef| unlike(r, now) + if now.index == r.index { 0.0 } else { 1e-6 };
+        off(a.0).total_cmp(&off(b.0))
     };
-    let own = subs.clone().filter_map(|c| Some((unlike(&c)?, c))).min_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((_, (now, from))) = own {
-        return Some(Found { sub: TopoRef { origin: Some(Box::new(from.clone())), ..now.clone() }, borrowed: false });
+    let own = subs.clone().filter(|(_, from)| from.step == origin.step && unlike_born(origin, from).is_some());
+    let open = own.clone().filter(|(now, _)| free(now.index));
+    // (First of all the place: a pattern's copies get other places among each other when there are more of them.)
+    let found = open.clone().filter(|(now, _)| unmoved(r, now)).min_by(nearest).or_else(|| {
+        let birth = birth_now(origins, r, origin, own)?;
+        open.filter(|(_, from)| unlike_born(birth, from).is_some_and(|d| d < 1e-6)).min_by(nearest)
+    });
+    if let Some((now, from)) = found {
+        let twins = origins.twins(r.body, r.edge, from);
+        return Some(Found { sub: TopoRef { origin: Some(Box::new(from.clone())), twins, ..now.clone() }, borrowed: false });
     }
-    let (there, _) = subs.into_iter().find(|(now, _)| unmoved(r, now))?;
+    let (there, _) = subs.into_iter().find(|(now, _)| free(now.index) && unmoved(r, now))?;
     Some(Found { sub: TopoRef { index: there.index, ..r.clone() }, borrowed: true })
+}
+
+/// The birth of `r` in the model as it is now, also when a later step took away what was born: the one most alike, while the
+/// step makes as many of its like as it did. With more or fewer their places among each other say nothing: then it's the one
+/// nearest to where `r` was (`own`: those there are now), but with fewer not one so far off that it was another of them.
+fn birth_now<'a>(
+    origins: &'a Origins,
+    r: &TopoRef,
+    origin: &'a Origin,
+    own: impl Iterator<Item = (&'a TopoRef, &'a Origin)>,
+) -> Option<&'a Origin> {
+    let births = || origins.births(r.body, r.edge, origin).map(|b| b.origin.as_ref());
+    let count = births().count();
+    let Some(twins) = r.twins.filter(|t| t.count as usize != count) else {
+        let unlike = |o: &Origin| unlike_born(origin, o).unwrap_or(f64::INFINITY);
+        return births().min_by(|a, b| unlike(a).total_cmp(&unlike(b)));
+    };
+    let off = |now: &TopoRef| DVec3::from(r.center).distance(DVec3::from(now.center));
+    let (now, from) = own.min_by(|a, b| off(a.0).total_cmp(&off(b.0)))?;
+    (count > twins.count as usize || off(now) < twins.gap / 2.0).then_some(from)
 }
 
 /// The face or edge that `r` was recorded for, in the body as it is now. `turned`: also when it looks another way than it
 /// did, as it does once its body is turned.
 fn find(s: &Session, r: &TopoRef, turned: bool) -> Option<TopoRef> {
+    find_free(s, r, turned, |_| true)
+}
+
+/// [`find`] among those that are `free`, when its origin is known.
+fn find_free(s: &Session, r: &TopoRef, turned: bool, free: impl Fn(u32) -> bool) -> Option<TopoRef> {
     let body = s.doc.body(r.body)?;
     if let Some(origin) = r.origin.as_deref().filter(|o| o.usable())
         && let Some(subs) = s.live.origins.looks(body, r.edge)
     {
-        return recognize(r, origin, subs.filter(|(now, _)| turned || unlike(r, now) < 10.0)).map(|f| f.sub);
+        let subs = subs.filter(|(now, _)| turned || unlike(r, now) < 10.0);
+        return recognize(&s.live.origins, r, origin, subs, free).map(|f| f.sub);
     }
     let found = find_alike(s, body, r)?;
     Some(TopoRef { origin: found.origin.or_else(|| r.origin.clone()), ..found })
+}
+
+/// Each of `refs` as it is now, but none that another one is: the one that changed least has it then, and the other is gone.
+/// (The edges of sketch links stay as they are.)
+fn find_each(s: &Session, refs: &[TopoRef]) -> Vec<Option<TopoRef>> {
+    let mut found: Vec<Option<TopoRef>> = refs.iter().map(|r| if r.sides.is_some() { Some(r.clone()) } else { find(s, r, true) }).collect();
+    let mut order: Vec<(f64, usize)> = refs
+        .iter()
+        .zip(&found)
+        .enumerate()
+        .filter(|(_, (r, _))| r.sides.is_none())
+        .filter_map(|(i, (r, now))| Some((unlike(r, now.as_ref()?), i)))
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut taken: HashSet<(ItemId, bool, u32)> = HashSet::new();
+    for (_, i) in order {
+        let (Some(r), Some(slot)) = (refs.get(i), found.get_mut(i)) else { continue };
+        if slot.as_ref().is_some_and(|now| taken.contains(&(now.body, now.edge, now.index))) {
+            *slot = find_free(s, r, true, |n| !taken.contains(&(r.body, r.edge, n)));
+        }
+        taken.extend(slot.as_ref().map(|now| (now.body, now.edge, now.index)));
+    }
+    found
 }
 
 /// The face or edge of the body as it is now that looks most like `r`.
@@ -415,7 +485,10 @@ fn find_linked(s: &Session, r: &TopoRef) -> Option<TopoRef> {
     let alike = |e: &TopoRef| e.kind == r.kind && unlike(r, e) < 10.0;
     let between: Vec<TopoRef> = shared_by(b, &faces)?.into_iter().filter_map(|e| look(s, b, true, e)).filter(alike).collect();
     let Found { sub: edge, borrowed } = match r.origin.as_deref().filter(|o| o.usable() && s.live.origins.knows(b)) {
-        Some(origin) => recognize(r, origin, between.iter().filter_map(|e| Some((e, e.origin.as_deref()?))))?,
+        Some(origin) => {
+            let subs = between.iter().filter_map(|e| Some((e, e.origin.as_deref()?)));
+            recognize(&s.live.origins, r, origin, subs, |_| true)?
+        }
         None => {
             let e = between.into_iter().min_by(|a, b| unlike(r, a).total_cmp(&unlike(r, b)))?;
             Found { sub: TopoRef { origin: e.origin.or_else(|| r.origin.clone()), ..e }, borrowed: false }
@@ -705,7 +778,7 @@ pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> (BTreeSet<Gone>, Vec
     if e.refs.iter().all(|r| r.sides.is_some()) {
         return (gone, e.selection.clone());
     }
-    let found: Vec<Option<TopoRef>> = e.refs.iter().map(|r| if r.sides.is_some() { Some(r.clone()) } else { find(s, r, true) }).collect();
+    let found = find_each(s, &e.refs);
     let mut taken: BTreeSet<(ItemId, bool, u32)> = found.iter().flatten().map(|r| (r.body, r.edge, r.index)).collect();
     // Numbers for those that are gone: from the last one down, none twice.
     let mut unused = (0..u32::MAX).rev();

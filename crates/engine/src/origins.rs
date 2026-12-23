@@ -10,7 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glam::DVec3;
-use shapecraft_doc::{Body, Document, HistoryStep, ItemId, Origin, TopoRef};
+use shapecraft_doc::{Body, Document, HistoryStep, ItemId, Origin, TopoRef, Twins};
 use shapecraft_kernel::{EdgeCurve, Kernel, Mesh, SubShape};
 
 use crate::Session;
@@ -38,6 +38,16 @@ pub(crate) struct Origins {
     bodies: BTreeMap<ItemId, Traced>,
     /// The meshes of those with too many to trace.
     skipped: BTreeMap<ItemId, Arc<Mesh>>,
+    /// What each step made, by its number, also what later steps took away.
+    births: BTreeMap<u32, Arc<[Born]>>,
+}
+
+/// A face or edge when its step made it.
+pub(crate) struct Born {
+    body: ItemId,
+    edge: bool,
+    center: DVec3,
+    pub origin: Arc<Origin>,
 }
 
 /// A body's faces and edges, by number.
@@ -167,6 +177,24 @@ impl Origins {
         self.bodies.get(&body)?.look(edge, index)
     }
 
+    /// The faces or edges that `origin`'s step made and that could be the one with this origin: those of `body`, if it made
+    /// any there (they are placed among each other).
+    pub fn births<'a>(&'a self, body: ItemId, edge: bool, origin: &'a Origin) -> impl Iterator<Item = &'a Born> {
+        let made = self.births.get(&origin.step).map_or(&[][..], |b| b);
+        let own = made.iter().any(|b| b.body == body && b.edge == edge);
+        made.iter().filter(move |b| b.edge == edge && (!own || b.body == body) && unlike_born(origin, &b.origin).is_some())
+    }
+
+    /// The others that could be taken for the one with this origin.
+    pub fn twins(&self, body: ItemId, edge: bool, origin: &Origin) -> Option<Twins> {
+        let births: Vec<&Born> = self.births(body, edge, origin).collect();
+        let own = births.iter().position(|b| *b.origin == *origin)?;
+        let center = births.get(own)?.center;
+        let others = births.iter().enumerate().filter(|(i, _)| *i != own);
+        let gap = others.map(|(_, b)| b.center.distance(center)).min_by(f64::total_cmp).unwrap_or(0.0);
+        Some(Twins { count: u32::try_from(births.len()).ok()?, gap })
+    }
+
     fn traced(&self, body: &Body) -> Option<&Traced> {
         self.bodies.get(&body.id).filter(|t| Arc::ptr_eq(&t.mesh, &body.mesh))
     }
@@ -179,13 +207,20 @@ impl Origins {
             Some(same) => Some(same.clone()),
             None => self.trace(kernel, b, number, &prints, &standing),
         };
-        let mut after = Origins::default();
+        let mut after = Origins { births: self.births.clone(), ..Origins::default() };
         for b in bodies {
             match trace(b) {
                 Some(traced) => _ = after.bodies.insert(b.id, traced),
                 None => _ = after.skipped.insert(b.id, b.mesh.clone()),
             }
         }
+        let born = |body: ItemId, edge: bool, s: &Sub| Born { body, edge, center: s.form.look.center.into(), origin: s.origin.clone() };
+        let made = after.bodies.iter().flat_map(|(id, t)| {
+            let subs = t.faces.iter().map(|s| (false, s)).chain(t.edges.iter().map(|s| (true, s)));
+            subs.filter(|(_, s)| s.origin.step == number).map(|(edge, s)| born(*id, edge, s))
+        });
+        let made: Arc<[Born]> = made.collect();
+        after.births.insert(number, made);
         after
     }
 

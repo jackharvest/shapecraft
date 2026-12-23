@@ -2302,3 +2302,227 @@ fn a_sketch_on_a_lost_face_stays_and_is_marked() {
         assert_volume(&mut s, volume);
     }
 }
+
+/// Where the picks of the step that rounds edges are, and whether it's marked.
+fn rounds(s: &Session) -> (Vec<[f64; 3]>, (Option<&str>, Option<&str>)) {
+    let step = s.doc.history.iter().position(|h| h.kind == "fillet").unwrap();
+    (s.doc.history[step].entries[0].refs.iter().filter(|r| r.edge).map(|r| r.center).collect(), state(s, step))
+}
+
+fn near(a: &[[f64; 3]], b: &[[f64; 3]]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| DVec3::from(*a).distance(DVec3::from(*b)) < 1e-6)
+}
+
+fn fillet_on(s: &mut Session, at: &[[f64; 3]], radius: f64) {
+    let edges: Vec<u32> = at.iter().map(|at| edge_at(s, *at)).collect();
+    let body = s.doc.bodies[0].id.0;
+    run(s, &("fillet", json!({"body": body, "edges": edges, "radius": radius})));
+}
+
+/// A step of 60 x 20 and 30 x 40, 10 thick, whose corners at (60, 20) and (30, 40) look the same way, and a box (step 2,
+/// suppressed) that cuts the first one away.
+fn stepped() -> Session {
+    let mut s = built(&[("sketch", json!({"plane": "xy"}))]);
+    draw(&mut s, &[[0.0, 0.0], [60.0, 0.0], [60.0, 20.0], [30.0, 20.0], [30.0, 40.0], [0.0, 40.0], [0.0, 0.0]]);
+    run(&mut s, &("exit_sketching", json!({})));
+    let id = sketch_id(&s);
+    run(&mut s, &("extrude", json!({"sketch": id, "distance": 10})));
+    let notch = json!({"kind": "box", "at": [60, 20, -10], "length": 20, "width": 20, "height": 40, "result": "subtract"});
+    run(&mut s, &("primitive", notch));
+    run(&mut s, &out(2));
+    s
+}
+
+#[test]
+fn a_fillet_on_a_corner_cut_away_comes_back_to_it() {
+    const CUT: [f64; 3] = [60.0, 20.0, 5.0];
+    const OTHER: [f64; 3] = [30.0, 40.0, 5.0];
+    let mut s = stepped();
+    fillet_on(&mut s, &[CUT], 2.0);
+    run(&mut s, &back(2));
+    assert_eq!(rounds(&s).1, FAILED);
+    run(&mut s, &out(2));
+    assert!(near(&rounds(&s).0, &[CUT]) && rounds(&s).1 == FINE, "{:?}", rounds(&s));
+
+    let mut s = stepped();
+    fillet_on(&mut s, &[CUT, OTHER], 2.0);
+    let whole = super::volume(&mut s);
+    run(&mut s, &back(2));
+    assert_eq!(rounds(&s).1, MARKED);
+    run(&mut s, &out(2));
+    assert!(near(&rounds(&s).0, &[CUT, OTHER]) && rounds(&s).1 == FINE, "{:?}", rounds(&s));
+    assert!((super::volume(&mut s) - whole).abs() < 1e-6);
+}
+
+#[test]
+fn a_pocket_s_fillet_goes_and_comes_back_with_it() {
+    const A: [f64; 3] = [-2.0, 2.5, 4.0];
+    const B: [f64; 3] = [-8.0, -3.5, 4.0];
+    for (picks, gone) in [(vec![A], FAILED), (vec![B], FINE), (vec![A, B], MARKED), (vec![B, A], MARKED)] {
+        let mut s = pocket_sketch(&PART_B);
+        run(&mut s, &("exit_sketching", json!({})));
+        let regions = [area(&s, PART_A_SIZE), area(&s, 7.5)];
+        let sketch = sketch_id(&s);
+        run(&mut s, &("extrude", json!({"sketch": sketch, "regions": regions, "distance": -2, "result": "subtract"})));
+        fillet_on(&mut s, &picks, 0.5);
+        let whole = super::volume(&mut s);
+        for _ in 0..2 {
+            run(&mut s, &out(1));
+            // (The sketch's origin is the middle of the face, which moves when the hole goes.)
+            let step = s.doc.history.iter().find(|h| h.kind == "fillet").unwrap();
+            let used: Vec<_> = step.entries[0].refs.iter().map(|r| r.center).collect();
+            assert_eq!(rounds(&s).1, gone, "{picks:?} without the hole: {used:?}");
+            run(&mut s, &back(1));
+            assert!(near(&rounds(&s).0, &picks) && rounds(&s).1 == FINE, "{picks:?}: {:?}", rounds(&s));
+            assert!((super::volume(&mut s) - whole).abs() < 1e-6, "{picks:?}");
+        }
+    }
+}
+
+#[test]
+fn a_fillet_stays_when_its_area_leaves_the_extrude_and_comes_back() {
+    const FIRST: [f64; 3] = [30.0, 20.0, 5.0];
+    const SECOND: [f64; 3] = [60.0, 50.0, 5.0];
+    for (picks, gone) in [(vec![SECOND], FAILED), (vec![FIRST], FINE), (vec![FIRST, SECOND], MARKED), (vec![SECOND, FIRST], MARKED)] {
+        let mut s = built(&[
+            ("primitive", json!({"kind": "box", "at": [0, 0, 0], "length": 200, "width": 200, "height": 10})),
+            ("sketch", json!({"plane": "xy"})),
+        ]);
+        for [x, y, u, v] in [[0.0, 0.0, 30.0, 20.0], [50.0, 40.0, 60.0, 50.0]] {
+            draw(&mut s, &[[x, y], [u, y], [u, v], [x, v], [x, y]]);
+        }
+        run(&mut s, &("exit_sketching", json!({})));
+        let id = sketch_id(&s);
+        run(&mut s, &("extrude", json!({"sketch": id, "regions": [0, 1], "distance": 10, "result": "subtract"})));
+        fillet_on(&mut s, &picks, 2.0);
+        let whole = super::volume(&mut s);
+        for _ in 0..2 {
+            run(&mut s, &edit(2, json!({"regions": [0]})));
+            assert_eq!(rounds(&s).1, gone, "{picks:?}: {:?}", rounds(&s));
+            run(&mut s, &edit(2, json!({"regions": [0, 1]})));
+            assert!(near(&rounds(&s).0, &picks) && rounds(&s).1 == FINE, "{picks:?}: {:?}", rounds(&s));
+            assert!((super::volume(&mut s) - whole).abs() < 1e-6, "{picks:?}");
+        }
+    }
+}
+
+/// Both halves of an edge that a notch parted, picked for a fillet: without the notch they're one edge, and with it two again.
+#[test]
+fn halves_of_an_edge_find_their_own_half_again() {
+    let notch = json!({"kind": "box", "at": [0, 100, 10], "length": 30, "width": 30, "height": 20, "result": "subtract"});
+    let mut s = built(&[("primitive", board()), ("primitive", notch)]);
+    let halves = [[-107.5, 100.0, 20.0], [107.5, 100.0, 20.0]];
+    fillet_on(&mut s, &halves, 2.0);
+    run(&mut s, &out(1));
+    assert_eq!(rounds(&s).1.0, None);
+    run(&mut s, &back(1));
+    let mut now = rounds(&s).0;
+    now.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    assert!(near(&now, &halves) && rounds(&s).1 == FINE, "{:?}", rounds(&s));
+}
+
+/// A closed 8 x 8 shape of one's own stays an area when what was projected into it goes; what's made on it then says so
+/// when that is back.
+#[test]
+fn own_shapes_stay_areas_without_the_lost_lines() {
+    let own =
+        |s: &Session| s.doc.sketches[0].regions().iter().filter(|r| (r.area - 64.0).abs() < 1e-6).map(|r| r.index).collect::<Vec<_>>();
+    // The hole's four edges in a square around it, or one of them where it parts the square in two.
+    for divided in [false, true] {
+        let mut s = built(&[
+            ("primitive", json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 16, "height": 5})),
+            ("primitive", cut([5.0, 0.0], 5.0, 5.0)),
+        ]);
+        let top = super::face_facing(&s, DVec3::Z);
+        run(&mut s, &("sketch", json!({"body": 1, "face": top})));
+        let mid = if divided { 2.5 } else { 5.0 };
+        draw(&mut s, &[[mid - 4.0, -4.0], [mid + 4.0, -4.0], [mid + 4.0, 4.0], [mid - 4.0, 4.0], [mid - 4.0, -4.0]]);
+        let sides: &[[f64; 3]] = &[[2.5, 0.0, 5.0], [7.5, 0.0, 5.0], [5.0, 2.5, 5.0], [5.0, -2.5, 5.0]];
+        let edges: Vec<Value> =
+            sides[..if divided { 1 } else { 4 }].iter().map(|at| json!({"body": 1, "edge": edge_at(&s, *at)})).collect();
+        run(&mut s, &("project", json!({"edges": edges})));
+        if divided {
+            draw(&mut s, &[[2.5, 2.5], [2.5, 4.0]]);
+            draw(&mut s, &[[2.5, -2.5], [2.5, -4.0]]);
+        }
+        run(&mut s, &("exit_sketching", json!({})));
+        assert!(own(&s).is_empty());
+        run(&mut s, &out(1));
+        let [region] = own(&s)[..] else { panic!("divided {divided}: {:?}", own(&s)) };
+        assert!(region as usize >= 1 << 31, "a number that no other area has once the lines are back");
+        let sketch = sketch_id(&s);
+        run(&mut s, &("extrude", json!({"sketch": sketch, "region": region, "distance": -2, "result": "subtract"})));
+        assert_volume(&mut s, 20.0 * 16.0 * 5.0 - 128.0);
+        run(&mut s, &back(1));
+        assert!(state(&s, 3).0.is_some(), "divided {divided}: {:?}", state(&s, 3));
+        run(&mut s, &out(1));
+        assert_eq!(state(&s, 3), FINE);
+        assert_volume(&mut s, 20.0 * 16.0 * 5.0 - 128.0);
+    }
+}
+
+/// An own line drawn over the one projected later has the same ends: deleting it is no matter of the other one.
+#[test]
+fn deleting_an_own_line_like_the_lost_one_keeps_that_lost() {
+    for first in [false, true] {
+        let mut s = built(&[
+            ("primitive", json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 16, "height": 5})),
+            ("primitive", cut([5.0, 0.0], 5.0, 5.0)),
+        ]);
+        let top = super::face_facing(&s, DVec3::Z);
+        run(&mut s, &("sketch", json!({"body": 1, "face": top})));
+        let edge = edge_at(&s, [2.5, 0.0, 5.0]);
+        run(&mut s, &("project", json!({"edges": [{"body": 1, "edge": edge}]})));
+        let shapecraft_doc::SketchEntity::Line { a, b } = s.doc.sketches[0].entities[0] else { panic!("a line") };
+        run(&mut s, &("undo", json!({})));
+        run(&mut s, &("line", json!({"a": a.to_array(), "b": b.to_array()})));
+        run(&mut s, &("project", json!({"edges": [{"body": 1, "edge": edge}]})));
+        assert_eq!(s.doc.sketches[0].entities.len(), 2);
+        let remove = |s: &mut Session| {
+            s.selection = vec![Pick::SketchEntity { sketch: s.doc.sketches[0].id, entity: 0 }];
+            run(s, &("delete", json!({})));
+        };
+        if first {
+            remove(&mut s);
+        }
+        run(&mut s, &("exit_sketching", json!({})));
+        run(&mut s, &out(1));
+        if !first {
+            assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![1]));
+            run(&mut s, &("edit_sketch_step", json!({"step": 2})));
+            remove(&mut s);
+            run(&mut s, &("exit_sketching", json!({})));
+        }
+        assert_eq!((state(&s, 2), lost(&s)), (LINE_LOST, vec![0]), "deleted first: {first}");
+    }
+}
+
+/// Two squares, each parted by an edge projected from a hole of its own: the area of one isn't taken for that of the other.
+#[test]
+fn an_area_without_a_lost_line_isnt_taken_for_another_one() {
+    let mut s = built(&[("primitive", board()), ("primitive", cut([-80.0, 0.0], 30.0, 30.0)), ("primitive", cut([80.0, 0.0], 30.0, 30.0))]);
+    let top = super::face_facing(&s, DVec3::Z);
+    run(&mut s, &("sketch", json!({"body": 1, "face": top})));
+    let edges: Vec<Value> = [-65.0, 95.0].iter().map(|x| json!({"body": 1, "edge": edge_at(&s, [*x, 0.0, 20.0])})).collect();
+    run(&mut s, &("project", json!({"edges": edges})));
+    for x in [-65.0, 95.0] {
+        draw(&mut s, &[[x - 20.0, -15.0], [x + 20.0, -15.0], [x + 20.0, 15.0], [x - 20.0, 15.0], [x - 20.0, -15.0]]);
+    }
+    run(&mut s, &("exit_sketching", json!({})));
+    run(&mut s, &out(1));
+    let [region] = s.doc.sketches[0].regions().iter().filter(|r| (r.area - 1200.0).abs() < 1e-6).map(|r| r.index).collect::<Vec<_>>()[..]
+    else {
+        panic!("one whole square")
+    };
+    let sketch = sketch_id(&s);
+    run(&mut s, &("extrude", json!({"sketch": sketch, "region": region, "distance": -2, "result": "subtract"})));
+    assert_eq!(state(&s, 4), FINE);
+    run(&mut s, &out(2));
+    assert!(state(&s, 4).0.is_some(), "both squares are whole");
+    run(&mut s, &back(1));
+    assert!(state(&s, 4).0.is_some(), "only the other square is whole");
+    run(&mut s, &back(2));
+    assert!(state(&s, 4).0.is_some(), "no square is whole");
+    run(&mut s, &out(1));
+    assert_eq!(state(&s, 4), FINE);
+}
