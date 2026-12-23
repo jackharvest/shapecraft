@@ -96,6 +96,8 @@ pub struct Session {
     pub(crate) looped_links: BTreeSet<(ItemId, u32)>,
     /// A replay without any sketch links: curves go where they were drawn.
     pub(crate) links_off: bool,
+    /// Where the faces and edges of the bodies as they are come from, during a replay.
+    pub(crate) origins: origins::Origins,
 }
 
 #[derive(Clone)]
@@ -148,6 +150,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            origins: origins::Origins::default(),
         }
     }
 
@@ -203,6 +206,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            origins: origins::Origins::default(),
         }
     }
 
@@ -240,6 +244,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            origins: origins::Origins::default(),
         }
     }
 
@@ -270,11 +275,18 @@ impl Session {
     /// With `SHAPECRAFT_STRICT_PARAMS=1` (the task benchmark sets it) a parameter the command never reads is an
     /// error rather than quietly ignored, so a missing option can't pass for a working one.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Outcome> {
+        if !self.replaying && history::REBUILDS.contains(&id) {
+            return self.with_origins(|s| s.run_command(id, params));
+        }
         if let Some((sketch, step)) = self.other_sketch(id, params)
-            && let Some(done) = self.execute_in_sketch(sketch, step, id, params)
+            && let Some(done) = self.with_origins(|s| s.execute_in_sketch(sketch, step, id, params).transpose()).transpose()
         {
             return done;
         }
+        self.run_command(id, params)
+    }
+
+    fn run_command(&mut self, id: &str, params: &Value) -> Result<Outcome> {
         let spec = cmd::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         if !(spec.enabled)(self) {
             return Err(EngineError::NotAvailable(format!("{} isn't available right now", spec.label)));
@@ -482,6 +494,9 @@ impl Session {
     /// not the document, history, selection or the active sketch. Used for live previews while dragging.
     pub fn preview(&mut self, id: &str, params: &Value) -> Result<Document> {
         let spec = cmd::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+        if history::REBUILDS.contains(&id) {
+            self.fill_origins();
+        }
         let saved = (self.doc.clone(), self.selection.clone(), self.active_sketch);
         let vars = self.doc.variables.clone();
         let p = Params::with_variables(params, &vars);

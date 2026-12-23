@@ -10,6 +10,8 @@ use std::hash::{Hash, Hasher};
 use serde_json::{Map, Value};
 use shapecraft_doc::{Body, HistoryStep, ItemId, LogEntry, Pick};
 
+use crate::origins::{self, Origins};
+use crate::refs::Gone;
 use crate::{EngineError, Result, Session};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +155,20 @@ pub(crate) const UNLOGGED: &[&str] = &[
     "import_environment",
     "rename_environment",
     "delete_environment",
+];
+
+/// Commands that rebuild the model from its steps (leaving a sketch does when it was edited in the past).
+pub(crate) const REBUILDS: &[&str] = &[
+    "edit_step",
+    "edit_sketch_step",
+    "delete_step",
+    "suppress_step",
+    "move_step",
+    "delete_group",
+    "set_breakpoint",
+    "set_variable",
+    "delete_variable",
+    "exit_sketching",
 ];
 
 /// Commands that change the document without being modeling steps.
@@ -764,7 +780,7 @@ impl Session {
         let mut doc = self.doc.clone();
         doc.bodies = bodies;
         doc.future.clear();
-        kept.push(Replayed { key, doc, active_sketch: self.active_sketch, error: None, ids: step.ids });
+        kept.push(Replayed { key, doc, active_sketch: self.active_sketch, error: None, ids: step.ids, number: step.number, origins: None });
         Some(kept)
     }
 
@@ -813,6 +829,7 @@ impl Session {
         if self.doc.history.is_empty() {
             return Err(EngineError::NotAvailable("there's no History to rebuild the bodies from".into()));
         }
+        self.fill_origins();
         self.rebuild(self.all_steps(), Strict::No)?;
         self.refresh_regions();
         self.revision += 1;
@@ -916,6 +933,8 @@ impl Session {
     }
 
     pub(crate) fn resume_history(&mut self) -> Result<()> {
+        // (What was made while the sketch was open.)
+        self.fill_origins();
         self.rebuild(self.all_steps(), Strict::No)
     }
 
@@ -931,7 +950,15 @@ impl Session {
         let root = replay_root(&self.doc);
         let mut kept: Vec<Replayed> = self.replayed.iter().take(n - 1).cloned().collect();
         let key = step_key(kept.last().map_or(root, |r| r.key), step);
-        kept.push(Replayed { key, doc: self.doc.clone(), active_sketch: self.active_sketch, error: None, ids: step.ids });
+        kept.push(Replayed {
+            key,
+            doc: self.doc.clone(),
+            active_sketch: self.active_sketch,
+            error: None,
+            ids: step.ids,
+            number: step.number,
+            origins: None,
+        });
         self.replayed = std::sync::Arc::new(kept);
     }
 
@@ -968,10 +995,13 @@ impl Session {
             fresh.doc = last.doc.clone();
             fresh.active_sketch = last.active_sketch;
         }
+        // Bodies are traced up to the last step that has something to find in them.
+        let finds = steps.iter().rposition(|h| !h.suppressed && h.entries.iter().any(|e| !e.refs.is_empty())).unwrap_or(0);
+        let mut origins = if finds >= kept.len() { trace_models(self.kernel.as_ref(), &steps, &mut kept) } else { None };
         // The highest id handed out so far: a step with no id of its own starts there.
         let mut high = fresh.doc.next_id();
         let mut names = fresh.doc.name_counters();
-        for step in &mut steps[kept.len()..] {
+        for (at, step) in steps.iter_mut().enumerate().skip(kept.len()) {
             step.error = None;
             // (Unless an item made upstream took them meanwhile: then from the next free id, as usual.)
             let own = step.first_id > 0 && fresh.doc.ids_free(step.first_id, step.ids.max(step.first_id + 1));
@@ -990,7 +1020,7 @@ impl Session {
                 }
                 #[cfg(test)]
                 STEPS_RUN.with(|n| n.set(n.get() + 1));
-                if let Err(err) = fresh.run_step(step) {
+                if let Err(err) = fresh.run_traced(step, &mut origins, at < finds) {
                     step.error = Some(err.to_string());
                 }
             }
@@ -1013,6 +1043,8 @@ impl Session {
                     active_sketch: fresh.active_sketch,
                     error: step.error.clone(),
                     ids: step.ids,
+                    number: step.number,
+                    origins: origins.clone(),
                 });
             }
         }
@@ -1064,6 +1096,26 @@ pub(crate) struct Replayed {
     active_sketch: Option<ItemId>,
     error: Option<String>,
     ids: u64,
+    /// The step's number, which the origins of what it made name.
+    number: Option<u32>,
+    /// `None`: not traced yet.
+    origins: Option<Origins>,
+}
+
+/// The origins in the last of `kept`, the models after the first of `steps`. Those not traced yet, or with other numbers,
+/// are traced now. `None` when a step has no number.
+fn trace_models(kernel: &dyn shapecraft_kernel::Kernel, steps: &[HistoryStep], kept: &mut [Replayed]) -> Option<Origins> {
+    let mut origins = Some(Origins::default());
+    let mut fits = true;
+    for (step, model) in steps.iter().zip(kept) {
+        fits &= model.number == step.number && model.origins.is_some();
+        if !fits {
+            model.origins = origins::after_step(kernel, origins.as_ref(), step, &model.doc.bodies);
+            model.number = step.number;
+        }
+        origins.clone_from(&model.origins);
+    }
+    origins
 }
 
 /// Whether the pick is a sketch or part of one.
@@ -1111,11 +1163,16 @@ fn has_links(step: &HistoryStep) -> bool {
     step.entries.iter().any(|e| e.params.get("holds").is_some())
 }
 
-/// `before` with one more step: its commands as they ran and whether it was suppressed.
+/// `before` with one more step: its commands as they ran and whether it was suppressed. Where its picks come from makes no
+/// difference to the model once they're found, so a record that gets its origin later still fits.
 fn step_key(before: u64, step: &HistoryStep) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     before.hash(&mut h);
-    serde_json::to_string(&step.entries).unwrap_or_default().hash(&mut h);
+    for e in &step.entries {
+        let refs: Vec<_> = e.refs.iter().map(crate::refs::without_origin).collect();
+        let ran = (&e.command, &e.params, &e.selection, e.active_sketch, refs);
+        serde_json::to_string(&ran).unwrap_or_default().hash(&mut h);
+    }
     step.suppressed.hash(&mut h);
     (step.first_id, step.first_counters).hash(&mut h);
     h.finish()
@@ -1166,6 +1223,7 @@ impl Session {
         fresh.doc.face_axes = self.doc.face_axes;
         fresh.doc.variables = self.doc.variables.clone();
         let mut touches = Vec::with_capacity(steps.len());
+        let mut origins = Some(Origins::default());
         let mut high = fresh.doc.next_id();
         for step in steps {
             // (Unless an item made upstream took them meanwhile: then from the next free id, as usual.)
@@ -1175,16 +1233,7 @@ impl Session {
             let before: std::collections::HashMap<ItemId, std::sync::Arc<shapecraft_kernel::Mesh>> =
                 fresh.doc.bodies.iter().map(|b| (b.id, b.mesh.clone())).collect();
             if !step.suppressed && step.error.is_none() {
-                // The steps were remapped by the replay that recorded them: only sketch links need finding again.
-                if has_links(step) {
-                    fresh.run_step(&mut step.clone()).ok()?;
-                } else {
-                    for e in &step.entries {
-                        fresh.selection = e.selection.clone();
-                        fresh.active_sketch = e.active_sketch;
-                        fresh.execute(&e.command, &e.params).ok()?;
-                    }
-                }
+                fresh.run_traced(&mut step.clone(), &mut origins, true).ok()?;
             }
             fresh.doc.reserve_ids(step.ids);
             high = high.max(fresh.doc.next_id());
@@ -1266,6 +1315,15 @@ impl Session {
         Some(self.replayed[index - 1].doc.clone())
     }
 
+    /// Runs the next step of a rebuild, whose picks are found by the `origins` of the bodies before it (`None`: not
+    /// traced), which are then those after it, if it's to be traced.
+    fn run_traced(&mut self, step: &mut HistoryStep, origins: &mut Option<Origins>, trace: bool) -> Result<()> {
+        self.origins = origins.clone().unwrap_or_default();
+        let ran = self.run_step(step);
+        *origins = if trace { origins::after_step(self.kernel.as_ref(), origins.as_ref(), step, &self.doc.bodies) } else { None };
+        ran
+    }
+
     /// Runs a replayed step's commands; a step that fails leaves the model as it was. A step with sketch links runs once
     /// more without any before it counts as failed.
     fn run_step(&mut self, step: &mut HistoryStep) -> Result<()> {
@@ -1290,9 +1348,18 @@ impl Session {
         for e in &mut step.entries {
             // Faces and edges are numbered afresh by every change upstream: point the step at the ones that
             // look like what it picked, and remember them as they are now.
-            self.aim(e);
+            let gone = self.aim(e);
             self.selection = e.selection.clone();
             self.active_sketch = e.active_sketch;
+            if !gone.is_empty() {
+                if QUIET.contains(&e.command.as_str()) {
+                    continue;
+                }
+                // (A sketch runs on the plane it kept.)
+                if e.command != "sketch" {
+                    return Err(EngineError::NotAvailable(crate::refs::GONE.into()));
+                }
+            }
             if in_sketch {
                 self.run_letting_go(e)?;
             } else {
@@ -1325,12 +1392,15 @@ impl Session {
     }
 
     /// Points a command about to be replayed at its faces and edges as they are now, and takes note of its sketch links.
-    fn aim(&mut self, e: &mut LogEntry) {
+    /// Returns those it used that are gone.
+    fn aim(&mut self, e: &mut LogEntry) -> BTreeSet<Gone> {
+        let gone = crate::refs::remap_picks(self, e);
         self.lost_links = crate::refs::remap(self, e);
         self.looped_links = crate::refs::looped(&e.refs);
         if e.command == "project" {
             crate::cmd::follow_projected(self, e);
         }
+        gone
     }
 
     /// The bodies as they are at the open sketch's own step: while it's edited in the past, `doc.bodies` are the ones
@@ -1384,6 +1454,22 @@ impl Session {
         take
     }
 
+    /// Records the origins that the steps up to the one at `last` lack, from the models kept after each step; `false`
+    /// when those aren't kept for this history as it is.
+    pub(crate) fn trace_kept(&mut self, last: usize) -> bool {
+        if self.models_fitting(&self.replayed) < last {
+            return false;
+        }
+        let models = &mut std::sync::Arc::make_mut(&mut self.replayed)[..last];
+        trace_models(self.kernel.as_ref(), &self.doc.history, models);
+        for (step, before) in self.doc.history.iter_mut().skip(1).zip(models) {
+            if let Some(origins) = before.origins.as_ref().filter(|_| !step.suppressed && step.error.is_none()) {
+                origins::fill_step(step, origins, &before.doc.bodies);
+            }
+        }
+        true
+    }
+
     /// How many of `kept`, from the first, are the models after this history's steps (their keys match).
     fn models_fitting(&self, kept: &[Replayed]) -> usize {
         let mut key = replay_root(&self.doc);
@@ -1433,6 +1519,7 @@ impl Session {
         let before = &self.replayed[index - 1].doc;
         let mut fork = self.fork();
         fork.doc = before.clone();
+        fork.origins = self.replayed[index - 1].origins.clone().unwrap_or_default();
         fork.run_step(&mut step).ok()?;
         Some(fork.doc.bodies.iter().filter(|b| !before.bodies.iter().any(|o| o.id == b.id)).map(|b| b.mesh.clone()).collect())
     }

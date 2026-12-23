@@ -2,8 +2,6 @@
 //! afresh after every change, so they are traced through a rebuild: after each step, every face and edge of the bodies
 //! it changed is matched with the one it was before, whose origin it takes. One that wasn't there before is the step's own.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the rebuild doesn't trace its steps yet"))]
-
 use std::cell::LazyCell;
 use std::collections::hash_map::{DefaultHasher, Entry};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -11,10 +9,11 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use glam::DVec3;
-use shapecraft_doc::{Body, Document, ItemId, Origin, TopoRef};
+use shapecraft_doc::{Body, Document, HistoryStep, ItemId, Origin, TopoRef};
 use shapecraft_kernel::{EdgeCurve, Kernel, Mesh, SubShape};
 
-use crate::refs::{look_in, rel_in};
+use crate::refs::{look_in, record_origins, rel_in};
+use crate::{Result, Session};
 
 /// The most faces, and the most edges, of a body that is traced.
 const MAX_TRACED: u32 = 5000;
@@ -115,10 +114,27 @@ impl Extent {
 impl Origins {
     /// `None` when `body` isn't traced as it is now (its mesh isn't the one traced).
     pub fn of(&self, body: &Body, edge: bool, index: u32) -> Option<&Origin> {
-        let traced = self.traced(body)?;
-        let subs = if edge { &traced.edges } else { &traced.faces };
-        let at = subs.binary_search_by_key(&index, |s| s.form.look.index).ok()?;
-        subs.get(at).map(|s| s.origin.as_ref()).filter(|o| o.usable())
+        self.sub(body, edge, index).map(|s| s.origin.as_ref()).filter(|o| o.usable())
+    }
+
+    /// How a face or edge looks now, with its origin; `None` as for [`Origins::of`].
+    pub fn look(&self, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
+        let look = self.sub(body, edge, index)?.form.look.clone();
+        Some(TopoRef { origin: self.of(body, edge, index).cloned().map(Box::new), ..look })
+    }
+
+    /// Every face or edge of `body` as it looks now, with its origin.
+    pub fn looks<'a>(&'a self, body: &Body, edge: bool) -> Option<impl Iterator<Item = (&'a TopoRef, &'a Origin)> + Clone> {
+        Some(self.subs(body, edge)?.iter().map(|s| (&s.form.look, s.origin.as_ref())))
+    }
+
+    fn subs(&self, body: &Body, edge: bool) -> Option<&[Sub]> {
+        self.traced(body).map(|t| if edge { &*t.edges } else { &*t.faces })
+    }
+
+    fn sub(&self, body: &Body, edge: bool, index: u32) -> Option<&Sub> {
+        let subs = self.subs(body, edge)?;
+        subs.get(subs.binary_search_by_key(&index, |s| s.form.look.index).ok()?)
     }
 
     pub fn knows(&self, body: &Body) -> bool {
@@ -630,8 +646,13 @@ pub(crate) fn unlike_born(a: &Origin, b: &Origin) -> Option<f64> {
     (own >= NEAR).then(|| 5.0 * (3.0 - own - sides) + kind + DVec3::from(a.rel).distance(DVec3::from(b.rel)))
 }
 
-/// Gives every step without a number one that no step and no record names.
+/// Gives every step without a number one that no step and no record names. 0 is none, and so is one that an earlier step
+/// has too: only a damaged file holds those.
 pub(crate) fn number_steps(doc: &mut Document) {
+    let mut seen = BTreeSet::from([0]);
+    for step in doc.history.iter_mut().chain(&mut doc.future) {
+        step.number = step.number.filter(|n| seen.insert(*n));
+    }
     let steps = || doc.history.iter().chain(&doc.future);
     let refs = steps().flat_map(|h| &h.entries).flat_map(|e| &e.refs);
     let origins = refs.flat_map(|r| std::iter::once(r).chain(r.sides.iter().flat_map(|s| &s.faces))).filter_map(|r| r.origin.as_ref());
@@ -641,5 +662,60 @@ pub(crate) fn number_steps(doc: &mut Document) {
     let mut free = (last.saturating_add(1)..=u32::MAX).chain(1..last).filter(|n| !named.contains(n));
     for step in doc.history.iter_mut().chain(&mut doc.future).filter(|h| h.number.is_none()) {
         step.number = free.next();
+    }
+}
+
+/// Origins after `step` turned the bodies traced in `before` into `bodies`. `None` when there's no telling: the bodies
+/// before it weren't traced, or it has no number yet.
+pub(crate) fn after_step(kernel: &dyn Kernel, before: Option<&Origins>, step: &HistoryStep, bodies: &[Body]) -> Option<Origins> {
+    Some(before?.after(kernel, bodies, step.number.filter(|n| *n > 0)?))
+}
+
+/// How many of a step's commands picked in the model just before it: only those of a sketch leave the bodies alone.
+fn recorded(step: &HistoryStep) -> usize {
+    if step.sketch.is_some() { step.entries.len() } else { 1 }
+}
+
+fn lacks_origin(r: &TopoRef) -> bool {
+    !r.origin.as_ref().is_some_and(|o| o.usable()) || r.sides.iter().flat_map(|s| &s.faces).any(lacks_origin)
+}
+
+impl Session {
+    /// Runs a command that rebuilds the model, with every origin filled in. One that's refused leaves the History as it was.
+    pub(crate) fn with_origins<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let was = (self.doc.history.clone(), self.doc.future.clone(), self.replayed.clone());
+        self.fill_origins();
+        let done = run(self);
+        if done.is_err() {
+            (self.doc.history, self.doc.future, self.replayed) = was;
+        }
+        done
+    }
+
+    /// Numbers the steps and records the origin of every pick that has none, before a change that rebuilds the model:
+    /// after it, what a pick was may be gone. A step that is suppressed or failed gets its origins when it runs again.
+    pub(crate) fn fill_origins(&mut self) {
+        number_steps(&mut self.doc);
+        let lacks = |h: &HistoryStep| {
+            !h.suppressed && h.error.is_none() && h.entries.iter().take(recorded(h)).flat_map(|e| &e.refs).any(lacks_origin)
+        };
+        let Some(last) = self.doc.history.iter().rposition(lacks) else { return };
+        if self.trace_kept(last) {
+            return;
+        }
+        // No models to read them from: the steps run once more as they are, and each finds its own.
+        let mut fork = self.fork();
+        if fork.replay(self.doc.history.clone()).is_ok() {
+            self.doc.history = std::mem::take(&mut fork.doc.history);
+            self.replayed = fork.replayed;
+        }
+    }
+}
+
+/// Records the origins that `step` lacks, from the model just before it.
+pub(crate) fn fill_step(step: &mut HistoryStep, origins: &Origins, bodies: &[Body]) {
+    let recorded = recorded(step);
+    for r in step.entries.iter_mut().take(recorded).flat_map(|e| &mut e.refs) {
+        record_origins(r, origins, bodies);
     }
 }
