@@ -4750,6 +4750,24 @@ int sk_solids(const SkShape* s, SkShape*** out, size_t* count) {
   });
 }
 
+// The edges of a shape with the given indices, each on its own and in that order (the shape is walked once for all).
+int sk_edges(const SkShape* s, const uint32_t* ids, size_t n, SkShape*** out, size_t* count) {
+  return guard([&] {
+    *out = nullptr;
+    *count = 0;
+    if (n == 0) return 0;
+    TopTools_IndexedMapOfShape map;
+    TopExp::MapShapes(s->shape, TopAbs_EDGE, map);
+    for (size_t i = 0; i < n; ++i)
+      if (ids[i] >= uint32_t(map.Extent())) return fail("no such edge");
+    auto arr = new SkShape*[n];
+    for (size_t i = 0; i < n; ++i) arr[i] = new SkShape{map(int(ids[i]) + 1)};
+    *out = arr;
+    *count = n;
+    return 0;
+  });
+}
+
 // Cuts a solid with the plane through (ox, oy, oz) with normal (nx, ny, nz); returns the pieces.
 int sk_split_plane(const SkShape* s, double ox, double oy, double oz, double nx, double ny, double nz, SkShape*** out, size_t* count) {
   return guard([&] {

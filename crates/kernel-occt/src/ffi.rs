@@ -197,6 +197,7 @@ unsafe extern "C" {
         round: i32,
         out: *mut *mut SkShape,
     ) -> i32;
+    pub fn sk_edges(s: *const SkShape, ids: *const u32, n: usize, out: *mut *mut *mut SkShape, count: *mut usize) -> i32;
     pub fn sk_solids(s: *const SkShape, out: *mut *mut *mut SkShape, count: *mut usize) -> i32;
     pub fn sk_face_shape(s: *const SkShape, face: u32, out: *mut *mut SkShape) -> i32;
     pub fn sk_imprint(

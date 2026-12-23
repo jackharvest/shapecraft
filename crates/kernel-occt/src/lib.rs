@@ -1015,6 +1015,22 @@ impl Kernel for OcctKernel {
         })
     }
 
+    fn edge_curves(&self, shape: &Shape, edges: &[u32]) -> Vec<Result<EdgeCurve>> {
+        // Finding an edge by its index walks the whole shape, so they are all taken out in one walk.
+        let alone = || {
+            let s = raw(shape)?;
+            let (mut arr, mut n) = (ptr::null_mut(), 0usize);
+            // SAFETY: shape alive, `edges` outlives the call, out-pointers valid for the call.
+            check("edges", unsafe { ffi::sk_edges(s, edges.as_ptr(), edges.len(), &mut arr, &mut n) })?;
+            take_shapes(arr, n)
+        };
+        match alone() {
+            Ok(alone) => alone.iter().map(|e| self.edge_curve(e, 0)).collect(),
+            // One of them isn't there: asked for one by one, only that one is an error.
+            Err(_) => edges.iter().map(|e| self.edge_curve(shape, *e)).collect(),
+        }
+    }
+
     fn face_edges(&self, shape: &Shape, face: u32) -> Result<Vec<u32>> {
         let s = raw(shape)?;
         let (mut arr, mut n) = (ptr::null_mut(), 0usize);

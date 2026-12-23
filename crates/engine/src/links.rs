@@ -54,13 +54,19 @@ fn edges_of(s: &Session, b: &Body, plane: &SketchPlane, near: Option<(DVec3, f64
         let grow = (hi - lo).length() + reach;
         p.cmpge(lo - grow).all() && p.cmple(hi + grow).all()
     };
-    b.mesh
+    let edges: Vec<u32> = b
+        .mesh
         .edges
         .iter()
         .zip(&b.mesh.edge_ids)
         .filter(|(line, _)| !line.is_empty() && plane.contains_mesh_edge(line) != far && near.is_none_or(|n| close(line, n)))
-        .filter_map(|(_, &edge)| {
-            let curve = edge_entity(plane, s.kernel.edge_curve(&b.shape, edge).ok()?).filter(|e| !far || sound(e))?;
+        .map(|(_, e)| *e)
+        .collect();
+    edges
+        .iter()
+        .zip(s.kernel.edge_curves(&b.shape, &edges))
+        .filter_map(|(&edge, curve)| {
+            let curve = edge_entity(plane, curve.ok()?).filter(|e| !far || sound(e))?;
             Some(BodyEdgeOn { body: b.id, edge, curve })
         })
         .collect()
@@ -89,8 +95,9 @@ pub fn crossings_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<Cr
         if !cut(&b.mesh.positions) {
             continue;
         }
-        for (_, &edge) in b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, _)| cut(line)) {
-            let Ok(curve) = s.kernel.edge_curve(&b.shape, edge) else { continue };
+        let edges: Vec<u32> = b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, _)| cut(line)).map(|(_, e)| *e).collect();
+        for (&edge, curve) in edges.iter().zip(s.kernel.edge_curves(&b.shape, &edges)) {
+            let Ok(curve) = curve else { continue };
             out.extend(crossings_of(&curve, plane).into_iter().map(|at| CrossingOn { body: b.id, edge, at }));
         }
     }
