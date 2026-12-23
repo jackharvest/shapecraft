@@ -1686,6 +1686,8 @@ pub struct RotateAxisTool {
     pub picking_turned: bool,
     /// The field of the opened step being edited: clicks pick for it, on the model from before the step.
     pub editing: Option<TurnField>,
+    /// The opened step's faces and edges that the model has lost: they stay in the step until let go.
+    pub gone: Vec<Pick>,
 }
 
 /// A field of a Rotate Around Axis step that is picked on the canvas.
@@ -1800,6 +1802,7 @@ impl RotateAxisTool {
             step: None,
             picking_turned: false,
             editing: None,
+            gone: Vec::new(),
         }
     }
 
@@ -1830,8 +1833,8 @@ impl RotateAxisTool {
     /// The faces that turn, by body, the bodies in the order first picked.
     pub fn faces(&self) -> Vec<(ItemId, Vec<u32>)> {
         let mut out: Vec<(ItemId, Vec<u32>)> = Vec::new();
-        for (p, _) in &self.picks {
-            if let Pick::Face { body, face } = *p {
+        for p in self.with_gone() {
+            if let Pick::Face { body, face } = p {
                 match out.iter_mut().find(|(b, _)| *b == body) {
                     Some((_, faces)) => faces.push(face),
                     None => out.push((body, vec![face])),
@@ -1843,7 +1846,7 @@ impl RotateAxisTool {
 
     /// The edges that turn.
     pub fn edges(&self) -> Vec<(ItemId, u32)> {
-        self.picks.iter().filter_map(|(p, _)| if let Pick::Edge { body, edge } = *p { Some((body, edge)) } else { None }).collect()
+        self.with_gone().into_iter().filter_map(|p| if let Pick::Edge { body, edge } = p { Some((body, edge)) } else { None }).collect()
     }
 
     pub fn has_picks(&self) -> bool {
@@ -1875,11 +1878,17 @@ impl RotateAxisTool {
         self.measure(s);
     }
 
+    /// What the step turns: the picks and those the model has lost.
+    pub fn with_gone(&self) -> Vec<Pick> {
+        self.picks.iter().map(|(p, _)| *p).chain(self.gone.iter().copied()).collect()
+    }
+
     /// A body joins whole (or leaves, if it was in whole), and every face and edge of it leaves.
     pub fn take_body(&mut self, s: &Session, body: ItemId, at: DVec3) {
         let whole = Pick::Body { body };
         let was_in = self.picks.iter().any(|(q, _)| *q == whole);
         self.picks.retain(|(q, _)| q.body() != Some(body));
+        self.gone.retain(|q| q.body() != Some(body));
         if !was_in {
             self.picks.push((whole, at));
         }
@@ -1920,6 +1929,7 @@ impl RotateAxisTool {
     /// The cube badge clicked: what turns lets go, the axis stays.
     pub fn let_go_bodies(&mut self) {
         self.picks.clear();
+        self.gone.clear();
         self.unturn();
         self.dragging = None;
     }
