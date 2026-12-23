@@ -140,19 +140,75 @@ fn all_origins(s: &Session, k: usize) -> Vec<Origin> {
 
 #[test]
 fn a_scaled_body_keeps_its_edges_apart() {
-    for factors in [[2.0, 2.0, 2.0], [0.4, 0.4, 0.4], [3.0, 1.0, 0.5]] {
+    let fillet = |s: &Session, at: [f64; 3]| ("fillet", json!({"body": 1, "edges": [edge_at(s, at)], "radius": 5}));
+    // A round end sets the outline: its middle isn't where the outline ends.
+    let round_end = json!({"kind": "cylinder", "at": [200, 0, 0], "diameter": 200, "height": 20, "result": "union"});
+    type Rounded<'a> = &'a dyn Fn(&Session) -> (&'static str, Value);
+    let shapes: [(&str, Option<Rounded>); 4] = [
+        ("sharp", None),
+        ("a rounded corner", Some(&|s| fillet(s, CORNERS[0]))),
+        ("a rounded edge in a hole", Some(&|s| fillet(s, [95.0, 15.0, 10.0]))),
+        ("a round end", Some(&|_| ("primitive", round_end.clone()))),
+    ];
+    let mut wrong = Vec::new();
+    for (name, rounded) in shapes {
+        for factors in [[2.0, 2.0, 2.0], [0.4, 0.4, 0.4], [3.0, 1.0, 0.5], [0.3, 1.0, 1.0]] {
+            let mut s = session();
+            s.execute("primitive", &board()).unwrap();
+            s.execute("primitive", &cut([-80.0, 0.0], 30.0, 30.0)).unwrap();
+            s.execute("primitive", &cut([80.0, 0.0], 30.0, 30.0)).unwrap();
+            if let Some((command, params)) = rounded.map(|f| f(&s)) {
+                s.execute(command, &params).unwrap();
+            }
+            let before = all_origins(&s, 0);
+            s.execute("scale", &json!({"items": [1], "factors": factors, "center": [-200, 0, 0]})).unwrap();
+            let after = all_origins(&s, 0);
+            assert_eq!(after.len(), before.len(), "{name}");
+            let other = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+            if other > 0 {
+                wrong.push(format!("{name}, scaled by {factors:?}: {other} of {} have another origin", before.len()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn walls_pushed_together_dont_swap_origins() {
+    // Two slots side by side, 10 wide and 30 apart; the walls on the side they're pushed to go 16 that way.
+    let mut wrong = Vec::new();
+    for push in [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]] {
+        let (l, w) = if push[0] == 0.0 { (30.0, 10.0) } else { (10.0, 30.0) };
+        let slots = [-15.0, 15.0].map(|c: f64| push.map(|p: f64| c * p.abs()));
+        let wall = |[x, y]: [f64; 2], out: f64| [x + push[0] * out, y + push[1] * out, 10.0];
         let mut s = session();
         s.execute("primitive", &board()).unwrap();
-        s.execute("primitive", &cut([-80.0, 0.0], 30.0, 30.0)).unwrap();
-        s.execute("primitive", &cut([80.0, 0.0], 30.0, 30.0)).unwrap();
-        let before = all_origins(&s, 0);
-        assert_eq!(before.len(), 14 + 36);
-        s.execute("scale", &json!({"items": [1], "factors": factors, "center": [-200, 0, 0]})).unwrap();
-        let after = all_origins(&s, 0);
-        assert_eq!(after.len(), before.len());
-        let other: Vec<usize> = (0..before.len()).filter(|n| before[*n] != after[*n]).collect();
-        assert!(other.is_empty(), "scaled by {factors:?}, these have another origin (faces, then edges): {other:?}");
+        for at in slots {
+            s.execute("primitive", &cut(at, l, w)).unwrap();
+        }
+        let faces = slots.map(|at| face_at(&s, wall(at, 5.0)));
+        s.execute("offset_face", &json!({"body": 1, "faces": faces, "distance": -16})).unwrap();
+        let origins = traced(&s);
+        let steps = slots.map(|at| face_origin(&s, &origins, wall(at, 21.0)).step);
+        if steps != [2, 3] {
+            wrong.push((push, steps));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn a_subtracted_body_brings_its_walls() {
+    let mut s = session();
+    s.execute("primitive", &board()).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [80, 0, -10], "length": 30, "width": 30, "height": 40})).unwrap();
+    s.execute("subtract", &json!({"target": 1, "tools": [2]})).unwrap();
+    assert_eq!(s.doc.bodies.len(), 1);
+    let origins = traced(&s);
+    let walls = [[95.0, 0.0], [65.0, 0.0], [80.0, 15.0], [80.0, -15.0]].map(|[x, y]| face_origin(&s, &origins, [x, y, 10.0]).step);
+    assert_eq!(walls, [2; 4]);
+    assert_eq!(edge_origin(&s, &origins, [95.0, 15.0, 10.0]).step, 2);
+    assert_eq!(face_origin(&s, &origins, [200.0, 0.0, 10.0]).step, 1);
 }
 
 #[test]
