@@ -597,20 +597,22 @@ fn duplicate_sketch(s: &mut Session, p: &Params) -> Result<Value> {
     Ok(json!({ "sketch": id.0, "name": name }))
 }
 
+/// Where a sketch was put, for a step replayed after its face went away (#112; see `Session::record`).
+fn kept_plane(p: &Params) -> Option<SketchPlane> {
+    let at = p.raw("at")?;
+    let v = |k: &str| {
+        let n = at.get(k)?.as_array()?;
+        let f = |i: usize| n.get(i)?.as_f64().filter(|x| x.is_finite());
+        Some(glam::DVec3::new(f(0)?, f(1)?, f(2)?))
+    };
+    let (origin, x, y) = (v("origin")?, v("x")?.try_normalize()?, v("y")?.try_normalize()?);
+    (x.dot(y).abs() < 1e-6).then_some(SketchPlane { origin, x, y })
+}
+
 fn new_sketch(s: &mut Session, p: &Params) -> Result<Value> {
     // "look": false is for the open app (don't turn the camera to the new plane); headless it changes nothing.
     let _ = p.bool_or("look", true);
-    // Where it was made, for a step replayed after its face went away (#112; see `Session::record`).
-    let at = p.raw("at").and_then(|a| {
-        let v = |k: &str| {
-            let n = a.get(k)?.as_array()?;
-            let f = |i: usize| n.get(i)?.as_f64().filter(|x| x.is_finite());
-            Some(glam::DVec3::new(f(0)?, f(1)?, f(2)?))
-        };
-        let (origin, x, y) = (v("origin")?, v("x")?.try_normalize()?, v("y")?.try_normalize()?);
-        (x.dot(y).abs() < 1e-6).then_some(SketchPlane { origin, x, y })
-    });
-    let (plane, on_body, faced) = match (plane_from(s, p), at) {
+    let (plane, on_body, faced) = match (plane_from(s, p), kept_plane(p)) {
         (Ok(Some((plane, on_body))), _) => (plane, on_body, true),
         (Err(_) | Ok(None), Some(at)) => (at, p.opt_id("body").filter(|b| s.doc.body(*b).is_some()), false),
         (Err(e), None) => return Err(e),
@@ -681,8 +683,12 @@ pub(super) fn plane_from(s: &Session, p: &Params) -> Result<Option<(SketchPlane,
 
 fn change_sketch_plane(s: &mut Session, p: &Params) -> Result<Value> {
     let id = p.id("sketch")?;
-    let (plane, on_body) =
-        plane_from(s, p)?.ok_or_else(|| EngineError::BadParams("give the new plane, face or construction plane".into()))?;
+    let (plane, on_body) = match (plane_from(s, p), kept_plane(p).filter(|_| s.replaying)) {
+        (Ok(Some(found)), _) => found,
+        (_, Some(at)) => (at, p.opt_id("body").filter(|b| s.doc.body(*b).is_some())),
+        (Err(e), None) => return Err(e),
+        (Ok(None), None) => return Err(EngineError::BadParams("give the new plane, face or construction plane".into())),
+    };
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     sketch.plane = plane;
     sketch.on_body = on_body;
@@ -758,6 +764,9 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
         _ => return Err(EngineError::NotAvailable("only lines, arcs and splines can be broken".into())),
     };
     sketch.entities.splice(i..=i, halves);
+    // Both halves of a lost line are lost.
+    let half = i as u32;
+    sketch.lost = sketch.lost.iter().flat_map(|&e| e + u32::from(e > half)..=e + u32::from(e >= half)).collect();
     s.selection.retain(|pk| !matches!(pk, Pick::SketchEntity { sketch, .. } if *sketch == id));
     Ok(json!({ "sketch": id.0, "entities": [i, i + 1] }))
 }
@@ -1927,6 +1936,7 @@ fn trim(s: &mut Session, p: &Params) -> Result<Value> {
         .map_err(|m| EngineError::NotAvailable(m.into()))?;
     sketch.constraints = trimmed.constraints(&sketch.entities, &sketch.constraints);
     sketch.construction = trimmed.construction(&sketch.construction);
+    sketch.lost = trimmed.construction(&sketch.lost);
     let kept = trimmed.kept();
     sketch.entities = trimmed.entities;
     hold_cut_ends(sketch, kept);
@@ -2208,17 +2218,23 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
         if edges.len() > 10_000 {
             return Err(EngineError::BadParams("too many edges".into()));
         }
-        let added = offset_body_edges(s, id, &edges, distance)?;
-        let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
-        if sketch.entities.len() + added.len() > 100_000 {
-            return Err(EngineError::BadParams("too many curves".into()));
+        // (In a replay `follow_body_lines` has just written them. With one edge gone, all of the offset is as it was last.)
+        let gone = s.replaying && edges.iter().any(|(b, e)| !crate::refs::has(s, *b, true, *e));
+        let added = match p.raw("made").filter(|_| s.replaying).and_then(usable_lines) {
+            Some(made) => made,
+            None if gone => Vec::new(),
+            None => offset_body_edges(s, id, &edges, distance)?,
+        };
+        if !s.replaying {
+            s.log_params = Some(logged_with(p, [("made", json!(added))]));
         }
-        let first = sketch.entities.len() as u32;
-        let n = added.len() as u32;
-        sketch.entities.extend(added);
-        sketch.visible = true;
-        s.selection = (first..first + n).map(|entity| Pick::SketchEntity { sketch: id, entity }).collect();
-        return Ok(json!({ "sketch": id.0, "entities": (first..first + n).collect::<Vec<_>>() }));
+        let lost = vec![gone; added.len()];
+        let entities = add_body_lines(s, id, added, &lost)?;
+        if let Some(sketch) = s.doc.sketch_mut(id) {
+            sketch.visible = true;
+        }
+        s.selection = entities.clone().map(|entity| Pick::SketchEntity { sketch: id, entity }).collect();
+        return Ok(json!({ "sketch": id.0, "entities": entities.collect::<Vec<_>>() }));
     }
     let (id, entities, region): (ItemId, Vec<u32>, Option<u32>) = if p.has("region") {
         (target_sketch(s, p)?, Vec::new(), Some(p.f64("region")? as u32))
@@ -2552,6 +2568,7 @@ fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distanc
         let mut one = sk.clone();
         one.entities = picked.clone();
         one.construction.clear();
+        one.lost.clear();
         if let Ok(shape) = s.kernel.offset_curves(sk.frame(), &one.curves(), distance) {
             let out = shape_entities(s, &sk.plane, &shape)?;
             if !out.is_empty() {
@@ -2580,31 +2597,36 @@ fn circle3_points(center: DVec3, normal: DVec3, radius: f64, n: usize) -> Vec<DV
     (0..=n).map(|i| plane.to_world(DVec2::from_angle(i as f64 / n as f64 * std::f64::consts::TAU) * radius)).collect()
 }
 
-fn project_sketch(s: &mut Session, p: &Params) -> Result<Value> {
-    let to: Value = p.parse("to")?;
-    // A construction plane target is {"plane": id}; the sketch command calls it "construction".
-    let on = match to.get("plane").and_then(Value::as_u64) {
+/// Where a new sketch is projected onto. (A construction plane target is {"plane": id}; the sketch command calls it
+/// "construction".)
+fn projected_onto(to: &Value) -> Value {
+    match to.get("plane").and_then(Value::as_u64) {
         Some(id) => json!({ "construction": id }),
         None => to.clone(),
-    };
-    let (plane, on_body) =
-        plane_from(s, &Params::new(&on))?.ok_or_else(|| EngineError::NotAvailable("project onto a flat face or a plane".into()))?;
-    let items: Vec<Value> = p.parse("items")?;
-    let (mut edges, mut faces) = (Vec::new(), Vec::new());
-    for v in items.iter().take(10_000) {
-        if v.get("edge").is_some() {
-            edges.push(v.clone());
-        } else if v.get("face").is_some() {
-            faces.push(v.clone());
-        }
     }
-    if edges.is_empty() && faces.is_empty() {
+}
+
+fn project_sketch(s: &mut Session, p: &Params) -> Result<Value> {
+    let to: Value = p.parse("to")?;
+    let (plane, on_body) = plane_from(s, &Params::new(&projected_onto(&to)))?
+        .ok_or_else(|| EngineError::NotAvailable("project onto a flat face or a plane".into()))?;
+    let mut items: Vec<Value> = p.parse("items")?;
+    items.truncate(10_000);
+    if !items.iter().any(|v| v.get("edge").or(v.get("face")).is_some()) {
         return Err(EngineError::NotAvailable("pick edges or faces to project".into()));
+    }
+    let gone = draw_lines(s, &plane, &mut items)?;
+    let (made, lost) = lines_of(&items, &gone);
+    if made.is_empty() && !s.replaying {
+        return Err(EngineError::NotAvailable("that runs straight at the sketch, so there's no curve to copy".into()));
     }
     let id = s.doc.alloc_id();
     let name = s.doc.next_sketch_name();
     s.doc.sketches.push(Sketch::new(id, name.clone(), plane, on_body));
-    project(s, &Params::new(&json!({ "sketch": id.0, "edges": edges, "faces": faces })))?;
+    add_body_lines(s, id, made, &lost)?;
+    if !s.replaying {
+        s.log_params = Some(logged_with(p, [("items", items.into())]));
+    }
     s.selection.clear();
     Ok(json!({ "sketch": id.0, "name": name }))
 }
@@ -2659,6 +2681,149 @@ pub(crate) fn follow_projected(s: &Session, e: &mut shapecraft_doc::LogEntry) {
     }
 }
 
+/// Whether a command makes lines from edges and faces of bodies, and keeps the last ones for when those are gone.
+pub(crate) fn makes_body_lines(e: &shapecraft_doc::LogEntry) -> bool {
+    matches!(e.command.as_str(), "project" | "project_sketch") || (e.command == "offset_edge" && e.params.get("edges").is_some())
+}
+
+/// The lines a step kept, unless a damaged file holds something else there.
+fn usable_lines(v: &Value) -> Option<Vec<SketchEntity>> {
+    let list = v.as_array().filter(|l| l.len() <= 100_000)?;
+    let near = |e: &SketchEntity| e.outline().iter().all(|p| p.is_finite() && p.abs().max_element() < 1e9);
+    let usable = |e: &SketchEntity| {
+        !matches!(e, SketchEntity::Text { .. } | SketchEntity::Polygon { .. } | SketchEntity::Rectangle { .. })
+            && crate::links::sound(e)
+            && near(e)
+    };
+    list.iter().map(|v| serde_json::from_value(v.clone()).ok().filter(usable)).collect()
+}
+
+/// The body, and the edge or face of it, that an item names.
+fn named_part(v: &Value) -> Result<(ItemId, bool, u32)> {
+    let p = Params::new(v);
+    let edge = p.has("edge");
+    Ok((p.id("body")?, edge, p.f64(if edge { "edge" } else { "face" })? as u32))
+}
+
+/// Gives each of `items` (`{"body", "edge"}` or `{"body", "face"}`) the lines it makes on `plane`, as `"made"`: the edges
+/// first, then what a face adds to those. In a replay one that is gone keeps its last ones. Returns whether each is gone.
+fn draw_lines(s: &Session, plane: &SketchPlane, items: &mut [Value]) -> Result<Vec<bool>> {
+    let mut drawn = std::collections::HashSet::new();
+    let mut gone = vec![false; items.len()];
+    for edges in [true, false] {
+        let of_kind = |v: &Value| v.get("edge").is_some() == edges && (edges || v.get("face").is_some());
+        for (v, gone) in items.iter_mut().zip(&mut gone).filter(|(v, _)| of_kind(v)) {
+            let (body, edge, n) = named_part(v)?;
+            let Some(slots) = v.as_object_mut() else { continue };
+            if s.replaying && !crate::refs::has(s, body, edge, n) {
+                if slots.get("made").and_then(usable_lines).is_none() {
+                    slots.remove("made");
+                }
+                *gone = true;
+                continue;
+            }
+            let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
+            let mut made = Vec::new();
+            for e in if edge { vec![n] } else { s.kernel.face_edges(&b.shape, n)? } {
+                if drawn.insert((body, e)) || edge {
+                    made.extend(edge_entity(plane, s.kernel.edge_curve(&b.shape, e)?));
+                }
+            }
+            slots.insert("made".into(), json!(made));
+        }
+    }
+    Ok(gone)
+}
+
+/// The lines [`draw_lines`] gave the items, in the order they're drawn, and whether what each was made from is `gone`.
+fn lines_of(items: &[Value], gone: &[bool]) -> (Vec<SketchEntity>, Vec<bool>) {
+    let (edges, faces): (Vec<_>, Vec<_>) = items.iter().zip(gone).partition(|(v, _)| v.get("edge").is_some());
+    let (mut lines, mut lost) = (Vec::new(), Vec::new());
+    for (v, gone) in edges.into_iter().chain(faces) {
+        lines.extend(v.get("made").and_then(usable_lines).unwrap_or_default());
+        lost.resize(lines.len(), *gone);
+    }
+    (lines, lost)
+}
+
+/// A command's parameters as its step keeps them, with these ones set.
+fn logged_with<const N: usize>(p: &Params, set: [(&str, Value); N]) -> Value {
+    let mut logged = p.all().as_object().cloned().unwrap_or_default();
+    logged.extend(set.map(|(k, v)| (k.to_string(), v)));
+    Value::Object(logged)
+}
+
+/// Adds lines to a sketch, those marked in `lost` as lost ones. Returns their numbers.
+fn add_body_lines(s: &mut Session, id: ItemId, lines: Vec<SketchEntity>, lost: &[bool]) -> Result<std::ops::Range<u32>> {
+    let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
+    if sketch.entities.len() + lines.len() > 100_000 {
+        return Err(EngineError::BadParams("too many curves".into()));
+    }
+    let first = sketch.entities.len() as u32;
+    sketch.entities.extend(lines);
+    sketch.lost.extend((first..).zip(lost).filter(|(_, lost)| **lost).map(|(i, _)| i));
+    Ok(first..sketch.entities.len() as u32)
+}
+
+/// Writes the lines that a step about to be replayed makes from edges and faces of bodies into its parameters, as they are
+/// now; those of one that is gone stay as they were last. Returns whether one is gone that no lines are known of, `None`
+/// for a command that makes no such lines.
+pub(crate) fn follow_body_lines(s: &Session, e: &mut shapecraft_doc::LogEntry) -> Option<bool> {
+    if !makes_body_lines(e) {
+        return None;
+    }
+    let id = e.params.get("sketch").and_then(Value::as_u64).map(ItemId).or(e.active_sketch);
+    let plane = id.and_then(|id| s.doc.sketch(id)).map(|k| k.plane);
+    if e.command == "offset_edge" {
+        let edges: Vec<(ItemId, u32)> =
+            e.params.get("edges")?.as_array()?.iter().filter_map(|v| named_part(v).ok()).map(|(body, _, n)| (body, n)).collect();
+        if edges.iter().all(|(b, n)| crate::refs::has(s, *b, true, *n)) {
+            let distance = Params::with_variables(&e.params, &s.doc.variables).f64("distance").ok();
+            let made = id.zip(distance).and_then(|(id, d)| offset_body_edges(s, id, &edges, d).ok());
+            e.params.as_object_mut()?.insert("made".into(), json!(made));
+            return Some(false);
+        }
+        let known = e.params.get("made").and_then(usable_lines).is_some();
+        if !known {
+            e.params.as_object_mut()?.remove("made");
+        }
+        return Some(!known);
+    }
+    let lists: &[&str] = if e.command == "project" { &["edges", "faces"] } else { &["items"] };
+    // One that took what was selected names it from now on.
+    let named = |k: &str| e.params.get(k).is_some_and(|v| !v.is_null());
+    if e.command == "project" && !["edges", "faces", "curves"].into_iter().any(named) {
+        let (mut edges, mut faces, mut curves) = (Vec::new(), Vec::new(), Vec::new());
+        for pick in &e.selection {
+            match *pick {
+                Pick::Edge { body, edge } => edges.push(json!({ "body": body.0, "edge": edge })),
+                Pick::Face { body, face } => faces.push(json!({ "body": body.0, "face": face })),
+                Pick::SketchEntity { sketch, entity } if Some(sketch) != id => curves.push(json!({ "sketch": sketch.0, "entity": entity })),
+                _ => {}
+            }
+        }
+        let params = e.params.as_object_mut()?;
+        for (k, v) in [("edges", edges), ("faces", faces), ("curves", curves)] {
+            params.insert(k.into(), v.into());
+        }
+    }
+    let on = match e.command.as_str() {
+        "project" => plane,
+        _ => e.params.get("to").and_then(|to| Some(plane_from(s, &Params::new(&projected_onto(to))).ok()??.0)),
+    };
+    let mut items: Vec<Value> = lists.iter().filter_map(|k| e.params.get(*k)?.as_array()).flatten().cloned().collect();
+    // (What it can't draw, the command says itself.)
+    let Some(gone) = on.and_then(|plane| draw_lines(s, &plane, &mut items).ok()) else { return Some(false) };
+    let unknown = items.iter().zip(gone).any(|(v, gone)| gone && v.get("made").is_none());
+    let mut items = items.into_iter();
+    for k in lists {
+        if let Some(list) = e.params.get_mut(*k).and_then(Value::as_array_mut) {
+            list.iter_mut().zip(&mut items).for_each(|(slot, v)| *slot = v);
+        }
+    }
+    Some(unknown)
+}
+
 /// The other sketches' curves a Project call names: `{"sketch": id, "entity": n}`, `"entities": [n]`, or all of them.
 fn curves_named(s: &Session, v: &Value, out: &mut Vec<(ItemId, u32)>) -> Result<()> {
     let c = Params::new(v);
@@ -2685,19 +2850,16 @@ fn curves_named(s: &Session, v: &Value, out: &mut Vec<(ItemId, u32)>) -> Result<
 
 fn project(s: &mut Session, p: &Params) -> Result<Value> {
     let id = target_sketch(s, p)?;
-    let mut edges: Vec<(ItemId, u32)> = Vec::new();
-    let mut faces: Vec<(ItemId, u32)> = Vec::new();
+    let mut items: Vec<Value> = Vec::new();
     let mut curves: Vec<(ItemId, u32)> = Vec::new();
     // What another sketch's curves came to when the step ran, for its replay.
     let mut copies: Vec<SketchEntity> = Vec::new();
     if p.has("edges") || p.has("faces") || p.has("curves") {
-        for v in p.parse::<Vec<Value>>("edges").unwrap_or_default() {
-            let e = Params::new(&v);
-            edges.push((e.id("body")?, e.f64("edge")? as u32));
-        }
-        for v in p.parse::<Vec<Value>>("faces").unwrap_or_default() {
-            let f = Params::new(&v);
-            faces.push((f.id("body")?, f.f64("face")? as u32));
+        for (list, key) in [("edges", "edge"), ("faces", "face")] {
+            for v in p.parse::<Vec<Value>>(list).unwrap_or_default() {
+                let of = Params::new(&v);
+                items.push(json!({ "body": of.id("body")?.0, key: of.f64(key)? as u32, "made": v.get("made") }));
+            }
         }
         let named = if p.has("curves") { p.parse::<Vec<Value>>("curves")? } else { Vec::new() };
         for v in named {
@@ -2712,35 +2874,23 @@ fn project(s: &mut Session, p: &Params) -> Result<Value> {
     } else {
         for pk in &s.selection {
             match *pk {
-                Pick::Edge { body, edge } => edges.push((body, edge)),
-                Pick::Face { body, face } => faces.push((body, face)),
+                Pick::Edge { body, edge } => items.push(json!({ "body": body.0, "edge": edge })),
+                Pick::Face { body, face } => items.push(json!({ "body": body.0, "face": face })),
                 Pick::SketchEntity { sketch, entity } if sketch != id => curves.push((sketch, entity)),
                 _ => {}
             }
         }
     }
-    if edges.len() + faces.len() + curves.len() > 10_000 {
+    if items.len() + curves.len() > 10_000 {
         return Err(EngineError::BadParams("too many edges".into()));
     }
-    let picked = (edges.clone(), faces.clone());
-    for (body, face) in faces {
-        let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
-        for e in s.kernel.face_edges(&b.shape, face)? {
-            if !edges.contains(&(body, e)) {
-                edges.push((body, e));
-            }
-        }
-    }
-    if edges.is_empty() && curves.is_empty() && copies.is_empty() && !s.replaying {
+    if items.is_empty() && curves.is_empty() && copies.is_empty() && !s.replaying {
         return Err(EngineError::NotAvailable("select edges, faces or another sketch's curves to project".into()));
     }
     let target = s.doc.sketch(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     let plane = target.plane;
-    let mut made = Vec::new();
-    for (body, edge) in edges {
-        let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
-        made.extend(edge_entity(&plane, s.kernel.edge_curve(&b.shape, edge)?));
-    }
+    let gone = draw_lines(s, &plane, &mut items)?;
+    let (mut made, lost) = lines_of(&items, &gone);
     made.extend(copies);
     // A curve copied before isn't copied again: the copy that's there is picked.
     let mut there: Vec<u32> = Vec::new();
@@ -2763,22 +2913,12 @@ fn project(s: &mut Session, p: &Params) -> Result<Value> {
     if made.is_empty() && there.is_empty() && !s.replaying {
         return Err(EngineError::NotAvailable("that runs straight at the sketch, so there's no curve to copy".into()));
     }
-    let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
-    if sketch.entities.len() + made.len() > 100_000 {
-        return Err(EngineError::BadParams("sketch is full".into()));
-    }
-    let first = sketch.entities.len() as u32;
-    let last = first + made.len() as u32;
-    sketch.entities.extend(made);
-    let entities: Vec<u32> = there.into_iter().chain(first..last).collect();
+    let entities: Vec<u32> = there.into_iter().chain(add_body_lines(s, id, made, &lost)?).collect();
     s.selection = entities.iter().map(|&entity| Pick::SketchEntity { sketch: id, entity }).collect();
-    if !kept.is_empty() && !s.replaying {
-        let (edges, faces) = picked;
-        let mut logged = p.all().as_object().cloned().unwrap_or_default();
-        logged.insert("edges".into(), edges.iter().map(|(b, e)| json!({ "body": b.0, "edge": e })).collect());
-        logged.insert("faces".into(), faces.iter().map(|(b, f)| json!({ "body": b.0, "face": f })).collect());
-        logged.insert("curves".into(), json!(kept));
-        s.log_params = Some(Value::Object(logged));
+    if !s.replaying {
+        let (edges, faces): (Vec<Value>, Vec<Value>) = items.into_iter().partition(|v| v.get("edge").is_some());
+        let named = [("sketch", json!(id.0)), ("edges", edges.into()), ("faces", faces.into()), ("curves", json!(kept))];
+        s.log_params = Some(logged_with(p, named));
     }
     Ok(json!({ "sketch": id.0, "entities": entities }))
 }

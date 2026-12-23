@@ -19,7 +19,12 @@ fn pick_label(ws: &Workspace, p: Pick) -> String {
         Pick::Face { body, face } => format!("{} · Face {}", name(body), face + 1),
         Pick::Edge { body, edge } => format!("{} · Edge {}", name(body), edge + 1),
         Pick::Sketch { sketch } => name(sketch),
-        Pick::Region { sketch, region } => format!("{} · Region {}", name(sketch), region + 1),
+        Pick::Region { sketch, region } => {
+            // (One that only closes without lost lines has a number out of the row.)
+            let regions = ws.session.doc.sketch(sketch).map_or(&[][..], |s| s.regions());
+            let place = regions.iter().position(|r| r.index == region).unwrap_or(region as usize);
+            format!("{} · Region {}", name(sketch), place + 1)
+        }
         Pick::SketchEntity { sketch, entity } => format!("{} · Curve {}", name(sketch), entity + 1),
         Pick::SketchPoint { sketch, entity, index } => format!("{} · Curve {} · Point {}", name(sketch), entity + 1, index + 1),
         Pick::SketchOrigin { sketch } => format!("{} · Origin", name(sketch)),

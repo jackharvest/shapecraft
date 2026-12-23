@@ -10,6 +10,8 @@ use std::hash::{Hash, Hasher};
 use serde_json::{Map, Value};
 use shapecraft_doc::{Body, HistoryStep, ItemId, LogEntry, Pick};
 
+use crate::origins::{self, Live, Origins};
+use crate::refs::Gone;
 use crate::{EngineError, Result, Session};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,10 +251,14 @@ impl Session {
         let mut logged = params.clone();
         // A sketch on a face keeps the plane it got (#112): if an edit upstream takes the face away, the sketch stays
         // where it was instead of failing (and then refusing to open), as observed.
-        if id == "sketch"
-            && params.get("body").is_some()
+        let placed = match id {
+            "sketch" => self.active_sketch,
+            "change_sketch_plane" => params.get("sketch").and_then(Value::as_u64).map(ItemId),
+            _ => None,
+        };
+        if params.get("body").is_some()
             && params.get("at").is_none()
-            && let Some(sk) = self.active_sketch.and_then(|k| self.doc.sketch(k))
+            && let Some(sk) = placed.and_then(|k| self.doc.sketch(k))
             && let Some(obj) = logged.as_object_mut()
         {
             let v = |d: glam::DVec3| [d.x, d.y, d.z];
@@ -402,6 +408,7 @@ impl Session {
     /// Suppresses a step (or brings it back): the model is rebuilt without it, and steps that needed it fail.
     pub(crate) fn suppress_step(&mut self, index: usize, on: Option<bool>) -> Result<bool> {
         self.check_not_editing_past()?;
+        self.fill_origins(index.saturating_add(1));
         let mut all = self.all_steps();
         let step = all.get_mut(index).ok_or_else(|| EngineError::BadParams(format!("no step {index}")))?;
         if step.kind == BREAKPOINT || step.entries.is_empty() {
@@ -452,6 +459,7 @@ impl Session {
     /// step's new index.
     pub(crate) fn move_step(&mut self, from: usize, before: usize, group: Option<u32>) -> Result<usize> {
         self.check_not_editing_past()?;
+        self.fill_origins(from.min(before));
         let mut all = self.all_steps();
         let step = all.get(from).ok_or_else(|| EngineError::BadParams(format!("no step {from}")))?;
         if step.kind == BREAKPOINT {
@@ -514,7 +522,8 @@ impl Session {
     /// Deletes a group with its steps and rebuilds the model without them.
     pub(crate) fn delete_group(&mut self, id: u32) -> Result<()> {
         self.check_not_editing_past()?;
-        self.group_members(id)?;
+        let first = self.group_members(id)?.first().copied().unwrap_or(0);
+        self.fill_origins(first);
         let steps: Vec<HistoryStep> = self.all_steps().into_iter().filter(|h| !h.group.as_ref().is_some_and(|g| g.id == id)).collect();
         self.rebuild(steps, Strict::No)?;
         self.selection.clear();
@@ -546,6 +555,8 @@ impl Session {
     /// back to it and new steps go in there. `None`, or a place past the last step, removes it.
     pub(crate) fn set_breakpoint(&mut self, before: Option<usize>) -> Result<()> {
         self.check_not_editing_past()?;
+        // (What comes before the steps it holds back can change meanwhile.)
+        self.fill_origins(before.unwrap_or(usize::MAX));
         let mut all: Vec<HistoryStep> = self.all_steps().into_iter().filter(|h| h.kind != BREAKPOINT).collect();
         if let Some(n) = before.filter(|n| *n < all.len()) {
             all.insert(n, HistoryStep { label: "Breakpoint".into(), kind: BREAKPOINT.into(), ..Default::default() });
@@ -557,7 +568,26 @@ impl Session {
     /// fails; steps after it that no longer work are marked, as the reference marks them, and can be fixed or undone.
     pub(crate) fn edit_step(&mut self, index: usize, changes: &Map<String, Value>) -> Result<()> {
         self.check_not_editing_past()?;
+        self.fill_origins(index.saturating_add(1));
         let mut steps = self.all_steps();
+        // The new numbers are those of the model just before the step, wherever a breakpoint stands.
+        let model_before = |s: &Self, steps: &[HistoryStep]| -> Result<Session> {
+            let mut before = s.fork_empty();
+            before.replay(steps.iter().take(index).filter(|h| h.kind != BREAKPOINT).cloned().collect())?;
+            Ok(before)
+        };
+        let mut before = None;
+        // One that isn't in the model now still has the numbers from when it last was. They mustn't pass for the new ones.
+        let out = steps.get(index).is_some_and(|h| h.suppressed) || index >= self.doc.history.len();
+        if let Some(e) = steps.get(index).and_then(|h| h.entries.first()).filter(|_| out)
+            && changes.iter().any(|(k, v)| !crate::refs::named(&serde_json::json!({"body": e.params.get("body"), k: v}), &[]).is_empty())
+        {
+            let model = model_before(self, &steps)?;
+            if let Some(e) = steps.get_mut(index).and_then(|h| h.entries.first_mut()) {
+                crate::refs::remap_picks(&model, e);
+            }
+            before = Some(model);
+        }
         let step = steps.get_mut(index).ok_or_else(|| EngineError::BadParams(format!("no step {index}")))?;
         // An Extrude left without a profile stays, marked as failing, until one is picked again.
         let emptied = step.kind == "extrude" && changes.get("regions").and_then(Value::as_array).is_some_and(Vec::is_empty);
@@ -582,10 +612,8 @@ impl Session {
                 params.insert(k.clone(), v.clone());
             }
         }
-        if crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection) {
-            // The new numbers are those of the model just before the step, wherever a breakpoint stands.
-            let mut before = self.fork_empty();
-            before.replay(steps[..index].iter().filter(|h| h.kind != BREAKPOINT).cloned().collect())?;
+        if before.is_some() || crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection) {
+            let before = before.map_or_else(|| model_before(self, &steps), Ok)?;
             if let Some(entry) = steps[index].entries.first_mut() {
                 crate::refs::follow_edit(&before, entry);
             }
@@ -634,13 +662,22 @@ impl Session {
 
     /// Takes new variables, rebuilding the model when any step used an expression.
     fn apply_variables(&mut self, vars: Vec<shapecraft_doc::Variable>) -> Result<()> {
+        let texts = |is: &dyn Fn(&str) -> bool| self.doc.history.iter().flat_map(|h| &h.entries).any(|e| has_text(&e.params, is));
+        let uses = texts(&|_| true);
+        let rebuilds = uses && !self.editing_past() && self.doc.history.iter().all(|h| !h.entries.is_empty());
+        if rebuilds {
+            // When no step names a variable that changes, they all come out as they are.
+            fn value<'a>(name: &str, vars: &'a [shapecraft_doc::Variable]) -> Option<(&'a str, Option<f64>)> {
+                vars.iter().find(|v| v.name == name).map(|v| (v.expr.as_str(), shapecraft_doc::expr::eval(&v.expr, vars).ok()))
+            }
+            let was = &self.doc.variables;
+            let changed = was.iter().chain(&vars).map(|v| v.name.as_str()).filter(|n| value(n, was) != value(n, &vars));
+            let changed: BTreeSet<&str> = changed.collect();
+            let moves = texts(&|text| changed.iter().any(|name| text.contains(name)));
+            self.fill_origins(if moves { 0 } else { usize::MAX });
+        }
         let old = std::mem::replace(&mut self.doc.variables, vars);
-        let uses = self.doc.history.iter().flat_map(|h| &h.entries).any(|e| has_text(&e.params));
-        if uses
-            && !self.editing_past()
-            && self.doc.history.iter().all(|h| !h.entries.is_empty())
-            && let Err(e) = self.rebuild(self.all_steps(), Strict::All)
-        {
+        if rebuilds && let Err(e) = self.rebuild(self.all_steps(), Strict::All) {
             self.doc.variables = old;
             return Err(e);
         }
@@ -650,6 +687,7 @@ impl Session {
     /// Removes a step and rebuilds the model without it; later steps that needed it are marked as failing.
     pub(crate) fn delete_step(&mut self, index: usize) -> Result<()> {
         self.check_not_editing_past()?;
+        self.fill_origins(index.saturating_add(1));
         let mut steps = self.all_steps();
         if index >= steps.len() {
             return Err(EngineError::BadParams(format!("no step {index}")));
@@ -683,6 +721,8 @@ impl Session {
             return Err(EngineError::NotAvailable(format!("{} isn't in the model (it's suppressed or failed)", step.label)));
         }
         if index + 1 < steps.len() {
+            self.fill_origins(index + 1);
+            let steps = self.doc.history.clone();
             let mut held = steps[index + 1..].to_vec();
             held.append(&mut self.doc.future);
             // The models kept after the later steps stay kept: leaving the sketch unchanged finds them again.
@@ -731,14 +771,15 @@ impl Session {
         // The replay's cache isn't kept: some steps read the document as it stands (a sketch on a face takes its
         // plane from its sketch, #112), which here is the model at the sketch, so what they made can differ from a
         // real rebuild's.
-        let kept = (self.doc.clone(), self.active_sketch, self.selection.clone(), std::sync::Arc::clone(&self.replayed));
+        let replayed = std::sync::Arc::clone(&self.replayed);
+        let kept = (self.doc.clone(), self.active_sketch, self.selection.clone(), replayed, self.live.clone());
         // The open sketch's step isn't run again: the document holds what it made, so only the later steps run.
         if let Some(with_sketch) = self.kept_with_open_sketch() {
             self.replayed = std::sync::Arc::new(with_sketch);
         }
         let made = self.rebuild(self.all_steps(), Strict::No);
         let present = std::mem::take(&mut self.doc.bodies);
-        (self.doc, self.active_sketch, self.selection, self.replayed) = kept;
+        (self.doc, self.active_sketch, self.selection, self.replayed, self.live) = kept;
         // (The id counter stays the sketch's: the later steps hand out their own ids again when they're replayed.)
         if made.is_ok() {
             self.doc.bodies = present;
@@ -764,7 +805,15 @@ impl Session {
         let mut doc = self.doc.clone();
         doc.bodies = bodies;
         doc.future.clear();
-        kept.push(Replayed { key, doc, active_sketch: self.active_sketch, error: None, ids: step.ids });
+        kept.push(Replayed {
+            key,
+            doc,
+            active_sketch: self.active_sketch,
+            error: None,
+            missing: step.missing.clone(),
+            ids: step.ids,
+            traced: None.into(),
+        });
         Some(kept)
     }
 
@@ -813,6 +862,8 @@ impl Session {
         if self.doc.history.is_empty() {
             return Err(EngineError::NotAvailable("there's no History to rebuild the bodies from".into()));
         }
+        // (Nothing has changed: the steps find what they were made with, whose origins are recorded then.)
+        crate::origins::number_steps(&mut self.doc);
         self.rebuild(self.all_steps(), Strict::No)?;
         self.refresh_regions();
         self.revision += 1;
@@ -853,6 +904,7 @@ impl Session {
         let before = crate::Snapshot {
             doc: Some(self.doc.clone()),
             replayed: Some(self.replayed.clone()),
+            live: Some(self.live.clone()),
             active_sketch: self.active_sketch,
             selection: self.selection.clone(),
             label: crate::cmd::find(id)?.label.into(),
@@ -905,9 +957,6 @@ impl Session {
                 Some(Ok(out))
             }
             other => {
-                if let Some(kept) = before.replayed.clone() {
-                    self.replayed = kept;
-                }
                 let selection = before.selection.clone();
                 self.restore(before, selection);
                 other.err().map(Err)
@@ -916,6 +965,8 @@ impl Session {
     }
 
     pub(crate) fn resume_history(&mut self) -> Result<()> {
+        // (The steps after the sketch got their origins when it was opened.)
+        crate::origins::number_steps(&mut self.doc);
         self.rebuild(self.all_steps(), Strict::No)
     }
 
@@ -931,7 +982,15 @@ impl Session {
         let root = replay_root(&self.doc);
         let mut kept: Vec<Replayed> = self.replayed.iter().take(n - 1).cloned().collect();
         let key = step_key(kept.last().map_or(root, |r| r.key), step);
-        kept.push(Replayed { key, doc: self.doc.clone(), active_sketch: self.active_sketch, error: None, ids: step.ids });
+        kept.push(Replayed {
+            key,
+            doc: self.doc.clone(),
+            active_sketch: self.active_sketch,
+            error: None,
+            missing: step.missing.clone(),
+            ids: step.ids,
+            traced: self.live.of(&self.doc).zip(step.number).map(|(origins, n)| (n, origins.clone())).into(),
+        });
         self.replayed = std::sync::Arc::new(kept);
     }
 
@@ -950,6 +1009,7 @@ impl Session {
         fresh.doc.units = self.doc.units;
         fresh.doc.face_axes = self.doc.face_axes;
         fresh.doc.variables = self.doc.variables.clone();
+        let stops = self.kernel.stops();
         let root = replay_root(&fresh.doc);
         let before = std::sync::Arc::clone(&self.replayed);
         let mut kept: Vec<Replayed> = Vec::new();
@@ -960,6 +1020,7 @@ impl Session {
                 break;
             }
             step.error = was.error.clone();
+            step.missing = was.missing.clone();
             step.ids = was.ids;
             key = k;
             kept.push(was.clone());
@@ -968,11 +1029,13 @@ impl Session {
             fresh.doc = last.doc.clone();
             fresh.active_sketch = last.active_sketch;
         }
+        let mut origins = trace_models(self.kernel.as_ref(), &steps, &kept).pop().unwrap_or(Some(Origins::default()));
         // The highest id handed out so far: a step with no id of its own starts there.
         let mut high = fresh.doc.next_id();
         let mut names = fresh.doc.name_counters();
-        for step in &mut steps[kept.len()..] {
+        for step in steps.iter_mut().skip(kept.len()) {
             step.error = None;
+            step.missing = None;
             // (Unless an item made upstream took them meanwhile: then from the next free id, as usual.)
             let own = step.first_id > 0 && fresh.doc.ids_free(step.first_id, step.ids.max(step.first_id + 1));
             fresh.doc.set_next_id(if own { step.first_id } else { high });
@@ -990,8 +1053,10 @@ impl Session {
                 }
                 #[cfg(test)]
                 STEPS_RUN.with(|n| n.set(n.get() + 1));
-                if let Err(err) = fresh.run_step(step) {
-                    step.error = Some(err.to_string());
+                let lost = lost_lines(&fresh.doc);
+                match fresh.run_traced(step, &mut origins) {
+                    Ok(()) => step.missing = fresh.missing.then(|| crate::refs::GONE.into()).or_else(|| line_mark(step, lost, &fresh.doc)),
+                    Err(err) => step.error = Some(err.to_string()),
                 }
             }
             if step.error.is_none() && !step.suppressed {
@@ -1012,7 +1077,9 @@ impl Session {
                     doc: fresh.doc.clone(),
                     active_sketch: fresh.active_sketch,
                     error: step.error.clone(),
+                    missing: step.missing.clone(),
                     ids: step.ids,
+                    traced: origins.clone().zip(step.number).map(|(origins, n)| (n, origins)).into(),
                 });
             }
         }
@@ -1025,6 +1092,11 @@ impl Session {
         doc.name = self.doc.name.clone();
         carry_visual(&mut doc, &mut self.doc);
         self.doc = doc;
+        self.live = Live::new(origins, &self.doc);
+        // (Stopped halfway, a pick can have none that has one otherwise.)
+        if self.kernel.stops() == stops {
+            self.note_tried();
+        }
         if self.active_sketch.is_some_and(|id| self.doc.sketch(id).is_none()) {
             self.active_sketch = None;
         }
@@ -1063,7 +1135,53 @@ pub(crate) struct Replayed {
     doc: shapecraft_doc::Document,
     active_sketch: Option<ItemId>,
     error: Option<String>,
+    missing: Option<String>,
     ids: u64,
+    traced: TracedModel,
+}
+
+impl Replayed {
+    /// The origins in the model, none when they aren't worked out.
+    fn origins(&self) -> Origins {
+        self.traced.0.get().map(|(_, origins)| origins.clone()).unwrap_or_default()
+    }
+}
+
+/// The origins in a kept model and its step's number, which they name, once they're worked out. Shared by the copies of the
+/// model: what a preview's fork works out stays.
+#[derive(Clone)]
+struct TracedModel(std::sync::Arc<std::sync::OnceLock<(u32, Origins)>>);
+
+impl From<Option<(u32, Origins)>> for TracedModel {
+    fn from(traced: Option<(u32, Origins)>) -> Self {
+        Self(std::sync::Arc::new(traced.map_or_else(std::sync::OnceLock::new, Into::into)))
+    }
+}
+
+/// The origins in each of `kept`, the models after the first of `steps`. Those not traced yet, or with other numbers, are
+/// traced now. `None` from the first step on that has no number.
+fn trace_models(kernel: &dyn shapecraft_kernel::Kernel, steps: &[HistoryStep], kept: &[Replayed]) -> Vec<Option<Origins>> {
+    let mut out: Vec<Option<Origins>> = Vec::with_capacity(kept.len());
+    let start = Origins::default();
+    let mut fits = true;
+    for (step, model) in steps.iter().zip(kept) {
+        let known = model.traced.0.get().filter(|(n, _)| Some(*n) == step.number);
+        fits &= known.is_some();
+        let origins = match known.filter(|_| fits) {
+            Some((_, origins)) => Some(origins.clone()),
+            None => {
+                let before = out.last().map_or(Some(&start), Option::as_ref);
+                let origins = origins::after_step(kernel, before, step, &model.doc.bodies);
+                if let Some(traced) = step.number.zip(origins.clone()) {
+                    // (One with other numbers stays: those are only given once.)
+                    _ = model.traced.0.set(traced);
+                }
+                origins
+            }
+        };
+        out.push(origins);
+    }
+    out
 }
 
 /// Whether the pick is a sketch or part of one.
@@ -1089,19 +1207,30 @@ fn only_sketches(e: &LogEntry) -> bool {
             && e.selection.iter().all(in_a_sketch))
 }
 
+/// How many lost lines the sketches hold.
+fn lost_lines(doc: &shapecraft_doc::Document) -> usize {
+    doc.sketches.iter().map(|k| k.lost.len()).sum()
+}
+
+/// The mark of a step that left lost lines in a sketch of `doc`, the model after it. `before`: how many there were already.
+fn line_mark(step: &HistoryStep, before: usize, doc: &shapecraft_doc::Document) -> Option<String> {
+    let mark = lost_lines(doc) > before && step.entries.iter().any(crate::cmd::makes_body_lines);
+    mark.then(|| crate::refs::LINE_GONE.into())
+}
+
 /// What a rebuild starts from, hashed: the settings every step sees.
-fn replay_root(doc: &shapecraft_doc::Document) -> u64 {
+pub(crate) fn replay_root(doc: &shapecraft_doc::Document) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     serde_json::to_string(&(doc.units, doc.face_axes, &doc.variables)).unwrap_or_default().hash(&mut h);
     h.finish()
 }
 
-/// Whether a string sits anywhere in `v`: an expression can be a field of a nested entry.
-fn has_text(v: &Value) -> bool {
+/// Whether a string that `is` lets through sits anywhere in `v`: an expression can be a field of a nested entry.
+fn has_text(v: &Value, is: &dyn Fn(&str) -> bool) -> bool {
     match v {
-        Value::String(_) => true,
-        Value::Array(a) => a.iter().any(has_text),
-        Value::Object(m) => m.values().any(has_text),
+        Value::String(text) => is(text),
+        Value::Array(a) => a.iter().any(|v| has_text(v, is)),
+        Value::Object(m) => m.values().any(|v| has_text(v, is)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
@@ -1111,11 +1240,16 @@ fn has_links(step: &HistoryStep) -> bool {
     step.entries.iter().any(|e| e.params.get("holds").is_some())
 }
 
-/// `before` with one more step: its commands as they ran and whether it was suppressed.
+/// `before` with one more step: its commands as they ran and whether it was suppressed. Where its picks come from makes no
+/// difference to the model once they're found, so a record that gets its origin later still fits.
 fn step_key(before: u64, step: &HistoryStep) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     before.hash(&mut h);
-    serde_json::to_string(&step.entries).unwrap_or_default().hash(&mut h);
+    for e in &step.entries {
+        let refs: Vec<_> = e.refs.iter().map(crate::refs::without_origin).collect();
+        let ran = (&e.command, &e.params, &e.selection, e.active_sketch, refs);
+        serde_json::to_string(&ran).unwrap_or_default().hash(&mut h);
+    }
     step.suppressed.hash(&mut h);
     (step.first_id, step.first_counters).hash(&mut h);
     h.finish()
@@ -1166,6 +1300,7 @@ impl Session {
         fresh.doc.face_axes = self.doc.face_axes;
         fresh.doc.variables = self.doc.variables.clone();
         let mut touches = Vec::with_capacity(steps.len());
+        let mut origins = Some(Origins::default());
         let mut high = fresh.doc.next_id();
         for step in steps {
             // (Unless an item made upstream took them meanwhile: then from the next free id, as usual.)
@@ -1175,16 +1310,7 @@ impl Session {
             let before: std::collections::HashMap<ItemId, std::sync::Arc<shapecraft_kernel::Mesh>> =
                 fresh.doc.bodies.iter().map(|b| (b.id, b.mesh.clone())).collect();
             if !step.suppressed && step.error.is_none() {
-                // The steps were remapped by the replay that recorded them: only sketch links need finding again.
-                if has_links(step) {
-                    fresh.run_step(&mut step.clone()).ok()?;
-                } else {
-                    for e in &step.entries {
-                        fresh.selection = e.selection.clone();
-                        fresh.active_sketch = e.active_sketch;
-                        fresh.execute(&e.command, &e.params).ok()?;
-                    }
-                }
+                fresh.run_traced(&mut step.clone(), &mut origins).ok()?;
             }
             fresh.doc.reserve_ids(step.ids);
             high = high.max(fresh.doc.next_id());
@@ -1266,6 +1392,15 @@ impl Session {
         Some(self.replayed[index - 1].doc.clone())
     }
 
+    /// Runs the next step of a rebuild, whose picks are found by the `origins` of the bodies before it (`None`: not
+    /// traced), which are then those after it.
+    fn run_traced(&mut self, step: &mut HistoryStep, origins: &mut Option<Origins>) -> Result<()> {
+        self.live.origins = origins.clone().unwrap_or_default();
+        let ran = self.run_step(step);
+        *origins = origins::after_step(self.kernel.as_ref(), origins.as_ref(), step, &self.doc.bodies);
+        ran
+    }
+
     /// Runs a replayed step's commands; a step that fails leaves the model as it was. A step with sketch links runs once
     /// more without any before it counts as failed.
     fn run_step(&mut self, step: &mut HistoryStep) -> Result<()> {
@@ -1284,22 +1419,68 @@ impl Session {
         Err(first)
     }
 
+    /// Runs a replayed step's commands without what is gone; `missing` says afterwards whether anything was.
     fn run_entries(&mut self, step: &mut HistoryStep) -> Result<()> {
+        self.missing = false;
         // (What a feature uses a sketch for doesn't depend on the sketch's links.)
         let in_sketch = step.sketch.is_some() || feature(&step.kind).is_none();
+        let sketch = step.sketch;
         for e in &mut step.entries {
             // Faces and edges are numbered afresh by every change upstream: point the step at the ones that
             // look like what it picked, and remember them as they are now.
-            self.aim(e);
-            self.selection = e.selection.clone();
+            let mut gone = self.aim(e);
             self.active_sketch = e.active_sketch;
+            let quiet = QUIET.contains(&e.command.as_str());
+            if let Some(sketch) = sketch {
+                self.show_every_area(sketch);
+            } else {
+                let areas = crate::refs::lost_areas(self, e);
+                self.selection.retain(|p| !matches!(*p, Pick::Region { sketch, region } if areas.contains(&Gone::Region(sketch, region))));
+                gone.extend(areas);
+            }
+            // (A lost line marks its step as long as the sketch holds it.)
+            let unknown_line = crate::cmd::follow_body_lines(self, e);
+            self.missing |= unknown_line.unwrap_or(!gone.is_empty() && !quiet);
+            // (A sketch runs on the plane it kept.)
+            let stays = e.command == "sketch" || (e.command == "change_sketch_plane" && e.params.get("at").is_some());
+            let left = if gone.is_empty() || stays { None } else { Some(crate::refs::without(e, &gone)) };
+            let e = match &left {
+                None => &*e,
+                Some(Some(left)) => left,
+                Some(None) if quiet => continue,
+                Some(None) => return Err(EngineError::NotAvailable(crate::refs::GONE.into())),
+            };
             if in_sketch {
                 self.run_letting_go(e)?;
             } else {
                 self.execute(&e.command, &e.params)?;
             }
         }
+        self.refresh_regions();
         Ok(())
+    }
+
+    /// Lets a sketch's own next command use the areas that need a lost line, as it did when it first ran.
+    fn show_every_area(&mut self, sketch: ItemId) {
+        let kernel = self.kernel.clone();
+        if let Some(sk) = self.doc.sketch_mut(sketch).filter(|k| !k.lost.is_empty()) {
+            sk.regions = std::sync::Arc::new(crate::areas_with_lost(kernel.as_ref(), sk));
+            sk.regions_for = 0;
+        }
+    }
+
+    /// After a command in a sketch: no mark for a lost line that the sketch doesn't hold any more.
+    pub(crate) fn clear_line_mark(&mut self) {
+        let before = match self.doc.history.len() {
+            0 | 1 => Some(0),
+            n => self.replayed.get(n - 2).map(|k| lost_lines(&k.doc)),
+        };
+        if let Some(step) = self.doc.history.last().filter(|h| h.missing.as_deref() == Some(crate::refs::LINE_GONE))
+            && before.is_some_and(|before| line_mark(step, before, &self.doc).is_none())
+            && let Some(step) = self.doc.history.last_mut()
+        {
+            step.missing = None;
+        }
     }
 
     /// Runs a replayed command; if it fails, lets go of one curve's links at a time until it works.
@@ -1324,13 +1505,17 @@ impl Session {
         Err(first)
     }
 
-    /// Points a command about to be replayed at its faces and edges as they are now, and takes note of its sketch links.
-    fn aim(&mut self, e: &mut LogEntry) {
+    /// Points a command about to be replayed at its faces and edges as they are now, selects what it runs with and takes
+    /// note of its sketch links. Returns those it used that are gone.
+    fn aim(&mut self, e: &mut LogEntry) -> BTreeSet<Gone> {
+        let (gone, selection) = crate::refs::remap_picks(self, e);
+        self.selection = selection;
         self.lost_links = crate::refs::remap(self, e);
         self.looped_links = crate::refs::looped(&e.refs);
         if e.command == "project" {
             crate::cmd::follow_projected(self, e);
         }
+        gone
     }
 
     /// The bodies as they are at the open sketch's own step: while it's edited in the past, `doc.bodies` are the ones
@@ -1384,6 +1569,22 @@ impl Session {
         take
     }
 
+    /// Records the origins that the steps up to the one at `last` lack, from the models kept after each step; `false`
+    /// when those aren't kept for this history as it is.
+    pub(crate) fn trace_kept(&mut self, last: usize) -> bool {
+        if self.models_fitting(&self.replayed) < last {
+            return false;
+        }
+        let models = self.replayed.get(..last).unwrap_or_default();
+        let traced = trace_models(self.kernel.as_ref(), &self.doc.history, models);
+        for (step, before) in self.doc.history.iter_mut().skip(1).zip(&traced) {
+            if let Some(origins) = before.as_ref().filter(|_| !step.suppressed && step.error.is_none()) {
+                origins::fill_step(step, origins);
+            }
+        }
+        true
+    }
+
     /// How many of `kept`, from the first, are the models after this history's steps (their keys match).
     fn models_fitting(&self, kept: &[Replayed]) -> usize {
         let mut key = replay_root(&self.doc);
@@ -1433,6 +1634,7 @@ impl Session {
         let before = &self.replayed[index - 1].doc;
         let mut fork = self.fork();
         fork.doc = before.clone();
+        fork.live.origins = self.replayed[index - 1].origins();
         fork.run_step(&mut step).ok()?;
         Some(fork.doc.bodies.iter().filter(|b| !before.bodies.iter().any(|o| o.id == b.id)).map(|b| b.mesh.clone()).collect())
     }
@@ -1538,7 +1740,7 @@ impl Session {
         }
         // The model with the mirrored features made and the old ones still there. (A feature that can be moved but not
         // copied: only what the step changed.)
-        let copied = if copy { None } else { self.faces_mirrored_with_copy(step, before, &in_part) };
+        let copied = if copy { None } else { self.faces_mirrored_with_copy(step, &self.replayed[index - 1], &in_part) };
         let both = copied.as_ref().map_or(after, |s| &s.doc);
         for b in changed {
             let (with, a) = (both.body(b.id)?, after.body(b.id)?);
@@ -1555,7 +1757,7 @@ impl Session {
 
     /// The Mirror `step` run again on the model `before` it, with a copy and only for the faces of `bodies`. `None` when
     /// that fails.
-    fn faces_mirrored_with_copy(&self, step: &HistoryStep, before: &shapecraft_doc::Document, bodies: &[ItemId]) -> Option<Session> {
+    fn faces_mirrored_with_copy(&self, step: &HistoryStep, before: &Replayed, bodies: &[ItemId]) -> Option<Session> {
         let mut step = step.clone();
         for params in step.entries.iter_mut().filter(|e| e.command == "mirror").filter_map(|e| e.params.as_object_mut()) {
             params.insert("copy".into(), serde_json::json!(true));
@@ -1565,7 +1767,8 @@ impl Session {
             }
         }
         let mut fork = self.fork();
-        fork.doc = before.clone();
+        fork.doc = before.doc.clone();
+        fork.live.origins = before.origins();
         fork.run_step(&mut step).ok()?;
         Some(fork)
     }

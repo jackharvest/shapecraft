@@ -241,8 +241,8 @@ impl Workspace {
         if toolbar::group(ui, pos2(x, hist_y), &defs[2..], &[self.show_history], false, "right-history").is_some() {
             self.act(defs[2].action, defs[2].label);
         }
-        // A failing step puts a red "!" badge on the History button (observed s14-008).
-        if self.session.doc.history.iter().chain(&self.session.doc.future).any(|h| h.error.is_some() && !h.quiet) {
+        // A failing or marked step puts a red "!" badge on the History button.
+        if self.session.doc.history.iter().chain(&self.session.doc.future).any(|h| h.problem().is_some() && !h.quiet) {
             let c = pos2(x + Tokens::tool_button() / 2.0 + 6.0, hist_y + 1.0 + Tokens::tool_pitch() / 2.0 + 7.0);
             let p = ui.painter();
             p.circle_filled(c, 6.0, theme::c(0xff3c30));

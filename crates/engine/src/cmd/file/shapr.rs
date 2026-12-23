@@ -1086,6 +1086,10 @@ fn shapr_sketch(sk: &Sketch) -> shapecraft_shapr::Sketch {
     let mut curves = Vec::new();
     let mut written: Vec<Option<Written>> = Vec::new();
     for (i, e) in sk.entities.iter().enumerate() {
+        if sk.lost.contains(&(i as u32)) {
+            written.push(None);
+            continue;
+        }
         let first = curves.len();
         let mut reversed = false;
         let construction = sk.construction.contains(&(i as u32));

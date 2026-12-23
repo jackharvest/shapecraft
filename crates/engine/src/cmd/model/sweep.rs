@@ -401,6 +401,7 @@ pub(super) fn entity_curves(
     let e = sk.entities.get(entity as usize).ok_or_else(|| EngineError::BadParams(format!("no sketch curve {entity}")))?;
     let mut one = sk.clone();
     one.entities = vec![e.clone()];
+    one.lost.clear();
     Ok((sk.frame(), one.curves()))
 }
 

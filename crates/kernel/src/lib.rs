@@ -938,6 +938,12 @@ pub trait Kernel: Send + Sync {
         let _ = seconds;
     }
 
+    /// How many times the calling thread's work was told to stop, by [`Kernel::cancel`] or its time limit. When it's the
+    /// same before and after some work, nothing in that work was cut short.
+    fn stops(&self) -> u32 {
+        0
+    }
+
     /// STEP with its product structure: each solid placed, with the name, color and assembly path it had in the
     /// file. Kernels without that fall back to the bare shapes.
     fn read_step_parts(&self, path: &Path) -> Result<Vec<(Shape, PartInfo)>> {

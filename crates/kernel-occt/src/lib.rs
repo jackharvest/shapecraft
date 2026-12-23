@@ -745,6 +745,11 @@ impl Kernel for OcctKernel {
         unsafe { ffi::sk_time_limit(s) }
     }
 
+    fn stops(&self) -> u32 {
+        // SAFETY: reads a value of the calling thread.
+        unsafe { ffi::sk_stops() }
+    }
+
     fn scale(&self, shape: &Shape, center: DVec3, factors: DVec3) -> Result<Shape> {
         finite("scale", &[center.x, center.y, center.z, factors.x, factors.y, factors.z])?;
         if factors.min_element() <= 0.0 || factors.max_element() > 1e6 || factors.min_element() < 1e-6 {

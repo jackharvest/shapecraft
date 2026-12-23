@@ -1085,7 +1085,7 @@ fn step_rotate_rows(ws: &Workspace, i: usize, step: &shapecraft_doc::HistoryStep
     };
     let open = if let Tool::RotateAxis(t) = &ws.tool { Some(t).filter(|t| t.step.is_some_and(|(s, _)| s == i)) } else { None };
     let turned = match open {
-        Some(t) => t.selection(),
+        Some(t) => t.with_gone(),
         None => slots.first().map(picked).unwrap_or_default(),
     };
     let given = |k: &str| p.get(k).filter(|v| !v.is_null());
@@ -1181,7 +1181,7 @@ fn step_rows(ws: &Workspace, i: usize) -> Option<(String, Vec<Row>, String)> {
     }
     if step_picks::mirrors_bodies(step) {
         let rows = match &ws.tool {
-            Tool::BodyMirror(t) if t.edit.is_some() => mirror_rows(t.selection(), t.plane_noun(), t.keep, "copy"),
+            Tool::BodyMirror(t) if t.edit.is_some() => mirror_rows(t.with_gone(), t.plane_noun(), t.keep, "copy"),
             _ => {
                 let e = step.entries.first()?;
                 let plane = MirrorPlane::of_params(&e.params).map(|p| p.noun());
@@ -2720,6 +2720,7 @@ pub(super) fn rotate_step_drop(ws: &mut Workspace, i: usize, slot: Slot, pick: P
     if rotate_open(ws, i) {
         let (Some(before), Tool::RotateAxis(t)) = (ws.card.rotate_before.as_ref(), &mut ws.tool) else { return };
         t.picks.retain(|(p, _)| *p != pick);
+        t.gone.retain(|p| *p != pick);
         t.measure(before);
         if !t.has_picks() {
             t.editing = Some(TurnField::Turned);
@@ -3912,6 +3913,9 @@ fn rotate_step_tool(ws: &mut Workspace, i: usize, params: &Value) {
     shown_as_now(&mut base.doc, &ws.session.doc);
     base.selection = step_picks::picks(h, slot);
     let Some(mut t) = super::tools::RotateAxisTool::from_selection(&base).filter(|t| !t.curves) else { return };
+    let shown = t.selection();
+    let is_part = |p: &Pick| matches!(p, Pick::Face { .. } | Pick::Edge { .. });
+    t.gone = base.selection.iter().copied().filter(|p| is_part(p) && !shown.contains(p)).collect();
     let point = |k: &str| -> Option<glam::DVec3> {
         let l: Vec<f64> = params.get(k)?.as_array()?.iter().filter_map(Value::as_f64).collect();
         let [x, y, z] = l.as_slice() else { return None };
@@ -4067,7 +4071,7 @@ pub(super) fn sync_rotate_step(ws: &mut Workspace) {
     if ws.card.rotate_asked.as_ref() == Some(&params) {
         // The step couldn't be that.
         let own = step_picks::step_slots(&all[i]).first().map(|slot| step_picks::picks(&all[i], slot)).unwrap_or_default();
-        let left = t.selection();
+        let left = t.with_gone();
         if own.iter().all(|p| left.contains(p)) {
             rotate_refresh(ws, i);
         } else if let Tool::RotateAxis(t) = &mut ws.tool {
@@ -6915,6 +6919,152 @@ mod cut_tests {
         assert!(!is_editing(&ws));
         assert_eq!(walls(&ws.session, plate, true).iter().map(|w| w.1).collect::<Vec<_>>(), [-9]);
         assert_eq!(ws.session.all_steps()[step].error, None);
+    }
+
+    /// The holes at -9 and 8 mirrored, the one at 8 out: the step's card open.
+    fn mirror_with_a_hole_out() -> (Workspace, usize, ItemId) {
+        let (s, plate) = four_holes();
+        let [kept, gone] = [-9, 8].map(|y| walls(&s, plate, false).iter().find(|w| w.1 == y).unwrap().0);
+        let (mut ws, step) = opened_mirror(s, json!({"faces": [{"body": plate.0, "faces": [kept, gone]}], "plane": {"world": "yz"}}));
+        ws.run("suppress_step", json!({"step": 3})).unwrap();
+        frames(&mut ws);
+        assert!(ws.session.all_steps()[step].missing.is_some());
+        (ws, step, plate)
+    }
+
+    fn copies(ws: &Workspace, plate: ItemId) -> Vec<i64> {
+        walls(&ws.session, plate, true).iter().map(|w| w.1).collect()
+    }
+
+    #[test]
+    fn a_mirror_keeps_a_face_that_is_gone_unless_its_chip_is_closed() {
+        for change in ["plane", "faces", "chip"] {
+            let (mut ws, step, plate) = mirror_with_a_hole_out();
+            click_row_link(&mut ws, if change == "plane" { MirrorField::Plane } else { MirrorField::Items });
+            if change == "plane" {
+                let mut t = mirroring(&mut ws).clone();
+                t.plane = Some((MirrorPlane::Free { origin: glam::DVec3::X, normal: glam::DVec3::X }, glam::DVec3::X));
+                ws.set_mirror(t);
+            } else {
+                let c = wall_at(&ws.session, plate, 25);
+                click_wall(&mut ws, c);
+            }
+            if change == "chip" {
+                assert!(matches!(&step_rows(&ws, ws.history.open.unwrap()).unwrap().1[0], Row::Chips(_, p) if p.len() == 3));
+                let gone = mirroring(&mut ws).gone[0];
+                mirror_drop(&mut ws, Some(gone));
+            }
+            let field = mirroring(&mut ws).field.unwrap();
+            click_row_link(&mut ws, field);
+            assert!(!is_editing(&ws));
+            ws.run("suppress_step", json!({"step": 3, "suppressed": false})).unwrap();
+            assert_eq!(ws.session.all_steps()[step].problem(), None, "{change}");
+            let want: &[i64] = match change {
+                "plane" => &[-9, 8],
+                "faces" => &[-9, 8, 25],
+                _ => &[-9, 25],
+            };
+            assert_eq!(copies(&ws, plate), want, "{change}");
+        }
+    }
+
+    #[test]
+    fn a_turn_keeps_a_face_that_is_gone_unless_its_chip_is_closed() {
+        for change in ["angle", "faces", "chip"] {
+            let (mut s, plate) = four_holes();
+            let of = |s: &shapecraft_engine::Session, y: i64| walls(s, plate, false).iter().find(|w| w.1 == y).unwrap().0;
+            let (first, gone) = (of(&s, -9), of(&s, 8));
+            let turn = json!({"faces": [{"body": plate.0, "faces": [first, gone]}], "origin": [0, 0, 0], "axis": [0, 0, 1], "angle": 180, "copy": true, "tool": "axis"});
+            s.execute("rotate", &turn).unwrap();
+            s.selection.clear();
+            let step = s.all_steps().len() - 1;
+            let mut ws = Workspace::new(s, crate::settings::Settings::default());
+            ws.run("suppress_step", json!({"step": 3})).unwrap();
+            ws.open_history_step(step);
+            step_tool(&mut ws);
+            sync_rotate_step(&mut ws);
+            let more = Pick::Face { body: plate, face: of(&ws.session, 25) };
+            let slot = step_picks::step_slots(&ws.session.all_steps()[step])[0];
+            let before = ws.card.rotate_before.as_ref().unwrap();
+            let Tool::RotateAxis(t) = &mut ws.tool else { panic!("{:?}", ws.tool) };
+            match change {
+                "angle" => t.angle = 540.0,
+                _ => t.toggle(before, more, glam::DVec3::ZERO),
+            }
+            if change == "chip" {
+                let gone = rotate_tool(&ws).gone[0];
+                rotate_step_drop(&mut ws, step, slot, gone);
+            }
+            sync_rotate_step(&mut ws);
+            ws.tool = Tool::Idle;
+            ws.run("suppress_step", json!({"step": 3, "suppressed": false})).unwrap();
+            assert_eq!(ws.session.all_steps()[step].problem(), None, "{change}");
+            // (Half a turn about the middle: a copy lies at minus its hole's place.)
+            let want: &[i64] = match change {
+                "angle" => &[-9, 8],
+                "faces" => &[-9, 8, 25],
+                _ => &[-9, 25],
+            };
+            let mut made: Vec<i64> = copies(&ws, plate).iter().map(|y| -y).collect();
+            made.sort_unstable();
+            assert_eq!(made, want, "{change}");
+        }
+    }
+
+    /// The other cards that send a list of edges or faces send the one that is gone too.
+    #[test]
+    fn a_fillet_and_a_shell_keep_what_is_gone() {
+        for kind in ["fillet", "shell"] {
+            let (mut s, plate) = four_holes();
+            let shape = s.doc.body(plate).unwrap().shape.clone();
+            let (list, size) = if kind == "fillet" { ("edges", "radius") } else { ("faces", "thickness") };
+            let picks: Vec<u32> = if kind == "fillet" {
+                let wall = walls(&s, plate, false).iter().find(|w| w.1 == 8).unwrap().0;
+                let upright = |e: &u32| {
+                    let bb = s.kernel.bounds(&s.kernel.edge(&shape, *e).unwrap()).unwrap();
+                    bb.max.z - bb.min.z > 7.9 && bb.max.x - bb.min.x < 1e-3 && bb.min.x > 54.0
+                };
+                let corner = (0..s.kernel.edge_count(&shape).unwrap()).find(upright).unwrap();
+                vec![corner, s.kernel.face_edges(&shape, wall).unwrap()[0]]
+            } else {
+                let flat = |f: &u32| s.kernel.face_plane(&shape, *f).ok().flatten().is_some_and(|p| p.normal.z > 0.9);
+                vec![(0..s.kernel.face_count(&shape).unwrap()).find(flat).unwrap(), walls(&s, plate, false)[0].0]
+            };
+            let gone = if kind == "fillet" { 3 } else { 1 };
+            s.execute(kind, &json!({"body": plate.0, (list): picks, (size): 1})).unwrap();
+            s.selection.clear();
+            let step = s.all_steps().len() - 1;
+            let mut ws = Workspace::new(s, crate::settings::Settings::default());
+            ws.run("suppress_step", json!({"step": gone})).unwrap();
+            assert!(ws.session.all_steps()[step].missing.is_some(), "{kind}");
+            ws.open_history_step(step);
+            step_tool(&mut ws);
+            assert_eq!(ws.tool.opened_step().map(|o| o.0), Some(step), "{kind}");
+            ws.numeric = Some("1.5".into());
+            ws.commit_tool();
+            assert_eq!(step_params(&ws, step)[size], json!(1.5), "{kind}");
+            ws.run("suppress_step", json!({"step": gone, "suppressed": false})).unwrap();
+            assert_eq!(ws.session.all_steps()[step].problem(), None, "{kind}");
+            assert_eq!(step_params(&ws, step)[list].as_array().map(Vec::len), Some(2), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_marked_step_says_so_in_history() {
+        let (mut ws, step, _) = mirror_with_a_hole_out();
+        ws.show_history = true;
+        let ctx = egui::Context::default();
+        // The open step's "Fix…", and the "!" on the History button.
+        let marks = |ws: &mut Workspace| {
+            drawn(&ctx, ws, 0.0, vec![]);
+            let shapes = drawn(&ctx, ws, 0.31, vec![]);
+            let badge = |s: &egui::Shape| matches!(s, egui::Shape::Circle(c) if c.fill == theme::c(0xff3c30));
+            (texts(&shapes).iter().any(|t| t.0 == "Fix…"), shapes.iter().any(badge))
+        };
+        assert_eq!(ws.history.open, Some(step));
+        assert_eq!(marks(&mut ws), (true, true));
+        ws.run("suppress_step", json!({"step": 3, "suppressed": false})).unwrap();
+        assert_eq!(marks(&mut ws), (false, false));
     }
 
     #[test]

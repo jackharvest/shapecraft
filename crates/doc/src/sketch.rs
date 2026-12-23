@@ -598,6 +598,8 @@ pub struct Sketch {
     pub starts: Vec<crate::Element>,
     /// Elements drawn as construction geometry: dashed, and no part of regions or profiles.
     pub construction: std::collections::BTreeSet<u32>,
+    /// Lines made from a body's edge that is gone: they stay where they were last, and make no areas.
+    pub lost: std::collections::BTreeSet<u32>,
     /// Linked patterns of its curves.
     pub patterns: Vec<SketchPattern>,
     /// The outline of the body face it was started on, as it was then (#107): its curves close regions with the
@@ -622,6 +624,7 @@ impl PartialEq for Sketch {
             && self.constraints == o.constraints
             && self.starts == o.starts
             && self.construction == o.construction
+            && self.lost == o.lost
             && self.patterns == o.patterns
             && self.bounds == o.bounds
     }
@@ -645,6 +648,7 @@ impl Sketch {
             constraints: Vec::new(),
             starts: Vec::new(),
             construction: Default::default(),
+            lost: Default::default(),
             patterns: Vec::new(),
             bounds: Vec::new(),
             regions: Arc::default(),
@@ -690,7 +694,7 @@ impl Sketch {
             .entities
             .iter()
             .enumerate()
-            .filter(|(i, _)| !self.construction.contains(&(*i as u32)))
+            .filter(|(i, _)| self.is_live(*i as u32))
             .flat_map(|(_, e)| e.outlines())
             .map(|o| outline_samples(&o));
         curves.all(|c| !runs_along(&c, &unused, tol) || runs_along(&c, &used, tol))
@@ -717,10 +721,16 @@ impl Sketch {
             serde_json::to_string(e).unwrap_or_default().hash(&mut h);
         }
         self.construction.hash(&mut h);
+        self.lost.hash(&mut h);
         for e in &self.bounds {
             serde_json::to_string(e).unwrap_or_default().hash(&mut h);
         }
         h.finish() | 1
+    }
+
+    /// Neither construction geometry nor lost.
+    pub fn is_live(&self, entity: u32) -> bool {
+        !self.construction.contains(&entity) && !self.lost.contains(&entity)
     }
 
     pub fn frame(&self) -> PlaneFrame {
@@ -730,11 +740,21 @@ impl Sketch {
     /// The sketch's curves in world space, for the kernel.
     /// Line and arc ends closer than [`JOIN_TOL`] to an end of an earlier curve are moved onto it, so curves that
     /// meet make one corner and not a sliver between two near-misses. A curve's own two ends never join each other.
+    /// Without the lost lines.
     pub fn curves(&self) -> Vec<PlanarCurve> {
+        self.curves_where(|i| self.is_live(i))
+    }
+
+    /// [`Sketch::curves`] with the lost lines too.
+    pub fn curves_with_lost(&self) -> Vec<PlanarCurve> {
+        self.curves_where(|i| !self.construction.contains(&i))
+    }
+
+    fn curves_where(&self, drawn: impl Fn(u32) -> bool) -> Vec<PlanarCurve> {
         let mut out = Vec::new();
         let mut seen: Vec<DVec2> = Vec::new();
         for (i, e) in self.entities.iter().enumerate() {
-            if self.construction.contains(&(i as u32)) {
+            if !drawn(i as u32) {
                 continue;
             }
             let join = |p: DVec2| seen.iter().copied().find(|q| q.distance(p) < JOIN_TOL).unwrap_or(p);
@@ -827,7 +847,7 @@ impl Sketch {
     /// The region whose outline runs along curve `entity` at `p` (a point on it): what Offset Edge's Chain takes from
     /// that curve, as observed. None where two regions meet (a divider between them) or no region does.
     pub fn region_beside(&self, entity: u32, p: DVec2) -> Option<u32> {
-        if self.construction.contains(&entity) || self.entities.get(entity as usize).is_none() {
+        if !self.is_live(entity) || self.entities.get(entity as usize).is_none() {
             return None;
         }
         let size = self.entities.iter().flat_map(|e| e.outline()).fold(1.0_f64, |m, q| m.max(q.abs().max_element()));
@@ -847,11 +867,11 @@ impl Sketch {
     }
 
     /// The curves connected to `seed`, itself included: joined end to end, or with an end resting on another curve (a
-    /// divider across an outline). Construction curves are left out. Offset Edge's Chain from a divider, as observed.
+    /// divider across an outline). Construction curves and lost lines are left out. Offset Edge's Chain from a divider.
     pub fn connected_curves(&self, seed: u32) -> Vec<u32> {
         let size = self.entities.iter().flat_map(|e| e.outline()).fold(1.0_f64, |m, q| m.max(q.abs().max_element()));
         let tol = size * 1e-7;
-        let live = |i: usize| !self.construction.contains(&(i as u32));
+        let live = |i: usize| self.is_live(i as u32);
         let ends: Vec<Vec<DVec2>> = self.entities.iter().map(|e| e.ends()).collect();
         let meet = |i: usize, j: usize| {
             ends[i].iter().any(|p| touches(&self.entities[j], *p, tol)) || ends[j].iter().any(|p| touches(&self.entities[i], *p, tol))
@@ -879,12 +899,11 @@ impl Sketch {
 
     /// Find Open Ends: the ends of open curves (lines, arcs, splines) that touch nothing else — no other
     /// curve's end and no point along another curve (the face outline it was started on counts too). These are what
-    /// keep a profile from closing. Construction curves neither have open ends nor join others. Sketch coordinates.
+    /// keep a profile from closing. Construction curves and lost lines neither have open ends nor join others. Sketch coordinates.
     pub fn open_ends(&self) -> Vec<DVec2> {
         let size = self.entities.iter().flat_map(|e| e.outline()).fold(0.0_f64, |m, p| m.max(p.abs().max_element()));
         let tol = (size * 1e-7).max(1e-6);
-        let live: Vec<(usize, &SketchEntity)> =
-            self.entities.iter().enumerate().filter(|(i, _)| !self.construction.contains(&(*i as u32))).collect();
+        let live: Vec<(usize, &SketchEntity)> = self.entities.iter().enumerate().filter(|(i, _)| self.is_live(*i as u32)).collect();
         let mut out = Vec::new();
         for &(i, e) in &live {
             let ends = match e {

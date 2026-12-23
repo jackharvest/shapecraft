@@ -13,7 +13,7 @@ mod sketch;
 mod visual;
 
 pub use sketch::{body_edge_entities, face_offset, offset_body_edges, offset_entities};
-pub(crate) use sketch::{edge_entity, follow_projected, keep_sizes};
+pub(crate) use sketch::{edge_entity, follow_body_lines, follow_projected, keep_sizes, makes_body_lines};
 
 pub use model::{
     FillSide, ThreadFace, ThreadSpec, align_target, body_box, closest_on_triangle, extrude_auto_body, fill_sides, revolve_auto,

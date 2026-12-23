@@ -760,6 +760,8 @@ fn delete(s: &mut Session, p: &Params) -> Result<Value> {
                 && (i as usize) < sketch.entities.len()
             {
                 sketch.entities.remove(i as usize);
+                // (By number: another line can have the lost one's ends.)
+                sketch.lost = sketch.lost.iter().filter(|l| **l != i).map(|l| if *l > i { l - 1 } else { *l }).collect();
                 removed += 1;
             }
         }

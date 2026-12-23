@@ -714,6 +714,9 @@ pub struct HistoryStep {
     /// Why the step failed the last time the model was rebuilt (it was skipped).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The step ran, but without something it used that is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
     /// The document's next id once the step ran, so a skipped step leaves the ids of the steps after it alone.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ids: u64,
@@ -735,6 +738,9 @@ pub struct HistoryStep {
     pub counters: Option<[u32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_counters: Option<[u32; 4]>,
+    /// What the origins of faces and edges call the step ([`Origin::step`]): it stays when steps are moved or deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
 }
 
 /// A History group as its member steps carry it: every member holds the same id and name.
@@ -763,6 +769,13 @@ pub struct LogEntry {
     pub refs: Vec<TopoRef>,
 }
 
+impl HistoryStep {
+    /// What the History marks the step for: why it failed, else what it ran without.
+    pub fn problem(&self) -> Option<&str> {
+        self.error.as_deref().or(self.missing.as_deref())
+    }
+}
+
 /// A face or edge a history step points at, by number and by what it looks like.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TopoRef {
@@ -782,6 +795,41 @@ pub struct TopoRef {
     /// For an edge a sketch is linked to: the faces beside it, which tell it from an edge that only looks like it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sides: Option<Box<EdgeSides>>,
+    /// Where it comes from, which tells it from another one that only looks like it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Box<Origin>>,
+    /// The others that step made which could be taken for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twins: Option<Twins>,
+}
+
+/// How many faces or edges of a step could be taken for one of them by their directions.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Twins {
+    /// That one included.
+    pub count: u32,
+    /// How far the nearest other one was from it (millimeters; 0: there's none).
+    pub gap: f64,
+}
+
+/// The step that made a face or edge, and how it looked then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Origin {
+    /// The step's [`HistoryStep::number`].
+    pub step: u32,
+    /// As [`TopoRef::kind`].
+    pub kind: String,
+    /// Its own direction, then those of the two faces beside an edge (zero: none).
+    pub dirs: [[f64; 3]; 3],
+    /// Where it lay among the faces and edges the step made (0–1 each way).
+    pub rel: [f64; 3],
+}
+
+impl Origin {
+    /// Whether it can be compared at all: a damaged file can hold anything.
+    pub fn usable(&self) -> bool {
+        self.step > 0 && self.dirs.iter().flatten().chain(&self.rel).all(|v| v.is_finite())
+    }
 }
 
 /// The faces beside an edge, and how many edges could be taken for it.
@@ -1617,6 +1665,18 @@ mod tests {
         assert_eq!(architectural(12.0 * 25.4), "1' - 0\"");
         assert_eq!(fractional_inches(16.5 * 25.4), "16 1/2 in");
         assert_eq!(fractional_inches(3.0 * 25.4), "3 in");
+    }
+
+    #[test]
+    fn problem_is_the_error_first() {
+        let step = |error: Option<&str>, missing: Option<&str>| HistoryStep {
+            error: error.map(Into::into),
+            missing: missing.map(Into::into),
+            ..Default::default()
+        };
+        assert_eq!(step(Some("failed"), Some("gone")).problem(), Some("failed"));
+        assert_eq!(step(None, Some("gone")).problem(), Some("gone"));
+        assert_eq!(step(None, None).problem(), None);
     }
 
     #[test]
