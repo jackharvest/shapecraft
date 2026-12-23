@@ -529,6 +529,13 @@ pub fn move_rim(s: &ArShape, pick: u32, linear: DMat3, offset: DVec3) -> Result<
     }
     let x = starts_like(start, normal).unwrap_or(linear * old.x);
     let rim = Ring { center: linear * old.center + offset, normal, x, radius: old.radius };
+    // A flat end that lands past the wall's other end, or faces it the other way, would turn the body inside out.
+    if let [(_, Beside::Disc), (_, Beside::Band { far })] | [(_, Beside::Band { far }), (_, Beside::Disc)] = &sides
+        && let Some(far) = ring(b, *far)
+        && (old.center - far.center).dot(old.normal) * (rim.center - far.center).dot(normal) <= 0.0
+    {
+        return Err(bad("the edge can't move that far: the body would cross itself"));
+    }
     let b = &mut o.brep;
     for far in loose {
         if let (Some(c), Some(v)) = (ring(b, far), b.edges[far].start)

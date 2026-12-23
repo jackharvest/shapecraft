@@ -183,6 +183,24 @@ fn direction(line: &[[f32; 3]]) -> Option<DVec3> {
     line.iter().map(mesh_point).all(on).then_some(dir)
 }
 
+/// The edge of `body` that the last Move Edge moved and that step's mark, as long as nothing has changed the body since.
+fn moved_edge(s: &Session, body: &Body) -> Option<(u32, u64)> {
+    let (id, edge, mark, mesh) = s.moved_edge.as_ref()?;
+    (*id == body.id && std::sync::Arc::ptr_eq(mesh, &body.mesh)).then_some((*edge, *mark))
+}
+
+/// Whether two circles are the same size about the same axis.
+fn same_ring(a: &TopoRef, b: &TopoRef) -> bool {
+    let (Some(axis), Some(other)) = (a.dir.map(DVec3::from), b.dir.map(DVec3::from)) else { return false };
+    let near = 1e-5 * (1.0 + a.size);
+    let apart = DVec3::from(b.center) - DVec3::from(a.center);
+    a.kind == "circle"
+        && b.kind == "circle"
+        && axis.cross(other).length() < 1e-6
+        && (a.size - b.size).abs() < near
+        && apart.cross(axis).length() < near
+}
+
 /// What face or edge `index` of `body` looks like.
 fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
     let shape = &body.shape;
@@ -217,6 +235,7 @@ fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
         dir: dir.map(|d| d.to_array()),
         size,
         sides: None,
+        moved: moved_edge(s, body).filter(|(e, _)| edge && *e == index).map_or(0, |(_, mark)| mark),
     })
 }
 
@@ -248,20 +267,30 @@ fn unlike(a: &TopoRef, b: &TopoRef) -> f64 {
 /// The face or edge of the body as it is now that looks most like `r`.
 fn find(s: &Session, r: &TopoRef) -> Option<TopoRef> {
     let body = s.doc.body(r.body)?;
+    if r.moved != 0
+        && let Some((edge, mark)) = moved_edge(s, body)
+        && mark == r.moved
+    {
+        return look(s, body, true, edge);
+    }
     let shape = &body.shape;
     let count = if r.edge { s.kernel.edge_count(shape).ok()? } else { s.kernel.face_count(shape).ok()? };
     if r.index < count
         && let Some(same) = look(s, body, r.edge, r.index)
         && unlike(r, &same) < 1e-3
     {
-        return Some(same);
+        return Some(TopoRef { moved: r.moved, ..same });
     }
-    (0..count.min(5000))
-        .filter_map(|i| look(s, body, r.edge, i))
+    let mut now: Vec<TopoRef> = (0..count.min(5000)).filter_map(|i| look(s, body, r.edge, i)).collect();
+    // Another circle about the axis may have come to where this one was: one still its size goes first.
+    if now.iter().any(|c| same_ring(r, c)) {
+        now.retain(|c| same_ring(r, c));
+    }
+    now.into_iter()
         .map(|c| (unlike(r, &c) + if c.index == r.index { 0.0 } else { 1e-6 }, c))
         .filter(|(d, _)| *d < 10.0)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, c)| c)
+        .map(|(_, c)| TopoRef { moved: r.moved, ..c })
 }
 
 /// Whether two faces look the same way: the same kind with the same normal or axis.

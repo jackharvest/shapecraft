@@ -95,6 +95,9 @@ pub struct Session {
     pub(crate) looped_links: BTreeSet<(ItemId, u32)>,
     /// A replay without any sketch links: curves go where they were drawn.
     pub(crate) links_off: bool,
+    /// The edge the last Move Edge moved, that step's mark, and the mesh the edge is in: once the body changes again, it
+    /// means nothing.
+    pub(crate) moved_edge: Option<(ItemId, u32, u64, Arc<shapecraft_kernel::Mesh>)>,
 }
 
 #[derive(Clone)]
@@ -147,6 +150,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            moved_edge: None,
         }
     }
 
@@ -202,6 +206,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            moved_edge: self.moved_edge.clone(),
         }
     }
 
@@ -239,6 +244,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            moved_edge: self.moved_edge.clone(),
         }
     }
 

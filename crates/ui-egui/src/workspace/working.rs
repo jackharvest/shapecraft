@@ -17,7 +17,7 @@ use super::{Preview, Workspace};
 use crate::theme::{self, Tokens, radius};
 
 /// The steps that run off the window's thread: the pulled tools whose kernel work can run long on a slow processor.
-pub(crate) const HEAVY: &[&str] = &["offset_face", "shell", "fillet", "chamfer", "thread", "loft", "fill"];
+pub(crate) const HEAVY: &[&str] = &["offset_face", "shell", "fillet", "chamfer", "thread", "loft", "fill", "move_edge"];
 /// The History edits that rebuild the model from their step on: a late edit of a long history, or of an import's
 /// steps, runs many steps again. They work off the window's thread the same way (but are no live step: the next
 /// tool starts its own).
