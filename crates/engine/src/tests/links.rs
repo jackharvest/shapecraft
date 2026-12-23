@@ -2494,14 +2494,18 @@ fn crossings_are_found_far_from_the_origin() {
     assert_each_once(&crossings_xz(&s), &[[99980.0, 0.0], [100020.0, 0.0], [99980.0, 10.0], [100020.0, 10.0]]);
 }
 
+/// A line started on a crossing stays there. The crossing itself links nothing; with `far`, the edge that is cut there
+/// is one off the plane, and the line's end is held to it as anywhere else along it.
 #[test]
-fn a_line_drawn_onto_a_crossing_is_not_linked() {
-    let mut s = session();
-    board(&mut s);
-    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
-    let pl = s.active_sketch().unwrap().plane;
-    let (a, b) = (pl.to_local(DVec3::new(200.0, 0.0, 20.0)), pl.to_local(DVec3::new(100.0, 0.0, 60.0)));
-    s.execute("line", &json!({"a": [a.x, a.y], "b": [b.x, b.y], "hold": true})).unwrap();
-    assert_eq!(links(&s), 0);
-    assert!(points(&s.active_sketch().unwrap().entities[0])[0].distance(a) < 1e-9);
+fn a_line_drawn_onto_a_crossing_is_linked_only_with_far() {
+    for (far, linked) in [(false, 0), (true, 1)] {
+        let mut s = session();
+        board(&mut s);
+        s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+        let pl = s.active_sketch().unwrap().plane;
+        let (a, b) = (pl.to_local(DVec3::new(200.0, 0.0, 20.0)), pl.to_local(DVec3::new(100.0, 0.0, 60.0)));
+        s.execute("line", &json!({"a": [a.x, a.y], "b": [b.x, b.y], "hold": true, "far": far})).unwrap();
+        assert_eq!(links(&s), linked, "far {far}");
+        assert!(points(&s.active_sketch().unwrap().entities[0])[0].distance(a) < 1e-9, "far {far}");
+    }
 }
