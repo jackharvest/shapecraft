@@ -449,12 +449,12 @@ fn edge_curves_match_each_edge_alone() {
     for shape in [k().make_box(DVec3::ZERO, DVec3::splat(10.0)).unwrap(), slanted] {
         let n = k().edge_count(&shape).unwrap();
         let ids: Vec<u32> = (0..n).rev().chain([n, 0]).collect();
-        let together = k().edge_curves(&shape, &ids);
+        let together = k().edge_curves(&shape, &ids, None);
         assert_eq!(together.len(), ids.len());
         for (id, curve) in ids.iter().zip(together) {
             assert_eq!(curve.ok(), k().edge_curve(&shape, *id).ok(), "edge {id} of {n}");
         }
-        assert!(k().edge_curves(&shape, &[]).is_empty());
+        assert!(k().edge_curves(&shape, &[], None).is_empty());
     }
 }
 

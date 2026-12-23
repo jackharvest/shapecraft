@@ -5701,8 +5701,10 @@ int sk_edge_tube(const SkShape* s, uint32_t edge, double radius, SkShape** out) 
 extern "C" {
 
 // An edge's exact curve. kind 0 line (fixed: a, b), 1 full circle (center, normal, radius), 2 circular arc
-// (a, mid, b), 3 anything else (*pts: npts sampled points, xyz each; free with sk_f64_array_free).
-int sk_edge_curve(const SkShape* s, uint32_t edge, int* kind, double* fixed, double** pts, size_t* npts) {
+// (a, mid, b), 3 anything else (*pts: npts sampled points, xyz each; free with sk_f64_array_free). With `plane` (a
+// point and a normal; may be null), the curve's own points on that plane stand among the samples, one wherever two
+// neighboring samples lie on either side.
+int sk_edge_curve(const SkShape* s, uint32_t edge, const double* plane, int* kind, double* fixed, double** pts, size_t* npts) {
   return guard([&] {
     *pts = nullptr;
     *npts = 0;
@@ -5734,13 +5736,36 @@ int sk_edge_curve(const SkShape* s, uint32_t edge, int* kind, double* fixed, dou
     }
     *kind = 3;
     const int n = 48;
-    auto arr = new double[3 * (n + 1)];
+    auto at = [&](int i) { return t0 + (t1 - t0) * double(i) / n; };
+    auto below = [&](double t) {
+      gp_XYZ p = c.Value(t).XYZ();
+      return (p.X() - plane[0]) * plane[3] + (p.Y() - plane[1]) * plane[4] + (p.Z() - plane[2]) * plane[5] < 0.0;
+    };
+    std::vector<double> found;
+    auto add = [&](double t) {
+      gp_Pnt p = c.Value(t);
+      found.insert(found.end(), {p.X(), p.Y(), p.Z()});
+    };
+    bool side = false;  // of the sample before
     for (int i = 0; i <= n; ++i) {
-      gp_Pnt p = c.Value(t0 + (t1 - t0) * double(i) / n);
-      arr[3 * i] = p.X(); arr[3 * i + 1] = p.Y(); arr[3 * i + 2] = p.Z();
+      const bool now = plane && below(at(i));
+      if (i > 0 && now != side) {
+        // Halved until the two sides are neighboring numbers (60 halvings at most).
+        double lo = at(i - 1), hi = at(i);
+        for (int k = 0; k < 60; ++k) {
+          const double mid = (lo + hi) / 2.0;
+          if (mid == lo || mid == hi) break;
+          (below(mid) == side ? lo : hi) = mid;
+        }
+        add(hi);
+      }
+      side = now;
+      add(at(i));
     }
+    auto arr = new double[found.size()];
+    std::copy(found.begin(), found.end(), arr);
     *pts = arr;
-    *npts = n + 1;
+    *npts = found.size() / 3;
     return 0;
   });
 }

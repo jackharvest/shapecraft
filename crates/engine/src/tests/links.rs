@@ -2459,6 +2459,26 @@ fn a_closed_free_form_edge_is_crossed_at_its_seam_too() {
     }
 }
 
+/// The crossings of a free-form edge lie on the edge itself, wherever the plane cuts it: ellipses cut away from their
+/// axes, and a spline cut at a point it was drawn through.
+#[test]
+fn crossings_of_free_form_edges_lie_on_the_edge() {
+    for (rx, ry, y) in [(20.0, 10.0, 8.338), (200.0, 100.0, 83.263), (200.0, 100.0, -99.9)] {
+        let ellipse = |s: &mut Session| drop(s.execute("ellipse", &json!({"center": [0, 0], "rx": rx, "ry": ry})).unwrap());
+        let s = plate_cut_by(ellipse, [0.0, y, 0.0], [0.0, 1.0, 0.0]);
+        let x = rx * (1.0 - (y / ry) * (y / ry)).sqrt();
+        let found: Vec<DVec2> = crossings_world(&s).iter().map(|(w, _)| DVec2::new(w.x, w.z)).collect();
+        assert_each_once(&found, &[[-x, 0.0], [x, 0.0], [-x, 5.0], [x, 5.0]]);
+    }
+    let arch = |s: &mut Session| {
+        s.execute("spline", &json!({"points": [[0, 0], [5, 5], [10, 8], [15, 5], [20, 0]]})).unwrap();
+        s.execute("line", &json!({"a": [20, 0], "b": [0, 0]})).unwrap();
+    };
+    let s = plate_cut_by(arch, [5.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    let found: Vec<DVec2> = crossings_world(&s).iter().map(|(w, _)| DVec2::new(w.y, w.z)).collect();
+    assert_each_once(&found, &[[0.0, 0.0], [5.0, 0.0], [0.0, 5.0], [5.0, 5.0]]);
+}
+
 /// A sampled curve that dips to the plane at one sample and turns back crosses it there once, not once per side.
 #[test]
 fn a_sample_on_the_plane_between_two_below_is_one_crossing() {

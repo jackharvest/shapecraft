@@ -64,7 +64,7 @@ fn edges_of(s: &Session, b: &Body, plane: &SketchPlane, near: Option<(DVec3, f64
         .collect();
     edges
         .iter()
-        .zip(s.kernel.edge_curves(&b.shape, &edges))
+        .zip(s.kernel.edge_curves(&b.shape, &edges, None))
         .filter_map(|(&edge, curve)| {
             let curve = edge_entity(plane, curve.ok()?).filter(|e| !far || sound(e))?;
             Some(BodyEdgeOn { body: b.id, edge, curve })
@@ -96,7 +96,7 @@ pub fn crossings_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<Cr
             continue;
         }
         let edges: Vec<u32> = b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, _)| cut(line)).map(|(_, e)| *e).collect();
-        for (&edge, curve) in edges.iter().zip(s.kernel.edge_curves(&b.shape, &edges)) {
+        for (&edge, curve) in edges.iter().zip(s.kernel.edge_curves(&b.shape, &edges, Some((plane.origin, n)))) {
             let Ok(curve) = curve else { continue };
             out.extend(crossings_of(&curve, plane).into_iter().map(|at| CrossingOn { body: b.id, edge, at }));
         }
@@ -105,8 +105,8 @@ pub fn crossings_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<Cr
 }
 
 /// Where `plane` cuts through an edge, in its coordinates. A line or a circle exactly; an arc where its circle does, on
-/// the arc; any other curve between neighboring samples on either side. An end within [`reach`] of the plane is a
-/// corner, not a crossing.
+/// the arc; any other curve between neighboring samples on either side, so exactly where a sample lies on the plane
+/// ([`crossings_on`] asks the kernel for those). An end within [`reach`] of the plane is a corner, not a crossing.
 pub(crate) fn crossings_of(curve: &EdgeCurve, plane: &SketchPlane) -> Vec<DVec2> {
     let n = plane.normal();
     let off = |p: DVec3| (p - plane.origin).dot(n);
