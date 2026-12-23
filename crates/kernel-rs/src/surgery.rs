@@ -436,9 +436,10 @@ fn beside(b: &Brep, face: usize, rim: usize) -> Beside {
     }
 }
 
-/// The direction in the plane with this normal nearest to where `far` starts.
-fn starts_like(far: Ring, normal: DVec3) -> Option<DVec3> {
-    (far.x - normal * far.x.dot(normal)).try_normalize()
+/// The direction in the plane with this normal nearest to `x`; `None` when `x` is square to that plane.
+fn starts_like(x: DVec3, normal: DVec3) -> Option<DVec3> {
+    let x = x - normal * x.dot(normal);
+    if x.length() < 1e-6 { None } else { x.try_normalize() }
 }
 
 /// The surface running straight between two circles (flat, a cylinder or a cone where they allow it), and its natural
@@ -466,7 +467,7 @@ fn between(far: Ring, rim: Ring, size: f64) -> Result<(Surface, DVec3)> {
     }
     // Both circles from the same side and the same direction, so the lines between them don't twist.
     let normal = if rim.normal.dot(far.normal) < 0.0 { -rim.normal } else { rim.normal };
-    if starts_like(far, rim.normal).is_none_or(|x| x.distance(rim.x) > 1e-6) {
+    if starts_like(far.x, rim.normal).is_none_or(|x| x.distance(rim.x) > 1e-6) {
         return Err(bad("the edges beside this one start at different places"));
     }
     let lower = circle_nurbs(far.center, far.normal, far.x, far.radius);
@@ -510,22 +511,33 @@ pub fn move_rim(s: &ArShape, pick: u32, linear: DMat3, offset: DVec3) -> Result<
     }
     let size = 1.0 + size_of(b);
     let normal = (linear * old.normal).normalize_or_zero();
-    // The edge starts as near as it can to where it did, so a turn about its own axis changes nothing.
-    let x = old.x - normal * old.x.dot(normal);
-    let x = if x.length() < 1e-6 { linear * old.x } else { x }.normalize_or_zero();
-    let mut rim = Ring { center: linear * old.center + offset, normal, x, radius: old.radius };
-    // A ruled face has a seam from the other edge's start to this one's: they line up.
-    for (_, side) in &sides {
-        if let Beside::Band { far } = side
-            && let Some(far) = ring(b, *far)
-            && let Some(x) = starts_like(far, normal)
-            && matches!(between(far, Ring { x, ..rim }, size)?, (Surface::BSpline(_), _))
-        {
-            rim.x = x;
-            break;
+    // Circles joined by a face start at the same angle, or its seam would cut one of them in two. This one starts as
+    // near as it can to where it did, or to where a circle that can't change starts; one beside a flat face (which has
+    // no seam to keep) starts anew to match.
+    let mut start = old.x;
+    let mut loose = Vec::new();
+    for (f, side) in &sides {
+        if let Beside::Band { far } = side {
+            let mut others = (0..b.faces.len()).filter(|g| g != f && b.faces[*g].loops.iter().flatten().any(|x| x.edge == *far));
+            let flat = others.all(|g| !around.contains(&g) && matches!(b.surfaces.get(b.faces[g].surface), Some(Surface::Plane { .. })));
+            match ring(b, *far) {
+                Some(_) if flat => loose.push(*far),
+                Some(far) => start = far.x,
+                None => {}
+            }
         }
     }
-    let rim = rim;
+    let x = starts_like(start, normal).unwrap_or(linear * old.x);
+    let rim = Ring { center: linear * old.center + offset, normal, x, radius: old.radius };
+    let b = &mut o.brep;
+    for far in loose {
+        if let (Some(c), Some(v)) = (ring(b, far), b.edges[far].start)
+            && let Some(x) = starts_like(rim.x, c.normal)
+        {
+            b.vertices[v] = c.center + x * c.radius;
+        }
+    }
+    let b = &o.brep;
     let mut made = Vec::with_capacity(2);
     for (f, side) in &sides {
         let (surface, natural, into) = match side {
