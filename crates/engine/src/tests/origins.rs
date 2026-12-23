@@ -130,6 +130,41 @@ fn a_joined_body_brings_its_origins() {
     assert_eq!(edge_origin(&s, &origins, CORNERS[0]).step, 1);
 }
 
+/// The origins of all faces, then all edges, of the body at `k`.
+fn all_origins(s: &Session, k: usize) -> Vec<Origin> {
+    let (origins, body) = (traced(s), &s.doc.bodies[k]);
+    let faces = (0..s.kernel.face_count(&body.shape).unwrap()).map(|f| (false, f));
+    let edges = (0..s.kernel.edge_count(&body.shape).unwrap()).map(|e| (true, e));
+    faces.chain(edges).map(|(edge, n)| origins.of(body, edge, n).unwrap().clone()).collect()
+}
+
+#[test]
+fn a_scaled_body_keeps_its_edges_apart() {
+    for factors in [[2.0, 2.0, 2.0], [0.4, 0.4, 0.4], [3.0, 1.0, 0.5]] {
+        let mut s = session();
+        s.execute("primitive", &board()).unwrap();
+        s.execute("primitive", &cut([-80.0, 0.0], 30.0, 30.0)).unwrap();
+        s.execute("primitive", &cut([80.0, 0.0], 30.0, 30.0)).unwrap();
+        let before = all_origins(&s, 0);
+        assert_eq!(before.len(), 14 + 36);
+        s.execute("scale", &json!({"items": [1], "factors": factors, "center": [-200, 0, 0]})).unwrap();
+        let after = all_origins(&s, 0);
+        assert_eq!(after.len(), before.len());
+        let other: Vec<usize> = (0..before.len()).filter(|n| before[*n] != after[*n]).collect();
+        assert!(other.is_empty(), "scaled by {factors:?}, these have another origin (faces, then edges): {other:?}");
+    }
+}
+
+#[test]
+fn an_untouched_neighbor_gives_no_origins() {
+    let mut s = session();
+    s.execute("primitive", &board()).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 20], "length": 400, "width": 200, "height": 30})).unwrap();
+    assert_eq!(s.doc.bodies.len(), 2);
+    let steps: Vec<u32> = all_origins(&s, 1).iter().map(|o| o.step).collect();
+    assert_eq!(steps, [2; 18]);
+}
+
 #[test]
 fn siblings_are_told_apart_at_birth() {
     let mut s = session();
