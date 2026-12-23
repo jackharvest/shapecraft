@@ -769,6 +769,13 @@ pub struct LogEntry {
     pub refs: Vec<TopoRef>,
 }
 
+impl HistoryStep {
+    /// What the History marks the step for: why it failed, else what it ran without.
+    pub fn problem(&self) -> Option<&str> {
+        self.error.as_deref().or(self.missing.as_deref())
+    }
+}
+
 /// A face or edge a history step points at, by number and by what it looks like.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TopoRef {
@@ -1646,6 +1653,18 @@ mod tests {
         assert_eq!(architectural(12.0 * 25.4), "1' - 0\"");
         assert_eq!(fractional_inches(16.5 * 25.4), "16 1/2 in");
         assert_eq!(fractional_inches(3.0 * 25.4), "3 in");
+    }
+
+    #[test]
+    fn problem_is_the_error_first() {
+        let step = |error: Option<&str>, missing: Option<&str>| HistoryStep {
+            error: error.map(Into::into),
+            missing: missing.map(Into::into),
+            ..Default::default()
+        };
+        assert_eq!(step(Some("failed"), Some("gone")).problem(), Some("failed"));
+        assert_eq!(step(None, Some("gone")).problem(), Some("gone"));
+        assert_eq!(step(None, None).problem(), None);
     }
 
     #[test]

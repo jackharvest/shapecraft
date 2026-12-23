@@ -991,7 +991,7 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
                         // A step failing inside: the group's row gets the step's red ⚠ too.
                         // Open, the ⚠ stays on the step alone.
                         let fails =
-                            !gopen && steps.iter().any(|(_, s)| s.group.as_ref().is_some_and(|h| h.id == g.id) && s.error.is_some());
+                            !gopen && steps.iter().any(|(_, s)| s.group.as_ref().is_some_and(|h| h.id == g.id) && s.problem().is_some());
                         let x = r.left() + TEXT_X;
                         let room = row.right() - 12.0 - x - if fails { 22.0 } else { 0.0 };
                         let shown = theme::elide(&p, &g.name, theme::strong(13.0), room);
@@ -1056,7 +1056,7 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
             || (ws.history.open == Some(i) && ws.edits_mirror_step());
         let dim = future || step.suppressed || busy || ws.history.step_drag == Some(i);
         let text_color = if dim { Tokens::text_faint() } else { Tokens::text_strong() };
-        let err_h = if open && step.error.is_some() { ERROR_H + 8.0 } else { 0.0 };
+        let err_h = if open && step.problem().is_some() { ERROR_H + 8.0 } else { 0.0 };
         let feature = history::feature(&step.kind);
         let fields = feature.map_or(&[][..], |f| f.fields);
         // 26.200 opens a feature step's settings in the card at the bottom left (step_card.rs), not inline.
@@ -1132,10 +1132,10 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
         } else {
             // Room for the error badge and the row's ⋯ button; longer names end in "…".
             let x = r.left() + TEXT_X + indent;
-            let room = row.right() - 40.0 - if step.error.is_some() { 22.0 } else { 0.0 } - x;
+            let room = row.right() - 40.0 - if step.problem().is_some() { 22.0 } else { 0.0 } - x;
             let shown = theme::elide(&p, &step.label, theme::body(13.0), room);
             let name = p.text(pos2(x, row.center().y), Align2::LEFT_CENTER, shown, theme::body(13.0), text_color);
-            if step.error.is_some() {
+            if step.problem().is_some() {
                 icons::paint(
                     &p,
                     Rect::from_center_size(pos2(name.right() + 11.0, row.center().y - 0.5), vec2(13.0, 13.0)),
@@ -1234,7 +1234,7 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
         if open {
             let lx = r.left() + 25.0;
             let rx = r.right() - 27.0;
-            if let Some(err) = &step.error {
+            if let Some(err) = step.problem() {
                 // As observed (s14-010): a red panel over the parameters; the reason shows when hovered.
                 let panel = Rect::from_min_size(pos2(left + 4.0, y + 6.0), vec2(right - left - 8.0, ERROR_H));
                 p.rect_filled(panel, radius(6), error_panel());

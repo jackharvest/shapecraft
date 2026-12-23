@@ -1403,6 +1403,20 @@ fn a_number_taken_over_is_used_once() {
 }
 
 #[test]
+fn scripts_see_the_marked_steps() {
+    let mut s = filleted_twice();
+    let listed = |s: &mut Session| {
+        let v = s.execute("inspect", &json!({})).unwrap().value;
+        (v["failed_steps"].clone(), v.get("marked_steps").cloned())
+    };
+    assert_eq!(listed(&mut s), (json!([]), None));
+    run(&mut s, &out(2));
+    assert_eq!(listed(&mut s), (json!([]), Some(json!([s.doc.history[3].label]))));
+    run(&mut s, &back(2));
+    assert_eq!(listed(&mut s), (json!([]), None));
+}
+
+#[test]
 fn the_mark_is_kept() {
     let mut s = filleted_twice();
     run(&mut s, &out(2));
@@ -2142,6 +2156,21 @@ fn a_projected_face_and_a_projected_sketch() {
 }
 
 #[test]
+fn a_projected_face_keeps_its_last_lines() {
+    let mut s = built(&two_holes());
+    run(&mut s, &("sketch", json!({"origin": [0, 0, 30], "normal": [0, 0, 1]})));
+    let wall = face_at(&s, [95.0, 0.0, 10.0]);
+    run(&mut s, &("project", json!({"faces": [{"body": 1, "face": wall}]})));
+    run(&mut s, &("exit_sketching", json!({})));
+    let first = s.doc.sketches[0].entities.clone();
+    run(&mut s, &edit(2, json!({"width": 20})));
+    let was = s.doc.sketches[0].entities.clone();
+    assert_ne!(was, first, "it follows the hole");
+    run(&mut s, &out(2));
+    assert_eq!((state(&s, 3), &s.doc.sketches[0].entities), (LINE_LOST, &was));
+}
+
+#[test]
 fn an_offset_of_body_edges() {
     let mut s = pocket_sketch(&PART_B);
     let rim = [[2.5, 0.0, 5.0], [7.5, 0.0, 5.0], [5.0, 2.5, 5.0], [5.0, -2.5, 5.0]];
@@ -2221,14 +2250,15 @@ fn an_older_project_step_learns_its_lines() {
 
 #[test]
 fn damaged_lost_lines_do_no_harm() {
-    let line = json!({"Line": {"a": [0, 0], "b": [1, 0]}});
-    let bad = [
-        json!([{"Line": {"a": [null, 0], "b": [1, 0]}}]),
-        json!([{"Line": {"a": [1e300, 0], "b": [1, 0]}}]),
-        json!(vec![line; 100_001]),
-        json!("lines"),
+    let line = |x: Value| json!({"type": "line", "a": [x, 0], "b": [1, 0]});
+    let saved = [
+        (json!([line(json!(0))]), LINE_LOST, 1),
+        (json!([line(json!(null))]), MARKED, 0),
+        (json!([line(json!(1e300))]), MARKED, 0),
+        (json!(vec![line(json!(0)); 100_001]), MARKED, 0),
+        (json!("lines"), MARKED, 0),
     ];
-    for (k, made) in bad.into_iter().enumerate() {
+    for (k, (made, want, lines)) in saved.into_iter().enumerate() {
         let mut s = projected_from_the_selection();
         run(&mut s, &out(2));
         let mut s = reopened(&mut s, &format!("damaged-{k}"), |saved| {
@@ -2237,7 +2267,7 @@ fn damaged_lost_lines_do_no_harm() {
         });
         assert_eq!(lost(&s), [0]);
         run(&mut s, &edit(1, json!({"length": 50})));
-        assert_eq!((state(&s, 3), s.doc.sketches[0].entities.len()), (MARKED, 0), "{k}");
+        assert_eq!((state(&s, 3), s.doc.sketches[0].entities.len()), (want, lines), "{k}");
         run(&mut s, &back(2));
         assert_eq!((state(&s, 3), s.doc.sketches[0].entities.len()), (FINE, 1), "{k}");
     }

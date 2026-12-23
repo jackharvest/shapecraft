@@ -139,6 +139,8 @@ pub struct BodyMirrorTool {
     pub looks: Vec<TopoRef>,
     /// While a field of a saved step is edited ([`Self::field`] says which): the step as it is.
     pub edit: Option<Box<BodyMirrorTool>>,
+    /// A saved step's faces that the model has lost: they stay in the step until let go.
+    pub gone: Vec<Pick>,
 }
 
 impl BodyMirrorTool {
@@ -168,6 +170,7 @@ impl BodyMirrorTool {
             refused: None,
             looks: Vec::new(),
             edit: None,
+            gone: Vec::new(),
         };
         t.note_faces(s);
         t
@@ -190,8 +193,9 @@ impl BodyMirrorTool {
             refused: None,
             looks: Vec::new(),
             edit: None,
+            gone: named.iter().copied().filter(|p| matches!(p, Pick::Face { .. }) && super::badge_spot(s, *p).is_none()).collect(),
         };
-        // The step as it is names those the model has lost too: a Done takes them out.
+        // The step as it is names bodies the model has lost too: a Done takes those out.
         let was = Self { picks: named.into_iter().map(|p| (p, DVec3::ZERO)).collect(), ..t.clone() };
         let mut t = Self { edit: Some(Box::new(was)), ..t };
         t.note_faces(s);
@@ -202,8 +206,9 @@ impl BodyMirrorTool {
     /// step stays as it was given.
     pub fn changes(&self, was: &Self) -> Map<String, Value> {
         let mut m = Map::new();
-        if self.picks.len() != was.picks.len() || !self.picks.iter().all(|(p, _)| was.has(*p)) {
-            m.extend(Self::pick_params(&self.selection()));
+        let picks = self.with_gone();
+        if picks.len() != was.picks.len() || !picks.iter().all(|p| was.has(*p)) {
+            m.extend(Self::pick_params(&picks));
         }
         if let Some((plane, _)) = self.plane.filter(|(p, _)| was.plane.is_none_or(|(q, _)| q != *p)) {
             let mut given = Self::plane_params(&plane);
@@ -329,6 +334,7 @@ impl BodyMirrorTool {
         let whole = Pick::Body { body };
         if !self.has(whole) {
             self.picks.retain(|(p, _)| p.body() != Some(body));
+            self.gone.retain(|p| p.body() != Some(body));
             self.picks.push((whole, at));
         }
     }
@@ -336,7 +342,10 @@ impl BodyMirrorTool {
     /// Lets go of one pick; None: of the plane.
     pub fn let_go(&mut self, pick: Option<Pick>) {
         match pick {
-            Some(pick) => self.picks.retain(|(p, _)| *p != pick),
+            Some(pick) => {
+                self.picks.retain(|(p, _)| *p != pick);
+                self.gone.retain(|p| *p != pick);
+            }
             None => self.plane = None,
         }
     }
@@ -416,6 +425,11 @@ impl BodyMirrorTool {
         self.picks.iter().map(|(p, _)| *p).collect()
     }
 
+    /// What the step mirrors: the picks and those the model has lost.
+    pub fn with_gone(&self) -> Vec<Pick> {
+        self.picks.iter().map(|(p, _)| *p).chain(self.gone.iter().copied()).collect()
+    }
+
     /// Whether this half of a saved step is the one being edited.
     pub fn edits(&self, field: MirrorField) -> bool {
         self.edit.is_some() && self.field == Some(field)
@@ -447,6 +461,7 @@ mod tests {
             refused: None,
             looks: Vec::new(),
             edit: None,
+            gone: Vec::new(),
         }
     }
 

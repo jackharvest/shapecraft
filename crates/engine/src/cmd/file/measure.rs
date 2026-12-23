@@ -134,7 +134,8 @@ fn inspect(s: &mut Session, p: &Params) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({
+    let marked: Vec<_> = s.doc.history.iter().filter(|h| h.error.is_none() && h.missing.is_some()).map(|h| h.label.clone()).collect();
+    let mut out = json!({
         "name": s.doc.name,
         "units": s.doc.units,
         "bodies": bodies,
@@ -145,7 +146,12 @@ fn inspect(s: &mut Session, p: &Params) -> Result<Value> {
         "failed_steps": s.doc.history.iter().filter(|h| h.error.is_some()).map(|h| h.label.clone()).collect::<Vec<_>>(),
         "can_undo": s.can_undo(),
         "can_redo": s.can_redo(),
-    }))
+    });
+    // Steps that ran without a face or edge that is gone.
+    if !marked.is_empty() {
+        out["marked_steps"] = json!(marked);
+    }
+    Ok(out)
 }
 
 fn sub_of(p: &Pick) -> Option<(shapecraft_doc::ItemId, shapecraft_kernel::SubShape)> {

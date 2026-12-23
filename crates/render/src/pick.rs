@@ -76,6 +76,10 @@ fn sketch_entity_under(ctx: &PickContext, sketch: &Sketch, cursor: DVec2) -> Opt
 fn nearest_entity(ctx: &PickContext, sketch: &Sketch, cursor: DVec2) -> Option<(f64, u32)> {
     let mut best: Option<(f64, u32)> = None;
     for (i, e) in sketch.entities.iter().enumerate() {
+        // A lost line shows only in the open sketch.
+        if sketch.lost.contains(&(i as u32)) && ctx.active_sketch != Some(sketch.id) {
+            continue;
+        }
         let (reach, weight) = ctx.reach(SKETCH_PX, Pick::SketchEntity { sketch: sketch.id, entity: i as u32 });
         for outline in e.outlines() {
             let pts: Vec<DVec2> =
@@ -600,6 +604,25 @@ mod tests {
         assert_eq!(at(&doc), Some(Pick::Plane { plane: ItemId(4) }));
         doc.folders[0].visible = false;
         assert_eq!(at(&doc), None);
+    }
+
+    #[test]
+    fn a_lost_line_is_picked_only_in_the_open_sketch() {
+        let mut doc = Document::default();
+        let id = ItemId(3);
+        let mut sketch = Sketch::new(id, "Sketch 01".into(), shapecraft_doc::SketchPlane::XY, None);
+        sketch.entities = vec![shapecraft_doc::SketchEntity::Line { a: DVec2::new(-10.0, 0.0), b: DVec2::new(10.0, 0.0) }];
+        doc.sketches.push(sketch);
+        let camera = crate::Camera::standard(crate::StandardView::Top, DVec3::ZERO, 60.0);
+        let at = |doc: &Document, active_sketch: Option<ItemId>| {
+            let ctx = PickContext { active_sketch, ..PickContext::new(doc, &camera, DVec2::new(800.0, 600.0)) };
+            [pick(&ctx, DVec2::new(400.0, 300.0)), pick_with_sketch_edges(&ctx, DVec2::new(400.0, 300.0))]
+                .map(|hit| hit.is_some_and(|(p, _)| p == Pick::SketchEntity { sketch: id, entity: 0 }))
+        };
+        assert_eq!((at(&doc, None)[0], at(&doc, Some(id))[0]), (true, true));
+        doc.sketches[0].lost.insert(0);
+        assert_eq!(at(&doc, None), [false, false]);
+        assert!(at(&doc, Some(id))[0]);
     }
 
     /// The far half of a cylinder's bottom rim is behind its own wall: a click there takes the wall (s36), while the

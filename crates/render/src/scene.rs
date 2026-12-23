@@ -57,6 +57,9 @@ pub struct PlaneTile {
 /// Sketch elements the constraints fully define (measured s14-145).
 const DEFINED: Rgba = Rgba::hex(0x2ecd05);
 
+/// Lines whose edge is gone.
+const LOST: Rgba = Rgba::hex(0xff453a);
+
 /// Transient geometry drawn by an active tool (rubber bands, previews, handles).
 #[derive(Clone, Debug)]
 pub enum Overlay {
@@ -707,6 +710,10 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
         }
     }
     for (i, e) in sketch.entities.iter().enumerate() {
+        let lost = sketch.lost.contains(&(i as u32));
+        if lost && !active {
+            continue;
+        }
         let pick = Pick::SketchEntity { sketch: sketch.id, entity: i as u32 };
         let selected = scene.selection.contains(&pick);
         // Picked sketch elements are orange; just drawn ones stay blue (with an orange center point), as observed.
@@ -714,6 +721,8 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
             c.sketch_selected
         } else if scene.hover == Some(pick) || scene.hover == Some(Pick::Sketch { sketch: sketch.id }) {
             c.sketch_hover
+        } else if lost {
+            LOST
         } else if active && scene.defined.get(i).copied().unwrap_or(false) {
             DEFINED
         } else {
@@ -740,6 +749,10 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
         for outline in e.outlines() {
             let points: Vec<DVec3> = outline.iter().map(|p| plane.to_world(*p)).collect();
             // Sketch curves show through bodies (a sketch under a box shows through its sides).
+            if lost {
+                dashed(&mut out.segments, wpp, &points, Dash::Dashes, color, width);
+                continue;
+            }
             if construction {
                 dashed(&mut out.segments, wpp, &points, Dash::DashDot, color, width);
                 continue;
@@ -748,7 +761,7 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
                 out.segments.push(Segment { a: w[0], b: w[1], color, width, overlay: true, clip: false, dash: None, extent: 0.0 });
             }
         }
-        if active && !bare {
+        if active && !bare && !lost {
             // As observed: a control spline keeps its control polygon up, dashed purple, with a dot on every pole (not
             // while Trim or Extend runs: there only the curves show, as observed).
             if let shapecraft_doc::SketchEntity::ControlSpline { poles } = e {
@@ -1338,6 +1351,29 @@ mod tests {
             .collect();
         doc.sketches.push(sk);
         (doc, id)
+    }
+
+    #[test]
+    fn a_lost_line_shows_only_in_the_open_sketch() {
+        let (mut doc, id) = locked_doc(&[(DVec2::ZERO, DVec2::new(10.0, 0.0)), (DVec2::new(0.0, 5.0), DVec2::new(10.0, 5.0))], &[]);
+        doc.sketches[0].lost.insert(0);
+        let looks = |scene: &SceneInput| -> Vec<(Rgba, Option<Dash>)> {
+            let built = built_of(scene);
+            built.segments.iter().filter(|s| s.a.y == 0.0 && s.b.y == 0.0).map(|s| (s.color, s.dash.map(|d| d.0))).collect()
+        };
+        let open = scene_of(&doc, id, &[]);
+        let red = (Rgba::hex(0xff453a), Some(Dash::Dashes));
+        assert_eq!(looks(&open), [red]);
+        let built = built_of(&open);
+        assert!(built.dots.iter().all(|d| d.p.y != 0.0) && built.dots.iter().any(|d| d.p.y == 5.0));
+        // Picked, or under the pointer, it shows as any line does.
+        let pick = Pick::SketchEntity { sketch: id, entity: 0 };
+        let colors = SceneColors::default();
+        assert_eq!(looks(&SceneInput { selection: &[pick], ..scene_of(&doc, id, &[]) })[0].0, colors.sketch_selected);
+        assert_eq!(looks(&SceneInput { hover: Some(pick), ..scene_of(&doc, id, &[]) })[0].0, colors.sketch_hover);
+        let closed = SceneInput { active_sketch: None, ..scene_of(&doc, id, &[]) };
+        assert!(looks(&closed).is_empty());
+        assert!(built_of(&closed).segments.iter().any(|s| s.a.y == 5.0), "its other line shows");
     }
 
     fn dots_at(built: &Built, at: DVec2) -> Vec<Dot> {
