@@ -251,10 +251,14 @@ impl Session {
         let mut logged = params.clone();
         // A sketch on a face keeps the plane it got (#112): if an edit upstream takes the face away, the sketch stays
         // where it was instead of failing (and then refusing to open), as observed.
-        if id == "sketch"
-            && params.get("body").is_some()
+        let placed = match id {
+            "sketch" => self.active_sketch,
+            "change_sketch_plane" => params.get("sketch").and_then(Value::as_u64).map(ItemId),
+            _ => None,
+        };
+        if params.get("body").is_some()
             && params.get("at").is_none()
-            && let Some(sk) = self.active_sketch.and_then(|k| self.doc.sketch(k))
+            && let Some(sk) = placed.and_then(|k| self.doc.sketch(k))
             && let Some(obj) = logged.as_object_mut()
         {
             let v = |d: glam::DVec3| [d.x, d.y, d.z];
@@ -1438,7 +1442,8 @@ impl Session {
             let unknown_line = crate::cmd::follow_body_lines(self, e);
             self.missing |= unknown_line.unwrap_or(!gone.is_empty() && !quiet);
             // (A sketch runs on the plane it kept.)
-            let left = if gone.is_empty() || e.command == "sketch" { None } else { Some(crate::refs::without(e, &gone)) };
+            let stays = e.command == "sketch" || (e.command == "change_sketch_plane" && e.params.get("at").is_some());
+            let left = if gone.is_empty() || stays { None } else { Some(crate::refs::without(e, &gone)) };
             let e = match &left {
                 None => &*e,
                 Some(Some(left)) => left,

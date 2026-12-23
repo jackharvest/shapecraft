@@ -597,20 +597,22 @@ fn duplicate_sketch(s: &mut Session, p: &Params) -> Result<Value> {
     Ok(json!({ "sketch": id.0, "name": name }))
 }
 
+/// Where a sketch was put, for a step replayed after its face went away (#112; see `Session::record`).
+fn kept_plane(p: &Params) -> Option<SketchPlane> {
+    let at = p.raw("at")?;
+    let v = |k: &str| {
+        let n = at.get(k)?.as_array()?;
+        let f = |i: usize| n.get(i)?.as_f64().filter(|x| x.is_finite());
+        Some(glam::DVec3::new(f(0)?, f(1)?, f(2)?))
+    };
+    let (origin, x, y) = (v("origin")?, v("x")?.try_normalize()?, v("y")?.try_normalize()?);
+    (x.dot(y).abs() < 1e-6).then_some(SketchPlane { origin, x, y })
+}
+
 fn new_sketch(s: &mut Session, p: &Params) -> Result<Value> {
     // "look": false is for the open app (don't turn the camera to the new plane); headless it changes nothing.
     let _ = p.bool_or("look", true);
-    // Where it was made, for a step replayed after its face went away (#112; see `Session::record`).
-    let at = p.raw("at").and_then(|a| {
-        let v = |k: &str| {
-            let n = a.get(k)?.as_array()?;
-            let f = |i: usize| n.get(i)?.as_f64().filter(|x| x.is_finite());
-            Some(glam::DVec3::new(f(0)?, f(1)?, f(2)?))
-        };
-        let (origin, x, y) = (v("origin")?, v("x")?.try_normalize()?, v("y")?.try_normalize()?);
-        (x.dot(y).abs() < 1e-6).then_some(SketchPlane { origin, x, y })
-    });
-    let (plane, on_body, faced) = match (plane_from(s, p), at) {
+    let (plane, on_body, faced) = match (plane_from(s, p), kept_plane(p)) {
         (Ok(Some((plane, on_body))), _) => (plane, on_body, true),
         (Err(_) | Ok(None), Some(at)) => (at, p.opt_id("body").filter(|b| s.doc.body(*b).is_some()), false),
         (Err(e), None) => return Err(e),
@@ -681,8 +683,12 @@ pub(super) fn plane_from(s: &Session, p: &Params) -> Result<Option<(SketchPlane,
 
 fn change_sketch_plane(s: &mut Session, p: &Params) -> Result<Value> {
     let id = p.id("sketch")?;
-    let (plane, on_body) =
-        plane_from(s, p)?.ok_or_else(|| EngineError::BadParams("give the new plane, face or construction plane".into()))?;
+    let (plane, on_body) = match (plane_from(s, p), kept_plane(p).filter(|_| s.replaying)) {
+        (Ok(Some(found)), _) => found,
+        (_, Some(at)) => (at, p.opt_id("body").filter(|b| s.doc.body(*b).is_some())),
+        (Err(e), None) => return Err(e),
+        (Ok(None), None) => return Err(EngineError::BadParams("give the new plane, face or construction plane".into())),
+    };
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     sketch.plane = plane;
     sketch.on_body = on_body;
