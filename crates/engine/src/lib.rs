@@ -365,6 +365,7 @@ impl Session {
                 if changed {
                     if !self.replaying {
                         self.keep_replayed();
+                        self.free_filled();
                     }
                     self.revision += 1;
                     self.content_revision += 1;

@@ -748,7 +748,7 @@ thread_local! {
 /// What was worked out to fill in origins.
 #[derive(Default)]
 pub(crate) struct Fills {
-    /// The last History that ran once more for it.
+    /// The last History that ran once more for it, until an edit is made: the models are the session's own then.
     pub last: Mutex<Option<Filled>>,
     /// The picks (hashed) that a replay found no origin for: they aren't tried again.
     tried: Mutex<HashSet<u64>>,
@@ -835,7 +835,13 @@ impl Session {
         let root = replay_root(&self.doc);
         if filled.as_ref().is_none_or(|f| f.root != root || f.before != self.doc.history) {
             let mut fork = self.fork();
-            if fork.replay(self.doc.history.clone()).is_err() {
+            // (What it finds nothing for only counts once it's used.)
+            fork.fills = Arc::default();
+            let stops = self.kernel.stops();
+            let ran = fork.replay(self.doc.history.clone());
+            let mut steps = self.doc.history.iter().zip(&fork.doc.history);
+            // Stopped halfway, or a step that worked doesn't any more: that isn't the model as it is.
+            if ran.is_err() || self.kernel.stops() != stops || steps.any(|(was, now)| was.error.is_none() && now.error.is_some()) {
                 return;
             }
             *filled = Some(Filled { root, before: self.doc.history.clone(), after: fork.doc.history, replayed: fork.replayed });
@@ -843,6 +849,14 @@ impl Session {
         if let Some(filled) = filled.as_ref() {
             self.doc.history.clone_from(&filled.after);
             self.replayed = filled.replayed.clone();
+        }
+        self.note_tried();
+    }
+
+    /// After an edit: the session keeps the models itself. (A preview that is at it goes on; it doesn't wait for that.)
+    pub(crate) fn free_filled(&self) {
+        if let Ok(mut last) = self.fills.last.try_lock() {
+            *last = None;
         }
     }
 

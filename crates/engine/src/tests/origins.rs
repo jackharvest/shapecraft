@@ -1067,3 +1067,98 @@ fn an_edit_goes_on_when_filling_in_origins_fails_inside() {
     assert!(shown && edited && on_hole_2(&s), "{:?}", works_on(&s, "fillet"));
     follows_hole_2(&mut s);
 }
+
+/// Two holes, a third one with its wall pushed out, a row of cuts and a rounded corner, as saved without origins.
+fn older_with_a_pushed_wall(name: &str) -> Session {
+    let mut s = built(&two_holes());
+    run(&mut s, &("primitive", json!({"kind": "cylinder", "at": [0, 60, -10], "diameter": 20, "height": 40, "result": "subtract"})));
+    let shape = s.doc.bodies[0].shape.clone();
+    let faces = 0..s.kernel.face_count(&shape).unwrap();
+    let wall = faces.into_iter().find(|f| s.kernel.face_plane(&shape, *f).unwrap().is_none()).unwrap();
+    run(&mut s, &("offset_face", json!({"body": 1, "faces": [wall], "distance": -3})));
+    run(&mut s, &("primitive", json!({"kind": "box", "at": [-150, -70, -10], "length": 10, "width": 10, "height": 40})));
+    let hole = s.doc.bodies.last().unwrap().id.0;
+    let row = json!({"items": [hole], "direction": [1, 0, 0], "spacing": 30, "count": 8, "result": "subtract", "from": [1]});
+    run(&mut s, &("pattern", row));
+    let corner = edge_at(&s, CORNERS[0]);
+    run(&mut s, &("fillet", json!({"body": 1, "edges": [corner], "radius": 2})));
+    reopened(&mut s, name, older)
+}
+
+/// The size of the model and what each step came out as.
+fn outcome(s: &mut Session) -> (f64, Vec<Option<String>>) {
+    (super::volume(s), s.doc.history.iter().map(|h| h.error.clone()).collect())
+}
+
+/// Runs `stopped` on a copy of the session, then makes the edit it was stopped in: it comes out as if nothing had been.
+fn leaves_nothing_behind(name: &str, stopped: impl FnOnce(Session) + Send + 'static) {
+    let mut s = older_with_a_pushed_wall(name);
+    let mut other = older_with_a_pushed_wall(&format!("{name}-other"));
+    let fork = s.fork();
+    std::thread::spawn(move || stopped(fork)).join().unwrap();
+    for edit in [out(6), back(6)] {
+        run(&mut s, &edit);
+        run(&mut other, &edit);
+        let (got, want) = (outcome(&mut s), outcome(&mut other));
+        assert!(want.1.iter().all(Option::is_none), "{:?}", want.1);
+        assert_eq!(got.1, want.1);
+        assert!((got.0 - want.0).abs() < 1.0, "{} instead of {}", got.0, want.0);
+        assert!(s.doc.history == other.doc.history, "the picks have the same origins");
+    }
+}
+
+#[test]
+fn a_canceled_edit_leaves_nothing_of_its_rebuild_behind() {
+    leaves_nothing_behind("canceled-edit", |mut fork| {
+        fork.kernel.cancellable(true);
+        fork.kernel.cancel(true);
+        let (id, params) = out(6);
+        fork.execute(id, &params).unwrap();
+        assert!(fork.doc.history[4].error.is_some(), "it was stopped");
+        fork.kernel.cancel(false);
+    });
+}
+
+#[test]
+fn a_preview_out_of_time_leaves_nothing_of_its_rebuild_behind() {
+    leaves_nothing_behind("preview-out-of-time", |mut fork| {
+        fork.kernel.time_limit(Some(1e-9));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (id, params) = out(6);
+        let doc = fork.preview(id, &params).unwrap();
+        assert!(doc.history[4].error.is_some(), "it was stopped");
+    });
+}
+
+#[test]
+fn an_edit_frees_what_was_worked_out_for_its_previews() {
+    let mut s = older_with_a_pushed_wall("fills-freed");
+    let (id, params) = out(6);
+    s.fork_for_preview().preview(id, &params).unwrap();
+    assert!(s.fills.last.lock().unwrap().is_some());
+    run(&mut s, &out(6));
+    assert!(s.fills.last.lock().unwrap().is_none());
+}
+
+#[test]
+fn a_fillet_only_needs_the_edges_of_the_first_body_picked() {
+    for whole_first in [false, true] {
+        let mut s = built(&two_holes());
+        run(&mut s, &("primitive", json!({"kind": "box", "at": [0, 400, 0], "length": 50, "width": 50, "height": 20, "result": "new"})));
+        let hole = json!({"kind": "box", "at": [0, 400, -10], "length": 10, "width": 10, "height": 40, "result": "subtract"});
+        run(&mut s, &("primitive", hole));
+        let (a, b) = (s.doc.bodies[0].id, s.doc.bodies[1].clone());
+        let far = |e: &u32| s.kernel.measure(&b.shape, SubShape::Edge(*e)).unwrap().1.distance(DVec3::new(5.0, 405.0, 10.0));
+        let in_hole = (0..s.kernel.edge_count(&b.shape).unwrap()).min_by(|x, y| far(x).total_cmp(&far(y))).unwrap();
+        let corner = edge_at(&s, CORNERS[0]);
+        s.selection = vec![Pick::Edge { body: a, edge: corner }, Pick::Edge { body: b.id, edge: in_hole }];
+        if whole_first {
+            s.selection.insert(0, Pick::Body { body: a });
+            s.selection.swap(1, 2);
+        }
+        run(&mut s, &("fillet", json!({"radius": 2})));
+        assert!(!failed(&s, 5));
+        run(&mut s, &out(4));
+        assert!(!failed(&s, 5), "whole body first: {whole_first}");
+    }
+}
