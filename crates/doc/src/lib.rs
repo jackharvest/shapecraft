@@ -714,6 +714,9 @@ pub struct HistoryStep {
     /// Why the step failed the last time the model was rebuilt (it was skipped).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The step ran, but without something it used that is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
     /// The document's next id once the step ran, so a skipped step leaves the ids of the steps after it alone.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ids: u64,

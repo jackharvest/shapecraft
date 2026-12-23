@@ -96,6 +96,8 @@ pub struct Session {
     pub(crate) looped_links: BTreeSet<(ItemId, u32)>,
     /// A replay without any sketch links: curves go where they were drawn.
     pub(crate) links_off: bool,
+    /// The step being replayed ran without something it used that is gone.
+    pub(crate) missing: bool,
     /// Where the faces and edges of the bodies as they are come from, when that's known.
     pub(crate) live: origins::Live,
     /// What was worked out to fill in origins, for the forks (previews) too.
@@ -154,6 +156,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            missing: false,
             live: origins::Live::default(),
             fills: Arc::default(),
         }
@@ -211,6 +214,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            missing: false,
             live: self.live.clone(),
             fills: self.fills.clone(),
         }
@@ -250,6 +254,7 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
+            missing: false,
             live: self.live.clone(),
             fills: self.fills.clone(),
         }
