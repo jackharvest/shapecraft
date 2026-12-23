@@ -114,9 +114,10 @@ impl Origins {
     /// Origins after step `number` turned the bodies traced in `self` into `bodies`.
     pub fn after(&self, kernel: &dyn Kernel, bodies: &[Body], number: u32) -> Origins {
         let prints = LazyCell::new(|| self.prints());
+        let standing: BTreeSet<ItemId> = bodies.iter().filter(|b| self.knows(b)).map(|b| b.id).collect();
         let trace = |b: &Body| match self.traced(b) {
             Some(same) => Some(same.clone()),
-            None => self.trace(kernel, b, number, &prints),
+            None => self.trace(kernel, b, number, &prints, &standing),
         };
         Origins { bodies: bodies.iter().filter_map(|b| Some((b.id, trace(b)?))).collect() }
     }
@@ -134,15 +135,25 @@ impl Origins {
         out
     }
 
-    /// The faces and edges of a body that step `number` made or changed. `None` when it has too many.
-    fn trace(&self, kernel: &dyn Kernel, body: &Body, number: u32, prints: &HashMap<u64, Option<&Form>>) -> Option<Traced> {
+    /// The faces and edges of a body that step `number` made or changed; it left the bodies `standing` as they were.
+    /// `None` when it has too many.
+    fn trace(
+        &self,
+        kernel: &dyn Kernel,
+        body: &Body,
+        number: u32,
+        prints: &HashMap<u64, Option<&Form>>,
+        standing: &BTreeSet<ItemId>,
+    ) -> Option<Traced> {
         let (faces, edges) = forms(kernel, body, prints)?;
         let (own_faces, own_edges): (&[Sub], &[Sub]) = self.bodies.get(&body.id).map_or((&[], &[]), |t| (&t.faces, &t.edges));
-        // Every size the same, number for number: moved or turned as a whole.
-        let (from_faces, from_edges) = if same_sizes(own_faces, &faces) && same_sizes(own_edges, &edges) {
+        // The same number for number: moved or turned as a whole (every size stays), or scaled (every place in its box does).
+        let whole = |same: fn(&TopoRef, &TopoRef) -> bool| all_same(own_faces, &faces, same) && all_same(own_edges, &edges, same);
+        let (from_faces, from_edges) = if whole(alike) || whole(same_rel) {
             (own_faces.iter().map(Some).collect(), own_edges.iter().map(Some).collect())
         } else {
-            let others = || self.bodies.iter().filter(|(id, _)| **id != body.id).map(|(_, t)| t);
+            // A body that stands as it did wasn't cut or joined: what touches it doesn't come from it.
+            let others = || self.bodies.iter().filter(|(id, _)| **id != body.id && !standing.contains(id)).map(|(_, t)| t);
             let other_faces = Before::new(others().flat_map(|t| t.faces.iter()));
             let other_edges = Before::new(others().flat_map(|t| t.edges.iter()));
             let (was, from_faces) = match_faces(&faces, own_faces, &other_faces);
@@ -262,9 +273,16 @@ fn alike(a: &TopoRef, b: &TopoRef) -> bool {
     a.edge == b.edge && a.kind == b.kind && (a.size - b.size).abs() < SAME * (1.0 + a.size)
 }
 
-/// As many of them, each with the same kind and size under the same number.
-fn same_sizes(old: &[Sub], now: &[Form]) -> bool {
-    old.len() == now.len() && old.iter().zip(now).all(|(o, n)| o.form.look.index == n.look.index && alike(&o.form.look, &n.look))
+/// The same kind at the same place in the body's box. Scaling by axis turns lines, circles and round
+/// faces into free curves and surfaces.
+fn same_rel(old: &TopoRef, now: &TopoRef) -> bool {
+    let kind = old.kind == now.kind || matches!(now.kind.as_str(), "curve" | "curved");
+    old.edge == now.edge && kind && DVec3::from(old.rel).distance(DVec3::from(now.rel)) < SAME
+}
+
+/// As many of them, each the `same` under the same number.
+fn all_same(old: &[Sub], now: &[Form], same: fn(&TopoRef, &TopoRef) -> bool) -> bool {
+    old.len() == now.len() && old.iter().zip(now).all(|(o, n)| o.form.look.index == n.look.index && same(&o.form.look, &n.look))
 }
 
 fn apart(a: &TopoRef, b: &TopoRef) -> f64 {
