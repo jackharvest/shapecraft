@@ -566,6 +566,24 @@ impl Session {
         self.check_not_editing_past()?;
         self.fill_origins(index.saturating_add(1));
         let mut steps = self.all_steps();
+        // The new numbers are those of the model just before the step, wherever a breakpoint stands.
+        let model_before = |s: &Self, steps: &[HistoryStep]| -> Result<Session> {
+            let mut before = s.fork_empty();
+            before.replay(steps.iter().take(index).filter(|h| h.kind != BREAKPOINT).cloned().collect())?;
+            Ok(before)
+        };
+        let mut before = None;
+        // One that isn't in the model now still has the numbers from when it last was. They mustn't pass for the new ones.
+        let out = steps.get(index).is_some_and(|h| h.suppressed) || index >= self.doc.history.len();
+        if let Some(e) = steps.get(index).and_then(|h| h.entries.first()).filter(|_| out)
+            && changes.iter().any(|(k, v)| !crate::refs::named(&serde_json::json!({"body": e.params.get("body"), k: v}), &[]).is_empty())
+        {
+            let model = model_before(self, &steps)?;
+            if let Some(e) = steps.get_mut(index).and_then(|h| h.entries.first_mut()) {
+                crate::refs::remap_picks(&model, e);
+            }
+            before = Some(model);
+        }
         let step = steps.get_mut(index).ok_or_else(|| EngineError::BadParams(format!("no step {index}")))?;
         // An Extrude left without a profile stays, marked as failing, until one is picked again.
         let emptied = step.kind == "extrude" && changes.get("regions").and_then(Value::as_array).is_some_and(Vec::is_empty);
@@ -590,10 +608,8 @@ impl Session {
                 params.insert(k.clone(), v.clone());
             }
         }
-        if crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection) {
-            // The new numbers are those of the model just before the step, wherever a breakpoint stands.
-            let mut before = self.fork_empty();
-            before.replay(steps[..index].iter().filter(|h| h.kind != BREAKPOINT).cloned().collect())?;
+        if before.is_some() || crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection) {
+            let before = before.map_or_else(|| model_before(self, &steps), Ok)?;
             if let Some(entry) = steps[index].entries.first_mut() {
                 crate::refs::follow_edit(&before, entry);
             }
@@ -1119,6 +1135,13 @@ pub(crate) struct Replayed {
     traced: TracedModel,
 }
 
+impl Replayed {
+    /// The origins in the model, none when they aren't worked out.
+    fn origins(&self) -> Origins {
+        self.traced.0.get().map(|(_, origins)| origins.clone()).unwrap_or_default()
+    }
+}
+
 /// The origins in a kept model and its step's number, which they name, once they're worked out. Shared by the copies of the
 /// model: what a preview's fork works out stays.
 #[derive(Clone)]
@@ -1560,7 +1583,7 @@ impl Session {
         let before = &self.replayed[index - 1].doc;
         let mut fork = self.fork();
         fork.doc = before.clone();
-        fork.live.origins = self.replayed[index - 1].traced.0.get().map(|(_, origins)| origins.clone()).unwrap_or_default();
+        fork.live.origins = self.replayed[index - 1].origins();
         fork.run_step(&mut step).ok()?;
         Some(fork.doc.bodies.iter().filter(|b| !before.bodies.iter().any(|o| o.id == b.id)).map(|b| b.mesh.clone()).collect())
     }
@@ -1666,7 +1689,7 @@ impl Session {
         }
         // The model with the mirrored features made and the old ones still there. (A feature that can be moved but not
         // copied: only what the step changed.)
-        let copied = if copy { None } else { self.faces_mirrored_with_copy(step, before, &in_part) };
+        let copied = if copy { None } else { self.faces_mirrored_with_copy(step, &self.replayed[index - 1], &in_part) };
         let both = copied.as_ref().map_or(after, |s| &s.doc);
         for b in changed {
             let (with, a) = (both.body(b.id)?, after.body(b.id)?);
@@ -1683,7 +1706,7 @@ impl Session {
 
     /// The Mirror `step` run again on the model `before` it, with a copy and only for the faces of `bodies`. `None` when
     /// that fails.
-    fn faces_mirrored_with_copy(&self, step: &HistoryStep, before: &shapecraft_doc::Document, bodies: &[ItemId]) -> Option<Session> {
+    fn faces_mirrored_with_copy(&self, step: &HistoryStep, before: &Replayed, bodies: &[ItemId]) -> Option<Session> {
         let mut step = step.clone();
         for params in step.entries.iter_mut().filter(|e| e.command == "mirror").filter_map(|e| e.params.as_object_mut()) {
             params.insert("copy".into(), serde_json::json!(true));
@@ -1693,7 +1716,8 @@ impl Session {
             }
         }
         let mut fork = self.fork();
-        fork.doc = before.clone();
+        fork.doc = before.doc.clone();
+        fork.live.origins = before.origins();
         fork.run_step(&mut step).ok()?;
         Some(fork)
     }

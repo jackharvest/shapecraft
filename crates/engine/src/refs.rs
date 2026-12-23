@@ -8,10 +8,10 @@
 //! The edges a sketch's links hold ends on are matched more strictly, by the faces beside them: a link that can't be
 //! sure of its edge lets go rather than move to another one.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use glam::DVec3;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use shapecraft_doc::{Body, EdgeSides, ItemId, LogEntry, Origin, Pick, TopoRef};
 use shapecraft_kernel::{Aabb, EdgeCurve, Kernel, SubShape};
 
@@ -27,6 +27,9 @@ pub(crate) enum Gone {
     Face(ItemId, u32),
     Edge(ItemId, u32),
 }
+
+/// The most faces and edges of one command that are followed, and the most of a body that one is looked for among.
+const MAX_FOLLOWED: usize = 5000;
 
 /// The parameters that number a `"body"`'s faces and edges, and whether it's edges.
 const NUMBERED: [(&str, bool); 4] = [("face", false), ("faces", false), ("edge", true), ("edges", true)];
@@ -57,8 +60,9 @@ fn walk(v: &mut Value, f: &mut impl FnMut(ItemId, bool, &mut Value)) {
 /// None when there are too many to follow.
 pub(crate) fn named(params: &Value, selection: &[Pick]) -> Vec<(ItemId, bool, u32)> {
     let mut picked: Vec<(ItemId, bool, u32)> = Vec::new();
+    let mut seen = HashSet::new();
     let mut add = |body: ItemId, edge: bool, n: u32| {
-        if !picked.contains(&(body, edge, n)) {
+        if seen.insert((body, edge, n)) {
             picked.push((body, edge, n));
         }
     };
@@ -74,8 +78,7 @@ pub(crate) fn named(params: &Value, selection: &[Pick]) -> Vec<(ItemId, bool, u3
             _ => {}
         }
     }
-    // Hundreds of edges ("fillet every edge") would make each replay slow for little gain.
-    if picked.len() > 64 { Vec::new() } else { picked }
+    if picked.len() > MAX_FOLLOWED { Vec::new() } else { picked }
 }
 
 impl Session {
@@ -101,10 +104,13 @@ pub(crate) fn collect(s: &Session, params: &Value, selection: &[Pick]) -> Vec<To
 pub(crate) fn follow_edit(s: &Session, e: &mut LogEntry) {
     let holds = e.params.get_mut("holds").map(Value::take);
     let named = named(&e.params, &e.selection);
-    e.refs.retain(|r| r.sides.is_some() || named.contains(&(r.body, r.edge, r.index)));
+    let names: HashSet<_> = named.iter().copied().collect();
+    e.refs.retain(|r| r.sides.is_some() || names.contains(&(r.body, r.edge, r.index)));
+    let known: HashSet<_> = e.refs.iter().filter(|r| r.sides.is_none()).map(|r| (r.body, r.edge, r.index)).collect();
     for (body, edge, n) in named {
-        let known = e.refs.iter().any(|r| r.sides.is_none() && (r.body, r.edge, r.index) == (body, edge, n));
-        if !known && let Some(new) = s.doc.body(body).and_then(|b| look(s, b, edge, n)) {
+        if !known.contains(&(body, edge, n))
+            && let Some(new) = s.doc.body(body).and_then(|b| look(s, b, edge, n))
+        {
             e.refs.push(new);
         }
     }
@@ -534,8 +540,8 @@ fn used_picks(e: &LogEntry) -> Option<Vec<Vec<usize>>> {
     }])
 }
 
-/// `e`, already pointed at its faces and edges as they are now, without the `gone` ones in its parameters. `None` when a list
-/// has nothing left, in them or of what the command took from the selection, or when it needs the very one that's gone.
+/// `e`, already pointed at its faces and edges as they are now, without the `gone` ones in its parameters. `None` when nothing
+/// it works on is left, in them or of what the command took from the selection, or when it needs the very one that's gone.
 /// (Its selection stays: [`remap_picks`] returns the one to run it with.)
 pub(crate) fn without(e: &LogEntry, gone: &BTreeSet<Gone>) -> Option<LogEntry> {
     let lost = |i: &usize| match e.selection.get(*i) {
@@ -547,53 +553,62 @@ pub(crate) fn without(e: &LogEntry, gone: &BTreeSet<Gone>) -> Option<LogEntry> {
         return None;
     }
     let mut left = e.clone();
-    take_out(&mut left.params, gone).then_some(left)
+    take_out(&mut left.params, gone)?.then_some(left)
 }
 
-/// Takes what is `gone` out of the lists in `v`; `false` when that empties one, or when one is gone that isn't in a list.
-fn take_out(v: &mut Value, gone: &BTreeSet<Gone>) -> bool {
+/// The lists that say together what a step works on: it does the rest while one of them has something left.
+const WORKS_ON: [&str; 5] = ["faces", "edges", "items", "more", "curves"];
+
+/// Takes what is `gone` out of the lists in `v`, and whether that leaves it something. `None` when one is gone that isn't in
+/// a list, or all of a list that is needed by itself.
+fn take_out(v: &mut Value, gone: &BTreeSet<Gone>) -> Option<bool> {
     let is_gone = |body: ItemId, edge: bool, n: &Value| {
         let n = n.as_u64().and_then(|n| u32::try_from(n).ok());
         n.is_some_and(|n| gone.contains(&if edge { Gone::Edge(body, n) } else { Gone::Face(body, n) }))
     };
     let body_of = |v: &Value| v.get("body").and_then(Value::as_u64).map(ItemId);
-    let thin = |list: &mut Vec<Value>, out: &dyn Fn(&Value) -> bool| {
-        let had = !list.is_empty();
-        list.retain(|n| !out(n));
-        !(had && list.is_empty())
+    // Whether it names one that's gone, not in a list.
+    let own = |v: &Value| {
+        let at = |(key, edge): (&str, bool)| Some(is_gone(body_of(v)?, edge, v.get(key)?));
+        NUMBERED.into_iter().any(|k| at(k) == Some(true))
     };
     match v {
+        Value::Object(_) if own(v) => None,
         Value::Object(_) => {
             let body = body_of(v);
-            let Value::Object(m) = v else { return true };
+            let Value::Object(m) = v else { return Some(true) };
+            let works =
+                |m: &Map<String, Value>| WORKS_ON.iter().any(|k| m.get(*k).and_then(Value::as_array).is_some_and(|l| !l.is_empty()));
+            let had = works(m);
             for (key, edge) in NUMBERED {
-                let kept = match (body, m.get_mut(key)) {
-                    (Some(body), Some(Value::Array(list))) => thin(list, &|n| is_gone(body, edge, n)),
-                    (Some(body), Some(n)) => !is_gone(body, edge, n),
-                    _ => true,
-                };
-                if !kept {
-                    return false;
+                if let (Some(body), Some(Value::Array(list))) = (body, m.get_mut(key)) {
+                    list.retain(|n| !is_gone(body, edge, n));
                 }
             }
-            m.iter_mut().all(|(_, child)| take_out(child, gone))
+            for (key, child) in m.iter_mut() {
+                if !take_out(child, gone)? && !(child.is_array() && WORKS_ON.contains(&key.as_str())) {
+                    return None;
+                }
+            }
+            Some(!had || works(m))
         }
         Value::Array(list) => {
-            let own = |v: &Value| {
-                let at = |(key, edge): (&str, bool)| Some(is_gone(body_of(v)?, edge, v.get(key)?));
-                NUMBERED.into_iter().any(|k| at(k) == Some(true))
-            };
-            thin(list, &own) && list.iter_mut().all(|child| take_out(child, gone))
+            let had = !list.is_empty();
+            list.retain(|child| !own(child));
+            let left = list.iter_mut().map(|child| take_out(child, gone)).collect::<Option<Vec<_>>>()?;
+            let mut left = left.into_iter();
+            list.retain(|_| left.next() != Some(false));
+            Some(!(had && list.is_empty()))
         }
-        _ => true,
+        _ => Some(true),
     }
 }
 
-/// Whether the body has a face or edge with this number now.
+/// Whether the body has a face or edge with this number now, or may have one: the kernel can't always tell.
 fn has(s: &Session, body: ItemId, edge: bool, n: u32) -> bool {
     let Some(b) = s.doc.body(body) else { return false };
     let count = if edge { s.kernel.edge_count(&b.shape) } else { s.kernel.face_count(&b.shape) };
-    count.is_ok_and(|count| n < count)
+    !count.is_ok_and(|count| n >= count)
 }
 
 /// [`remap`] for everything but the sketch links. Returns the faces and edges the command used that aren't there any
@@ -607,6 +622,8 @@ pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> (BTreeSet<Gone>, Vec
     }
     let found: Vec<Option<TopoRef>> = e.refs.iter().map(|r| if r.sides.is_some() { Some(r.clone()) } else { find(s, r, true) }).collect();
     let mut taken: BTreeSet<(ItemId, bool, u32)> = found.iter().flatten().map(|r| (r.body, r.edge, r.index)).collect();
+    // Numbers for those that are gone: from the last one down, none twice.
+    let mut unused = (0..u32::MAX).rev();
     // From each number to the one it has now, and whether it's gone.
     let mut moved: HashMap<(ItemId, bool, u32), (u32, bool)> = HashMap::new();
     for (r, found) in e.refs.iter_mut().zip(found) {
@@ -617,7 +634,7 @@ pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> (BTreeSet<Gone>, Vec
             None => {
                 // (Its own, when no face or edge has that here.)
                 let own = Some(r.index).filter(|n| !has(s, r.body, r.edge, *n));
-                let free = own.into_iter().chain((0..u32::MAX).rev()).find(|k| taken.insert((r.body, r.edge, *k)));
+                let free = own.into_iter().chain(&mut unused).find(|k| taken.insert((r.body, r.edge, *k)));
                 r.index = free.unwrap_or(r.index);
             }
         }
@@ -646,7 +663,7 @@ pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> (BTreeSet<Gone>, Vec
     if let (Some(slot), Some(holds)) = (e.params.get_mut("holds"), holds) {
         *slot = holds;
     }
-    let used: Option<Vec<usize>> = used_picks(e).map(|lists| lists.concat());
+    let used: Option<HashSet<usize>> = used_picks(e).map(|lists| lists.into_iter().flatten().collect());
     let mut selection = Vec::with_capacity(e.selection.len());
     let mut thinned = false;
     for (i, p) in e.selection.iter_mut().enumerate() {
