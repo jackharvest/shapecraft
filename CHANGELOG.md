@@ -2,6 +2,14 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.14.32
+**Sketch goes on with the sketch that's already there.**
+
+### Changed
+- **Sketch with a face picked opens the sketch already on it** and turns to it, from the button and from the tool keys. A
+  hidden one is left alone and a new one starts. A picked sketch area works too. Thanks
+  [@KayXin](https://github.com/KayXin) (#234).
+
 ## 0.14.31
 **Mirror faces, change an Extrude's profiles, and a better Visualization.**
 

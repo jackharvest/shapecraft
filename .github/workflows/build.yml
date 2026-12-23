@@ -40,6 +40,9 @@ jobs:
         run: cargo xtask assets && cargo xtask layers
       - run: cargo build --workspace
       - run: cargo test --workspace
+        env:
+          # Direct3D's debug layer ended the test program (exit code 2173) now and then on these machines.
+          WGPU_DEBUG: ${{ runner.os == 'Windows' && '0' || '1' }}
       # The plugins (plugins/): built for WebAssembly, packaged, and run end to end in the plugin host.
       - name: Plugins
         if: runner.os == 'Linux'
