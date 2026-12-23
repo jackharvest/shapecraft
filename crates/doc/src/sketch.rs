@@ -867,7 +867,7 @@ impl Sketch {
     }
 
     /// The curves connected to `seed`, itself included: joined end to end, or with an end resting on another curve (a
-    /// divider across an outline). Construction curves and lost lines are left out. Offset Edge's Chain from a divider, as observed.
+    /// divider across an outline). Construction curves and lost lines are left out. Offset Edge's Chain from a divider.
     pub fn connected_curves(&self, seed: u32) -> Vec<u32> {
         let size = self.entities.iter().flat_map(|e| e.outline()).fold(1.0_f64, |m, q| m.max(q.abs().max_element()));
         let tol = size * 1e-7;
