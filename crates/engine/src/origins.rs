@@ -28,6 +28,9 @@ const ON: f64 = 1e-4;
 /// The least two boxes share along an axis when they overlap there (millimeters): display triangles aren't exact.
 const OVERLAP: f64 = 1e-3;
 
+/// The most pairs of new and old ones that are looked at to tell which belong together: a bound for a damaged file.
+const MAX_PAIRS: usize = 100_000_000;
+
 /// The faces and edges of every body and where they come from.
 #[derive(Clone, Default)]
 pub(crate) struct Origins {
@@ -79,7 +82,7 @@ enum On {
     Other,
 }
 
-/// The box around a face.
+/// The box around a face, or around the centers of several.
 #[derive(Clone, Copy)]
 struct Extent {
     lo: DVec3,
@@ -87,6 +90,16 @@ struct Extent {
 }
 
 impl Extent {
+    fn around(points: impl Iterator<Item = DVec3>) -> Self {
+        let (lo, hi) = points.fold((DVec3::MAX, DVec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        Self { lo, hi }
+    }
+
+    /// Where `p` is in it (0–1 each way). Along an axis where it's flat, the kernel's rounding is no place.
+    fn rel(&self, p: DVec3) -> DVec3 {
+        (p - self.lo) / (self.hi - self.lo).max(DVec3::splat(SAME))
+    }
+
     /// Whether the boxes touch, and along how many axes they share more than that.
     fn shared(&self, other: &Extent) -> Option<usize> {
         let over = (self.hi.min(other.hi) - self.lo.max(other.lo)).to_array();
@@ -147,16 +160,17 @@ impl Origins {
     ) -> Option<Traced> {
         let (faces, edges) = forms(kernel, body, prints)?;
         let (own_faces, own_edges): (&[Sub], &[Sub]) = self.bodies.get(&body.id).map_or((&[], &[]), |t| (&t.faces, &t.edges));
-        // The same number for number: moved or turned as a whole (every size stays), or scaled (every place in its box does).
-        let whole = |same: fn(&TopoRef, &TopoRef) -> bool| all_same(own_faces, &faces, same) && all_same(own_edges, &edges, same);
-        let (from_faces, from_edges) = if whole(alike) || whole(same_rel) {
+        // The same number for number: moved or turned as a whole, or scaled.
+        let whole = same_sizes(own_faces, &faces) && same_sizes(own_edges, &edges);
+        let (from_faces, from_edges) = if whole || scaled(own_faces, &faces, own_edges, &edges) {
             (own_faces.iter().map(Some).collect(), own_edges.iter().map(Some).collect())
         } else {
             // A body that stands as it did wasn't cut or joined: what touches it doesn't come from it.
             let others = || self.bodies.iter().filter(|(id, _)| **id != body.id && !standing.contains(id)).map(|(_, t)| t);
-            let other_faces = Before::new(others().flat_map(|t| t.faces.iter()));
-            let other_edges = Before::new(others().flat_map(|t| t.edges.iter()));
-            let (was, from_faces) = match_faces(&faces, own_faces, &other_faces);
+            let other_faces = Before::new(others().flat_map(|t| t.faces.iter()), true);
+            let other_edges = Before::new(others().flat_map(|t| t.edges.iter()), true);
+            let faces_beside = Beside { now: beside(edges.iter()), old: beside(own_edges.iter().map(|s| &s.form)) };
+            let (was, from_faces) = match_faces(&faces, own_faces, &faces_beside, &other_faces);
             (from_faces, match_edges(&edges, own_edges, &was, &other_edges))
         };
         let born = Birth::new(&faces, &edges, &from_faces, &from_edges, number);
@@ -273,16 +287,30 @@ fn alike(a: &TopoRef, b: &TopoRef) -> bool {
     a.edge == b.edge && a.kind == b.kind && (a.size - b.size).abs() < SAME * (1.0 + a.size)
 }
 
-/// The same kind at the same place in the body's box. Scaling by axis turns lines, circles and round
-/// faces into free curves and surfaces.
-fn same_rel(old: &TopoRef, now: &TopoRef) -> bool {
-    let kind = old.kind == now.kind || matches!(now.kind.as_str(), "curve" | "curved");
-    old.edge == now.edge && kind && DVec3::from(old.rel).distance(DVec3::from(now.rel)) < SAME
+/// As many of them, each with the same kind and size under the same number.
+fn same_sizes(old: &[Sub], now: &[Form]) -> bool {
+    old.len() == now.len() && old.iter().zip(now).all(|(o, n)| o.form.look.index == n.look.index && alike(&o.form.look, &n.look))
 }
 
-/// As many of them, each the `same` under the same number.
-fn all_same(old: &[Sub], now: &[Form], same: fn(&TopoRef, &TopoRef) -> bool) -> bool {
-    old.len() == now.len() && old.iter().zip(now).all(|(o, n)| o.form.look.index == n.look.index && same(&o.form.look, &n.look))
+/// As many faces and edges, each edge between the same two faces, and each flat face and straight edge at the same place
+/// among all of those. (The center of a round one doesn't stay in its place when it's scaled by axis.)
+fn scaled(old_faces: &[Sub], faces: &[Form], old_edges: &[Sub], edges: &[Form]) -> bool {
+    if old_faces.len() != faces.len() || old_edges.len() != edges.len() {
+        return false;
+    }
+    let pairs = || old_faces.iter().zip(faces).chain(old_edges.iter().zip(edges)).map(|(o, n)| (&o.form, n));
+    // Scaling by axis turns lines, circles and round faces into free curves and surfaces.
+    let kind = |o: &TopoRef, n: &TopoRef| o.kind == n.kind || matches!(n.kind.as_str(), "curve" | "curved");
+    if !pairs().all(|(o, n)| o.look.index == n.look.index && o.sides == n.sides && kind(&o.look, &n.look)) {
+        return false;
+    }
+    let centers = || {
+        let straight = pairs().filter(|(o, _)| matches!(o.look.kind.as_str(), "plane" | "line"));
+        straight.map(|(o, n)| (DVec3::from(o.look.center), DVec3::from(n.look.center)))
+    };
+    let (from, to) = (Extent::around(centers().map(|c| c.0)), Extent::around(centers().map(|c| c.1)));
+    let size = to.hi - to.lo;
+    centers().all(|(o, n)| (to.lo + from.rel(o) * size).distance(n) < SAME * (1.0 + size.length()))
 }
 
 fn apart(a: &TopoRef, b: &TopoRef) -> f64 {
@@ -294,8 +322,9 @@ pub(crate) fn unmoved(a: &TopoRef, b: &TopoRef) -> bool {
     alike(a, b) && apart(a, b) < SAME
 }
 
-/// On the same line, circle, plane or tube, in a place where both are: one is the other trimmed or grown.
-fn trimmed(a: &Form, b: &Form) -> bool {
+/// On the same line, circle, plane or tube, in a place where both are: one is the other trimmed or grown. Flat faces look
+/// the same way, unless `either_way`.
+fn trimmed(a: &Form, b: &Form, either_way: bool) -> bool {
     let (Some(d), Some(e)) = (a.look.dir.map(DVec3::from), b.look.dir.map(DVec3::from)) else { return false };
     if d.dot(e).abs() < 1.0 - 1e-9 {
         return false;
@@ -311,7 +340,7 @@ fn trimmed(a: &Form, b: &Form) -> bool {
         // Sharing an edge isn't enough: a boss's side flush with the board's. (A slanted face's box says less.)
         (On::Flat(x), On::Flat(y)) => {
             let least = if d.abs().max_element() > 1.0 - 1e-6 { 2 } else { 0 };
-            d.dot(e) > 0.0 && between.dot(d).abs() < ON && x.shared(y).is_some_and(|n| n >= least)
+            (either_way || d.dot(e) > 0.0) && between.dot(d).abs() < ON && x.shared(y).is_some_and(|n| n >= least)
         }
         (On::Tube { origin, radius, extent }, On::Tube { origin: o, radius: r, extent: x }) => {
             (*o - *origin).reject_from_normalized(d).length() < ON
@@ -332,22 +361,26 @@ struct Before<'a> {
     subs: Vec<&'a Sub>,
     /// By the cell their center is in.
     cells: HashMap<[i64; 3], Vec<usize>>,
+    /// They're of other bodies: the walls that a tool cuts look the other way than its own.
+    cut: bool,
 }
 
 impl<'a> Before<'a> {
-    fn new(subs: impl Iterator<Item = &'a Sub>) -> Self {
+    fn new(subs: impl Iterator<Item = &'a Sub>, cut: bool) -> Self {
         let subs: Vec<&Sub> = subs.collect();
         let mut cells: HashMap<[i64; 3], Vec<usize>> = HashMap::with_capacity(subs.len());
         for (i, s) in subs.iter().enumerate() {
             cells.entry(cell(DVec3::from(s.form.look.center))).or_default().push(i);
         }
-        Self { subs, cells }
+        Self { subs, cells, cut }
     }
 
     /// The one `form` was: in the same place, else trimmed or grown.
     fn find(&self, form: &Form) -> Option<usize> {
-        self.unmoved(form)
-            .or_else(|| nearest(self.subs.iter().enumerate().filter(|(_, s)| trimmed(&s.form, form)).map(|(i, s)| (i, *s)), form))
+        let on = |either_way: bool| {
+            nearest(self.subs.iter().enumerate().filter(|(_, s)| trimmed(&s.form, form, either_way)).map(|(i, s)| (i, *s)), form)
+        };
+        self.unmoved(form).or_else(|| on(false)).or_else(|| if self.cut { on(true) } else { None })
     }
 
     fn unmoved(&self, form: &Form) -> Option<usize> {
@@ -378,25 +411,125 @@ fn cell(p: DVec3) -> [i64; 3] {
     (p * 1e3).floor().to_array().map(|v| v as i64)
 }
 
+/// The faces that share an edge with each face, by number: in the body as it is, and before the step.
+struct Beside {
+    now: HashMap<u32, BTreeSet<u32>>,
+    old: HashMap<u32, BTreeSet<u32>>,
+}
+
+fn beside<'a>(edges: impl Iterator<Item = &'a Form>) -> HashMap<u32, BTreeSet<u32>> {
+    let mut out: HashMap<u32, BTreeSet<u32>> = HashMap::new();
+    for [f, g] in edges.filter_map(|e| e.sides).filter(|[f, g]| f != g) {
+        out.entry(f).or_default().insert(g);
+        out.entry(g).or_default().insert(f);
+    }
+    out
+}
+
 /// The old faces that a body's new ones were: the numbers of its own (new to old), and for each new face the one whose
 /// origin it takes.
-fn match_faces<'a>(faces: &[Form], own: &'a [Sub], others: &Before<'a>) -> (BTreeMap<u32, u32>, Vec<Option<&'a Sub>>) {
-    let before = Before::new(own.iter());
+fn match_faces<'a>(faces: &[Form], own: &'a [Sub], beside: &Beside, others: &Before<'a>) -> (BTreeMap<u32, u32>, Vec<Option<&'a Sub>>) {
+    let before = Before::new(own.iter(), false);
     let mut was: Vec<Option<usize>> = faces.iter().map(|f| before.find(f)).collect();
-    let mut used: BTreeSet<usize> = was.iter().flatten().copied().collect();
-    let mut from = Vec::with_capacity(faces.len());
-    for (face, was) in faces.iter().zip(&mut was) {
-        let elsewhere = if was.is_none() { others.get(face) } else { None };
-        if was.is_none() && elsewhere.is_none() {
-            // Pushed along: one that looks the same way and isn't there any more.
-            let gone = own.iter().enumerate().filter(|(i, o)| !used.contains(i) && same_way(&o.form.look, &face.look));
-            *was = nearest(gone, face);
-            used.extend(*was);
+    let elsewhere: Vec<Option<&Sub>> = faces.iter().zip(&was).map(|(f, w)| if w.is_none() { others.get(f) } else { None }).collect();
+    let numbers = |was: &[Option<usize>]| -> BTreeMap<u32, u32> {
+        faces.iter().zip(was).filter_map(|(f, w)| Some((f.look.index, own.get((*w)?)?.form.look.index))).collect()
+    };
+    // Pushed along: one that looks the same way and isn't there any more, beside the same faces.
+    pair_up(
+        faces,
+        own,
+        &mut was,
+        |k| elsewhere.get(k).is_some_and(Option::is_none),
+        |was| {
+            let numbers = numbers(was);
+            move |face: &Form, old: &Form| {
+                same_way(&old.look, &face.look).then(|| {
+                    let (Some(now), Some(old)) = (beside.now.get(&face.look.index), beside.old.get(&old.look.index)) else { return 0 };
+                    now.iter().filter_map(|f| numbers.get(f)).filter(|f| old.contains(f)).collect::<BTreeSet<_>>().len()
+                })
+            }
+        },
+    );
+    let from = was.iter().zip(elsewhere).map(|(w, elsewhere)| w.and_then(|i| own.get(i)).or(elsewhere)).collect();
+    (numbers(&was), from)
+}
+
+/// The best match so far for a new or an old one, and how far away the next one is that has as much in common with it.
+#[derive(Default)]
+struct Best {
+    shared: usize,
+    at: Option<usize>,
+    apart: f64,
+    next: f64,
+}
+
+impl Best {
+    fn offer(&mut self, at: usize, shared: usize, apart: f64) {
+        if self.at.is_none() || shared > self.shared {
+            *self = Self { shared, at: Some(at), apart, next: f64::INFINITY };
+        } else if shared == self.shared && apart < self.apart {
+            *self = Self { shared, at: Some(at), apart, next: self.apart };
+        } else if shared == self.shared {
+            self.next = self.next.min(apart);
         }
-        from.push(was.and_then(|i| own.get(i)).or(elsewhere));
     }
-    let numbers = faces.iter().zip(&was).filter_map(|(f, w)| Some((f.look.index, own.get((*w)?)?.form.look.index))).collect();
-    (numbers, from)
+
+    /// The only one, or by far the nearest.
+    fn is_clear(&self) -> bool {
+        self.apart < self.next / 2.0
+    }
+}
+
+/// Finds which old one each new one was (`was`) among those that `open` lets through and that nothing was found for yet.
+/// `common` makes, from what's known so far, the function that says how much two have in common (`None`: not the same
+/// one). Two belong together when each is the other's best match: first those without a rival, as each pair can settle
+/// the next ones, then those much nearer than any rival. The numbers of the faces and edges play no part.
+fn pair_up<C: Fn(&Form, &Form) -> Option<usize>>(
+    now: &[Form],
+    own: &[Sub],
+    was: &mut [Option<usize>],
+    open: impl Fn(usize) -> bool,
+    common: impl Fn(&[Option<usize>]) -> C,
+) {
+    let mut looked_at = 0;
+    loop {
+        let used: BTreeSet<usize> = was.iter().flatten().copied().collect();
+        let gone: Vec<(usize, &Sub)> = own.iter().enumerate().filter(|(i, _)| !used.contains(i)).collect();
+        let left: Vec<(usize, &Form)> =
+            now.iter().enumerate().zip(was.iter()).filter(|((k, _), w)| w.is_none() && open(*k)).map(|(n, _)| n).collect();
+        looked_at += gone.len() * left.len();
+        if looked_at > MAX_PAIRS {
+            return;
+        }
+        let shared = common(was);
+        let (mut of_new, mut of_old): (BTreeMap<usize, Best>, BTreeMap<usize, Best>) = Default::default();
+        for (k, new) in &left {
+            for (i, old) in &gone {
+                if let Some(shared) = shared(new, &old.form) {
+                    let apart = apart(&old.form.look, &new.look);
+                    of_new.entry(*k).or_default().offer(*i, shared, apart);
+                    of_old.entry(*i).or_default().offer(*k, shared, apart);
+                }
+            }
+        }
+        // (New, old, and whether neither has a rival.)
+        let pairs = of_new.iter().filter_map(|(k, best)| {
+            let i = best.at?;
+            let back = of_old.get(&i).filter(|b| b.at == Some(*k) && b.is_clear() && best.is_clear())?;
+            Some((*k, i, best.next.is_infinite() && back.next.is_infinite()))
+        });
+        let pairs: Vec<(usize, usize, bool)> = pairs.collect();
+        if pairs.is_empty() {
+            return;
+        }
+        let certain = pairs.iter().any(|p| p.2);
+        for (k, i, _) in pairs.into_iter().filter(|p| p.2 || !certain) {
+            if let Some(slot) = was.get_mut(k) {
+                *slot = Some(i);
+            }
+        }
+    }
 }
 
 /// The same kind and direction.
@@ -414,39 +547,29 @@ fn same_way(a: &TopoRef, b: &TopoRef) -> bool {
 
 /// The old edge that each of a body's new ones was; `faces`: the numbers of its faces, new to old.
 fn match_edges<'a>(edges: &[Form], own: &'a [Sub], faces: &BTreeMap<u32, u32>, others: &Before<'a>) -> Vec<Option<&'a Sub>> {
-    let before = Before::new(own.iter());
-    let was: Vec<Option<usize>> = edges.iter().map(|e| before.find(e)).collect();
-    let mut used: BTreeSet<usize> = was.iter().flatten().copied().collect();
-    let mut between: HashMap<[u32; 2], Vec<(usize, &Sub)>> = HashMap::new();
-    for (i, o) in own.iter().enumerate() {
-        if let Some(sides) = o.form.sides {
-            between.entry(sides).or_default().push((i, o));
-        }
-    }
+    let before = Before::new(own.iter(), false);
+    let mut was: Vec<Option<usize>> = edges.iter().map(|e| before.find(e)).collect();
     let old_face = |f: u32| if f == u32::MAX { Some(f) } else { faces.get(&f).copied() };
     let old_sides = |[f, g]: [u32; 2]| {
         let (f, g) = (old_face(f)?, old_face(g)?);
         Some([f.min(g), f.max(g)])
     };
-    let mut find = |edge: &Form, was: Option<usize>| {
-        // Between the same two faces as one that isn't there any more.
-        let was = was.or_else(|| {
-            let there = between.get(&old_sides(edge.sides?)?)?;
-            let found = nearest(there.iter().filter(|(i, _)| !used.contains(i)).copied(), edge);
-            used.extend(found);
-            found
-        });
-        was.and_then(|i| own.get(i)).or_else(|| others.get(edge))
-    };
-    edges.iter().zip(was).map(|(e, was)| find(e, was)).collect()
+    // Between the same two faces as one that isn't there any more.
+    pair_up(
+        edges,
+        own,
+        &mut was,
+        |_| true,
+        |_| |edge: &Form, old: &Form| (old.sides.is_some() && edge.sides.and_then(old_sides) == old.sides).then_some(0),
+    );
+    edges.iter().zip(was).map(|(e, was)| was.and_then(|i| own.get(i)).or_else(|| others.get(e))).collect()
 }
 
 /// What the faces and edges that a step made in a body have in common.
 struct Birth {
     step: u32,
     /// The box around their centers.
-    lo: DVec3,
-    hi: DVec3,
+    extent: Extent,
     /// The directions of the body's faces.
     dirs: HashMap<u32, [f64; 3]>,
 }
@@ -454,15 +577,13 @@ struct Birth {
 impl Birth {
     fn new(faces: &[Form], edges: &[Form], from_faces: &[Option<&Sub>], from_edges: &[Option<&Sub>], step: u32) -> Self {
         let made = faces.iter().zip(from_faces).chain(edges.iter().zip(from_edges)).filter(|(_, from)| from.is_none());
-        let centers = made.map(|(f, _)| DVec3::from(f.look.center));
-        let (lo, hi) = centers.fold((DVec3::MAX, DVec3::MIN), |(lo, hi), c| (lo.min(c), hi.max(c)));
-        Self { step, lo, hi, dirs: faces.iter().filter_map(|f| Some((f.look.index, f.look.dir?))).collect() }
+        let extent = Extent::around(made.map(|(f, _)| DVec3::from(f.look.center)));
+        Self { step, extent, dirs: faces.iter().filter_map(|f| Some((f.look.index, f.look.dir?))).collect() }
     }
 
     fn origin(&self, form: &Form) -> Origin {
         let [f, g] = form.sides.unwrap_or([u32::MAX; 2]).map(|f| self.dirs.get(&f).copied().unwrap_or_default());
-        // (Along an axis where all of them are level, the kernel's rounding is no place.)
-        let rel = (DVec3::from(form.look.center) - self.lo) / (self.hi - self.lo).max(DVec3::splat(SAME));
+        let rel = self.extent.rel(DVec3::from(form.look.center));
         Origin { step: self.step, kind: form.look.kind.clone(), dirs: [form.look.dir.unwrap_or_default(), f, g], rel: rel.to_array() }
     }
 }
