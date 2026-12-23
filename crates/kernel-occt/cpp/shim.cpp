@@ -45,6 +45,9 @@
 #include <cstring>
 #include <memory>
 #include <BRepBuilderAPI_FindPlane.hxx>
+#include <BRepFill.hxx>
+#include <Geom_ConicalSurface.hxx>
+#include <Geom_CylindricalSurface.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
@@ -3695,6 +3698,40 @@ Beside beside_rim(const TopoDS_Face& f, const TopoDS_Edge& rim, TopoDS_Wire& far
   return flat ? Beside::Flat : Beside::Curved;
 }
 
+// The one face between two circles that start at the same angle: a cylinder or cone where they share an axis, ruled
+// from the one to the other elsewhere. Null when the loops aren't such circles.
+TopoDS_Face round_band(const TopoDS_Wire& far_w, const TopoDS_Wire& rim_w, double tol) {
+  gp_Circ circles[2];
+  int n = 0;
+  for (const TopoDS_Wire& w : {far_w, rim_w}) {
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(w, TopAbs_EDGE, edges);
+    if (edges.Extent() != 1) return TopoDS_Face();
+    BRepAdaptor_Curve c(TopoDS::Edge(edges(1)));
+    if (c.GetType() != GeomAbs_Circle) return TopoDS_Face();
+    // Written from its start, both running the same way round.
+    const gp_Circ was = c.Circle();
+    gp_Dir z = was.Axis().Direction();
+    if (n == 1 && z.Dot(circles[0].Axis().Direction()) < 0) z.Reverse();
+    circles[n++] = gp_Circ(gp_Ax2(was.Location(), z, gp_Dir(gp_Vec(was.Location(), c.Value(c.FirstParameter())))), was.Radius());
+  }
+  const gp_Ax2 a = circles[0].Position(), b = circles[1].Position();
+  const gp_Vec x = gp_Vec(a.XDirection()) - gp_Vec(b.Direction()) * gp_Vec(a.XDirection()).Dot(gp_Vec(b.Direction()));
+  if (x.Magnitude() < 1e-6 || !gp_Dir(x).IsEqual(b.XDirection(), 1e-6)) return TopoDS_Face();
+  const gp_Vec axis(a.Location(), b.Location());
+  const double rise = axis.Dot(gp_Vec(a.Direction()));
+  const double r1 = circles[0].Radius(), r2 = circles[1].Radius();
+  if (a.Direction().IsEqual(b.Direction(), 1e-9) && axis.Crossed(gp_Vec(a.Direction())).Magnitude() < tol && std::abs(rise) > tol) {
+    const gp_Ax3 frame(a.Location(), rise > 0 ? a.Direction() : a.Direction().Reversed(), a.XDirection());
+    const double h = std::abs(rise);
+    if (std::abs(r2 - r1) < tol)
+      return BRepBuilderAPI_MakeFace(new Geom_CylindricalSurface(frame, r1), 0.0, 2.0 * M_PI, 0.0, h, 1e-7).Face();
+    return BRepBuilderAPI_MakeFace(new Geom_ConicalSurface(frame, std::atan2(r2 - r1, h), r1), 0.0, 2.0 * M_PI, 0.0,
+                                   std::hypot(h, r2 - r1), 1e-7).Face();
+  }
+  return BRepFill::Face(BRepBuilderAPI_MakeEdge(circles[0]).Edge(), BRepBuilderAPI_MakeEdge(circles[1]).Edge());
+}
+
 // The faces running straight between two closed loops: one flat ring when both lie in one plane. Empty, with `err`
 // set, when there is nothing between them.
 std::vector<TopoDS_Face> band_between(const TopoDS_Wire& far_w, const TopoDS_Wire& rim_w, double tol, const char*& err) {
@@ -3729,6 +3766,8 @@ std::vector<TopoDS_Face> band_between(const TopoDS_Wire& far_w, const TopoDS_Wir
     faces.push_back(ff.Face());
     return faces;
   }
+  const TopoDS_Face round = round_band(far_w, rim_w, tol);
+  if (!round.IsNull()) { faces.push_back(round); return faces; }
   BRepOffsetAPI_ThruSections ts(Standard_False, Standard_True, 1e-6);
   ts.AddWire(far_w);
   ts.AddWire(rim_w);

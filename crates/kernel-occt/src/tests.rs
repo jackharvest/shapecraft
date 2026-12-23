@@ -2396,3 +2396,16 @@ fn a_tube_edge_moves_alone_when_the_other_starts_elsewhere() {
     check_tube(&moved(&down, 50.0, 50.0, [0.0, 0.0, -10.0]).unwrap(), 36000.0, 2);
     check_tube(&moved(&t, 50.0, 40.0, [5.0, 0.0, -10.0]).unwrap(), 122000.0 / 3.0, 1);
 }
+
+#[test]
+fn a_revolved_tube_edge_turns_alone() {
+    let post = |r: f64| {
+        let outline = [DVec3::ZERO, DVec3::X * r, DVec3::new(r, 0.0, 50.0), DVec3::Z * 50.0];
+        k().revolve_polygon(&outline, shapecraft_kernel::Axis::new(DVec3::ZERO, DVec3::Z), std::f64::consts::TAU).unwrap()
+    };
+    let t = k().boolean(shapecraft_kernel::BoolOp::Subtract, &post(50.0), &post(40.0)).unwrap();
+    let tilted = turned(&t, rim_at(&t, 50.0, 40.0), DVec3::Z * 50.0, DVec3::X, 10.0);
+    assert!(k().is_valid(&tilted).unwrap());
+    let high = k().bounds(&tilted).unwrap().max.z;
+    assert!((high - (50.0 + 40.0 * 10f64.to_radians().sin())).abs() < 1e-3, "{high}");
+}

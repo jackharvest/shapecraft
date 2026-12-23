@@ -1490,3 +1490,116 @@ fn shell_of_a_loft_it_cant_follow_says_so() {
     let e = s.execute("shell", &json!({"body": id, "faces": [], "thickness": 12})).unwrap_err().to_string();
     assert!(!e.contains("can't follow"), "{e}");
 }
+
+/// A tube 100 across with an 80 hole, 50 tall, standing on z = 0.
+fn wide_tube() -> Session {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 80, "height": 50, "result": "subtract", "from": [1]}))
+        .unwrap();
+    s
+}
+
+/// The circle of this radius at this height on the first body.
+fn rim_at(s: &Session, z: f64, radius: f64) -> u32 {
+    let shape = &s.doc.bodies[0].shape;
+    (0..s.kernel.edge_count(shape).unwrap())
+        .find(|e| {
+            matches!(s.kernel.edge_curve(shape, *e).unwrap(), shapecraft_kernel::EdgeCurve::Circle { center, radius: r, .. }
+                if (center.z - z).abs() < 1e-3 && (r - radius).abs() < 1e-3)
+        })
+        .unwrap_or_else(|| panic!("no circle of radius {radius} at z {z}"))
+}
+
+fn pick_rim(s: &mut Session, z: f64, radius: f64) {
+    s.selection = vec![shapecraft_doc::Pick::Edge { body: s.doc.bodies[0].id, edge: rim_at(s, z, radius) }];
+}
+
+/// The one edge picked, a circle: its center and radius.
+fn picked_rim(s: &Session) -> (glam::DVec3, f64) {
+    let [shapecraft_doc::Pick::Edge { body, edge }] = s.selection[..] else { panic!("one edge stays picked: {:?}", s.selection) };
+    match s.kernel.edge_curve(&s.doc.body(body).unwrap().shape, edge).unwrap() {
+        EdgeCurve::Circle { center, radius, .. } => (center, radius),
+        other => panic!("a circle stays picked: {other:?}"),
+    }
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a / b - 1.0).abs() < 1e-3
+}
+
+const TUBE: f64 = 45000.0 * std::f64::consts::PI;
+
+#[test]
+fn a_moved_tube_edge_stays_picked_and_moves_again() {
+    use std::f64::consts::PI;
+    let mut s = wide_tube();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    assert!(near(volume(&mut s), 122000.0 / 3.0 * PI), "{}", volume(&mut s));
+    let (center, radius) = picked_rim(&s);
+    assert!(center.distance(glam::DVec3::Z * 40.0) < 1e-3 && (radius - 40.0).abs() < 1e-3, "{center} {radius}");
+    s.execute("move_edge", &json!({"by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    pick_rim(&mut s, 50.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    assert!(near(volume(&mut s), 121000.0 / 3.0 * PI), "{}", volume(&mut s));
+    assert!((picked_rim(&s).1 - 50.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_turned_tube_edge_stays_picked() {
+    let mut s = wide_tube();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"origin": [0, 0, 50], "axis": [1, 0, 0], "angle": 10})).unwrap();
+    let (center, radius) = picked_rim(&s);
+    assert!(center.distance(glam::DVec3::Z * 50.0) < 1e-3 && (radius - 40.0).abs() < 1e-3, "{center} {radius}");
+    assert!(s.kernel.bounds(&s.doc.bodies[0].shape).unwrap().max.z > 56.9);
+}
+
+#[test]
+fn a_tube_edge_moved_through_the_body_is_refused() {
+    for by in [[0, 0, -60], [15, 0, 0]] {
+        let mut s = wide_tube();
+        let steps = s.doc.history.len();
+        pick_rim(&mut s, 50.0, 40.0);
+        let e = s.execute("move_edge", &json!({"by": by})).unwrap_err().to_string();
+        // Sideways out of its flat ring, the kernel refuses it first, in its own words.
+        assert!(by[0] != 0 || e.contains("cross itself"), "{by:?}: {e}");
+        assert!(near(volume(&mut s), TUBE), "{by:?}");
+        assert_eq!(s.doc.history.len(), steps);
+    }
+}
+
+#[test]
+fn an_edited_edge_move_keeps_the_next_one_on_its_edge() {
+    let mut s = wide_tube();
+    let first = s.doc.history.len();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    pick_rim(&mut s, 50.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -5]})).unwrap();
+    s.execute("edit_step", &json!({"step": first, "params": {"by": [0, 0, -20]}})).unwrap();
+    rim_at(&s, 30.0, 40.0);
+    rim_at(&s, 45.0, 50.0);
+}
+
+#[test]
+fn a_sloped_ring_offsets() {
+    let mut s = wide_tube();
+    pick_rim(&mut s, 50.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    let before = volume(&mut s);
+    let b = &s.doc.bodies[0];
+    let ring = (0..s.kernel.face_count(&b.shape).unwrap())
+        .find(|f| {
+            let edges = s.kernel.face_edges(&b.shape, *f).unwrap();
+            [rim_at(&s, 50.0, 40.0), rim_at(&s, 40.0, 50.0)].iter().all(|e| edges.contains(e))
+        })
+        .unwrap();
+    let body = b.id.0;
+    s.execute("offset_face", &json!({"body": body, "faces": [ring], "distance": 2})).unwrap();
+    // The slope rises by 2 square to itself: 2·√2 up, over the whole ring.
+    let want = before + 900.0 * std::f64::consts::PI * 2.0 * std::f64::consts::SQRT_2;
+    assert!(near(volume(&mut s), want), "{} vs {want}", volume(&mut s));
+}
