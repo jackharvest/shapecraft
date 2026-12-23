@@ -589,6 +589,13 @@ fn take_out(v: &mut Value, gone: &BTreeSet<Gone>) -> bool {
     }
 }
 
+/// Whether the body has a face or edge with this number now.
+fn has(s: &Session, body: ItemId, edge: bool, n: u32) -> bool {
+    let Some(b) = s.doc.body(body) else { return false };
+    let count = if edge { s.kernel.edge_count(&b.shape) } else { s.kernel.face_count(&b.shape) };
+    count.is_ok_and(|count| n < count)
+}
+
 /// [`remap`] for everything but the sketch links. Returns the faces and edges the command used that aren't there any
 /// more: each gets a number that none has here, so it can't be taken for another one. And the selection to run it with,
 /// without the picks that are gone. When that takes out one it used, the others it used come before any it didn't: a command
@@ -607,7 +614,12 @@ pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> (BTreeSet<Gone>, Vec
         let lost = found.is_none();
         match found {
             Some(found) => *r = found,
-            None => r.index = (0..u32::MAX).rev().find(|k| taken.insert((r.body, r.edge, *k))).unwrap_or(r.index),
+            None => {
+                // (Its own, when no face or edge has that here.)
+                let own = Some(r.index).filter(|n| !has(s, r.body, r.edge, *n));
+                let free = own.into_iter().chain((0..u32::MAX).rev()).find(|k| taken.insert((r.body, r.edge, *k)));
+                r.index = free.unwrap_or(r.index);
+            }
         }
         if r.sides.is_none() && (lost || r.index != was.2) {
             moved.insert(was, (r.index, lost));
