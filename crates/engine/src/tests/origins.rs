@@ -2242,3 +2242,33 @@ fn damaged_lost_lines_do_no_harm() {
         assert_eq!((state(&s, 3), s.doc.sketches[0].entities.len()), (FINE, 1), "{k}");
     }
 }
+
+#[test]
+fn a_sketch_on_a_lost_face_stays_and_is_marked() {
+    // Drawn on a boss's top, or moved there afterwards.
+    for moved in [false, true] {
+        let boss = json!({"kind": "box", "at": [-100, 0, 20], "length": 60, "width": 60, "height": 30, "result": "union"});
+        let mut s = built(&[("primitive", board()), ("primitive", boss)]);
+        let top = json!({"body": 1, "face": face_at(&s, [-100.0, 0.0, 50.0])});
+        run(&mut s, &("sketch", if moved { json!({"plane": "xy"}) } else { top.clone() }));
+        run(&mut s, &("circle", json!({"center": [0, 0], "radius": 5})));
+        run(&mut s, &("exit_sketching", json!({})));
+        let sketch = sketch_id(&s);
+        if moved {
+            run(&mut s, &("change_sketch_plane", json!({"sketch": sketch, "body": 1, "face": top["face"]})));
+        }
+        let placed = s.doc.history.len() - 1;
+        run(&mut s, &("extrude", json!({"sketch": sketch, "region": 0, "distance": 10, "result": "new"})));
+        let plane = s.doc.sketches[0].plane;
+        assert!((plane.origin.z - 50.0).abs() < 1e-9);
+        let volume = super::volume(&mut s);
+        run(&mut s, &out(1));
+        assert_eq!((state(&s, placed), state(&s, placed + 1)), (MARKED, FINE), "moved: {moved}");
+        assert_eq!(s.doc.sketches[0].plane, plane, "moved: {moved}");
+        assert_volume(&mut s, volume - 60.0 * 60.0 * 30.0);
+        run(&mut s, &back(1));
+        assert_eq!((state(&s, placed), state(&s, placed + 1)), (FINE, FINE), "moved: {moved}");
+        assert_eq!(s.doc.sketches[0].plane, plane, "moved: {moved}");
+        assert_volume(&mut s, volume);
+    }
+}
