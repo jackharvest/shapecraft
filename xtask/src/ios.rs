@@ -208,10 +208,24 @@ pub fn ipa(_rest: &[String]) -> Result<PathBuf> {
     Ok(out)
 }
 
+/// This user's home folder, without a slash at the end.
+fn home() -> Option<String> {
+    std::env::var("HOME").ok().map(|h| h.trim_end_matches('/').to_string()).filter(|h| h.len() > 1)
+}
+
+fn contains(bytes: &[u8], what: &[u8]) -> bool {
+    bytes.windows(what.len()).any(|w| w == what)
+}
+
 /// Builds the sideload .ipa here (Xcode 27.1+, which the CI runners don't have yet) and puts it in a private draft
 /// release "ipa-<version>" for release.yml's ios job to check and publish with the rest (needs `gh`, signed in).
 pub fn stage(rest: &[String]) -> Result<()> {
     let ipa = ipa(rest)?;
+    let exe = target().join("ios/ipa/Payload/ShapeCraft.app/ShapeCraft");
+    let bytes = std::fs::read(&exe).with_context(|| format!("reading {}", exe.display()))?;
+    if home().is_some_and(|h| contains(&bytes, h.as_bytes())) {
+        bail!("{} has this Mac's home folder in it (OCCT's libraries, or flags of your own?)", exe.display());
+    }
     let sdk = crate::util::output("xcrun", &["--sdk", "iphoneos", "--show-sdk-version"])?.trim().to_string();
     let newer = |v: &str| v.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
     if newer(&sdk) < vec![27, 1] {
@@ -248,7 +262,18 @@ fn build_app(k: &Kind, bundle: &str, team: Option<&str>) -> Result<PathBuf> {
     if !occt.join("lib/libTKernel.a").exists() {
         bail!("no OCCT for iOS {} yet: OCCT_SRC=… cargo xtask ios-occt {}", k.name, k.name);
     }
-    let status = std::process::Command::new("cargo")
+    let mut build = std::process::Command::new("cargo");
+    if let (None, Some(home)) = (team, home()) {
+        // A build for others: no folder names from this Mac in its panic messages. Of several matches the last one wins.
+        let var = format!("CARGO_TARGET_{}_RUSTFLAGS", k.triple.replace('-', "_").to_uppercase());
+        let root = crate::util::root();
+        let mut flags = std::env::var(&var).unwrap_or_default();
+        for (from, to) in [(home.as_str(), "/home"), (&format!("{home}/.cargo"), "/cargo"), (s(&root), "/shapecraft")] {
+            flags.push_str(&format!(" --remap-path-prefix={from}={to}"));
+        }
+        build.env(var, flags.trim());
+    }
+    let status = build
         .args(["build", "--release", "-p", "shapecraft-ios", "--target", k.triple])
         .env("OCCT_INCLUDE_DIR", occt.join("include/opencascade"))
         .env("OCCT_LIB_DIR", occt.join("lib"))
@@ -430,3 +455,15 @@ const INFO_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <string>UIInterfaceOrientationLandscapeRight</string><string>UIInterfaceOrientationPortraitUpsideDown</string></array>
 </dict></plist>
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::contains;
+
+    #[test]
+    fn a_home_folder_in_a_file_is_found() {
+        assert!(contains(b"\0/Users/ann/.cargo/registry\0", b"/Users/ann"));
+        assert!(contains(b"at /Users/ann", b"/Users/ann"));
+        assert!(!contains(b"\0/home/.cargo/registry\0", b"/Users/ann"));
+    }
+}
