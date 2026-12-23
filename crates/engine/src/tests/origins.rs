@@ -2,7 +2,7 @@
 
 use glam::DVec3;
 use serde_json::{Value, json};
-use shapecraft_doc::{Origin, Pick};
+use shapecraft_doc::{Constraint, Origin, Pick};
 use shapecraft_kernel::SubShape;
 
 use super::session;
@@ -1285,7 +1285,30 @@ fn a_step_without_what_is_gone() {
             json!({"items": [{"body": 1, "face": 90}, {"body": 1, "edge": 2}, {"body": 1, "edge": 91}]}),
             Some(json!({"items": [{"body": 1, "edge": 2}]})),
         ),
-        ("the only object", json!({"items": [1], "edges": [{"body": 1, "edge": 91}]}), None),
+        ("the only object", json!({"edges": [{"body": 1, "edge": 91}]}), None),
+        (
+            "the only object beside a body",
+            json!({"items": [1], "edges": [{"body": 1, "edge": 91}]}),
+            Some(json!({"items": [1], "edges": []})),
+        ),
+        (
+            "all of a further body's",
+            json!({"body": 2, "faces": [2], "more": [{"body": 1, "faces": [90]}]}),
+            Some(json!({"body": 2, "faces": [2], "more": []})),
+        ),
+        (
+            "all of the first body's",
+            json!({"body": 1, "faces": [90], "more": [{"body": 2, "faces": [90]}]}),
+            Some(json!({"body": 1, "faces": [], "more": [{"body": 2, "faces": [90]}]})),
+        ),
+        ("all of every body's", json!({"body": 1, "faces": [90], "more": [{"body": 1, "faces": [90]}]}), None),
+        (
+            "an object with nothing left",
+            json!({"faces": [{"body": 1, "faces": [90]}, {"body": 1, "faces": [90, 2]}]}),
+            Some(json!({"faces": [{"body": 1, "faces": [2]}]})),
+        ),
+        ("the only object with nothing left", json!({"faces": [{"body": 1, "faces": [90]}]}), None),
+        ("a list that is needed by itself", json!({"profiles": [{"body": 1, "face": 90}], "items": [1]}), None),
         ("a single one", json!({"body": 1, "edges": [2], "face": 90}), None),
         ("a target", json!({"body": 1, "faces": [2], "to": {"body": 1, "face": 90}}), None),
         ("an object in one that's in a list", json!({"list": [{"to": {"body": 1, "face": 90}}, {"to": {"body": 1, "face": 2}}]}), None),
@@ -1434,6 +1457,21 @@ fn a_marked_step_does_not_refuse_an_edit() {
 }
 
 #[test]
+fn a_changed_variable_can_mark_a_step() {
+    let mut s = built(&two_holes()[..2]);
+    run(&mut s, &("set_variable", json!({"name": "long", "value": 20})));
+    let hole = json!({"kind": "box", "at": [185, 0, -10], "length": "long", "width": 30, "height": 40, "result": "subtract"});
+    run(&mut s, &("primitive", hole));
+    let edges = [edge_at(&s, CORNERS[0]), edge_at(&s, [195.0, 15.0, 10.0])];
+    run(&mut s, &("fillet", json!({"body": 1, "edges": edges, "radius": 2})));
+    assert_eq!(state(&s, 3), FINE);
+    // Over the board's end. (A step that newly fails would refuse it.)
+    run(&mut s, &("set_variable", json!({"name": "long", "value": 40})));
+    assert_eq!(state(&s, 3), MARKED);
+    assert_volume(&mut s, only_the_corner() - 35.0 * 30.0 * 20.0);
+}
+
+#[test]
 fn selected_edges_that_the_command_did_not_use_do_not_count() {
     let mut s = built(&two_holes());
     s.selection = vec![Pick::Edge { body: s.doc.bodies[0].id, edge: edge_at(&s, HOLE_2) }];
@@ -1469,10 +1507,302 @@ fn a_dimension_to_a_gone_edge_leaves_no_mark() {
     for value in [40, 50] {
         run(&mut s, &("constrain", json!({"kind": "point_distance", "elements": elements, "value": value})));
     }
-    let placed = s.active_sketch().unwrap().constraints.iter().find(|c| c.on_body()).unwrap().elements();
+    let linked = |s: &Session| s.doc.sketches[0].constraints.iter().find(|c| c.on_body()).cloned();
+    let placed = linked(&s).unwrap().elements();
     run(&mut s, &("place_dimension", json!({"kind": "point_distance", "elements": placed, "along": 0.25, "out": -8})));
     run(&mut s, &("exit_sketching", json!({})));
+    let was = linked(&s);
+    assert!(matches!(was, Some(Constraint::PointDistance { value: 50.0, spot: Some(_), .. })), "{was:?}");
     run(&mut s, &out(2));
     assert_eq!(state(&s, 3), FINE);
     assert!(s.doc.sketches[0].constraints.iter().all(|c| !c.on_body()));
+    run(&mut s, &back(2));
+    assert_eq!((state(&s, 3), linked(&s)), (FINE, was));
+}
+
+/// The first body's edges whose middles these are.
+fn edges_at(s: &Session, at: &[[f64; 3]]) -> Vec<u32> {
+    at.iter().map(|at| edge_at(s, *at)).collect()
+}
+
+/// How many edges the fillet's step has a record of, and how many of those have no origin.
+fn records(s: &Session) -> (usize, usize) {
+    let refs = &s.doc.history.iter().find(|h| h.kind == "fillet").unwrap().entries[0].refs;
+    (refs.len(), refs.iter().filter(|r| r.origin.is_none()).count())
+}
+
+#[test]
+fn an_edge_picked_again_is_followed() {
+    const HOLE_1: [f64; 3] = [-50.0, 30.0, 10.0];
+    let mut s = built(&two_holes());
+    let feature = rounded(&s, "fillet", HOLE_1);
+    run(&mut s, &feature);
+    // (The board as it was before the fillet has the number.)
+    let again = edge_at(&built(&two_holes()), HOLE_2);
+    run(&mut s, &edit(3, json!({"edges": [again]})));
+    assert!(on_hole_2(&s), "{:?}", works_on(&s, "fillet"));
+    assert_eq!(records(&s), (1, 0));
+    assert_eq!(Some(fillet_origin(&s).step), s.doc.history[2].number);
+    follows_hole_2(&mut s);
+}
+
+#[test]
+fn a_marked_step_is_put_right_by_picking_again() {
+    let mut s = filleted_twice();
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), MARKED);
+    let corner = edge_at(&built(&two_holes()[..2]), CORNERS[0]);
+    run(&mut s, &edit(3, json!({"edges": [corner]})));
+    assert_eq!((state(&s, 3), records(&s)), (FINE, (1, 0)));
+    assert_volume(&mut s, only_the_corner());
+    run(&mut s, &back(2));
+    assert_eq!((state(&s, 3), records(&s)), (FINE, (1, 0)));
+    assert_volume(&mut s, only_the_corner() - 30.0 * 30.0 * 20.0);
+}
+
+#[test]
+fn a_lost_picks_number_can_be_picked_again() {
+    // The board with one hole, and its edges by number without it.
+    let board = built(&two_holes()[..1]);
+    let holed = built(&two_holes()[..2]);
+    let middle = |s: &Session, e: u32| s.kernel.measure(&s.doc.bodies[0].shape, SubShape::Edge(e)).unwrap().1;
+    let count = |s: &Session| s.kernel.edge_count(&s.doc.bodies[0].shape).unwrap();
+    let in_hole = |e: &u32| middle(&holed, *e).x.abs() < 150.0 && middle(&holed, *e).y.abs() < 50.0;
+    let lost = (0..count(&board)).find(in_hole).unwrap();
+    let at = middle(&board, lost);
+
+    let mut s = built(&two_holes()[..2]);
+    run(&mut s, &("fillet", json!({"body": 1, "edges": [lost], "radius": 2})));
+    run(&mut s, &out(1));
+    assert_eq!(state(&s, 2), FAILED);
+    run(&mut s, &edit(2, json!({"edges": [lost]})));
+    for change in [None, Some(back(1))] {
+        change.iter().for_each(|c| run(&mut s, c));
+        assert_eq!((state(&s, 2), records(&s)), (FINE, (1, 0)));
+        assert!(works_on(&s, "fillet").is_some_and(|now| DVec3::from(now).distance(at) < 1e-6));
+    }
+}
+
+/// [`face_at`] on the body at `k`.
+fn face_on(s: &Session, k: usize, at: [f64; 3]) -> u32 {
+    let shape = &s.doc.bodies[k].shape;
+    let d = |f: &u32| s.kernel.measure(shape, SubShape::Face(*f)).unwrap().1.distance(DVec3::from(at));
+    (0..s.kernel.face_count(shape).unwrap()).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap()
+}
+
+/// The board with two holes, and a block (step 3) with a 20 mm hole (step 4).
+fn board_and_block() -> Session {
+    let mut s = built(&two_holes());
+    run(&mut s, &("primitive", json!({"kind": "box", "at": [0, 400, 0], "length": 50, "width": 50, "height": 20, "result": "new"})));
+    run(&mut s, &("primitive", cut([0.0, 400.0], 20.0, 20.0)));
+    assert_eq!(s.doc.bodies.len(), 2);
+    s
+}
+
+#[test]
+fn an_offset_on_two_bodies_does_the_rest() {
+    let mut s = board_and_block();
+    let plain = super::volume(&mut s);
+    let walls = [(0, [95.0, 0.0, 10.0]), (1, [10.0, 400.0, 10.0])].map(|(k, at)| (s.doc.bodies[k].id, face_on(&s, k, at)));
+    let [(a, wall_a), (b, wall_b)] = walls;
+    let named = |(a, wall_a): (shapecraft_doc::ItemId, u32), (b, wall_b): (shapecraft_doc::ItemId, u32)| json!({"body": a.0, "faces": [wall_a], "more": [{"body": b.0, "faces": [wall_b]}], "distance": -5});
+    let picked = walls.map(|(body, face)| Pick::Face { body, face }).to_vec();
+    let ways = [(named(walls[0], walls[1]), vec![]), (named((b, wall_b), (a, wall_a)), vec![]), (json!({"distance": -5}), picked)];
+    for (params, selection) in ways {
+        let mut s = board_and_block();
+        s.selection = selection;
+        run(&mut s, &("offset_face", params));
+        let offset = plain - 30.0 * 5.0 * 20.0 - 20.0 * 5.0 * 20.0;
+        assert_volume(&mut s, offset);
+        run(&mut s, &out(2));
+        assert_eq!(state(&s, 5), MARKED);
+        assert_volume(&mut s, plain + 30.0 * 30.0 * 20.0 - 20.0 * 5.0 * 20.0);
+        run(&mut s, &out(4));
+        assert_eq!(state(&s, 5), FAILED);
+        assert_volume(&mut s, plain + 30.0 * 30.0 * 20.0 + 20.0 * 20.0 * 20.0);
+        run(&mut s, &back(2));
+        assert_eq!(state(&s, 5), MARKED);
+        run(&mut s, &back(4));
+        assert_eq!(state(&s, 5), FINE);
+        assert_volume(&mut s, offset);
+    }
+}
+
+#[test]
+fn a_rotate_of_bodies_and_a_gone_face_does_the_rest() {
+    let mut s = board_and_block();
+    let [board, block] = [0, 1].map(|k| s.doc.bodies[k].id.0);
+    let turn = |more: Value| {
+        let mut params = json!({"items": [block], "origin": [95, 0, 0], "axis": [0, 0, 1], "angle": 5});
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        ("rotate", params)
+    };
+    let wall = face_at(&s, [95.0, 0.0, 10.0]);
+    run(&mut s, &turn(json!({"faces": [{"body": board, "faces": [wall]}]})));
+    assert_eq!(state(&s, 5), FINE);
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 5), MARKED);
+    let mut alone = board_and_block();
+    run(&mut alone, &turn(json!({})));
+    let low = |s: &Session| s.kernel.bounds(&s.doc.bodies[1].shape).unwrap().min;
+    assert!(low(&s).distance(low(&alone)) < 1e-6, "{} instead of {}", low(&s), low(&alone));
+}
+
+#[test]
+fn history_shows_a_marked_mirrors_own_holes() {
+    let holes = [[-150.0, -50.0], [-100.0, -50.0]];
+    // (The third one isn't mirrored, and looks much like the first.)
+    let mut s = built(&[("primitive", board())]);
+    for at in [holes[0], holes[1], [-150.0, -10.0]] {
+        run(&mut s, &("primitive", cut(at, 20.0, 20.0)));
+    }
+    let walls: Vec<u32> = holes
+        .iter()
+        .flat_map(|[x, y]| [[x + 10.0, *y, 10.0], [x - 10.0, *y, 10.0], [*x, y + 10.0, 10.0], [*x, y - 10.0, 10.0]])
+        .map(|at| face_at(&s, at))
+        .collect();
+    let faces = json!([{"body": 1, "faces": walls}]);
+    run(&mut s, &("mirror", json!({"origin": [0, 0, 0], "normal": [1, 0, 0], "faces": faces, "copy": false})));
+    assert_eq!(state(&s, 4), FINE);
+    run(&mut s, &out(1));
+    assert_eq!(state(&s, 4), MARKED);
+    let shown = s.step_mirrored(4).expect("models kept");
+    let span = |all: &[std::sync::Arc<shapecraft_kernel::Mesh>]| {
+        let x = all.iter().flat_map(|m| &m.positions).map(|p| p[0]);
+        [x.clone().fold(f32::MAX, f32::min), x.fold(f32::MIN, f32::max)].map(f32::round)
+    };
+    assert_eq!((span(&shown.made), span(&shown.was)), ([90.0, 110.0], [-110.0, -90.0]));
+}
+
+/// Where the edges of the first body are, by number.
+fn middles(s: &Session) -> Vec<DVec3> {
+    let shape = &s.doc.bodies[0].shape;
+    (0..s.kernel.edge_count(shape).unwrap()).map(|e| s.kernel.measure(shape, SubShape::Edge(e)).unwrap().1).collect()
+}
+
+#[test]
+fn an_edge_picked_again_on_a_suppressed_step_is_followed() {
+    // An edge of the first hole whose number one of the second hole has once the first is out.
+    let steps = two_holes();
+    let (with, without) = (middles(&built(&steps)), middles(&built(&[steps[0].clone(), steps[2].clone()])));
+    let around = |at: &DVec3, x: f64, half: f64| (at.x - x).abs() < half + 0.1 && at.y.abs() < half + 0.1;
+    let both = with.iter().zip(&without).position(|(was, now)| around(was, -80.0, 30.0) && around(now, 80.0, 15.0));
+    let n = both.expect("a number that both have");
+    // Out of the model by itself, and behind a breakpoint.
+    let held = [out(3), ("set_breakpoint", json!({"before": 3}))];
+    let runs = [back(3), ("set_breakpoint", json!({}))];
+    for (hold, go_on) in held.iter().zip(&runs) {
+        let mut s = built(&steps);
+        run(&mut s, &("fillet", json!({"body": 1, "edges": [n], "radius": 2})));
+        run(&mut s, hold);
+        run(&mut s, &out(1));
+        let step = s.all_steps().iter().position(|h| h.kind == "fillet").unwrap();
+        run(&mut s, &edit(step, json!({"edges": [n]})));
+        run(&mut s, go_on);
+        for change in [None, Some(back(1))] {
+            change.iter().for_each(|c| run(&mut s, c));
+            assert_eq!((state(&s, 3), records(&s)), (FINE, (1, 0)), "{}", hold.0);
+            let at = works_on(&s, "fillet").map(DVec3::from).unwrap();
+            assert!(at.distance(without[n]) < 1e-6, "{}: {at} instead of {}", hold.0, without[n]);
+        }
+    }
+}
+
+#[test]
+fn a_lost_number_another_edge_has_is_not_used() {
+    let (with, without) = (middles(&built(&two_holes())), middles(&built(&two_holes()[..2])));
+    let in_hole = |at: &DVec3| (at.x - 80.0).abs() < 15.1 && at.y.abs() < 15.1;
+    let lost = with.iter().zip(&without).position(|(was, _)| in_hole(was)).expect("a number that is taken over");
+    let mut s = built(&two_holes());
+    let edges = [edge_at(&s, CORNERS[0]), u32::try_from(lost).unwrap()];
+    run(&mut s, &("fillet", json!({"body": 1, "edges": edges, "radius": 2})));
+    let whole = super::volume(&mut s);
+    run(&mut s, &out(2));
+    assert_eq!(state(&s, 3), MARKED);
+    assert_volume(&mut s, only_the_corner());
+    run(&mut s, &back(2));
+    assert_eq!(state(&s, 3), FINE);
+    assert_volume(&mut s, whole);
+}
+
+#[test]
+fn a_changed_radius_keeps_the_picks() {
+    let mut s = filleted_twice();
+    run(&mut s, &out(2));
+    run(&mut s, &edit(3, json!({"radius": 3})));
+    assert_eq!((state(&s, 3), records(&s)), (MARKED, (2, 0)));
+    run(&mut s, &back(2));
+    assert_eq!((state(&s, 3), records(&s)), (FINE, (2, 0)));
+    let mut both = built(&two_holes());
+    let edges = edges_at(&both, &[CORNERS[0], HOLE_2]);
+    run(&mut both, &("fillet", json!({"body": 1, "edges": edges, "radius": 3})));
+    assert_volume(&mut s, super::volume(&mut both));
+}
+
+/// The board with 20 holes (steps 1 to 20) and a fillet on all their upright edges.
+fn eighty_edges() -> Session {
+    let mut s = built(&[("primitive", board())]);
+    let mut corners = Vec::new();
+    for k in 0..20 {
+        let [x, y] = [-180.0 + 40.0 * f64::from(k % 10), -50.0 + 100.0 * f64::from(k / 10)];
+        run(&mut s, &("primitive", cut([x, y], 20.0, 20.0)));
+        corners.extend([[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]].map(|[u, v]| [x + u, y + v, 10.0]));
+    }
+    let edges = edges_at(&s, &corners);
+    run(&mut s, &("fillet", json!({"body": 1, "edges": edges, "radius": 2})));
+    s
+}
+
+#[test]
+fn eighty_edges_are_followed() {
+    let mut s = eighty_edges();
+    // What a fillet takes from each hole's corner.
+    let corner = (4.0 - std::f64::consts::PI) * 20.0;
+    let holes = |n: f64, edges: f64| 400.0 * 200.0 * 20.0 - n * 20.0 * 20.0 * 20.0 + edges * corner;
+    assert_eq!(records(&s), (80, 0));
+    assert_volume(&mut s, holes(20.0, 80.0));
+    run(&mut s, &out(7));
+    assert_eq!(state(&s, 21), MARKED);
+    assert_volume(&mut s, holes(19.0, 76.0));
+    run(&mut s, &back(7));
+    assert_eq!((state(&s, 21), records(&s)), (FINE, (80, 0)));
+    assert_volume(&mut s, holes(20.0, 80.0));
+}
+
+#[test]
+#[ignore = "timing"]
+fn speed_of_many_picks() {
+    let timed = |s: &mut Session, name: &str, last: usize| {
+        for (what, cmd) in [("out", out(1)), ("back", back(1)), ("out", out(1)), ("back", back(1))] {
+            let started = std::time::Instant::now();
+            let done = s.execute(cmd.0, &cmd.1).err();
+            println!("{name}: hole {what}, {} ms, {done:?} {:?}", started.elapsed().as_millis(), state(s, last));
+        }
+    };
+    let mut s = eighty_edges();
+    timed(&mut s, "80 edges", 21);
+
+    // A hole of its own (step 1), 250 smaller ones cut at once, and a fillet on the upright edges of those.
+    let mut s = built(&[("primitive", board()), ("primitive", cut([-195.0, 95.0], 4.0, 4.0))]);
+    let small = json!({"kind": "box", "at": [-187.0, -90, -10], "length": 6, "width": 6, "height": 40, "result": "new"});
+    run(&mut s, &("primitive", small));
+    for (direction, spacing, count) in [([1, 0, 0], 15, 25), ([0, 1, 0], 18, 10)] {
+        let items: Vec<u64> = s.doc.bodies[1..].iter().map(|b| b.id.0).collect();
+        run(&mut s, &("pattern", json!({"items": items, "direction": direction, "spacing": spacing, "count": count})));
+    }
+    let tools: Vec<u64> = s.doc.bodies[1..].iter().map(|b| b.id.0).collect();
+    assert_eq!(tools.len(), 250);
+    run(&mut s, &("subtract", json!({"target": 1, "tools": tools})));
+    let shape = &s.doc.bodies[0].shape;
+    let upright = |e: &u32| {
+        let at = s.kernel.measure(shape, SubShape::Edge(*e)).unwrap().1;
+        (at.z - 10.0).abs() < 1e-6 && at.x.abs() < 191.0
+    };
+    let edges: Vec<u32> = (0..s.kernel.edge_count(shape).unwrap()).filter(upright).collect();
+    println!("{} edges", edges.len());
+    let started = std::time::Instant::now();
+    run(&mut s, &("fillet", json!({"body": 1, "edges": edges, "radius": 1})));
+    println!("the fillet: {} ms, records {:?}", started.elapsed().as_millis(), records(&s));
+    let last = s.doc.history.len() - 1;
+    timed(&mut s, "1000 edges", last);
 }
