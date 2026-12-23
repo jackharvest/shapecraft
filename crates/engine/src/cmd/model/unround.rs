@@ -5,7 +5,8 @@ use glam::DVec3;
 use shapecraft_doc::Body;
 use shapecraft_kernel::{EdgeCurve, KernelError, Shape};
 
-use crate::{Result, Session};
+use super::faces::{edge_like, length_and_center};
+use crate::{EngineError, Result, Session};
 
 /// Runs a fillet or chamfer (`run`, on a shape and its edges) on the picked `edges` of `body`, replacing the rounds
 /// that border them: one round at a time (it comes off, then `run` on the corner it leaves), then `run` once on the
@@ -148,6 +149,59 @@ fn reach(c: &EdgeCurve) -> f64 {
     }
 }
 
+/// Moves the closed edge `edge` that runs along a fillet: the fillet comes off, the sharp corner under it makes the
+/// whole move (x' = linear·x + offset), and the fillet goes back at its radius. The new shape and the fillet's side
+/// edges, the picked one first; `None` when no fillet runs along the edge.
+pub(super) fn move_under_round(
+    s: &Session,
+    body: &Body,
+    edge: u32,
+    linear: glam::DMat3,
+    offset: DVec3,
+) -> Result<Option<(Shape, Vec<u32>)>> {
+    let k = &s.kernel;
+    let around = edge_faces(s, &body.shape)?;
+    let Some(round) = round_of(s, &body.shape, edge, around.get(edge as usize).map_or(&[], Vec::as_slice))? else { return Ok(None) };
+    let Some((radius, _)) = k.blend_of(&body.shape, round)? else { return Ok(None) };
+    let mut beside: Vec<u32> = Vec::new();
+    for e in k.face_edges(&body.shape, round)? {
+        beside.extend(around.get(e as usize).into_iter().flatten().filter(|f| **f != round));
+    }
+    beside.sort_unstable();
+    beside.dedup();
+    if beside.len() != 2 {
+        return Ok(None);
+    }
+    let no_fit = || EngineError::NotAvailable("the fillet beside this edge doesn't fit after that move".into());
+
+    let sharp = k.remove_faces(&body.shape, &[round]).map_err(|_| no_fit())?;
+    let images = k.match_faces(&body.shape, &sharp)?;
+    // A neighbour that grew back can be matched to the fillet, on the line where they met, or to nothing, past it.
+    let grown = |f: &u32| images.get(*f as usize).is_some_and(|i| i.is_none_or(|i| i == round || beside.contains(&i)));
+    let corner = edge_faces(s, &sharp)?.iter().position(|fs| fs.len() == 2 && fs.iter().all(grown)).ok_or_else(no_fit)? as u32;
+    let (length, center) = length_and_center(s, &sharp, corner)?;
+    let moved = k.move_rim(&sharp, corner, linear, offset)?;
+    let corner = edge_like(s, &moved, length, linear * center + offset)?.ok_or_else(no_fit)?;
+    let done = k.fillet_edges(&moved, &[corner], radius).map_err(|_| no_fit())?;
+
+    // The new fillet is the face `moved` doesn't have; its sides are the edges it shares with other faces.
+    let images = k.match_faces(&moved, &done)?;
+    let (length, center) = length_and_center(s, &body.shape, edge)?;
+    let at = linear * center + offset;
+    let mut sides = Vec::new();
+    for (e, fs) in (0u32..).zip(edge_faces(s, &done)?) {
+        if fs.len() == 2 && fs.iter().any(|f| images.get(*f as usize) == Some(&None)) {
+            let (l, c) = length_and_center(s, &done, e)?;
+            sides.push((c.distance(at) + (l - length).abs() / std::f64::consts::TAU, e));
+        }
+    }
+    sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if sides.is_empty() {
+        return Err(no_fit());
+    }
+    Ok(Some((done, sides.into_iter().map(|(_, e)| e).collect())))
+}
+
 /// The round a picked edge runs along: of its faces that read as rounds, the narrowest. A wall between two rounds meets
 /// both smoothly and reads as a (much wider) round itself; it stays. Only a round's side edges count: picking its end
 /// rounds the edge across it, as before.
@@ -207,7 +261,7 @@ fn edge_faces(s: &Session, shape: &Shape) -> Result<Vec<Vec<u32>>> {
 
 /// Whether an edge of a round of radius `r` runs along it (a side) rather than across it (an end): an end is the
 /// round's cross-section, a circle of its own radius.
-// ponytail: a free-form edge counts as neither (the tool runs as before); a torus round swept at its own radius
+// ponytail: an open free-form edge counts as neither (the tool runs as before); a torus round swept at its own radius
 // would read its sides as ends.
 fn is_side(curve: &EdgeCurve, r: f64) -> bool {
     let not_r = |x: f64| (x - r).abs() > 1e-6 * (1.0 + r);
@@ -220,7 +274,8 @@ fn is_side(curve: &EdgeCurve, r: f64) -> bool {
             let twice_area = ab.cross(bc).length();
             twice_area > 1e-12 && not_r(ab.length() * bc.length() * ca.length() / (2.0 * twice_area))
         }
-        EdgeCurve::Other { .. } => false,
+        // A closed one runs all the way round; an end is an open arc.
+        EdgeCurve::Other { points } => points.first().zip(points.last()).is_some_and(|(a, z)| a.distance(*z) < 1e-7),
     }
 }
 
