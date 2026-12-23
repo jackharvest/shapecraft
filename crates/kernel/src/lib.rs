@@ -682,6 +682,15 @@ pub trait Kernel: Send + Sync {
         Err(KernelError::InvalidInput("this kernel can't move an edge on its own".into()))
     }
 
+    /// Moves or turns (`linear` is a rotation) one closed edge and nothing else: x' = linear·x + offset. A flat face with
+    /// this edge alone goes with it; a flat, cylinder, cone or other straight-running face with one more closed edge
+    /// runs straight from that edge to the moved one (a tube's flat top becomes a cone, or flat again). Every other
+    /// edge stays. A flat ring beside a face that curves (a fillet) is refused; any other edge goes to
+    /// [`Kernel::map_edge`].
+    fn move_rim(&self, shape: &Shape, edge: u32, linear: glam::DMat3, offset: DVec3) -> Result<Shape> {
+        self.map_edge(shape, edge, linear, offset)
+    }
+
     /// `map_edge` as a scale about `center` by a factor per world axis.
     fn scale_edge(&self, shape: &Shape, edge: u32, center: DVec3, factors: DVec3) -> Result<Shape> {
         if !factors.is_finite() || factors.min_element() < 1e-6 || factors.max_element() > 1e6 || !center.is_finite() {

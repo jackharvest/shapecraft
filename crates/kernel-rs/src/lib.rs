@@ -652,7 +652,7 @@ impl Kernel for RustKernel {
             F::ChordalFillet => Limited("where the faces meet at one angle along the edge"),
             F::Scale => Limited("uneven scaling of cones, spheres and tori"),
             F::TwoDistanceChamfer => Limited("outside edges: straight ones between flat faces, circles on cylinders and cones"),
-            F::MoveEdge => Limited("circles round a flat face, and straight edges between flat faces"),
+            F::MoveEdge => Limited("circles between flat, cylinder and cone faces, and straight edges between flat faces"),
             F::Fill => Limited("flat openings (any opening on a mesh body)"),
             F::WrapEmboss => Limited("on cones, and across a face's edge, it takes up to a second"),
             F::VariableFillet => Limited("straight edges between flat faces, ending square on flat faces, not meeting at corners"),
@@ -1133,6 +1133,10 @@ impl Kernel for RustKernel {
 
     fn map_edge(&self, shape: &Shape, edge: u32, linear: shapecraft_kernel::DMat3, offset: DVec3) -> Result<Shape> {
         surgery::map_edge(exact(shape)?, edge, linear, offset)
+    }
+
+    fn move_rim(&self, shape: &Shape, edge: u32, linear: shapecraft_kernel::DMat3, offset: DVec3) -> Result<Shape> {
+        surgery::move_rim(exact(shape)?, edge, linear, offset)
     }
 
     fn chamfer_edges(&self, shape: &Shape, edges: &[u32], distance: f64) -> Result<Shape> {
