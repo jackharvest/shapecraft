@@ -980,6 +980,7 @@ impl Session {
         fresh.doc.units = self.doc.units;
         fresh.doc.face_axes = self.doc.face_axes;
         fresh.doc.variables = self.doc.variables.clone();
+        let stops = self.kernel.stops();
         let root = replay_root(&fresh.doc);
         let before = std::sync::Arc::clone(&self.replayed);
         let mut kept: Vec<Replayed> = Vec::new();
@@ -1058,7 +1059,10 @@ impl Session {
         carry_visual(&mut doc, &mut self.doc);
         self.doc = doc;
         self.live = Live::new(origins, &self.doc);
-        self.note_tried();
+        // (Stopped halfway, a pick can have none that has one otherwise.)
+        if self.kernel.stops() == stops {
+            self.note_tried();
+        }
         if self.active_sketch.is_some_and(|id| self.doc.sketch(id).is_none()) {
             self.active_sketch = None;
         }

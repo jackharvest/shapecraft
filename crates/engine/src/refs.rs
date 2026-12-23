@@ -474,6 +474,15 @@ fn used_picks(e: &LogEntry) -> Option<Vec<usize>> {
     let take = |is: fn(&Pick) -> bool, n: usize| -> Vec<usize> {
         e.selection.iter().enumerate().filter(|(_, p)| is(p)).map(|(i, _)| i).take(n).collect()
     };
+    // Those on the first body picked: all that a command for one body takes.
+    let on_first = |is: fn(&Pick) -> bool| -> Vec<usize> {
+        let body = |p: &Pick| match *p {
+            Pick::Face { body, .. } | Pick::Edge { body, .. } | Pick::Body { body } => Some(body),
+            _ => None,
+        };
+        let first = e.selection.iter().find(|p| is(p) || matches!(p, Pick::Body { .. })).and_then(body);
+        e.selection.iter().enumerate().filter(|(_, p)| is(p) && body(p) == first).map(|(i, _)| i).collect()
+    };
     let face = |p: &Pick| matches!(p, Pick::Face { .. });
     let edge = |p: &Pick| matches!(p, Pick::Edge { .. });
     let face_or_edge = |p: &Pick| matches!(p, Pick::Face { .. } | Pick::Edge { .. });
@@ -488,9 +497,16 @@ fn used_picks(e: &LogEntry) -> Option<Vec<usize>> {
             [along, shape].concat()
         }
         "loft" if !has(&["profiles"]) => take(profile, ALL),
-        "fill" if !has(&["body", "profiles", "guides"]) => take(if e.selection.iter().all(edge) { edge } else { face }, ALL),
-        "fillet" | "chamfer" if !has(&["body"]) => take(edge, ALL),
-        "shell" | "offset_face" | "move_faces" | "replace_face" | "thread" | "set_face_color" if !has(&["body"]) => take(face, ALL),
+        "fill" if !has(&["body", "profiles", "guides"]) => {
+            if e.selection.iter().all(edge) {
+                on_first(edge)
+            } else {
+                take(face, ALL)
+            }
+        }
+        "fillet" | "chamfer" if !has(&["body"]) => on_first(edge),
+        "shell" | "replace_face" | "thread" if !has(&["body"]) => on_first(face),
+        "offset_face" | "move_faces" | "set_face_color" if !has(&["body"]) => take(face, ALL),
         "wrap_emboss" | "axis_cylinder" if !has(&["body"]) => take(face, 1),
         "pattern" | "pattern_circular" if !has(&["items", "body"]) && any(face) => take(face, ALL),
         "delete" if !has(&["items"]) => take(face, ALL),
