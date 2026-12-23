@@ -314,6 +314,595 @@ fn damaged_origins_are_not_usable() {
     }
 }
 
+type Cmd = (&'static str, Value);
+
+fn run(s: &mut Session, (id, params): &Cmd) {
+    s.execute(id, params).unwrap_or_else(|e| panic!("{id} {params}: {e}"));
+}
+
+/// The board (step 0) with a 60 mm hole left of the middle (step 1) and a 30 mm one right of it (step 2).
+fn two_holes() -> Vec<Cmd> {
+    vec![("primitive", board()), ("primitive", cut([-80.0, 0.0], 60.0, 60.0)), ("primitive", cut([80.0, 0.0], 30.0, 30.0))]
+}
+
+fn out(step: usize) -> Cmd {
+    ("suppress_step", json!({"step": step, "suppressed": true}))
+}
+
+fn back(step: usize) -> Cmd {
+    ("suppress_step", json!({"step": step, "suppressed": false}))
+}
+
+fn delete(step: usize) -> Cmd {
+    ("delete_step", json!({"step": step}))
+}
+
+fn edit(step: usize, params: Value) -> Cmd {
+    ("edit_step", json!({"step": step, "params": params}))
+}
+
+fn built(steps: &[Cmd]) -> Session {
+    let mut s = session();
+    steps.iter().for_each(|c| run(&mut s, c));
+    s
+}
+
+/// A feature on the edge nearest `at`.
+fn rounded(s: &Session, kind: &'static str, at: [f64; 3]) -> Cmd {
+    let size = if kind == "fillet" { "radius" } else { "distance" };
+    (kind, json!({"body": s.doc.bodies[0].id.0, "edges": [edge_at(s, at)], size: 2}))
+}
+
+/// The middle of what the last step of this kind works on; `None` when it failed.
+fn works_on(s: &Session, kind: &str) -> Option<[f64; 3]> {
+    let step = s.doc.history.iter().rev().find(|h| h.kind == kind).unwrap();
+    step.error.is_none().then(|| step.entries[0].refs[0].center)
+}
+
+/// Edits, and the middle of the picked edge or face after each (`None`: the step fails).
+type Then = Vec<(Cmd, Option<[f64; 3]>)>;
+
+/// What went wrong when `feature` ran and the edits followed.
+fn wrong_after(name: &str, s: &mut Session, feature: Cmd, then: &Then) -> Vec<String> {
+    run(s, &feature);
+    let mut wrong = Vec::new();
+    for (k, (edit, want)) in then.iter().enumerate() {
+        // (An edit that's refused changes nothing.)
+        let refused = s.execute(edit.0, &edit.1).err();
+        let at = works_on(s, feature.0);
+        let right = match (at, want) {
+            (Some(a), Some(w)) => DVec3::from(a).distance(DVec3::from(*w)) < 0.05,
+            (a, w) => a.is_none() && w.is_none(),
+        };
+        if !right {
+            wrong.push(format!("{} {name}, edit {k} ({} {}): {at:.1?}, not {want:?} {refused:?}", feature.0, edit.0, edit.1));
+        }
+    }
+    wrong
+}
+
+/// Steps, the picked edge, and what follows.
+type Case = (&'static str, Vec<Cmd>, [f64; 3], Then);
+
+fn cases() -> Vec<Case> {
+    const GONE: Option<[f64; 3]> = None;
+    let c2 = [95.0, 15.0, 10.0];
+    let c1 = [-50.0, 30.0, 10.0];
+    let corner = CORNERS[0];
+    let two = two_holes;
+    let more = |cmd: Cmd| [two_holes(), vec![cmd]].concat();
+    let on_board = |cmds: &[Cmd]| [&[("primitive", board())], cmds].concat();
+    let fill: Cmd = ("primitive", json!({"kind": "box", "at": [80, 0, 0], "length": 30, "width": 30, "height": 20, "result": "union"}));
+    let moved: Cmd = ("translate", json!({"items": [1], "by": [50, 0, 0]}));
+    let m2 = [145.0, 15.0, 10.0];
+    let turned: Cmd = ("rotate", json!({"items": [1], "origin": [0, 0, 0], "axis": [0, 0, 1], "angle": 90}));
+    let t2 = [-15.0, 95.0, 10.0];
+    let notch: Cmd =
+        ("primitive", json!({"kind": "box", "at": [200, 100, 12], "length": 30, "width": 30, "height": 20, "result": "subtract"}));
+    let low = [200.0, 100.0, 6.0];
+    let corner_off: Cmd = ("primitive", cut([200.0, 100.0], 30.0, 30.0));
+    let boss: Cmd = ("primitive", json!({"kind": "box", "at": [0, 60, 20], "length": 40, "width": 40, "height": 30, "result": "union"}));
+    let bossed = on_board(&[("primitive", cut([80.0, 0.0], 30.0, 30.0)), boss]);
+    let flush: Cmd =
+        ("primitive", json!({"kind": "box", "at": [150, 80, 20], "length": 100, "width": 40, "height": 30, "result": "union"}));
+    let round = |x: f64| -> Cmd {
+        ("primitive", json!({"kind": "cylinder", "at": [x, 0, -10], "diameter": 30, "height": 40, "result": "subtract"}))
+    };
+    let rim = [80.0, 0.0, 20.0];
+    vec![
+        ("own hole out and back", two(), c2, vec![(out(2), GONE), (back(2), Some(c2))]),
+        ("1, 2 out, 1, 2 back", two(), c2, vec![(out(1), Some(c2)), (out(2), GONE), (back(1), GONE), (back(2), Some(c2))]),
+        ("1, 2 out, 2, 1 back", two(), c2, vec![(out(1), Some(c2)), (out(2), GONE), (back(2), Some(c2)), (back(1), Some(c2))]),
+        ("2, 1 out, 1, 2 back", two(), c2, vec![(out(2), GONE), (out(1), GONE), (back(1), GONE), (back(2), Some(c2))]),
+        ("hole 1's edge, 2, 1 out, 2, 1 back", two(), c1, vec![(out(2), Some(c1)), (out(1), GONE), (back(2), GONE), (back(1), Some(c1))]),
+        ("own hole deleted", two(), c2, vec![(delete(2), GONE)]),
+        (
+            "own hole deleted, undone, redone",
+            two(),
+            c2,
+            vec![(delete(2), GONE), (("undo", json!({})), Some(c2)), (("redo", json!({})), GONE)],
+        ),
+        ("hole filled by a later box", [more(fill), vec![out(3)]].concat(), c2, vec![(back(3), GONE), (out(3), Some(c2))]),
+        (
+            "hole moved off the board (refused)",
+            two(),
+            c2,
+            vec![(edit(2, json!({"at": [500, 0, -10]})), Some(c2)), (edit(2, json!({"at": [80, 0, -10]})), Some(c2))],
+        ),
+        (
+            "hole out, moved, back",
+            two(),
+            c2,
+            vec![(out(2), GONE), (edit(2, json!({"at": [100, 0, -10]})), GONE), (back(2), Some([115.0, 15.0, 10.0]))],
+        ),
+        (
+            "both out, 2 resized, 1, 2 back",
+            two(),
+            c2,
+            vec![
+                (out(1), Some(c2)),
+                (out(2), GONE),
+                (edit(2, json!({"length": 40})), GONE),
+                (back(1), GONE),
+                (back(2), Some([100.0, 15.0, 10.0])),
+            ],
+        ),
+        ("board longer", two(), c2, vec![(edit(0, json!({"length": 600})), Some(c2)), (edit(0, json!({"length": 300})), Some(c2))]),
+        (
+            "board thicker",
+            two(),
+            c2,
+            vec![(edit(0, json!({"height": 28})), Some([95.0, 15.0, 14.0])), (edit(0, json!({"height": 5})), Some([95.0, 15.0, 2.5]))],
+        ),
+        (
+            "corner, board longer",
+            two(),
+            corner,
+            vec![
+                (edit(0, json!({"length": 600})), Some([300.0, 100.0, 10.0])),
+                (edit(0, json!({"length": 220})), Some([110.0, 100.0, 10.0])),
+            ],
+        ),
+        (
+            "corner, holes out",
+            two(),
+            corner,
+            vec![(out(1), Some(corner)), (out(2), Some(corner)), (back(1), Some(corner)), (back(2), Some(corner))],
+        ),
+        ("hole moved a little", two(), c2, vec![(edit(2, json!({"at": [90, 5, -10]})), Some([105.0, 20.0, 10.0]))]),
+        ("hole moved far", two(), c2, vec![(edit(2, json!({"at": [150, 60, -10]})), Some([165.0, 75.0, 10.0]))]),
+        ("hole moved past the other", two(), c2, vec![(edit(2, json!({"at": [-150, 0, -10]})), Some([-135.0, 15.0, 10.0]))]),
+        ("hole resized", two(), c2, vec![(edit(2, json!({"length": 80, "width": 60})), Some([120.0, 30.0, 10.0]))]),
+        ("other hole moved next to it", two(), c2, vec![(edit(1, json!({"at": [150, 0, -10]})), Some(c2))]),
+        (
+            "holes swap places",
+            two(),
+            c2,
+            vec![(edit(1, json!({"at": [0, 60, -10]})), Some(c2)), (edit(2, json!({"at": [-80, 0, -10]})), Some([-65.0, 15.0, 10.0]))],
+        ),
+        (
+            "moved body, move out and back",
+            more(moved.clone()),
+            m2,
+            vec![(out(3), Some(c2)), (back(3), Some(m2)), (edit(3, json!({"by": [0, 70, 0]})), Some([95.0, 85.0, 10.0]))],
+        ),
+        ("moved body, move deleted", more(moved.clone()), m2, vec![(delete(3), Some(c2))]),
+        ("moved body, hole out and back", more(moved), m2, vec![(out(2), GONE), (back(2), Some(m2))]),
+        ("turned body, turn out and back", more(turned), t2, vec![(out(3), Some(c2)), (back(3), Some(t2))]),
+        ("trimmed corner, notch out and back", on_board(&[notch]), low, vec![(out(1), Some(corner)), (back(1), Some(low))]),
+        ("corner cut off and back", on_board(&[corner_off, out(1)]), corner, vec![(back(1), GONE), (out(1), Some(corner))]),
+        (
+            "boss taller",
+            bossed.clone(),
+            [20.0, 80.0, 35.0],
+            vec![(edit(2, json!({"height": 60})), Some([20.0, 80.0, 50.0])), (out(1), Some([20.0, 80.0, 50.0]))],
+        ),
+        ("boss out and back", bossed.clone(), [20.0, 80.0, 35.0], vec![(out(2), GONE), (back(2), Some([20.0, 80.0, 35.0]))]),
+        ("boss's top edge out and back", bossed, [20.0, 60.0, 50.0], vec![(out(2), GONE), (back(2), Some([20.0, 60.0, 50.0]))]),
+        (
+            "board's top edge, a boss flush over it",
+            on_board(&[flush, out(1)]),
+            [200.0, 0.0, 20.0],
+            vec![(back(1), Some([200.0, -20.0, 20.0])), (out(1), Some([200.0, 0.0, 20.0]))],
+        ),
+        (
+            "round hole wider and moved",
+            on_board(&[("primitive", cut([-80.0, 0.0], 60.0, 60.0)), round(80.0)]),
+            rim,
+            vec![
+                (edit(2, json!({"diameter": 44})), Some(rim)),
+                (edit(2, json!({"at": [100, 20, -10]})), Some([100.0, 20.0, 20.0])),
+                (out(2), GONE),
+                (back(2), Some([100.0, 20.0, 20.0])),
+            ],
+        ),
+        (
+            "round holes 1, 2 out, 1, 2 back",
+            on_board(&[round(-80.0), round(80.0)]),
+            rim,
+            vec![(out(1), Some(rim)), (out(2), GONE), (back(1), GONE), (back(2), Some(rim))],
+        ),
+        (
+            "reordered holes",
+            two(),
+            c2,
+            vec![(("move_step", json!({"step": 2, "before": 1})), Some(c2)), (out(1), GONE), (back(1), Some(c2))],
+        ),
+    ]
+}
+
+fn stays_on_its_edge(kind: &'static str) {
+    let mut wrong = Vec::new();
+    for (name, steps, pick, then) in cases() {
+        let mut s = built(&steps);
+        let feature = rounded(&s, kind, pick);
+        wrong.extend(wrong_after(name, &mut s, feature, &then));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn fillets_stay_on_their_edge() {
+    stays_on_its_edge("fillet");
+}
+
+#[test]
+fn chamfers_stay_on_their_edge() {
+    stays_on_its_edge("chamfer");
+}
+
+/// A line on the board's top, from the second hole's corner. The sketch is step 3.
+fn linked_line(s: &mut Session) {
+    let top = super::face_facing(s, DVec3::Z);
+    run(s, &("sketch", json!({"body": 1, "face": top})));
+    let plane = s.active_sketch().unwrap().plane;
+    let [a, b] = [[95.0, 15.0, 20.0], [130.0, 70.0, 20.0]].map(|p| plane.to_local(DVec3::from(p)));
+    run(s, &("line", json!({"a": [a.x, a.y], "b": [b.x, b.y], "hold": true})));
+    run(s, &("exit_sketching", json!({})));
+}
+
+/// Where the line's linked end is; `None` when it was let go.
+fn linked_end(s: &Session) -> Option<DVec3> {
+    let sk = &s.doc.sketches[0];
+    let end = sk.plane.to_world(shapecraft_doc::constraints::points(&sk.entities[0])[0]);
+    sk.constraints.iter().any(|c| c.on_body()).then_some(end)
+}
+
+#[test]
+fn line_ends_stay_on_their_corner() {
+    const LET_GO: Option<[f64; 3]> = None;
+    let corner = Some([95.0, 15.0, 20.0]);
+    let wider = Some([100.0, 15.0, 20.0]);
+    let resized = || edit(2, json!({"length": 40}));
+    let sequences: [(&str, Then); 7] = [
+        ("1, 2 out, 1, 2 back", vec![(out(1), corner), (out(2), LET_GO), (back(1), LET_GO), (back(2), corner)]),
+        ("1, 2 out, 2, 1 back", vec![(out(1), corner), (out(2), LET_GO), (back(2), corner), (back(1), corner)]),
+        ("2, 1 out, 1, 2 back", vec![(out(2), LET_GO), (out(1), LET_GO), (back(1), LET_GO), (back(2), corner)]),
+        // Resized while it was away: nothing says that's the same edge.
+        (
+            "1, 2 out, 2 resized, 1, 2 back",
+            vec![(out(1), corner), (out(2), LET_GO), (resized(), LET_GO), (back(1), LET_GO), (back(2), LET_GO)],
+        ),
+        ("2 resized", vec![(resized(), wider)]),
+        ("1 out, 2 deleted, 1 back", vec![(out(1), corner), (delete(2), LET_GO), (back(1), LET_GO)]),
+        ("board longer", vec![(edit(0, json!({"length": 600})), corner)]),
+    ];
+    let mut wrong = Vec::new();
+    for (name, then) in sequences {
+        let mut s = built(&two_holes());
+        linked_line(&mut s);
+        assert_eq!(linked_end(&s).map(|e| e.round()), corner.map(DVec3::from), "{name}");
+        for (k, (edit, want)) in then.iter().enumerate() {
+            run(&mut s, edit);
+            let end = linked_end(&s);
+            let right = match (end, want) {
+                (Some(e), Some(w)) => e.distance(DVec3::from(*w)) < 0.01,
+                (e, w) => e.is_none() && w.is_none(),
+            };
+            if !right {
+                wrong.push(format!("{name}, edit {k}: {end:.2?}, not {want:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_shell_an_offset_and_a_target_stay() {
+    let mut wrong = Vec::new();
+
+    let boss = json!({"kind": "box", "at": [-100, 0, 20], "length": 60, "width": 60, "height": 30, "result": "union"});
+    let mut s = built(&[("primitive", board()), ("primitive", cut([80.0, 0.0], 30.0, 30.0)), ("primitive", boss)]);
+    let shell = ("shell", json!({"body": 1, "faces": [face_at(&s, [-100.0, 0.0, 50.0])], "thickness": 3}));
+    let top = Some([-100.0, 0.0, 60.0]);
+    let then = vec![(edit(2, json!({"height": 40})), top), (out(1), top), (out(2), None), (back(2), top), (back(1), top)];
+    wrong.extend(wrong_after("open at a boss's top", &mut s, shell, &then));
+
+    let wall = [95.0, 0.0, 10.0];
+    let there_and_back = vec![(out(1), Some(wall)), (out(2), None), (back(1), None), (back(2), Some(wall))];
+    let mut s = built(&two_holes());
+    let offset = ("offset_face", json!({"body": 1, "faces": [face_at(&s, wall)], "distance": -5}));
+    wrong.extend(wrong_after("of a hole's wall", &mut s, offset, &there_and_back));
+
+    // From the left, over the board's end, up to the hole's wall.
+    let mut s = built(&two_holes());
+    run(&mut s, &("sketch", json!({"origin": [-300, 0, 60], "normal": [1, 0, 0]})));
+    run(&mut s, &("rectangle", json!({"center": [0, 0], "size": [10, 10]})));
+    let sketch = s.active_sketch.unwrap().0;
+    let to = json!({"body": 1, "face": face_at(&s, wall)});
+    let extrude = ("extrude", json!({"sketch": sketch, "region": 0, "distance": 1, "extent": "to_object", "to": to, "result": "new"}));
+    wrong.extend(wrong_after("up to a hole's wall", &mut s, extrude, &there_and_back));
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn edges_of_drawn_patterned_and_pushed_shapes_stay() {
+    let mut wrong = Vec::new();
+    let closed = |s: &mut Session, points: &[[f64; 2]]| {
+        run(s, &("sketch", json!({"plane": "xy"})));
+        for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+            run(s, &("line", json!({"a": a, "b": b})));
+        }
+        let sketch = s.active_sketch.unwrap().0;
+        run(s, &("extrude", json!({"sketch": sketch, "region": 0, "distance": 20})));
+    };
+    let l = [[0.0, 0.0], [100.0, 0.0], [100.0, 40.0], [40.0, 40.0], [40.0, 100.0], [0.0, 100.0]];
+
+    let mut s = session();
+    closed(&mut s, &l);
+    let feature = rounded(&s, "fillet", [100.0, 40.0, 10.0]);
+    let up = Some([100.0, 40.0, 25.0]);
+    wrong.extend(wrong_after(
+        "L pulled further",
+        &mut s,
+        feature,
+        &vec![(edit(1, json!({"distance": 50})), up), (out(1), None), (back(1), up)],
+    ));
+
+    // The L's right side moved out, or slanted.
+    for (low, high) in [(160.0, 160.0), (100.0, 120.0)] {
+        let mut s = session();
+        closed(&mut s, &l);
+        let feature = rounded(&s, "fillet", [100.0, 40.0, 10.0]);
+        run(&mut s, &feature);
+        let sketch = s.doc.sketches[0].id.0;
+        run(&mut s, &("edit_sketch_step", json!({"step": 0})));
+        let sides = [([0.0, 0.0], [low, 0.0]), ([low, 0.0], [high, 40.0]), ([high, 40.0], [40.0, 40.0])];
+        for (entity, (a, b)) in sides.iter().enumerate() {
+            run(&mut s, &("set_entity", json!({"sketch": sketch, "entity": entity, "value": {"type": "line", "a": a, "b": b}})));
+        }
+        run(&mut s, &("exit_sketching", json!({})));
+        let at = works_on(&s, "fillet");
+        if at.is_none_or(|a| DVec3::from(a).distance(DVec3::new(high, 40.0, 10.0)) > 0.05) {
+            wrong.push(format!("L with its side from {low} to {high}: {at:?}"));
+        }
+    }
+
+    let hole = json!({"kind": "box", "at": [-150, 0, -10], "length": 20, "width": 20, "height": 40});
+    let pattern = json!({"items": [2], "direction": [1, 0, 0], "spacing": 60, "count": 4, "result": "subtract", "from": [1]});
+    let mut s = built(&[("primitive", board()), ("primitive", hole), ("pattern", pattern)]);
+    let third = Some([-20.0, 10.0, 10.0]);
+    let feature = rounded(&s, "fillet", [-20.0, 10.0, 10.0]);
+    let then = vec![(edit(2, json!({"count": 5})), third), (edit(2, json!({"count": 3})), third)];
+    wrong.extend(wrong_after("hole of a pattern", &mut s, feature, &then));
+
+    let mut s = built(&two_holes());
+    let push = json!({"body": 1, "faces": [face_at(&s, [95.0, 0.0, 10.0])], "distance": -5});
+    run(&mut s, &("offset_face", push));
+    let pushed = Some([100.0, 15.0, 10.0]);
+    let feature = rounded(&s, "fillet", [100.0, 15.0, 10.0]);
+    let then = vec![(out(3), Some([95.0, 15.0, 10.0])), (back(3), pushed), (out(2), None), (back(2), pushed)];
+    wrong.extend(wrong_after("edge of a pushed wall", &mut s, feature, &then));
+
+    // Its two rims look alike but for the faces beside them.
+    let mut s = built(&[("primitive", json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 50, "height": 30}))]);
+    let feature = ("fillet", json!({"body": 1, "edges": [edge_at(&s, [0.0, 0.0, 30.0])], "radius": 1}));
+    let then = vec![
+        (edit(0, json!({"height": 3})), Some([0.0, 0.0, 3.0])),
+        (edit(0, json!({"height": 300})), Some([0.0, 0.0, 300.0])),
+        (edit(0, json!({"diameter": 20})), Some([0.0, 0.0, 300.0])),
+    ];
+    wrong.extend(wrong_after("cylinder's top rim", &mut s, feature, &then));
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+const HOLE_2: [f64; 3] = [95.0, 15.0, 10.0];
+
+/// The board with two holes and a fillet (step 3) on the second one's edge.
+fn filleted() -> Session {
+    let mut s = built(&two_holes());
+    let feature = rounded(&s, "fillet", HOLE_2);
+    run(&mut s, &feature);
+    s
+}
+
+fn on_hole_2(s: &Session) -> bool {
+    works_on(s, "fillet").is_some_and(|at| DVec3::from(at).distance(DVec3::from(HOLE_2)) < 1e-6)
+}
+
+/// Whether the fillet fails while its hole is out, and is on it again once it's back.
+fn follows_hole_2(s: &mut Session) {
+    run(s, &out(2));
+    assert_eq!(works_on(s, "fillet"), None);
+    run(s, &back(2));
+    assert!(on_hole_2(s), "{:?}", works_on(s, "fillet"));
+}
+
+fn fillet_origin(s: &Session) -> Origin {
+    let step = s.doc.history.iter().find(|h| h.kind == "fillet").unwrap();
+    step.entries[0].refs[0].origin.as_deref().unwrap().clone()
+}
+
+#[test]
+fn another_step_in_the_same_place_is_borrowed() {
+    let mut s = filleted();
+    let volume = super::volume(&mut s);
+    run(&mut s, &out(2));
+    assert_eq!(works_on(&s, "fillet"), None);
+    let own = s.doc.history[2].number;
+    run(&mut s, &("primitive", cut([80.0, 0.0], 30.0, 30.0)));
+    run(&mut s, &("move_step", json!({"step": 4, "before": 3})));
+    assert!(on_hole_2(&s), "{:?}", s.doc.history[4].error);
+    assert!((super::volume(&mut s) - volume).abs() < 1e-6);
+    assert_eq!(Some(fillet_origin(&s).step), own);
+    run(&mut s, &back(2));
+    run(&mut s, &out(3));
+    assert!(on_hole_2(&s));
+    assert_eq!(Some(fillet_origin(&s).step), own);
+    run(&mut s, &edit(2, json!({"length": 40})));
+    assert_eq!(works_on(&s, "fillet").map(|a| a.map(f64::round)), Some([100.0, 15.0, 10.0]));
+}
+
+#[test]
+fn undo_and_redo_keep_origins() {
+    let mut s = filleted();
+    run(&mut s, &out(2));
+    let failed = works_on(&s, "fillet");
+    run(&mut s, &("undo", json!({})));
+    assert!(on_hole_2(&s));
+    run(&mut s, &("redo", json!({})));
+    assert_eq!((failed, works_on(&s, "fillet")), (None, None));
+    run(&mut s, &back(2));
+    assert!(on_hole_2(&s));
+    // A step made in place of one that was undone.
+    run(&mut s, &("primitive", cut([0.0, 0.0], 10.0, 10.0)));
+    let fifth = rounded(&s, "fillet", [5.0, 5.0, 10.0]);
+    run(&mut s, &fifth);
+    run(&mut s, &edit(0, json!({"length": 420})));
+    for _ in 0..3 {
+        run(&mut s, &("undo", json!({})));
+    }
+    run(&mut s, &("primitive", cut([0.0, 60.0], 10.0, 10.0)));
+    run(&mut s, &edit(0, json!({"length": 420})));
+    let numbers: Vec<u32> = s.doc.history.iter().map(|h| h.number.unwrap()).collect();
+    let records = s.doc.history.iter().flat_map(|h| &h.entries).flat_map(|e| &e.refs).filter_map(|r| r.origin.as_ref());
+    assert!(records.map(|o| o.step).all(|n| n != numbers[4]), "{numbers:?}");
+    assert_eq!(numbers.iter().collect::<std::collections::BTreeSet<_>>().len(), numbers.len(), "{numbers:?}");
+    follows_hole_2(&mut s);
+}
+
+/// The project saved and opened again, its file changed by `change` in between.
+fn reopened(s: &mut Session, name: &str, change: impl FnOnce(&mut Value)) -> Session {
+    let dir = std::env::temp_dir().join(format!("shapecraft-origins-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    run(s, &("save", json!({"path": dir.to_string_lossy()})));
+    let file = dir.join("project.json");
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    change(&mut saved);
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let kernel = super::kernel();
+    let doc = shapecraft_doc::project::load(kernel.as_ref(), &dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    Session::with_document(kernel, doc, None)
+}
+
+/// Takes every `key` out, wherever it is.
+fn strip(v: &mut Value, keys: &[&str]) {
+    match v {
+        Value::Object(m) => {
+            m.retain(|k, _| !keys.contains(&k.as_str()));
+            m.values_mut().for_each(|v| strip(v, keys));
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| strip(v, keys)),
+        _ => {}
+    }
+}
+
+/// As a version that knew no origins saved it.
+fn older(saved: &mut Value) {
+    strip(&mut saved["history"], &["number", "origin"]);
+}
+
+#[test]
+fn a_project_saved_while_a_hole_is_out_comes_back_right() {
+    let mut s = filleted();
+    run(&mut s, &out(2));
+    let mut s = reopened(&mut s, "out", |_| {});
+    run(&mut s, &back(1));
+    assert_eq!(works_on(&s, "fillet"), None);
+    run(&mut s, &back(2));
+    assert!(on_hole_2(&s));
+}
+
+#[test]
+fn an_older_project_opens_unchanged_and_follows() {
+    let mut s = filleted();
+    run(&mut s, &out(1));
+    run(&mut s, &back(1));
+    let mut in_file = Value::Null;
+    let mut s = reopened(&mut s, "older", |saved| {
+        older(saved);
+        in_file = saved["history"].clone();
+    });
+    assert!(in_file.as_array().is_some_and(|h| h.len() == 4));
+    assert_eq!(serde_json::to_value(&s.doc.history).unwrap(), in_file);
+    run(&mut s, &out(1));
+    assert!(on_hole_2(&s));
+    run(&mut s, &out(2));
+    assert_eq!(works_on(&s, "fillet"), None);
+    run(&mut s, &back(1));
+    assert_eq!(works_on(&s, "fillet"), None);
+    run(&mut s, &back(2));
+    assert!(on_hole_2(&s));
+}
+
+#[test]
+fn an_older_project_follows_from_the_first_change_on() {
+    let mut s = reopened(&mut filleted(), "first-change", older);
+    follows_hole_2(&mut s);
+}
+
+#[test]
+fn models_made_before_a_pick_has_its_origin_still_fit() {
+    let mut s = filleted();
+    run(&mut s, &out(1));
+    run(&mut s, &back(1));
+    // Its numbers are saved, but nothing has changed since this one was made.
+    let corner = rounded(&s, "chamfer", CORNERS[0]);
+    run(&mut s, &corner);
+    run(&mut s, &("primitive", cut([0.0, 0.0], 10.0, 10.0)));
+    let mut s = reopened(&mut s, "fit", |_| {});
+    assert!(s.doc.history[4].entries[0].refs[0].origin.is_none());
+    let models = s.models_rebuilt().unwrap();
+    assert!(s.keep_models(models));
+    assert!(s.model_before(5).is_some() && s.step_result(5).is_some());
+}
+
+#[test]
+fn an_older_project_saved_while_suppressed_still_works() {
+    let mut s = filleted();
+    run(&mut s, &out(3));
+    let mut s = reopened(&mut s, "suppressed", older);
+    run(&mut s, &back(3));
+    assert!(on_hole_2(&s), "{:?}", s.doc.history[3].error);
+    follows_hole_2(&mut s);
+}
+
+#[test]
+fn damaged_origins_do_no_harm() {
+    let origin = |step: u32, dirs: f64| json!({"step": step, "kind": "line", "dirs": [[dirs, dirs, dirs], [dirs, dirs, dirs], [dirs, dirs, dirs]], "rel": [0, 1e308, -1e308]});
+    for (name, step, dirs) in [("zero", 0, 1.0), ("last", u32::MAX, 1.0), ("huge", 3, 1e308)] {
+        for numbers in [[0, 0, 0, 0], [1, 1, 1, 1], [u32::MAX; 4], [3, 2, 3, u32::MAX]] {
+            let mut s = reopened(&mut filleted(), "damaged", |saved| {
+                for (k, n) in numbers.iter().enumerate() {
+                    saved["history"][k]["number"] = json!(n);
+                }
+                saved["history"][3]["entries"][0]["refs"][0]["origin"] = origin(step, dirs);
+            });
+            run(&mut s, &out(1));
+            run(&mut s, &back(1));
+            run(&mut s, &out(2));
+            run(&mut s, &back(2));
+            let now: Vec<u32> = s.doc.history.iter().map(|h| h.number.unwrap()).collect();
+            let set: std::collections::BTreeSet<u32> = now.iter().copied().collect();
+            assert!(set.len() == 4 && !set.contains(&0), "{name} {numbers:?}: {now:?}");
+            assert_eq!(s.doc.history[..3].iter().find_map(|h| h.error.as_ref()), None, "{name} {numbers:?}");
+        }
+    }
+}
+
 #[test]
 #[ignore = "timing"]
 fn speed_of_sixty_holes() {

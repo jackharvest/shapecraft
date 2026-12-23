@@ -1,7 +1,9 @@
 //! Faces and edges that history steps point at. The kernel numbers a body's faces and edges afresh after every
 //! change, so a step that says "edge 11" can find a different edge once an earlier step is edited, deleted or
 //! suppressed. Each step therefore also keeps what its faces and edges looked like when it ran (kind, direction,
-//! where they sit in the body's bounding box, size), and a replay points it at the ones that look most alike.
+//! where they sit in the body's bounding box, size) and where they come from ([`crate::origins`]). A replay points it at
+//! the ones that the same step made and that looked most alike then, or else at one in exactly the same place. A record
+//! without an origin is matched by its looks alone.
 //!
 //! The edges a sketch's links hold ends on are matched more strictly, by the faces beside them: a link that can't be
 //! sure of its edge lets go rather than move to another one.
@@ -10,10 +12,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use glam::DVec3;
 use serde_json::Value;
-use shapecraft_doc::{Body, EdgeSides, ItemId, LogEntry, Pick, TopoRef};
+use shapecraft_doc::{Body, EdgeSides, ItemId, LogEntry, Origin, Pick, TopoRef};
 use shapecraft_kernel::{Aabb, EdgeCurve, Kernel, SubShape};
 
 use crate::Session;
+use crate::origins::{Origins, unlike_born, unmoved};
+
+/// What a step says when something it used is gone.
+pub(crate) const GONE: &str = "a face or edge this step used isn't there any more";
+
+/// A face or edge that a command used and that isn't there any more, by the number the command has for it now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Gone {
+    Face(ItemId, u32),
+    Edge(ItemId, u32),
+}
 
 /// Calls `f` with every face or edge number in `v`: `"face"`, `"faces"`, `"edge"` or `"edges"` next to a `"body"`.
 fn walk(v: &mut Value, f: &mut impl FnMut(ItemId, bool, &mut Value)) {
@@ -70,7 +83,7 @@ impl Session {
 
     /// The number of the face that looks most like `was`, as a history step finds its faces again.
     pub fn face_now(&self, was: &TopoRef) -> Option<u32> {
-        find(self, was).map(|r| r.index)
+        find(self, was, false).map(|r| r.index)
     }
 }
 
@@ -183,8 +196,11 @@ fn direction(line: &[[f32; 3]]) -> Option<DVec3> {
     line.iter().map(mesh_point).all(on).then_some(dir)
 }
 
-/// What face or edge `index` of `body` looks like.
+/// What face or edge `index` of `body` looks like, with its origin when the body is traced.
 fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
+    if s.origins.knows(body) {
+        return s.origins.look(body, edge, index);
+    }
     look_in(s.kernel.as_ref(), body, edge, index, &s.kernel.bounds(&body.shape).ok()?)
 }
 
@@ -253,9 +269,67 @@ fn unlike(a: &TopoRef, b: &TopoRef) -> f64 {
     d
 }
 
-/// The face or edge of the body as it is now that looks most like `r`.
-fn find(s: &Session, r: &TopoRef) -> Option<TopoRef> {
+/// Records the origin of what `r` was made for, and of the faces beside it, where it has none. `bodies` are those that
+/// `r` was recorded in, traced in `origins`.
+pub(crate) fn record_origins(r: &mut TopoRef, origins: &Origins, bodies: &[Body]) {
+    if !r.origin.as_ref().is_some_and(|o| o.usable())
+        && let Some(now) = bodies.iter().find(|b| b.id == r.body).and_then(|b| origins.look(b, r.edge, r.index))
+        && unlike(r, &now) < 1e-3
+    {
+        r.origin = now.origin;
+    }
+    for face in r.sides.iter_mut().flat_map(|s| &mut s.faces) {
+        record_origins(face, origins, bodies);
+    }
+}
+
+/// `r` as it looked, without where it and the faces beside it come from.
+pub(crate) fn without_origin(r: &TopoRef) -> TopoRef {
+    let mut look = TopoRef { origin: None, ..r.clone() };
+    look.sides.iter_mut().flat_map(|s| &mut s.faces).for_each(|f| f.origin = None);
+    look
+}
+
+/// A face or edge found again: its record as of now.
+struct Found {
+    sub: TopoRef,
+    /// It isn't the recorded one, but another step's in exactly the same place. `sub` is the old record then, with the
+    /// number of this one, so the recorded one is found again once it's back.
+    borrowed: bool,
+}
+
+/// Which of `subs` the face or edge `r` with this origin is: of those that the same step made, one in exactly the same
+/// place, or the one most alike at birth (then the one most alike now); else another step's in exactly the same place.
+fn recognize<'a>(r: &TopoRef, origin: &Origin, subs: impl Iterator<Item = (&'a TopoRef, &'a Origin)> + Clone) -> Option<Found> {
+    let unlike = |(now, from): &(&TopoRef, &Origin)| {
+        let born = unlike_born(origin, from).filter(|_| from.step == origin.step)?;
+        // (A pattern's copies get other places among each other when there are more of them.)
+        let born = if unmoved(r, now) { 0.0 } else { born };
+        Some(born + 1e-3 * unlike(r, now).min(9.0) + if now.index == r.index { 0.0 } else { 1e-6 })
+    };
+    let own = subs.clone().filter_map(|c| Some((unlike(&c)?, c))).min_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((_, (now, from))) = own {
+        return Some(Found { sub: TopoRef { origin: Some(Box::new(from.clone())), ..now.clone() }, borrowed: false });
+    }
+    let (there, _) = subs.into_iter().find(|(now, _)| unmoved(r, now))?;
+    Some(Found { sub: TopoRef { index: there.index, ..r.clone() }, borrowed: true })
+}
+
+/// The face or edge that `r` was recorded for, in the body as it is now. `turned`: also when it looks another way than it
+/// did, as it does once its body is turned.
+fn find(s: &Session, r: &TopoRef, turned: bool) -> Option<TopoRef> {
     let body = s.doc.body(r.body)?;
+    if let Some(origin) = r.origin.as_deref().filter(|o| o.usable())
+        && let Some(subs) = s.origins.looks(body, r.edge)
+    {
+        return recognize(r, origin, subs.filter(|(now, _)| turned || unlike(r, now) < 10.0)).map(|f| f.sub);
+    }
+    let found = find_alike(s, body, r)?;
+    Some(TopoRef { origin: found.origin.or_else(|| r.origin.clone()), ..found })
+}
+
+/// The face or edge of the body as it is now that looks most like `r`.
+fn find_alike(s: &Session, body: &Body, r: &TopoRef) -> Option<TopoRef> {
     let shape = &body.shape;
     let count = if r.edge { s.kernel.edge_count(shape).ok()? } else { s.kernel.face_count(shape).ok()? };
     if r.index < count
@@ -312,22 +386,29 @@ fn doubtful(s: &Session, b: &Body, was: &TopoRef, now: &TopoRef) -> bool {
 fn find_linked(s: &Session, r: &TopoRef) -> Option<TopoRef> {
     let sides = r.sides.as_deref()?;
     let b = s.doc.body(r.body)?;
-    let faces: Vec<TopoRef> = sides.faces.iter().map(|f| find(s, f)).collect::<Option<_>>()?;
-    let edge = shared_by(b, &faces)?
-        .into_iter()
-        .filter_map(|e| look(s, b, true, e))
-        .filter(|e| e.kind == r.kind)
-        .map(|e| (unlike(r, &e), e))
-        .filter(|(d, _)| *d < 10.0)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, e)| e)?;
+    let faces: Vec<TopoRef> = sides.faces.iter().map(|f| find(s, f, false)).collect::<Option<_>>()?;
+    let alike = |e: &TopoRef| e.kind == r.kind && unlike(r, e) < 10.0;
+    let between: Vec<TopoRef> = shared_by(b, &faces)?.into_iter().filter_map(|e| look(s, b, true, e)).filter(alike).collect();
+    let Found { sub: edge, borrowed } = match r.origin.as_deref().filter(|o| o.usable() && s.origins.knows(b)) {
+        Some(origin) => recognize(r, origin, between.iter().filter_map(|e| Some((e, e.origin.as_deref()?))))?,
+        None => {
+            let e = between.into_iter().min_by(|a, b| unlike(r, a).total_cmp(&unlike(r, b)))?;
+            Found { sub: TopoRef { origin: e.origin.or_else(|| r.origin.clone()), ..e }, borrowed: false }
+        }
+    };
     let mut found = sided(b, edge, faces)?;
     let now = found.sides.as_deref_mut()?;
     now.looped = sides.looped;
     // A cut can leave a face that passes for one of the two: a notch's back wall for the side it was cut into.
     let unmoved = DVec3::from(r.center).distance(DVec3::from(found.center)) < 1e-5 && (r.size - found.size).abs() < 1e-5;
     let certain = || now.alike == sides.alike && !sides.faces.iter().zip(&now.faces).any(|(was, now)| doubtful(s, b, was, now));
-    (now.shared == sides.shared && (unmoved || certain())).then_some(found)
+    if now.shared != sides.shared || !(unmoved || certain()) {
+        return None;
+    }
+    if borrowed {
+        now.alike = sides.alike;
+    }
+    Some(found)
 }
 
 /// [`remap`] for the edges that `holds` names. An edge that can't be found keeps its number, so its link comes back when
@@ -378,59 +459,71 @@ fn remap_links(s: &Session, refs: &mut [TopoRef], holds: &mut Value) -> BTreeSet
     lost
 }
 
-/// Points a logged command at the faces and edges that look like the ones it used, in the model as it is now (a
-/// replay, just before the command runs again), and remembers them as they look now. Returns the edges of its sketch
-/// links that can't be found for certain.
+/// Points a logged command's sketch links at the edges they were made for, in the model as it is now (a replay, just
+/// before the command runs again), and remembers them as they look now. Returns those that can't be found for certain.
 pub(crate) fn remap(s: &Session, e: &mut LogEntry) -> BTreeSet<(ItemId, u32)> {
-    let Some(mut holds) = e.params.get_mut("holds").map(Value::take) else {
-        remap_picks(s, e);
-        return BTreeSet::new();
-    };
-    // (With the links out of the way: what the command's other picks find is no match for them.)
-    remap_picks(s, e);
-    let lost = remap_links(s, &mut e.refs, &mut holds);
-    if let Some(slot) = e.params.get_mut("holds") {
-        *slot = holds;
-    }
-    lost
+    e.params.get_mut("holds").map(|holds| remap_links(s, &mut e.refs, holds)).unwrap_or_default()
 }
 
-/// [`remap`] for everything but the sketch links.
-fn remap_picks(s: &Session, e: &mut LogEntry) {
+/// Whether a command used the faces and edges that were selected: not when its parameters say what it works on.
+fn counts(e: &LogEntry) -> bool {
+    let names = |keys: &[&str]| keys.iter().any(|k| e.params.get(k).is_some_and(|v| !v.is_null()));
+    if matches!(e.command.as_str(), "project" | "offset_edge") {
+        return !names(&["edges", "faces", "curves", "entities", "region", "face"]);
+    }
+    let in_sketch = e.active_sketch.is_some() && crate::history::feature(&e.command).is_none();
+    !in_sketch && !names(&["body", "items", "edges", "faces"])
+}
+
+/// [`remap`] for everything but the sketch links. Returns the faces and edges the command used that aren't there any
+/// more: each gets a number that none has here, so it can't be taken for another one.
+pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> BTreeSet<Gone> {
+    let mut gone = BTreeSet::new();
     if e.refs.iter().all(|r| r.sides.is_some()) {
-        return;
+        return gone;
     }
-    let mut moved: HashMap<(ItemId, bool, u32), u32> = HashMap::new();
-    let mut now = Vec::with_capacity(e.refs.len());
-    for r in &e.refs {
-        if r.sides.is_some() {
-            now.push(r.clone());
-            continue;
+    let found: Vec<Option<TopoRef>> = e.refs.iter().map(|r| if r.sides.is_some() { Some(r.clone()) } else { find(s, r, true) }).collect();
+    let mut taken: BTreeSet<(ItemId, bool, u32)> = found.iter().flatten().map(|r| (r.body, r.edge, r.index)).collect();
+    // From each number to the one it has now, and whether it's gone.
+    let mut moved: HashMap<(ItemId, bool, u32), (u32, bool)> = HashMap::new();
+    for (r, found) in e.refs.iter_mut().zip(found) {
+        let was = (r.body, r.edge, r.index);
+        let lost = found.is_none();
+        match found {
+            Some(found) => *r = found,
+            None => r.index = (0..u32::MAX).rev().find(|k| taken.insert((r.body, r.edge, *k))).unwrap_or(r.index),
         }
-        match find(s, r) {
-            Some(found) => {
-                if found.index != r.index {
-                    moved.insert((r.body, r.edge, r.index), found.index);
-                }
-                now.push(found);
-            }
-            None => now.push(r.clone()),
+        if r.sides.is_none() && (lost || r.index != was.2) {
+            moved.insert(was, (r.index, lost));
         }
     }
-    e.refs = now;
     if moved.is_empty() {
-        return;
+        return gone;
     }
+    let mut now = |body: ItemId, edge: bool, n: u32, used: bool| {
+        let (to, lost) = moved.get(&(body, edge, n)).copied().unwrap_or((n, false));
+        if lost && used {
+            gone.insert(if edge { Gone::Edge(body, to) } else { Gone::Face(body, to) });
+        }
+        to
+    };
+    // (With the links out of the way: what the command's other picks find is no match for them.)
+    let holds = e.params.get_mut("holds").map(Value::take);
     walk(&mut e.params, &mut |body, edge, n| {
-        if let Some(to) = n.as_u64().and_then(|i| u32::try_from(i).ok()).and_then(|i| moved.get(&(body, edge, i))) {
-            *n = Value::from(*to);
+        if let Some(i) = n.as_u64().and_then(|i| u32::try_from(i).ok()) {
+            *n = Value::from(now(body, edge, i, true));
         }
     });
+    if let (Some(slot), Some(holds)) = (e.params.get_mut("holds"), holds) {
+        *slot = holds;
+    }
+    let used = counts(e);
     for p in &mut e.selection {
         match p {
-            Pick::Face { body, face } => *face = moved.get(&(*body, false, *face)).copied().unwrap_or(*face),
-            Pick::Edge { body, edge } => *edge = moved.get(&(*body, true, *edge)).copied().unwrap_or(*edge),
+            Pick::Face { body, face } => *face = now(*body, false, *face, used),
+            Pick::Edge { body, edge } => *edge = now(*body, true, *edge, used),
             _ => {}
         }
     }
+    gone
 }
