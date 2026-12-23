@@ -2261,3 +2261,62 @@ fn a_line_from_the_outside_to_a_hole_leaves_no_wall_in_the_extrude() {
     counts.sort();
     assert_eq!(counts, [6, 10], "the hole's block, and the ring with four walls in and four out");
 }
+
+/// Work that was stopped counts, work that runs through doesn't.
+#[test]
+fn stops_are_counted() {
+    let a = k().make_box(DVec3::ZERO, DVec3::splat(10.0)).unwrap();
+    let job = std::thread::spawn(move || {
+        let k = k();
+        let offset = || drop(k.offset_faces(&a, &[0], 2.0));
+        offset();
+        let fine = k.stops();
+        k.time_limit(Some(1e-9));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        offset();
+        k.time_limit(None);
+        let late = k.stops();
+        offset();
+        (fine, late, k.stops())
+    });
+    let (fine, late, after) = job.join().unwrap();
+    assert_eq!(fine, 0);
+    assert!(late > 0);
+    assert_eq!(after, late);
+}
+
+/// Every face and edge says the same whether its body is asked about in one go, in turn with others, or for the first time.
+#[test]
+fn faces_and_edges_say_the_same_in_any_order() {
+    let ask = |s: &Shape, sub: SubShape| {
+        let more = match sub {
+            SubShape::Face(f) => format!("{:?} {:?}", k().face_plane(s, f), k().face_edges(s, f)),
+            SubShape::Edge(e) => format!("{:?}", k().edge_curve(s, e)),
+            SubShape::Whole => String::new(),
+        };
+        format!("{:?} {:?} {more}", k().measure(s, sub), k().axis_of(s, sub))
+    };
+    let block = k().make_box(DVec3::ZERO, DVec3::new(40.0, 30.0, 10.0)).unwrap();
+    let hole = k().extrude_circle(DVec3::new(20.0, 15.0, -5.0), 6.0, DVec3::Z * 20.0).unwrap();
+    let drilled = k().boolean(BoolOp::Subtract, &block, &hole).unwrap();
+    let moved = k().translate(&drilled, DVec3::new(0.0, 100.0, 0.0)).unwrap();
+    let stretched = k().scale(&drilled, DVec3::ZERO, DVec3::new(2.0, 1.0, 1.0)).unwrap();
+    let bodies = [block, drilled, moved, stretched];
+    let most = bodies.iter().map(|b| k().edge_count(b).unwrap()).max().unwrap();
+    // (One past the last: there is no such face or edge in any of them.)
+    let subs: Vec<SubShape> = (0..=most).flat_map(|i| [SubShape::Face(i), SubShape::Edge(i)]).collect();
+    // A thread of its own for each question: nothing was asked before it.
+    let first: Vec<Vec<String>> =
+        bodies.iter().map(|b| subs.iter().map(|sub| std::thread::scope(|t| t.spawn(|| ask(b, *sub)).join().unwrap())).collect()).collect();
+    let in_one_go: Vec<Vec<String>> = bodies.iter().map(|b| subs.iter().map(|sub| ask(b, *sub)).collect()).collect();
+    assert_eq!(in_one_go, first);
+    for (n, sub) in subs.iter().enumerate() {
+        for (b, first) in bodies.iter().zip(&first) {
+            assert_eq!(ask(b, *sub), first[n]);
+        }
+    }
+    let all = first.concat().join(" ");
+    for kind in ["Some(FacePlane", "Ok(None)", "Line", "Circle", "Other", "Err("] {
+        assert!(all.contains(kind), "none with {kind}");
+    }
+}

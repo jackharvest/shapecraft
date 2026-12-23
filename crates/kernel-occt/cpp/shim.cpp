@@ -465,6 +465,8 @@ void quiet_messenger() {
 std::atomic<bool> g_cancel{false};
 thread_local bool g_cancellable = false;
 thread_local double g_deadline = 0.0;
+// How many times this thread's work was told to stop.
+thread_local uint32_t g_stops = 0;
 
 template <typename F>
 int catching(F& f) {
@@ -494,7 +496,11 @@ int guard(F&& f) {
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-bool stop_now() { return (g_cancellable && g_cancel.load()) || (g_deadline > 0.0 && now_s() > g_deadline); }
+bool stop_now() {
+  const bool stop = (g_cancellable && g_cancel.load()) || (g_deadline > 0.0 && now_s() > g_deadline);
+  if (stop) ++g_stops;
+  return stop;
+}
 
 TopoDS_Shape meshed_copy(const TopoDS_Shape& shape, double deflection, double angle);
 
@@ -504,13 +510,18 @@ class SkProgress : public Message_ProgressIndicator {
   void Show(const Message_ProgressScope&, const Standard_Boolean) override {}
 };
 
-// Runs `f` with a deadline `seconds` from now (none when 0), restoring the one before.
+// Runs `f` with a deadline `seconds` from now (none when 0), restoring the one before. Stops that only this deadline
+// asked for don't count.
 template <typename F>
 auto with_deadline(double seconds, F&& f) {
   struct Restore {
     double before;
-    ~Restore() { g_deadline = before; }
-  } restore{g_deadline};
+    uint32_t stops;
+    ~Restore() {
+      g_deadline = before;
+      if (!stop_now()) g_stops = stops;
+    }
+  } restore{g_deadline, g_stops};
   if (seconds > 0.0) g_deadline = now_s() + seconds;
   return f();
 }
@@ -530,6 +541,9 @@ void sk_cancellable(int on) { g_cancellable = on != 0; }
 
 // Gives this thread's long OCCT work (offsets) a time limit of `seconds` from now; 0 takes it away.
 void sk_time_limit(double seconds) { g_deadline = seconds > 0.0 ? now_s() + seconds : 0.0; }
+
+// How many times this thread's work was told to stop, by either.
+uint32_t sk_stops() { return g_stops; }
 
 // Asks cancellable work to stop at its next check (1), or clears that (0) before the next import.
 void sk_cancel(int on) { g_cancel.store(on != 0); }
@@ -2243,9 +2257,27 @@ void sk_shape_array_free(SkShape** arr) { delete[] arr; }
 
 namespace {
 
+// The faces or edges of a shape, by index. Those of the last shape each thread asked about are kept: questions mostly
+// come one after another for all of a body's, and a walk through the whole body for each took seconds on a large one.
+const TopTools_IndexedMapOfShape& subs_of(const TopoDS_Shape& s, TopAbs_ShapeEnum type) {
+  struct Last {
+    TopoDS_Shape shape;
+    TopTools_IndexedMapOfShape subs;
+  };
+  thread_local Last faces, edges;
+  Last& last = type == TopAbs_FACE ? faces : edges;
+  if (!last.shape.IsEqual(s)) {
+    TopTools_IndexedMapOfShape subs;
+    TopExp::MapShapes(s, type, subs);
+    last.shape.Nullify();
+    last.subs.Exchange(subs);
+    last.shape = s;
+  }
+  return last.subs;
+}
+
 bool face_at(const TopoDS_Shape& s, uint32_t index, TopoDS_Face& out) {
-  TopTools_IndexedMapOfShape faces;
-  TopExp::MapShapes(s, TopAbs_FACE, faces);
+  const TopTools_IndexedMapOfShape& faces = subs_of(s, TopAbs_FACE);
   if (index >= uint32_t(faces.Extent())) return false;
   out = TopoDS::Face(faces(int(index) + 1));
   return true;
@@ -3297,8 +3329,7 @@ bool sub_shape(const TopoDS_Shape& s, int kind, uint32_t index, TopoDS_Shape& ou
     out = s;
     return true;
   }
-  TopTools_IndexedMapOfShape map;
-  TopExp::MapShapes(s, kind == 1 ? TopAbs_FACE : TopAbs_EDGE, map);
+  const TopTools_IndexedMapOfShape& map = subs_of(s, kind == 1 ? TopAbs_FACE : TopAbs_EDGE);
   if (index >= uint32_t(map.Extent())) return false;
   out = map(int(index) + 1);
   return true;

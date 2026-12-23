@@ -144,6 +144,7 @@ unsafe extern "C" {
     pub fn sk_cancellable(on: i32);
     pub fn sk_cancel(on: i32);
     pub fn sk_time_limit(seconds: f64);
+    pub fn sk_stops() -> u32;
     pub fn sk_scale(s: *const SkShape, cx: f64, cy: f64, cz: f64, sx: f64, sy: f64, sz: f64, out: *mut *mut SkShape) -> i32;
     pub fn sk_map_edge(s: *const SkShape, edge: u32, m: *const f64, out: *mut *mut SkShape) -> i32;
     pub fn sk_map_face(s: *const SkShape, face: u32, m: *const f64, out: *mut *mut SkShape) -> i32;
