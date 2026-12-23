@@ -2,7 +2,7 @@
 
 use glam::DVec3;
 use serde_json::{Value, json};
-use shapecraft_doc::Origin;
+use shapecraft_doc::{Origin, Pick};
 use shapecraft_kernel::SubShape;
 
 use super::session;
@@ -859,11 +859,11 @@ fn models_made_before_a_pick_has_its_origin_still_fit() {
     let mut s = filleted();
     run(&mut s, &out(1));
     run(&mut s, &back(1));
-    // Its numbers are saved, but nothing has changed since this one was made.
+    // Its numbers are saved, but this one's origin isn't.
     let corner = rounded(&s, "chamfer", CORNERS[0]);
     run(&mut s, &corner);
     run(&mut s, &("primitive", cut([0.0, 0.0], 10.0, 10.0)));
-    let mut s = reopened(&mut s, "fit", |_| {});
+    let mut s = reopened(&mut s, "fit", |saved| strip(&mut saved["history"][4], &["origin"]));
     assert!(s.doc.history[4].entries[0].refs[0].origin.is_none());
     let models = s.models_rebuilt().unwrap();
     assert!(s.keep_models(models));
@@ -919,4 +919,151 @@ fn speed_of_sixty_holes() {
         s.execute("suppress_step", &json!({"step": 5, "suppressed": suppressed})).unwrap();
         println!("suppressed: {suppressed}, {} ms", started.elapsed().as_millis());
     }
+}
+
+fn failed(s: &Session, step: usize) -> bool {
+    s.doc.history[step].error.is_some()
+}
+
+#[test]
+fn an_edge_that_was_only_selected_doesnt_count() {
+    let picked = |s: &Session| vec![Pick::Edge { body: s.doc.bodies[0].id, edge: edge_at(s, HOLE_2) }];
+
+    let mut s = built(&two_holes());
+    s.selection = picked(&s);
+    run(&mut s, &("primitive", cut([0.0, 60.0], 10.0, 10.0)));
+    run(&mut s, &out(2));
+    assert!(!failed(&s, 3), "a cut elsewhere: {:?}", s.doc.history[3].error);
+    let saved = &s.doc.history[3].entries[0].selection;
+    assert!(matches!(saved[..], [Pick::Edge { .. }]), "the step keeps its pick: {saved:?}");
+    run(&mut s, &back(2));
+    assert_eq!(s.doc.history[3].entries[0].selection, picked(&built(&two_holes())));
+
+    let mut s = built(&two_holes());
+    run(&mut s, &("sketch", json!({"plane": "xy"})));
+    run(&mut s, &("rectangle", json!({"center": [0, 60], "size": [10, 10]})));
+    let sketch = s.active_sketch.unwrap().0;
+    run(&mut s, &("exit_sketching", json!({})));
+    s.selection = picked(&s);
+    run(&mut s, &("extrude", json!({"sketch": sketch, "region": 0, "distance": 50, "result": "new"})));
+    run(&mut s, &out(2));
+    assert!(!failed(&s, 4), "an area given by its number: {:?}", s.doc.history[4].error);
+    assert_eq!(s.doc.bodies.len(), 2);
+
+    // The body a gone edge was picked on is still the one to move.
+    let mut s = built(&two_holes());
+    s.selection = picked(&s);
+    run(&mut s, &("translate", json!({"by": [50, 0, 0]})));
+    run(&mut s, &out(2));
+    assert!(!failed(&s, 3), "a body picked by its edge: {:?}", s.doc.history[3].error);
+    assert_eq!(s.kernel.bounds(&s.doc.bodies[0].shape).unwrap().max.x.round(), 250.0);
+}
+
+#[test]
+fn a_selected_face_counts_beside_a_target() {
+    let boss = json!({"kind": "box", "at": [-100, 0, 20], "length": 60, "width": 60, "height": 30, "result": "union"});
+    let mut s = built(&[("primitive", board()), ("primitive", boss), ("offset_plane", json!({"from": "xy", "distance": 90}))]);
+    let plane = s.doc.planes[0].id.0;
+    s.selection = vec![Pick::Face { body: s.doc.bodies[0].id, face: face_at(&s, [-100.0, 0.0, 50.0]) }];
+    let to = json!({"distance": 1, "extent": "to_object", "to": {"plane": plane}, "result": "union"});
+    run(&mut s, &("extrude", to));
+    let high = |s: &Session| s.kernel.bounds(&s.doc.bodies[0].shape).unwrap().max.z.round();
+    assert_eq!(high(&s), 90.0);
+    run(&mut s, &out(1));
+    assert_eq!((s.doc.history[3].error.as_deref(), high(&s)), (Some(crate::refs::GONE), 20.0));
+    run(&mut s, &back(1));
+    assert_eq!((s.doc.history[3].error.as_deref(), high(&s)), (None, 90.0));
+}
+
+/// The board with two holes, then many steps that change no shape: more than a rebuild keeps the models after.
+fn long_history() -> Session {
+    let mut s = built(&two_holes());
+    for k in 0..260 {
+        run(&mut s, &("rename", json!({"item": 1, "name": format!("Board {k}")})));
+    }
+    s
+}
+
+#[test]
+fn a_step_gets_its_number_and_origins_when_its_made() {
+    let made_whole = |s: &Session, what: &str| {
+        let step = s.doc.history.last().unwrap();
+        let origin = step.entries[0].refs[0].origin.as_ref();
+        assert!(step.number.is_some() && origin.is_some_and(|o| Some(o.step) == s.doc.history[2].number), "{what}: {step:?}");
+    };
+    for (name, mut s) in [("short", built(&two_holes())), ("long", long_history())] {
+        let feature = rounded(&s, "fillet", HOLE_2);
+        run(&mut s, &feature);
+        made_whole(&s, name);
+        run(&mut s, &("undo", json!({})));
+        run(&mut s, &feature);
+        made_whole(&s, &format!("{name}, after undo"));
+        s.amend("fillet", &json!({"body": 1, "edges": [edge_at(&built(&two_holes()), HOLE_2)], "radius": 3})).unwrap();
+        made_whole(&s, &format!("{name}, pulled again"));
+        run(&mut s, &("undo", json!({})));
+        run(&mut s, &edit(1, json!({"length": 50})));
+        let feature = rounded(&s, "fillet", HOLE_2);
+        run(&mut s, &feature);
+        made_whole(&s, &format!("{name}, after a rebuild"));
+    }
+}
+
+#[test]
+fn a_fillet_stays_on_its_edge_past_the_models_kept() {
+    let mut s = long_history();
+    let feature = rounded(&s, "fillet", HOLE_2);
+    run(&mut s, &feature);
+    follows_hole_2(&mut s);
+    run(&mut s, &out(1));
+    follows_hole_2(&mut s);
+    let mut s = reopened(&mut s, "long", older);
+    follows_hole_2(&mut s);
+}
+
+#[test]
+fn a_preview_before_the_first_rebuild_shows_what_the_edit_makes() {
+    for change in [out(2), out(1), edit(1, json!({"length": 40}))] {
+        let mut s = reopened(&mut filleted(), "preview", older);
+        let before = s.doc.history.clone();
+        let shown = s.fork_for_preview().preview(change.0, &change.1).unwrap();
+        assert!(s.fills.last.lock().unwrap().is_some(), "the next preview needn't look for the origins again");
+        let again = s.preview(change.0, &change.1).unwrap();
+        assert!(s.doc.history == before);
+        run(&mut s, &change);
+        let volume = |b: &shapecraft_doc::Body| s.kernel.mass_props(&b.shape).unwrap().volume;
+        for doc in [shown, again] {
+            assert!(doc.history == s.doc.history, "{change:?}");
+            assert!((volume(&doc.bodies[0]) - volume(&s.doc.bodies[0])).abs() < 1e-6, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn nothing_is_filled_in_where_nothing_is_rebuilt() {
+    let mut s = reopened(&mut filleted(), "exit", older);
+    run(&mut s, &("sketch", json!({"plane": "xy"})));
+    run(&mut s, &("circle", json!({"center": [0, 0], "radius": 5})));
+    let before = s.doc.history.clone();
+    run(&mut s, &("exit_sketching", json!({})));
+    assert!(s.doc.history == before, "leaving a new sketch");
+    s.execute("edit_step", &json!({"step": 3, "params": {"radius": 1000}})).unwrap_err();
+    assert!(s.doc.history == before, "an edit that's refused");
+    // (This runs the steps again, but not twice.)
+    run(&mut s, &("set_variable", json!({"name": "wide", "value": "50"})));
+    assert!(s.fills.last.lock().unwrap().is_none(), "a variable that no step uses");
+    run(&mut s, &edit(1, json!({"length": "wide"})));
+    run(&mut s, &("set_variable", json!({"name": "wide", "value": "40"})));
+    assert!(on_hole_2(&s));
+    follows_hole_2(&mut s);
+}
+
+#[test]
+fn an_edit_goes_on_when_filling_in_origins_fails_inside() {
+    let mut s = reopened(&mut filleted(), "inside", older);
+    crate::origins::FAIL_INSIDE.set(true);
+    let shown = s.fork_for_preview().preview("edit_step", &json!({"step": 1, "params": {"length": 40}})).is_ok();
+    let edited = s.execute("edit_step", &json!({"step": 1, "params": {"length": 40}})).is_ok();
+    crate::origins::FAIL_INSIDE.set(false);
+    assert!(shown && edited && on_hole_2(&s), "{:?}", works_on(&s, "fillet"));
+    follows_hole_2(&mut s);
 }
