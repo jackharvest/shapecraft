@@ -96,8 +96,10 @@ pub struct Session {
     pub(crate) looped_links: BTreeSet<(ItemId, u32)>,
     /// A replay without any sketch links: curves go where they were drawn.
     pub(crate) links_off: bool,
-    /// Where the faces and edges of the bodies as they are come from, during a replay.
-    pub(crate) origins: origins::Origins,
+    /// Where the faces and edges of the bodies as they are come from, when that's known.
+    pub(crate) live: origins::Live,
+    /// What was worked out to fill in origins, for the forks (previews) too.
+    pub(crate) fills: Arc<origins::Fills>,
 }
 
 #[derive(Clone)]
@@ -109,6 +111,8 @@ struct Snapshot {
     /// The models kept after each step for that document (what History reads a step's "before" from): a rebuild's
     /// cache belongs to the history it was made for, so it comes back with it.
     replayed: Option<Arc<Vec<history::Replayed>>>,
+    /// The origins in that document.
+    live: Option<origins::Live>,
     active_sketch: Option<ItemId>,
     /// What was selected at that point: undo and redo bring the selection back too, as observed.
     selection: Vec<Pick>,
@@ -150,7 +154,8 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
-            origins: origins::Origins::default(),
+            live: origins::Live::default(),
+            fills: Arc::default(),
         }
     }
 
@@ -206,7 +211,8 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
-            origins: origins::Origins::default(),
+            live: self.live.clone(),
+            fills: self.fills.clone(),
         }
     }
 
@@ -244,7 +250,8 @@ impl Session {
             lost_links: BTreeSet::new(),
             looped_links: BTreeSet::new(),
             links_off: false,
-            origins: origins::Origins::default(),
+            live: self.live.clone(),
+            fills: self.fills.clone(),
         }
     }
 
@@ -275,27 +282,22 @@ impl Session {
     /// With `SHAPECRAFT_STRICT_PARAMS=1` (the task benchmark sets it) a parameter the command never reads is an
     /// error rather than quietly ignored, so a missing option can't pass for a working one.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Outcome> {
-        if !self.replaying && history::REBUILDS.contains(&id) {
-            return self.with_origins(|s| s.run_command(id, params));
-        }
         if let Some((sketch, step)) = self.other_sketch(id, params)
-            && let Some(done) = self.with_origins(|s| s.execute_in_sketch(sketch, step, id, params).transpose()).transpose()
+            && let Some(done) = self.execute_in_sketch(sketch, step, id, params)
         {
             return done;
         }
-        self.run_command(id, params)
-    }
-
-    fn run_command(&mut self, id: &str, params: &Value) -> Result<Outcome> {
         let spec = cmd::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         if !(spec.enabled)(self) {
             return Err(EngineError::NotAvailable(format!("{} isn't available right now", spec.label)));
         }
+        let traced = !self.replaying && spec.modifies && self.check_live();
         let before = Snapshot {
             // Only a step that can change the document carries it; a read-only one (a pick, a query) would copy
             // the whole project for nothing.
             doc: spec.modifies.then(|| self.doc.clone()),
             replayed: spec.modifies.then(|| self.replayed.clone()),
+            live: spec.modifies.then(|| self.live.clone()),
             active_sketch: self.active_sketch,
             selection: self.selection.clone(),
             label: spec.label.into(),
@@ -344,6 +346,9 @@ impl Session {
                         refs.extend(refs::of_links(self, &bodies, holds));
                     }
                     self.record(spec.id, spec.label, &logged, selection_before.clone(), before.active_sketch, refs);
+                    if traced {
+                        self.trace_step();
+                    }
                     if self.active_sketch.is_some() {
                         self.show_present();
                     }
@@ -409,16 +414,19 @@ impl Session {
     /// replaces its own step, so one undo still takes the whole pull back. On failure nothing changes.
     pub fn amend(&mut self, id: &str, params: &Value) -> Result<Outcome> {
         let snap = self.undo.pop().ok_or_else(|| EngineError::NotAvailable("nothing to amend".into()))?;
-        let now = (self.doc.clone(), self.active_sketch, self.selection.clone(), self.revision);
+        let now = (self.doc.clone(), self.active_sketch, self.selection.clone(), self.revision, self.live.clone());
         // A selection-only step carries no document: it is the same on both sides of it.
         if let Some(doc) = snap.doc.clone() {
             self.doc = doc;
+        }
+        if let Some(live) = snap.live.clone() {
+            self.live = live;
         }
         self.active_sketch = snap.active_sketch;
         match self.execute(id, params) {
             Ok(o) if o.changed => Ok(o),
             other => {
-                (self.doc, self.active_sketch, self.selection, self.revision) = now;
+                (self.doc, self.active_sketch, self.selection, self.revision, self.live) = now;
                 self.undo.push(snap);
                 other.and(Err(EngineError::NotAvailable("that changes nothing".into())))
             }
@@ -494,10 +502,7 @@ impl Session {
     /// not the document, history, selection or the active sketch. Used for live previews while dragging.
     pub fn preview(&mut self, id: &str, params: &Value) -> Result<Document> {
         let spec = cmd::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
-        if history::REBUILDS.contains(&id) {
-            self.fill_origins();
-        }
-        let saved = (self.doc.clone(), self.selection.clone(), self.active_sketch);
+        let saved = (self.doc.clone(), self.selection.clone(), self.active_sketch, self.live.clone());
         let vars = self.doc.variables.clone();
         let p = Params::with_variables(params, &vars);
         let mut result = catch_unwind(AssertUnwindSafe(|| (spec.run)(self, &p)));
@@ -510,6 +515,7 @@ impl Session {
         let produced = std::mem::replace(&mut self.doc, saved.0);
         self.selection = saved.1;
         self.active_sketch = saved.2;
+        self.live = saved.3;
         match result {
             Ok(Ok(_)) => Ok(produced),
             Ok(Err(e)) => Err(e),
@@ -525,6 +531,9 @@ impl Session {
         // (Unless more of those made since fit: a project just opened had none before the step.)
         if let Some(kept) = snap.replayed {
             self.keep_models(history::KeptModels(kept));
+        }
+        if let Some(live) = snap.live {
+            self.live = live;
         }
         self.active_sketch = snap.active_sketch;
         self.selection = selection;
@@ -573,7 +582,14 @@ impl Session {
         }
         // The document can't change across a selection step: there is nothing to copy and nothing to restore — the
         // full clone here was seconds of memcpy per click on projects with imported meshes.
-        self.undo.push(Snapshot { doc: None, replayed: None, active_sketch: before_sketch, selection: before, label: "Selection".into() });
+        self.undo.push(Snapshot {
+            doc: None,
+            replayed: None,
+            live: None,
+            active_sketch: before_sketch,
+            selection: before,
+            label: "Selection".into(),
+        });
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
         }
@@ -603,6 +619,7 @@ impl Session {
         let current = Snapshot {
             doc: prev.doc.is_some().then(|| self.doc.clone()),
             replayed: prev.doc.is_some().then(|| self.replayed.clone()),
+            live: prev.doc.is_some().then(|| self.live.clone()),
             active_sketch: self.active_sketch,
             selection: self.selection.clone(),
             label: prev.label.clone(),
@@ -613,6 +630,9 @@ impl Session {
         }
         if let Some(kept) = prev.replayed {
             self.replayed = kept;
+        }
+        if let Some(live) = prev.live {
+            self.live = live;
         }
         self.active_sketch = prev.active_sketch;
         self.selection = prev.selection;
@@ -628,6 +648,7 @@ impl Session {
         let current = Snapshot {
             doc: next.doc.is_some().then(|| self.doc.clone()),
             replayed: next.doc.is_some().then(|| self.replayed.clone()),
+            live: next.doc.is_some().then(|| self.live.clone()),
             active_sketch: self.active_sketch,
             selection: self.selection.clone(),
             label: next.label.clone(),
@@ -638,6 +659,9 @@ impl Session {
         }
         if let Some(kept) = next.replayed {
             self.replayed = kept;
+        }
+        if let Some(live) = next.live {
+            self.live = live;
         }
         self.active_sketch = next.active_sketch;
         self.selection = next.selection;

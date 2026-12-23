@@ -198,8 +198,8 @@ fn direction(line: &[[f32; 3]]) -> Option<DVec3> {
 
 /// What face or edge `index` of `body` looks like, with its origin when the body is traced.
 fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
-    if s.origins.knows(body) {
-        return s.origins.look(body, edge, index);
+    if s.live.origins.knows(body) {
+        return s.live.origins.look(body, edge, index);
     }
     look_in(s.kernel.as_ref(), body, edge, index, &s.kernel.bounds(&body.shape).ok()?)
 }
@@ -269,17 +269,17 @@ fn unlike(a: &TopoRef, b: &TopoRef) -> f64 {
     d
 }
 
-/// Records the origin of what `r` was made for, and of the faces beside it, where it has none. `bodies` are those that
-/// `r` was recorded in, traced in `origins`.
-pub(crate) fn record_origins(r: &mut TopoRef, origins: &Origins, bodies: &[Body]) {
+/// Records the origin of what `r` was made for, and of the faces beside it, where it has none. `origins`: those in the
+/// model that `r` was recorded in.
+pub(crate) fn record_origins(r: &mut TopoRef, origins: &Origins) {
     if !r.origin.as_ref().is_some_and(|o| o.usable())
-        && let Some(now) = bodies.iter().find(|b| b.id == r.body).and_then(|b| origins.look(b, r.edge, r.index))
+        && let Some(now) = origins.last_look(r.body, r.edge, r.index)
         && unlike(r, &now) < 1e-3
     {
         r.origin = now.origin;
     }
     for face in r.sides.iter_mut().flat_map(|s| &mut s.faces) {
-        record_origins(face, origins, bodies);
+        record_origins(face, origins);
     }
 }
 
@@ -320,7 +320,7 @@ fn recognize<'a>(r: &TopoRef, origin: &Origin, subs: impl Iterator<Item = (&'a T
 fn find(s: &Session, r: &TopoRef, turned: bool) -> Option<TopoRef> {
     let body = s.doc.body(r.body)?;
     if let Some(origin) = r.origin.as_deref().filter(|o| o.usable())
-        && let Some(subs) = s.origins.looks(body, r.edge)
+        && let Some(subs) = s.live.origins.looks(body, r.edge)
     {
         return recognize(r, origin, subs.filter(|(now, _)| turned || unlike(r, now) < 10.0)).map(|f| f.sub);
     }
@@ -389,7 +389,7 @@ fn find_linked(s: &Session, r: &TopoRef) -> Option<TopoRef> {
     let faces: Vec<TopoRef> = sides.faces.iter().map(|f| find(s, f, false)).collect::<Option<_>>()?;
     let alike = |e: &TopoRef| e.kind == r.kind && unlike(r, e) < 10.0;
     let between: Vec<TopoRef> = shared_by(b, &faces)?.into_iter().filter_map(|e| look(s, b, true, e)).filter(alike).collect();
-    let Found { sub: edge, borrowed } = match r.origin.as_deref().filter(|o| o.usable() && s.origins.knows(b)) {
+    let Found { sub: edge, borrowed } = match r.origin.as_deref().filter(|o| o.usable() && s.live.origins.knows(b)) {
         Some(origin) => recognize(r, origin, between.iter().filter_map(|e| Some((e, e.origin.as_deref()?))))?,
         None => {
             let e = between.into_iter().min_by(|a, b| unlike(r, a).total_cmp(&unlike(r, b)))?;
@@ -465,22 +465,62 @@ pub(crate) fn remap(s: &Session, e: &mut LogEntry) -> BTreeSet<(ItemId, u32)> {
     e.params.get_mut("holds").map(|holds| remap_links(s, &mut e.refs, holds)).unwrap_or_default()
 }
 
-/// Whether a command used the faces and edges that were selected: not when its parameters say what it works on.
-fn counts(e: &LogEntry) -> bool {
-    let names = |keys: &[&str]| keys.iter().any(|k| e.params.get(k).is_some_and(|v| !v.is_null()));
-    if matches!(e.command.as_str(), "project" | "offset_edge") {
-        return !names(&["edges", "faces", "curves", "entities", "region", "face"]);
-    }
-    let in_sketch = e.active_sketch.is_some() && crate::history::feature(&e.command).is_none();
-    !in_sketch && !names(&["body", "items", "edges", "faces"])
+/// The faces and edges a command took from the selection, by their places in it. `None` when it takes none, or when its
+/// parameters already say what it works on. (Which face a feature goes up to doesn't.)
+fn used_picks(e: &LogEntry) -> Option<Vec<usize>> {
+    let has = |keys: &[&str]| keys.iter().any(|k| e.params.get(k).is_some_and(|v| !v.is_null()));
+    let any = |is: fn(&Pick) -> bool| e.selection.iter().any(is);
+    // The first `n` picks that `is` lets through.
+    let take = |is: fn(&Pick) -> bool, n: usize| -> Vec<usize> {
+        e.selection.iter().enumerate().filter(|(_, p)| is(p)).map(|(i, _)| i).take(n).collect()
+    };
+    let face = |p: &Pick| matches!(p, Pick::Face { .. });
+    let edge = |p: &Pick| matches!(p, Pick::Edge { .. });
+    let face_or_edge = |p: &Pick| matches!(p, Pick::Face { .. } | Pick::Edge { .. });
+    let profile = |p: &Pick| matches!(p, Pick::Face { .. } | Pick::Region { .. });
+    let plane = |p: &Pick| matches!(p, Pick::Face { .. } | Pick::Plane { .. } | Pick::Region { .. } | Pick::Sketch { .. });
+    const ALL: usize = usize::MAX;
+    Some(match e.command.as_str() {
+        "extrude" | "revolve" if !has(&["sketch", "body"]) => take(profile, 1),
+        "sweep" => {
+            let along = if has(&["path"]) { Vec::new() } else { take(edge, ALL) };
+            let shape = if has(&["profile"]) { Vec::new() } else { take(profile, 1) };
+            [along, shape].concat()
+        }
+        "loft" if !has(&["profiles"]) => take(profile, ALL),
+        "fill" if !has(&["body", "profiles", "guides"]) => take(if e.selection.iter().all(edge) { edge } else { face }, ALL),
+        "fillet" | "chamfer" if !has(&["body"]) => take(edge, ALL),
+        "shell" | "offset_face" | "move_faces" | "replace_face" | "thread" | "set_face_color" if !has(&["body"]) => take(face, ALL),
+        "wrap_emboss" | "axis_cylinder" if !has(&["body"]) => take(face, 1),
+        "pattern" | "pattern_circular" if !has(&["items", "body"]) && any(face) => take(face, ALL),
+        "delete" if !has(&["items"]) => take(face, ALL),
+        "move_edge" if !has(&["edge"]) => take(edge, 1),
+        "scale" if !has(&["face", "edge", "items"]) && e.selection.len() == 1 => take(face_or_edge, 1),
+        "project_edge" if !has(&["items"]) => take(face_or_edge, ALL),
+        "project" if !has(&["edges", "faces", "curves"]) => take(face_or_edge, ALL),
+        "axis_perp_face" if !has(&["plane", "sketch", "body"]) && !any(|p| matches!(p, Pick::Plane { .. } | Pick::Region { .. })) => {
+            take(face, 1)
+        }
+        "axis_along_edge" | "plane_through_edge" | "plane_on_curve"
+            if !has(&["sketch", "body"]) && !any(|p| matches!(p, Pick::SketchEntity { .. })) =>
+        {
+            take(edge, 1)
+        }
+        "plane_perp_edge" if !has(&["body"]) => take(edge, 1),
+        "offset_plane" | "plane_parallel_face" if !has(&["from"]) => take(plane, 1),
+        "midplane" | "axis_2planes" if !has(&["a"]) => take(plane, 2),
+        "print_teardrop" if !has(&["face"]) && e.params.get("all").and_then(Value::as_bool) != Some(true) => take(face, 1),
+        _ => return None,
+    })
 }
 
 /// [`remap`] for everything but the sketch links. Returns the faces and edges the command used that aren't there any
-/// more: each gets a number that none has here, so it can't be taken for another one.
-pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> BTreeSet<Gone> {
+/// more: each gets a number that none has here, so it can't be taken for another one. And the selection to run it with,
+/// without the picks that are gone.
+pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> (BTreeSet<Gone>, Vec<Pick>) {
     let mut gone = BTreeSet::new();
     if e.refs.iter().all(|r| r.sides.is_some()) {
-        return gone;
+        return (gone, e.selection.clone());
     }
     let found: Vec<Option<TopoRef>> = e.refs.iter().map(|r| if r.sides.is_some() { Some(r.clone()) } else { find(s, r, true) }).collect();
     let mut taken: BTreeSet<(ItemId, bool, u32)> = found.iter().flatten().map(|r| (r.body, r.edge, r.index)).collect();
@@ -498,32 +538,46 @@ pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> BTreeSet<Gone> {
         }
     }
     if moved.is_empty() {
-        return gone;
+        return (gone, e.selection.clone());
     }
-    let mut now = |body: ItemId, edge: bool, n: u32, used: bool| {
+    let now = |body: ItemId, edge: bool, n: u32| {
         let (to, lost) = moved.get(&(body, edge, n)).copied().unwrap_or((n, false));
-        if lost && used {
-            gone.insert(if edge { Gone::Edge(body, to) } else { Gone::Face(body, to) });
-        }
-        to
+        (to, lost.then_some(if edge { Gone::Edge(body, to) } else { Gone::Face(body, to) }))
     };
     // (With the links out of the way: what the command's other picks find is no match for them.)
     let holds = e.params.get_mut("holds").map(Value::take);
     walk(&mut e.params, &mut |body, edge, n| {
         if let Some(i) = n.as_u64().and_then(|i| u32::try_from(i).ok()) {
-            *n = Value::from(now(body, edge, i, true));
+            let (to, lost) = now(body, edge, i);
+            gone.extend(lost);
+            *n = Value::from(to);
         }
     });
     if let (Some(slot), Some(holds)) = (e.params.get_mut("holds"), holds) {
         *slot = holds;
     }
-    let used = counts(e);
-    for p in &mut e.selection {
-        match p {
-            Pick::Face { body, face } => *face = now(*body, false, *face, used),
-            Pick::Edge { body, edge } => *edge = now(*body, true, *edge, used),
-            _ => {}
+    let used = used_picks(e);
+    let mut selection = Vec::with_capacity(e.selection.len());
+    for (i, p) in e.selection.iter_mut().enumerate() {
+        let lost = match p {
+            Pick::Face { body, face } => {
+                let (to, lost) = now(*body, false, *face);
+                *face = to;
+                lost
+            }
+            Pick::Edge { body, edge } => {
+                let (to, lost) = now(*body, true, *edge);
+                *edge = to;
+                lost
+            }
+            _ => None,
+        };
+        match (lost, &used) {
+            (Some(lost), Some(used)) if used.contains(&i) => _ = gone.insert(lost),
+            (Some(_), Some(_)) => {}
+            // A lost one can still say which body the command is for (Move).
+            _ => selection.push(*p),
         }
     }
-    gone
+    (gone, selection)
 }
