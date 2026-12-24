@@ -638,6 +638,11 @@ impl PickEdit {
     pub(super) fn turns_about(&self) -> bool {
         self.slot.key == AXIS.key
     }
+
+    /// Whether what's picked is Offset Face's opposite face.
+    pub(super) fn takes_opposite(&self) -> bool {
+        self.slot.held == Held::Opposite
+    }
 }
 
 /// Starts picking one of a step's settings: the model rolls back to just before the step, its picks lit.

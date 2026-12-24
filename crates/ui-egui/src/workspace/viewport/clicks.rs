@@ -1078,6 +1078,11 @@ impl Workspace {
         sk.regions().iter().find(|r| r.contains(local)).map(|r| r.index)
     }
 
+    /// What a click for Offset Face's Opposite Face hits: the face, also through a sketch on it, else whatever is there.
+    fn opposite_under(&self, c: Pos2) -> Option<Pick> {
+        self.face_under(c).map(|(body, face)| Pick::Face { body, face }).or_else(|| self.pick_at(c).map(|(p, _)| p))
+    }
+
     pub(super) fn click_at(&mut self, c: Pos2, shift: bool) {
         match self.edited_field() {
             Some(TurnField::Turned) => return self.edit_turned_at(c),
@@ -1137,6 +1142,8 @@ impl Workspace {
                     Some(crate::workspace::tools::AxisPick::Topo(p)) => Some(p),
                     _ => None,
                 }
+            } else if ed.takes_opposite() {
+                self.opposite_under(c)
             } else {
                 self.pick_at(c).map(|(p, _)| p)
             };
@@ -1171,7 +1178,7 @@ impl Workspace {
         }
         // Offset Face's Opposite Face being picked: a click takes that face and does nothing else.
         if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
-            let hit = self.pick_at(c).map(|(p, _)| p);
+            let hit = self.opposite_under(c);
             crate::workspace::offset_face::take_opposite(self, hit);
             return;
         }
