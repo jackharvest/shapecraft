@@ -341,7 +341,7 @@ fn under(
         }
     }
     let mut done = match moving[..] {
-        [corner] => k.move_rim(&sharp, corner, linear, offset)?,
+        [corner] if edges.len() == 1 => k.move_rim(&sharp, corner, linear, offset)?,
         _ => k.move_rims(&sharp, &moving, linear, offset)?,
     };
     for (r, corner) in corners.iter_mut().enumerate() {

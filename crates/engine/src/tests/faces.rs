@@ -2259,3 +2259,43 @@ fn more_walls_than_edges_move_together_go_the_old_way() {
     assert!((volume(&mut s) / before - 1.0).abs() < 1e-6, "{} {before}", volume(&mut s));
     assert_eq!(s.selection.len(), 33);
 }
+
+/// The first body's one fillet face.
+fn fillet_face(s: &Session) -> u32 {
+    let shape = &s.doc.bodies[0].shape;
+    let found: Vec<u32> = (0..s.kernel.face_count(shape).unwrap()).filter(|f| s.kernel.blend_of(shape, *f).unwrap().is_some()).collect();
+    let [face] = found[..] else { panic!("one fillet: {found:?}") };
+    face
+}
+
+#[test]
+fn a_tubes_fillet_moves_as_its_corner() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    for by in [-2, 2] {
+        let mut s = filleted_tube();
+        let face = fillet_face(&s);
+        s.execute("move_faces", &json!({"body": 1, "faces": [face], "by": [0, 0, by]})).unwrap();
+        let mut twin = filleted_tube();
+        pick_rim(&mut twin, 50.0, 45.0);
+        twin.execute("move_edge", &json!({"by": [0, 0, by]})).unwrap();
+        assert!((volume(&mut s) - volume(&mut twin)).abs() < 1e-6, "{by}: {} {}", volume(&mut s), volume(&mut twin));
+        assert!((volume(&mut s) - 139723.84).abs() > 1000.0, "{by}: the body changed");
+        assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-6), "{by}: {:?}", blends(&s));
+    }
+}
+
+#[test]
+fn a_fillet_round_a_plates_hole_moves_the_old_way() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = holed_plate();
+    let rim = edges_where(&s, 0, |p| (p[2] - 10.0).abs() < 1e-3 && (p[0].hypot(p[1]) - 20.0).abs() < 1e-2);
+    s.execute("fillet", &json!({"body": 1, "edges": rim, "radius": 2})).unwrap();
+    let face = fillet_face(&s);
+    s.execute("move_faces", &json!({"body": 1, "faces": [face], "by": [0, 0, 1]})).unwrap();
+    assert!((volume(&mut s) / 131422.68138559823 - 1.0).abs() < 1e-6, "{}", volume(&mut s));
+    assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 8);
+}
