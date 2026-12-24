@@ -13,10 +13,12 @@ use crate::{
     SketchPlane, Units,
 };
 
-/// The newest version, which only a project with a point lock (or a history that locks or unlocks points) is saved as.
+/// The newest version, which only a project with an angle to a body's edge (or a history that makes one) is saved as.
 /// Each project gets the lowest version that can hold it, so earlier versions keep opening it, and one they would
 /// misread says it was made by a newer ShapeCraft instead.
-pub const FILE_VERSION: u32 = 8;
+pub const FILE_VERSION: u32 = 9;
+/// Projects with a point lock, or whose history locks or unlocks points.
+const FILE_VERSION_POINT_LOCKS: u32 = 8;
 /// Projects whose history moves an angle, an offset or a radius past its center, or deletes an offset.
 const FILE_VERSION_MOVED: u32 = 7;
 /// Projects with a polygon of more than 64 sides.
@@ -246,10 +248,17 @@ fn version_of(doc: &Document) -> u32 {
         e.command == "unlock"
             || (e.command == "constrain" && e.params["kind"] == "lock" && e.params["elements"].as_array().is_some_and(|a| !a.is_empty()))
     };
-    if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
-        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(locks_points)
+    // An angle to a body's edge, or the step that makes one, which an earlier version refuses.
+    let to_edge = |c: &crate::Constraint| matches!(c, crate::Constraint::Angle { .. }) && c.on_body();
+    let makes_angle = |e: &crate::LogEntry| e.command == "constrain" && e.params["kind"] == "angle" && e.params.get("holds").is_some();
+    if doc.sketches.iter().flat_map(|s| &s.constraints).any(to_edge)
+        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(makes_angle)
     {
         FILE_VERSION
+    } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
+        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(locks_points)
+    {
+        FILE_VERSION_POINT_LOCKS
     } else if doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(newer) {
         FILE_VERSION_MOVED
     } else if doc.sketches.iter().flat_map(|s| &s.entities).any(|e| matches!(e, SketchEntity::Polygon { sides: 65.., .. })) {
@@ -1747,6 +1756,43 @@ mod file_ops_tests {
             2,
             "a curve-only lock from the toolbar sends an empty list"
         );
+    }
+
+    #[test]
+    fn a_project_with_an_angle_to_a_body_edge_needs_version_9() {
+        use crate::{Constraint, Element};
+        let side = |entity| Element::Segment { entity, index: 0 };
+        let shape = crate::EdgeShape::of(&SketchEntity::Line { a: glam::DVec2::ZERO, b: glam::DVec2::X }).unwrap();
+        let edge = Element::BodyEdge { body: ItemId(1), edge: 2, shape, far: false };
+        let mut doc = point_locked_doc();
+        assert_eq!(file_of(&doc).version, 8, "a point lock alone");
+        for (constraint, version) in [
+            (Constraint::Angle { a: edge, b: side(0), value: 30.0, spot: None }, 9),
+            (Constraint::Angle { a: side(1), b: side(0), value: 30.0, spot: None }, 2),
+            (Constraint::PointDistance { a: side(0), b: edge, value: 3.0, spot: None }, 2),
+            (Constraint::Parallel { a: side(0), b: edge }, 2),
+        ] {
+            doc.sketches[0].constraints = vec![constraint.clone()];
+            assert_eq!(file_of(&doc).version, version, "{constraint:?}");
+        }
+        doc.sketches[0].constraints.clear();
+        let step = |params| HistoryStep {
+            entries: vec![crate::LogEntry {
+                command: "constrain".into(),
+                params,
+                selection: Vec::new(),
+                active_sketch: None,
+                refs: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let to_edge = step(serde_json::json!({"kind": "angle", "value": 30, "holds": [side(0), edge]}));
+        doc.history = vec![to_edge.clone()];
+        assert_eq!(file_of(&doc).version, 9);
+        doc.history = vec![step(serde_json::json!({"kind": "angle", "value": 30, "entities": [0, 1]}))];
+        assert_eq!(file_of(&doc).version, 2);
+        doc.future = vec![to_edge];
+        assert_eq!(file_of(&doc).version, 9, "undone");
     }
 
     #[test]
