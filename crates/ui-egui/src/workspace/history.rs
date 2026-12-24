@@ -84,6 +84,8 @@ pub(crate) struct StepLook {
     pub was: Vec<[glam::DVec3; 3]>,
     /// The edges of the solid a step made, drawn over everything like its faces.
     pub outline: Vec<[glam::DVec3; 2]>,
+    /// The plane an Offset Plane step made, as it made it.
+    pub plane: Option<shapecraft_doc::ConstructionPlane>,
 }
 
 pub(in crate::workspace) fn triangles(m: &shapecraft_kernel::Mesh) -> impl Iterator<Item = (usize, [glam::DVec3; 3])> + '_ {
@@ -196,6 +198,9 @@ pub(super) fn plane_made(s: &shapecraft_engine::Session, step: usize) -> Option<
 /// What a step took away, and the faces of its result that lie on that (the ones it made). `None` when it took
 /// nothing away, so the step's whole result is shown.
 pub(crate) fn step_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> {
+    if let Some(plane) = plane_made(s, step) {
+        return Some(StepLook { plane: Some(plane), ..Default::default() });
+    }
     if let Some(look) = pattern_look(s, step).or_else(|| rotate_look(s, step)).or_else(|| mirror_look(s, step)) {
         return Some(look);
     }

@@ -418,6 +418,26 @@ impl Workspace {
         self.card.rotate_before.as_ref().filter(|_| matches!(&self.tool, Tool::RotateAxis(t) if t.editing.is_some()))
     }
 
+    /// The plane of the hovered or open Offset Plane step as that step made it, and the id it is drawn with: its own
+    /// when the model still has it like that, else one apart. None while it's hidden.
+    pub(crate) fn step_plane(&self) -> Option<(shapecraft_doc::ItemId, &shapecraft_doc::ConstructionPlane)> {
+        let made = self.shown_look()?.1.plane.as_ref()?;
+        let now = &self.session.doc;
+        if now.plane(made.id).is_some() && !now.item_shown(made.id) {
+            return None;
+        }
+        let shown = self.preview.as_ref().and_then(|p| p.doc.as_ref()).unwrap_or(now);
+        let (a, near) = (&made.plane, 1e-9);
+        let same = shown.plane(made.id).is_some_and(|p| {
+            let b = &p.plane;
+            a.origin.abs_diff_eq(b.origin, near)
+                && a.x.abs_diff_eq(b.x, near)
+                && a.y.abs_diff_eq(b.y, near)
+                && (p.size - made.size).abs() < near
+        });
+        Some((if same { made.id } else { Self::before_id(made.id) }, made))
+    }
+
     fn doc_as_shown(&self, show_uncut: bool) -> std::borrow::Cow<'_, shapecraft_doc::Document> {
         // The Print workspace shows the bodies posed on the plate (built each frame by print_scene).
         if self.printing
@@ -550,6 +570,15 @@ impl Workspace {
                 std::borrow::Cow::Owned(d)
             }
             _ => base,
+        };
+        // A hovered or open Offset Plane step's plane that later steps moved, scaled or deleted shows as the step made it.
+        let base = match self.step_plane().filter(|(id, p)| show_uncut && *id != p.id) {
+            Some((id, plane)) => {
+                let mut d = base.into_owned();
+                d.planes.push(shapecraft_doc::ConstructionPlane { id, ..plane.clone() });
+                std::borrow::Cow::Owned(d)
+            }
+            None => base,
         };
         if !self.view_opts.decals && base.images.iter().any(|i| i.visible) {
             let mut d = base.into_owned();
