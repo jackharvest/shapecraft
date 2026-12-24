@@ -806,7 +806,6 @@ pub(super) fn move_edges(s: &mut Session, body: ItemId, edges: &[u32], linear: g
 }
 
 /// Whether `e` is the kernel saying the edges aren't of the kind that moves together.
-#[expect(dead_code, reason = "for the callers that try other ways to move the edges")]
 pub(super) fn not_rims(e: &EngineError) -> bool {
     matches!(e, EngineError::Kernel(e) if shapecraft_kernel::is_not_rims(e))
 }
@@ -1165,6 +1164,25 @@ pub(super) fn shift_faces(
             None => (p + by, n),
         })
         .collect();
+    // Round walls (each face a band between closed edges): their edges move, the faces at their ends following.
+    if !copy && let Some(edges) = wall_edges(s, b, faces)? {
+        let (linear, offset) = match turn {
+            Some((axis, angle)) => {
+                let rot = glam::DMat3::from_axis_angle(axis.dir.normalize(), angle);
+                (rot, axis.origin - rot * axis.origin + by)
+            }
+            None => (glam::DMat3::IDENTITY, by),
+        };
+        match move_edges(s, body, &edges, linear, offset) {
+            Ok(_) => {
+                repick_faces(s, body, &marks);
+                return Ok(json!({ "body": body.0 }));
+            }
+            // Not edges that move together (a hole through a plate): the body is as it was, for the ways below.
+            Err(e) if not_rims(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
     // Flat faces on one plane turned about an axis lying in that plane (a face about one of its own edges): the
     // faces tilt onto the turned plane, neighbours following.
     if let Some((axis, angle)) = turn
@@ -1241,6 +1259,31 @@ pub(super) fn shift_faces(
         return Err(EngineError::NotAvailable("moving these faces leaves nothing of the body".into()));
     }
     moved_faces(s, body, &marks, out)
+}
+
+/// The edges of `faces` when each is a round wall: not flat, with edges that all run back to where they start.
+/// `None` when any face is something else, or there are more edges than move together.
+fn wall_edges(s: &Session, b: &shapecraft_doc::Body, faces: &[u32]) -> Result<Option<Vec<u32>>> {
+    let mut edges = Vec::new();
+    for &f in faces {
+        if s.kernel.face_plane(&b.shape, f)?.is_some() {
+            return Ok(None);
+        }
+        let mut any = false;
+        for (e, _) in b.mesh.edge_ids.iter().zip(&b.mesh.edge_faces).filter(|(_, beside)| beside.contains(&f)) {
+            if !is_closed(&b.mesh, *e) {
+                return Ok(None);
+            }
+            any = true;
+            if !edges.contains(e) {
+                edges.push(*e);
+            }
+        }
+        if !any {
+            return Ok(None);
+        }
+    }
+    Ok((!edges.is_empty() && edges.len() <= shapecraft_kernel::MAX_RIMS).then_some(edges))
 }
 
 /// Picked faces seen as a feature: the body without them, what they add to the body and what they cut from it.

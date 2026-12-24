@@ -259,7 +259,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             label: "Move Faces",
             menu: "",
             shortcut: None,
-            help: "Move or turn the selected faces of a body (Move/Rotate with faces picked); the rest of the body follows",
+            help: "Move or turn the selected faces of a body (Move/Rotate with faces picked); the rest of the body follows, and a round wall moves as its edges do",
             params: r#"{"by": [dx,dy,dz]? | "origin": [x,y,z], "axis": [x,y,z], "angle": degrees, "body": id?, "faces": [n]?, "copy": bool?}  (default: the selected faces)"#,
             modifies: true,
             enabled: has_bodies,

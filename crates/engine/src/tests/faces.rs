@@ -2104,3 +2104,158 @@ fn a_turned_fillet_edge_says_why_it_stays() {
         assert!(e.contains("part of the fillet"), "{e}");
     }
 }
+
+/// The round wall of the first body whose round edges are circles of this radius.
+fn wall(s: &Session, radius: f64) -> u32 {
+    let shape = &s.doc.bodies[0].shape;
+    (0..s.kernel.face_count(shape).unwrap())
+        .find(|f| {
+            s.kernel.face_plane(shape, *f).unwrap().is_none()
+                && s.kernel.axis_of(shape, shapecraft_kernel::SubShape::Face(*f)).unwrap().is_some()
+                && s.kernel.face_edges(shape, *f).unwrap().iter().all(|e| match s.kernel.edge_curve(shape, *e).unwrap() {
+                    EdgeCurve::Circle { radius: r, .. } => (r - radius).abs() < 1e-3,
+                    curve => matches!(curve, EdgeCurve::Line { .. }), // where the wall closes on itself
+                })
+        })
+        .unwrap_or_else(|| panic!("no round wall of radius {radius}"))
+}
+
+#[test]
+fn a_tubes_inner_wall_moves_as_its_edges() {
+    let mut s = wide_tube();
+    let inner = wall(&s, 40.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [inner], "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    assert!((z_bounds(&s).1 - 60.0).abs() < 1e-3, "{:?}", z_bounds(&s));
+    let [Pick::Face { body, face }] = s.selection[..] else { panic!("one face stays picked: {:?}", s.selection) };
+    assert!(s.kernel.face_plane(&s.doc.body(body).unwrap().shape, face).unwrap().is_none(), "the wall stays picked");
+}
+
+#[test]
+fn a_tubes_outer_wall_moves_as_its_edges() {
+    let mut s = wide_tube();
+    let outer = wall(&s, 50.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [outer], "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    let (low, high) = z_bounds(&s);
+    assert!(low.abs() < 1e-3 && (high - 60.0).abs() < 1e-3, "{low} {high}");
+}
+
+#[test]
+fn both_walls_of_a_tube_move_it() {
+    let mut s = wide_tube();
+    let walls = [wall(&s, 40.0), wall(&s, 50.0)];
+    s.execute("move_faces", &json!({"body": 1, "faces": walls, "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    let (low, high) = z_bounds(&s);
+    assert!((low - 10.0).abs() < 1e-3 && (high - 60.0).abs() < 1e-3, "{low} {high}");
+}
+
+#[test]
+fn a_tubes_wall_turns_as_its_edges() {
+    for axis in [[1, 0, 0], [1, 1, 0]] {
+        let turn = json!({"origin": [0, 0, 25], "axis": axis, "angle": 5});
+        let mut s = wide_tube();
+        let mut faces = turn.clone();
+        faces["body"] = json!(1);
+        faces["faces"] = json!([wall(&s, 40.0)]);
+        s.execute("move_faces", &faces).unwrap_or_else(|e| panic!("{axis:?}: {e}"));
+        let mut twin = wide_tube();
+        pick_rims(&mut twin, &[(50.0, 40.0), (0.0, 40.0)]);
+        twin.execute("move_edge", &turn).unwrap_or_else(|e| panic!("{axis:?}: {e}"));
+        assert!((volume(&mut s) - volume(&mut twin)).abs() < 1e-6, "{axis:?}: {} {}", volume(&mut s), volume(&mut twin));
+    }
+}
+
+#[test]
+fn a_solid_cylinders_wall_moves_it() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    let side = wall(&s, 50.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [side], "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), 125000.0 * std::f64::consts::PI), "{}", volume(&mut s));
+    let (low, high) = z_bounds(&s);
+    assert!((low - 10.0).abs() < 1e-3 && (high - 60.0).abs() < 1e-3, "{low} {high}");
+}
+
+#[test]
+fn a_stepped_shafts_wall_slopes_the_shoulder() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 50], "diameter": 60, "height": 30, "result": "union"})).unwrap();
+    assert_eq!(s.doc.bodies.len(), 1);
+    let neck = wall(&s, 30.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [neck], "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), 505000.0 / 3.0 * std::f64::consts::PI), "{}", volume(&mut s));
+    assert!((z_bounds(&s).1 - 90.0).abs() < 1e-3, "{:?}", z_bounds(&s));
+}
+
+/// A plate 120 by 120, 10 thick, with a hole 40 across through its middle.
+fn holed_plate() -> Session {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 120, "width": 120, "height": 10})).unwrap();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 40, "height": 10, "result": "subtract", "from": [1]}))
+        .unwrap();
+    s
+}
+
+#[test]
+fn a_hole_through_a_plate_moves_as_before() {
+    let mut s = holed_plate();
+    let before = volume(&mut s);
+    let hole = wall(&s, 20.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [hole], "by": [10, 0, 0]})).unwrap();
+    assert!((volume(&mut s) / before - 1.0).abs() < 1e-6, "{} {before}", volume(&mut s));
+    let shape = &s.doc.bodies[0].shape;
+    let moved = (0..s.kernel.edge_count(shape).unwrap()).any(|e| {
+        matches!(s.kernel.edge_curve(shape, e).unwrap(), EdgeCurve::Circle { center, radius, .. }
+            if (radius - 20.0).abs() < 1e-3 && (center.x - 10.0).abs() < 1e-3 && center.y.abs() < 1e-3)
+    });
+    assert!(moved, "the hole is 10 along x");
+}
+
+#[test]
+fn a_copied_wall_goes_the_old_way() {
+    let mut s = wide_tube();
+    let inner = wall(&s, 40.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [inner], "by": [0, 0, 10], "copy": true})).unwrap();
+    assert!((volume(&mut s) / 141371.66941154076 - 1.0).abs() < 1e-6, "{}", volume(&mut s));
+    assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 4);
+}
+
+#[test]
+fn a_wall_with_a_fillet_across_a_face_beside_it_goes_the_old_way() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    // A second, smaller hole with its top edge rounded: a fillet at the far side of the plate's top.
+    let mut s = holed_plate();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [40, 0, 0], "diameter": 10, "height": 10, "result": "subtract", "from": [1]}))
+        .unwrap();
+    let small = edges_where(&s, 0, |p| (p[2] - 10.0).abs() < 1e-3 && ((p[0] - 40.0).hypot(p[1]) - 5.0).abs() < 1e-2);
+    s.execute("fillet", &json!({"body": 1, "edges": small, "radius": 1})).unwrap();
+    assert_eq!(blends(&s).len(), 1);
+    let hole = wall(&s, 20.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [hole], "by": [-10, 0, 0]})).unwrap();
+    assert!((volume(&mut s) / 130641.18812115476 - 1.0).abs() < 1e-6, "{}", volume(&mut s));
+    assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 9);
+    assert_eq!(blends(&s).len(), 1);
+}
+
+#[test]
+fn more_walls_than_edges_move_together_go_the_old_way() {
+    // 33 holes through a strip: 66 edges.
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 340, "width": 20, "height": 5})).unwrap();
+    for i in 0..33 {
+        let hole = json!({"kind": "cylinder", "at": [10 * i - 160, 0, 0], "diameter": 4, "height": 5, "result": "subtract", "from": [1]});
+        s.execute("primitive", &hole).unwrap();
+    }
+    let before = volume(&mut s);
+    let shape = &s.doc.bodies[0].shape;
+    let walls: Vec<u32> = (0..s.kernel.face_count(shape).unwrap()).filter(|f| s.kernel.face_plane(shape, *f).unwrap().is_none()).collect();
+    assert_eq!(walls.len(), 33);
+    s.execute("move_faces", &json!({"body": 1, "faces": walls, "by": [0, 3, 0]})).unwrap();
+    assert!((volume(&mut s) / before - 1.0).abs() < 1e-6, "{} {before}", volume(&mut s));
+    assert_eq!(s.selection.len(), 33);
+}
