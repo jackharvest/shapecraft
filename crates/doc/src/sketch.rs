@@ -666,6 +666,29 @@ impl Sketch {
             .retain(|el| ok(el) && (matches!(el, crate::Element::Center { .. }) || crate::rectangle_loop(es, el.entity()).is_some()));
     }
 
+    /// Gives spline `entity` other points. What was tied to its point `i` goes on with point `to(i)`, or lets go where
+    /// there is none; so do the points of its copies in a linked pattern, which are remade from it.
+    pub fn set_spline_points(&mut self, entity: u32, points: Vec<DVec2>, to: impl Fn(u32) -> Option<u32>) {
+        use crate::Element;
+        match self.entities.get_mut(entity as usize) {
+            Some(SketchEntity::Spline { points: slot } | SketchEntity::ControlSpline { poles: slot }) => *slot = points,
+            _ => return,
+        }
+        let mut ours = vec![entity];
+        for p in &self.patterns {
+            let n = p.source.len().max(1);
+            ours.extend(p.copies.iter().enumerate().filter(|(k, _)| p.source.get(k % n) == Some(&entity)).flat_map(|(_, c)| c));
+        }
+        let follow = |e: Element| match e {
+            Element::Point { entity, index } if ours.contains(&entity) => to(index).map(|index| Element::Point { entity, index }),
+            _ => Some(e),
+        };
+        self.constraints = std::mem::take(&mut self.constraints)
+            .into_iter()
+            .filter_map(|c| c.with_elements(&c.elements().into_iter().map(follow).collect::<Option<Vec<_>>>()?))
+            .collect();
+    }
+
     pub fn regions(&self) -> &[Region] {
         &self.regions
     }

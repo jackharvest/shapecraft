@@ -10,6 +10,7 @@ pub(crate) mod file;
 pub(crate) mod model;
 mod print;
 mod sketch;
+mod spline_points;
 mod visual;
 
 pub use sketch::{body_edge_entities, face_offset, offset_body_edges, offset_entities};

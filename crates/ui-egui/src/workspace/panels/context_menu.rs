@@ -297,6 +297,10 @@ pub(super) fn context_menu(ws: &mut Workspace, ui: &mut Ui, at: Pos2, under: Opt
                 ("Send Selection to Slicer", false),
             ]);
         }
+        // Over a spline of the open sketch, picked or not: another point for it, first in the menu as observed.
+        if ws.open_spline(under).is_some() {
+            rows.insert(0, ("New Spline Point", false));
+        }
         // In an open sketch, over one of its curves: Find Open Ends.
         if ws.session.active_sketch.is_some() && under.and_then(|p| p.sketch()) == ws.session.active_sketch {
             rows.push(("Find Open Ends", false));
@@ -468,6 +472,11 @@ pub(super) fn context_menu(ws: &mut Workspace, ui: &mut Ui, at: Pos2, under: Opt
             }
         }
         "Search Commands" => ws.ui_action(UiAction::Search),
+        "New Spline Point" => {
+            if let Some(spline) = ws.open_spline(under) {
+                ws.new_spline_point(spline, at);
+            }
+        }
         "Find Open Ends" => ws.find_open_ends(),
         label if label.starts_with("Opacity ") => {
             if let Some(Pick::Image { image }) = under {

@@ -269,7 +269,7 @@ impl Router {
                 if device == Device::Pen {
                     // Held still and let go: the right-click's menu, for a pen without a button.
                     let still = self.pen_held.is_some_and(|at| at.distance(pos) < PEN_SLOP);
-                    if still && kind == Kind::Up && button == PointerButton::Primary && super::pen_hold_menu() && !super::wheel_open() {
+                    if still && kind == Kind::Up && button == PointerButton::Primary && super::pen_hold_menu() && !super::hold_used() {
                         let (down, up) =
                             (self.button(pos, PointerButton::Secondary, true), self.button(pos, PointerButton::Secondary, false));
                         super::set_menu_hold(true);

@@ -49,6 +49,7 @@ fn searchable(id: &str) -> bool {
         "restore_merged",
         "select_text",
         "break_curve",
+        "add_spline_point",
         "change_sketch_plane",
         "duplicate_sketch",
         "move_to_folder",

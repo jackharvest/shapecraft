@@ -4489,6 +4489,11 @@ msgstr ""
 msgid "New Report…"
 msgstr ""
 
+#: crates/engine/src/cmd/sketch.rs
+#: crates/ui-egui/src/workspace/panels/context_menu.rs
+msgid "New Spline Point"
+msgstr ""
+
 #: crates/ui-egui/src/workspace/panels/variables.rs
 msgid "New Variable"
 msgstr ""

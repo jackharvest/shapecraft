@@ -64,6 +64,17 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             run: break_curve,
         },
         CommandSpec {
+            id: "add_spline_point",
+            label: "New Spline Point",
+            menu: "",
+            shortcut: None,
+            help: "Add a point to a spline, on the curve where it's nearest to the spot given (a control-point spline keeps its shape and gets one more control point)",
+            params: r#"{"entity": n, "at": [u,v], "sketch": id?}  (delete one by selecting it and running delete)"#,
+            modifies: true,
+            enabled: in_sketch,
+            run: super::spline_points::add,
+        },
+        CommandSpec {
             id: "exit_sketching",
             label: "Exit Sketching",
             menu: "",
@@ -1651,7 +1662,7 @@ fn place_offset(s: &mut Session, id: ItemId, (source, copy): (Element, Element),
     Ok(json!({ "constraint": index }))
 }
 
-fn target_sketch(s: &Session, p: &Params) -> Result<ItemId> {
+pub(super) fn target_sketch(s: &Session, p: &Params) -> Result<ItemId> {
     p.opt_id("sketch").or(s.active_sketch).ok_or_else(|| EngineError::NotAvailable("start a sketch first".into()))
 }
 

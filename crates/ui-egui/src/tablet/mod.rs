@@ -39,8 +39,8 @@ thread_local! {
     static PEN_SEEN: Cell<bool> = const { Cell::new(false) };
     /// The pen was just lifted after a hold that opens the right-click menu.
     static MENU_HOLD: Cell<bool> = const { Cell::new(false) };
-    /// The wheel of actions is open around the pen's tip.
-    static WHEEL_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// The pen's hold did something of its own: the wheel of actions is open around its tip, or a spline got a point.
+    static HOLD_USED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether a pen (Apple Pencil, a stylus) has been used here yet.
@@ -76,13 +76,13 @@ pub(crate) fn menu_hold() -> bool {
     MENU_HOLD.with(Cell::get)
 }
 
-pub(crate) fn set_wheel_open(on: bool) {
-    WHEEL_OPEN.with(|c| c.set(on));
+pub(crate) fn set_hold_used(on: bool) {
+    HOLD_USED.with(|c| c.set(on));
 }
 
-/// A pen let go after a hold leaves the wheel open: no right-click follows.
-fn wheel_open() -> bool {
-    WHEEL_OPEN.with(Cell::get)
+/// A pen let go after such a hold: no right-click follows.
+fn hold_used() -> bool {
+    HOLD_USED.with(Cell::get)
 }
 
 static TOUCH_SCREEN: AtomicBool = AtomicBool::new(false);

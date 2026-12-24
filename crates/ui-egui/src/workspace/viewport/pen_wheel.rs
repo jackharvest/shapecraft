@@ -195,20 +195,40 @@ impl Workspace {
             self.wheel_spent = false;
         }
         if self.wheel.is_none()
-            && let Some(tip) = self.wheel_tip(ui, &resp)
+            && !self.hold_done
+            && let Some(tip) = self.pen_rests(ui, &resp)
         {
-            self.wheel = Some(self.new_wheel(tip));
+            if let Some(spline) = self.held_spline(tip) {
+                self.hold_done = true;
+                self.new_spline_point(spline, tip);
+            } else if self.settings.pen_wheel {
+                self.wheel = Some(self.new_wheel(tip));
+            }
         }
+        let done = self.hold_done;
+        // The rest of a press that put a point on a spline does nothing, up to and with the pen's lift.
+        self.hold_done &= ui.input(|i| i.pointer.primary_down());
         let resp = match self.wheel.take() {
             Some(w) => self.wheel_step(ui, w, resp),
+            None if done => nothing(ui),
             None => resp,
         };
-        crate::tablet::set_wheel_open(self.wheel.is_some());
+        crate::tablet::set_hold_used(self.wheel.is_some() || self.hold_done);
         resp
     }
 
+    /// The picked spline that the pen, held still at `tip` with no tool on, puts a new point on (as in the reference:
+    /// tap the curve, then hold the pen on it).
+    fn held_spline(&self, tip: Pos2) -> Option<u32> {
+        if !matches!(self.tool, Tool::Idle) || self.measuring {
+            return None;
+        }
+        let under = self.pick_at(tip).map(|(p, _)| p).filter(|p| self.session.selection.contains(p));
+        self.open_spline(under)
+    }
+
     fn wheel_step(&mut self, ui: &Ui, mut w: Wheel, mut resp: Response) -> Response {
-        let covered = ui.interact(Rect::NOTHING, ui.scope_id().with("viewport-wheel"), Sense::hover());
+        let covered = nothing(ui);
         let (at, pressed, released, down) = ui.input(|i| {
             let p = &i.pointer;
             (p.latest_pos(), p.any_pressed(), p.primary_released(), p.any_down())
@@ -302,11 +322,10 @@ impl Workspace {
         }
     }
 
-    /// Where the wheel opens now: the pen's tip, held still on the view and on nothing it could pull there.
-    fn wheel_tip(&self, ui: &Ui, resp: &Response) -> Option<Pos2> {
+    /// The pen's tip, held still on the view and on nothing it could pull there.
+    fn pen_rests(&self, ui: &Ui, resp: &Response) -> Option<Pos2> {
         let tip = self.pen_held?;
-        let free = self.settings.pen_wheel
-            && self.pen_input
+        let free = self.pen_input
             && !self.wheel_spent
             && !self.pen_nav_press
             && resp.is_pointer_button_down_on()
@@ -548,6 +567,11 @@ impl Workspace {
     }
 }
 
+/// A response that does nothing, for the view while the pen's press is something else's.
+fn nothing(ui: &Ui) -> Response {
+    ui.interact(Rect::NOTHING, ui.scope_id().with("viewport-wheel"), Sense::hover())
+}
+
 /// An action's name in the wheel: centered, on two lines at most.
 fn name(text: &str, font: FontId, color: Color32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::simple(text.to_string(), font, color, 60.0);
@@ -704,6 +728,124 @@ mod tests {
         assert!(ws.context_menu.is_some_and(|(p, ..)| p == at) && ws.wheel.is_none());
     }
 
+    /// How many points the open sketch's first curve has.
+    fn points(ws: &Workspace) -> usize {
+        use shapecraft_doc::SketchEntity as E;
+        match &ws.session.active_sketch().unwrap().entities[0] {
+            E::Spline { points } | E::ControlSpline { poles: points } => points.len(),
+            e => panic!("{e:?}"),
+        }
+    }
+
+    /// A spot on the spline, on its way up (`left`) or down, a little above its middle: in the middle of its reach.
+    fn on_spline(ws: &Workspace, left: bool) -> Pos2 {
+        let (from, to) = if left { (-20.0, 3.0) } else { (3.0, 25.0) };
+        let on = |p: &Pos2| ws.open_spline(ws.pick_at(*p).map(|(p, _)| p)).is_some();
+        let across = (0..=400).map(|k| screen(ws, DVec2::new(from + (to - from) * f64::from(k) / 400.0, 1.0)));
+        let run: Vec<Pos2> = across.skip_while(|p| !on(p)).take_while(on).collect();
+        run[run.len() / 2]
+    }
+    /// An open sketch with a spline seen from above, and a spot on it between two of its points.
+    fn a_spline(control: bool) -> (Workspace, egui::Context, Pos2) {
+        let shape = json!(["spline", {"points": [[-20, -15], [-5, 15], [12, 15], [25, -15]], "control": control}]);
+        let (mut ws, ctx) = sketch_with(&[shape]);
+        ws.settings.animate_camera = false;
+        ws.tool = Tool::Idle;
+        ws.zoom_to_fit();
+        for _ in 0..5 {
+            frame(&ctx, &mut ws, Vec::new());
+        }
+        let at = on_spline(&ws, true);
+        (ws, ctx, at)
+    }
+
+    #[test]
+    fn holding_the_pen_on_a_picked_spline_adds_a_point() {
+        let (mut ws, ctx, at) = a_spline(false);
+        let mut pen = Pen::new(&ctx);
+        // Not picked, the curve is like anything else: the wheel opens.
+        pen.hold(&mut ws, at);
+        assert!(ws.wheel.is_some() && points(&ws) == 4);
+        ws.wheel = None;
+        pen.lift(&mut ws, at);
+        ws.session.selection.clear();
+        // A tap picks it, and then holding the pen on it adds a point, even with the wheel off.
+        for (on, n) in [(true, 5), (false, 6)] {
+            ws.settings.pen_wheel = on;
+            ws.escape();
+            let at = if on { at } else { on_spline(&ws, false) };
+            pen.frame(&mut ws, Some((PointerPhase::Hover, at)));
+            pen.frame(&mut ws, Some((PointerPhase::Down, at)));
+            pen.lift(&mut ws, at);
+            assert!(matches!(ws.session.selection[..], [Pick::SketchEntity { entity: 0, .. }]), "{:?}", ws.session.selection);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            pen.hold(&mut ws, at);
+            assert_eq!(points(&ws), n);
+            assert!(ws.wheel.is_none());
+            let picked = ws.session.selection.clone();
+            assert!(matches!(picked[..], [Pick::SketchPoint { entity: 0, .. }]), "{picked:?}");
+            // As in the reference, the rest of the press does nothing: no drag, no menu, no other pick.
+            let before = ws.session.active_sketch().unwrap().entities.clone();
+            let to = at + vec2(-60.0, -40.0);
+            pen.slide(&mut ws, at, to);
+            pen.lift(&mut ws, to);
+            assert_eq!(ws.session.active_sketch().unwrap().entities, before);
+            assert_eq!(ws.session.selection, picked);
+            assert!(ws.context_menu.is_none() && ws.wheel.is_none() && ws.area.is_none());
+        }
+        // The Delete key takes the point away again, and then the pen boxes as before.
+        let delete = Event::Key { key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(&ctx, &mut ws, vec![delete]);
+        assert_eq!(points(&ws), 5);
+        assert!(ws.session.selection.is_empty());
+        let (from, to) = (pos2(700.0, 750.0), pos2(850.0, 820.0));
+        pen.frame(&mut ws, Some((PointerPhase::Hover, from)));
+        pen.frame(&mut ws, Some((PointerPhase::Down, from)));
+        pen.slide(&mut ws, from, to);
+        assert!(ws.area.is_some());
+        pen.lift(&mut ws, to);
+    }
+
+    #[test]
+    fn a_held_control_spline_gets_a_point_and_nothing_is_picked() {
+        let (mut ws, ctx, at) = a_spline(true);
+        let mut pen = Pen::new(&ctx);
+        pen.frame(&mut ws, Some((PointerPhase::Hover, at)));
+        pen.frame(&mut ws, Some((PointerPhase::Down, at)));
+        pen.lift(&mut ws, at);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        pen.hold(&mut ws, at);
+        assert_eq!(points(&ws), 5, "one point for one hold");
+        pen.lift(&mut ws, at);
+        assert_eq!(points(&ws), 5);
+        assert!(ws.session.selection.is_empty() && ws.context_menu.is_none() && ws.wheel.is_none(), "{:?}", ws.session.selection);
+    }
+
+    #[test]
+    fn the_right_click_menu_over_a_spline_adds_a_point() {
+        use super::super::in_app::painted;
+        let (mut ws, ctx, at) = a_spline(false);
+        let right = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+        frame(&ctx, &mut ws, vec![Event::PointerMoved(at)]);
+        frame(&ctx, &mut ws, vec![right(true)]);
+        frame(&ctx, &mut ws, vec![right(false)]);
+        frame(&ctx, &mut ws, Vec::new());
+        assert!(ws.context_menu.is_some());
+        let row = painted(&ctx, &mut ws).into_iter().find(|(t, ..)| t == "NewSplinePoint").unwrap().1;
+        tap(&ctx, &mut ws, row);
+        assert_eq!(points(&ws), 5);
+        assert!(matches!(ws.session.selection[..], [Pick::SketchPoint { entity: 0, .. }]), "{:?}", ws.session.selection);
+        // Over a line there is no such row.
+        ws.session.execute("line", &json!({"a": [-20, -15], "b": [25, -15]})).unwrap();
+        ws.session.selection.clear();
+        frame(&ctx, &mut ws, Vec::new());
+        let at = screen(&ws, DVec2::new(3.0, -15.0));
+        let under = ws.pick_at(at).map(|(p, _)| p);
+        assert!(matches!(under, Some(Pick::SketchEntity { entity: 1, .. })), "{under:?}");
+        ws.context_menu = Some((at, under, ws.now));
+        let rows = painted(&ctx, &mut ws);
+        assert!(rows.iter().any(|(t, ..)| t == "FindOpenEnds") && !rows.iter().any(|(t, ..)| t == "NewSplinePoint"));
+    }
     #[test]
     fn a_tap_off_the_wheel_only_closes_it_and_so_does_escape() {
         let (mut ws, ctx) = sketch_with(&[]);

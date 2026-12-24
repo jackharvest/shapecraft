@@ -361,6 +361,21 @@ impl Workspace {
         Some(plane.to_local(self.sketch_cursor_raw(p)?))
     }
 
+    /// The open sketch's spline that `pick` is.
+    pub(in crate::workspace) fn open_spline(&self, pick: Option<Pick>) -> Option<u32> {
+        let Some(Pick::SketchEntity { sketch, entity }) = pick else { return None };
+        let sk = self.session.active_sketch().filter(|sk| sk.id == sketch)?;
+        let spline = matches!(sk.entities.get(entity as usize), Some(SketchEntity::Spline { .. } | SketchEntity::ControlSpline { .. }));
+        spline.then_some(entity)
+    }
+
+    /// New Spline Point: gives the open sketch's spline `entity` a point where it's nearest to `p` on the screen.
+    pub(in crate::workspace) fn new_spline_point(&mut self, entity: u32, p: Pos2) {
+        if let Some(at) = self.on_sketch(p) {
+            let _ = self.run("add_spline_point", json!({ "entity": entity, "at": [at.x, at.y] }));
+        }
+    }
+
     /// Whether a press at `p` would drag a point or a rectangle's corner.
     pub(super) fn grabs_point(&self, p: Pos2) -> bool {
         self.grab_curve(p).is_some_and(|d| matches!(d.grab, Grab::Point | Grab::Corner(..)))
