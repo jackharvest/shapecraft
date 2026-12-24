@@ -1270,7 +1270,9 @@ fn wall_edges(s: &Session, b: &shapecraft_doc::Body, faces: &[u32]) -> Result<Op
             return Ok(None);
         }
         let mut any = false;
-        for (e, _) in b.mesh.edge_ids.iter().zip(&b.mesh.edge_faces).filter(|(_, beside)| beside.contains(&f)) {
+        // The line where a wall closes on itself has the wall on both sides: it is no edge of the wall's.
+        let ends = |beside: &[u32; 2]| beside.contains(&f) && beside[0] != beside[1];
+        for (e, _) in b.mesh.edge_ids.iter().zip(&b.mesh.edge_faces).filter(|(_, beside)| ends(beside)) {
             if !is_closed(&b.mesh, *e) {
                 return Ok(None);
             }
