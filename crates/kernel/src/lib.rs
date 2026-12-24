@@ -716,8 +716,9 @@ pub trait Kernel: Send + Sync {
     /// Edges of any other kind (an open edge, a flat face with other edges, a curved face) are refused with
     /// [`NOT_RIMS`] ([`is_not_rims`]) and nothing falls back to [`Kernel::map_edge`]. A move that can't be made is
     /// refused with another message: a wall left with no height, a flat end that lands past its wall's other end or
-    /// faces the other way, circles whose starts can't agree. So are an empty list, more than [`MAX_RIMS`] edges, an
-    /// edge named twice and numbers that aren't finite.
+    /// faces the other way, circles whose starts can't agree where the face between them needs a seam (it is neither
+    /// flat, a cylinder nor a cone). So are an empty list, more than [`MAX_RIMS`] edges, an edge named twice and
+    /// numbers that aren't finite.
     fn move_rims(&self, shape: &Shape, edges: &[u32], linear: glam::DMat3, offset: DVec3) -> Result<Shape> {
         let _ = (shape, edges, linear, offset);
         Err(KernelError::InvalidInput(NOT_RIMS.into()))

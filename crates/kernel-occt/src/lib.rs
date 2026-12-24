@@ -11,8 +11,8 @@ use std::path::Path;
 use std::ptr;
 
 use shapecraft_kernel::{
-    Aabb, Axis, BoolOp, DVec3, Distance, EdgeCurve, FacePlane, Kernel, KernelError, MassProps, Mesh, PartInfo, Place, PlanarCurve,
-    PlaneFrame, Result, Shape, ShapeData, SubShape, SweepOptions, ViewFrame, ViewLine,
+    Aabb, Axis, BoolOp, DVec3, Distance, EdgeCurve, FacePlane, Kernel, KernelError, MAX_RIMS, MassProps, Mesh, PartInfo, Place,
+    PlanarCurve, PlaneFrame, Result, Shape, ShapeData, SubShape, SweepOptions, ViewFrame, ViewLine,
 };
 
 struct OcctShape(*mut ffi::SkShape);
@@ -777,6 +777,23 @@ impl Kernel for OcctKernel {
         let s = raw(shape)?;
         // SAFETY: `m` holds the 12 values the shim reads.
         shape_out("move edge", |out| unsafe { ffi::sk_move_rim(s, edge, m.as_ptr(), out) })
+    }
+
+    fn move_rims(&self, shape: &Shape, edges: &[u32], linear: shapecraft_kernel::DMat3, offset: DVec3) -> Result<Shape> {
+        finite("move edge", &linear.to_cols_array())?;
+        finite("move edge", &offset.to_array())?;
+        if edges.is_empty() || edges.len() > MAX_RIMS {
+            return Err(KernelError::InvalidInput(format!("move edge takes 1 to {MAX_RIMS} edges")));
+        }
+        if edges.iter().enumerate().any(|(i, e)| edges[..i].contains(e)) {
+            return Err(KernelError::InvalidInput("move edge takes each edge once".into()));
+        }
+        // Row by row, as the shim takes it.
+        let r = linear.transpose().to_cols_array();
+        let m = [r[0], r[1], r[2], offset.x, r[3], r[4], r[5], offset.y, r[6], r[7], r[8], offset.z];
+        let s = raw(shape)?;
+        // SAFETY: the shim reads `edges.len()` edges and the 12 values of `m`; both outlive the call.
+        shape_out("move edge", |out| unsafe { ffi::sk_move_rims(s, edges.as_ptr(), edges.len(), m.as_ptr(), out) })
     }
 
     fn map_face(&self, shape: &Shape, face: u32, linear: shapecraft_kernel::DMat3, offset: DVec3) -> Result<Shape> {
