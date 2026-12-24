@@ -8,7 +8,7 @@ use glam::{DVec2, DVec3};
 use shapecraft_doc::{Document, Pick, SketchEntity};
 use shapecraft_render::{Overlay, Rgba, SceneColors};
 
-use super::picking::SPLIT_PICKED;
+use super::picking::{OFFSET_PICKED, SPLIT_PICKED};
 use super::snap::{ellipse_minor, slot_end, slot_ends, slot_radius};
 use crate::workspace::Workspace;
 use crate::workspace::history::{all_edges, triangles};
@@ -22,6 +22,8 @@ const UNDO_FLASH_COLOR: Rgba = Rgba(0x9c, 0xc4, 0xff, 255);
 const STEP_TINT: Rgba = Rgba(12, 60, 0, 70);
 /// The plane of a hovered or open Offset Plane step.
 pub(super) const STEP_PLANE_TINT: Rgba = Rgba(107, 133, 91, 110);
+/// The same while what it is measured from is edited.
+pub(super) const EDITED_PLANE_TINT: Rgba = Rgba(50, 80, 30, 66);
 /// The copies a hovered circular pattern step joined onto other bodies.
 const STEP_FAINT: Rgba = Rgba(12, 60, 0, 20);
 /// How see-through the bodies a hovered Intersect pattern worked on show, as they were before it.
@@ -163,6 +165,10 @@ impl Workspace {
             if let Some(p) = self.hover {
                 out.extend(pick_overlays(&before.doc, p, ALIGN_TINT.with_alpha(BEFORE_HOVER_ALPHA)));
             }
+        }
+        // What an opened Offset Plane step's plane is measured from, while that is edited (a plane is lit in the scene).
+        if let Some((before, p)) = self.edited_start() {
+            out.extend(pick_overlays(&before.doc, p, OFFSET_PICKED));
         }
         // 3D Mirror's plane purple. Once its result shows, the picked faces blue on the model from before it, fainter
         // without Keep Original, as the bodies then are (boolean_ghosts). Its bodies are picked in the scene.
@@ -932,6 +938,14 @@ impl Workspace {
         out
     }
 
+    /// What an opened Offset Plane step's plane is measured from, in the model from before the step, while that is edited
+    /// and its arrow isn't held.
+    fn edited_start(&self) -> Option<(&shapecraft_engine::Session, Pick)> {
+        let Tool::OffsetPlane(t) = &self.tool else { return None };
+        let before = self.edited_before().filter(|_| t.editing && t.dragging.is_none())?;
+        Some((before, crate::workspace::step_picks::entry(&t.from).first().copied()?))
+    }
+
     /// Bodies a boolean shows see-through (observed 383–384): Subtract's target blue, what it cuts away cyan; a
     /// Union's or Intersect's bodies cyan once there are two.
     /// Split Body applied, before Done: the pieces grey-teal, the cuts showing as edges (s12-018).
@@ -959,6 +973,10 @@ impl Workspace {
             }
         }
         tints.extend(self.step_plane().map(|(id, _)| (id, STEP_PLANE_TINT)));
+        tints.extend(self.edited_plane().map(|p| (p.id, EDITED_PLANE_TINT)));
+        if let Some((_, Pick::Plane { plane })) = self.edited_start() {
+            tints.push((plane, OFFSET_PICKED));
+        }
         tints
     }
 

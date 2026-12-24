@@ -603,7 +603,7 @@ impl Workspace {
     /// camera staying put, with the curve's chain or the region's outline selected. Elsewhere nothing happens.
     pub(super) fn double_click(&mut self, c: Pos2) -> bool {
         // A step's picks being picked again: its first click was the pick.
-        if self.pick_edit.is_some() {
+        if self.pick_edit.is_some() || matches!(&self.tool, Tool::OffsetPlane(t) if t.editing) {
             return true;
         }
         // An opened Rotate Around Axis step's To Rotate being edited: the second click takes the whole body.
@@ -739,14 +739,42 @@ impl Workspace {
         }
     }
 
+    /// How big a new plane from an origin square is drawn: a little bigger than the square.
+    fn size_on_square(&self) -> f64 {
+        (self.origin_tile_side() * 1.3).clamp(1.0, 1e6)
+    }
+
+    /// A click while an opened Offset Plane step's Plane is edited: an origin square, or a flat face, plane or sketch as
+    /// it was before the step, is what the plane is measured from now. A number still being typed counts first.
+    fn edit_plane_at(&mut self, c: Pos2) {
+        if self.numeric.is_some() {
+            if !self.typed_ok() {
+                return;
+            }
+            self.commit_tool();
+        }
+        let picked = match self.tile_under(c) {
+            Some(square) => OffsetPlaneTool::from_square(square, self.size_on_square()),
+            None => self.pick_at(c).zip(self.edited_before()).and_then(|((p, _), before)| {
+                let mut s = before.fork();
+                s.selection = vec![p];
+                OffsetPlaneTool::from_selection(&s)
+            }),
+        };
+        let (Some(new), Tool::OffsetPlane(t)) = (picked, &self.tool) else { return };
+        let pick = |t: &OffsetPlaneTool| crate::workspace::step_picks::entry(&t.from).first().copied();
+        if new.from != t.from && (pick(&new).is_none() || pick(&new) != pick(t)) {
+            crate::workspace::step_card::plane_repick(self, new.from, new.size);
+        }
+    }
+
     /// Offset Plane from an origin square: at distance 0, the new plane a little bigger than the square. The one it
     /// already runs from stays as it is.
     fn start_offset_from_square(&mut self, square: usize) {
         if matches!(&self.tool, Tool::OffsetPlane(t) if t.square() == Some(square)) {
             return;
         }
-        let size = (self.origin_tile_side() * 1.3).clamp(1.0, 1e6);
-        if let Some(t) = OffsetPlaneTool::from_square(square, size) {
+        if let Some(t) = OffsetPlaneTool::from_square(square, self.size_on_square()) {
             self.session.selection.clear();
             self.numeric = None;
             self.remember("offset_plane");
@@ -1084,6 +1112,9 @@ impl Workspace {
     }
 
     pub(super) fn click_at(&mut self, c: Pos2, shift: bool) {
+        if matches!(&self.tool, Tool::OffsetPlane(t) if t.editing) {
+            return self.edit_plane_at(c);
+        }
         match self.edited_field() {
             Some(TurnField::Turned) => return self.edit_turned_at(c),
             Some(TurnField::Axis) => return self.edit_axis_at(c),
@@ -5424,10 +5455,12 @@ mod open_step_click_tests {
     use shapecraft_doc::Pick;
 
     use super::super::in_app::{frame, pass};
-    use super::super::scene::{ALIGN_TINT, STEP_PLANE_TINT};
+    use super::super::picking::OFFSET_PICKED;
+    use super::super::scene::{ALIGN_TINT, EDITED_PLANE_TINT, STEP_PLANE_TINT};
     use crate::workspace::Workspace;
-    use crate::workspace::step_card::{rotate_edit, rotate_edit_end, rotate_step_drop};
-    use crate::workspace::tools::{ExtrudeTool, Tool, TurnField};
+    use crate::workspace::step_card::{plane_edit, rotate_edit, rotate_edit_end, rotate_step_drop};
+    use crate::workspace::tools::{ExtrudeTool, OffsetPlaneTool, Tool, TurnField};
+    use shapecraft_render::Overlay;
 
     /// Box A (0..20 square, 10 high) and box B (40..60 square, 10 high), each its own body; A's Extrude step opened.
     fn opened() -> (Workspace, usize) {
@@ -5690,6 +5723,352 @@ mod open_step_click_tests {
             // It's only drawn: clicks don't find it.
             assert_eq!(ws.pick_doc().planes.len(), left);
         }
+    }
+
+    /// Boxes A and B of [`opened`], a sketched square and a plane beside them, then the step in question: a plane `h / 2`
+    /// over A's top. After it, a plane 5 mm from that one, a box C and whatever `more` makes. The step is opened.
+    fn plane_over_a(more: impl Fn(&mut shapecraft_engine::Session)) -> (Workspace, usize) {
+        let mut s = opened().0.session;
+        s.execute("set_variable", &json!({"name": "h", "value": "20"})).unwrap();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [60, 0], "opposite": [80, 20]})).unwrap();
+        s.active_sketch = None;
+        s.execute("offset_plane", &json!({"from": "xy", "distance": 1, "size": 24})).unwrap();
+        let aside = s.doc.planes[0].id.0;
+        s.execute("translate", &json!({"by": [0, 70, 0], "items": [aside]})).unwrap();
+        let top = json!({"body": s.doc.bodies[0].id.0, "face": top_of(&s, 0)});
+        s.execute("offset_plane", &json!({"from": top, "distance": "h / 2"})).unwrap();
+        let step = s.all_steps().len() - 1;
+        s.execute("offset_plane", &json!({"from": {"plane": s.doc.planes[1].id.0}, "distance": 5})).unwrap();
+        s.execute("primitive", &json!({"kind": "box", "at": [40, -30, 0], "length": 20, "width": 20, "height": 10})).unwrap();
+        more(&mut s);
+        s.selection.clear();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        tick(&mut ws);
+        ws.open_history_step(step);
+        tick(&mut ws);
+        assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step), "{:?}", ws.tool);
+        (ws, step)
+    }
+
+    fn plane_edited() -> (Workspace, usize) {
+        let (mut ws, step) = plane_over_a(|_| ());
+        plane_edit(&mut ws, true);
+        tick(&mut ws);
+        (ws, step)
+    }
+
+    fn tick(ws: &mut Workspace) {
+        frame(&egui::Context::default(), ws, Vec::new());
+    }
+
+    /// The flat top of the `k`th body.
+    fn top_of(s: &shapecraft_engine::Session, k: usize) -> u32 {
+        let b = &s.doc.bodies[k].shape;
+        (0..s.kernel.face_count(b).unwrap()).find(|&f| s.kernel.face_plane(b, f).unwrap().is_some_and(|p| p.normal.z > 0.99)).unwrap()
+    }
+
+    /// A point on screen, off the origin squares, where a click picks what `wanted` takes (None: nothing).
+    fn spot(ws: &Workspace, wanted: impl Fn(Option<Pick>) -> bool) -> egui::Pos2 {
+        let r = ws.view_rect.shrink(8.0);
+        let grid = (0..(r.height() / 7.0) as usize).flat_map(|y| (0..(r.width() / 7.0) as usize).map(move |x| (x, y)));
+        grid.map(|(x, y)| r.min + egui::vec2(x as f32 * 7.0, y as f32 * 7.0))
+            .find(|c| ws.tile_under(*c).is_none() && wanted(ws.pick_at(*c).map(|(p, _)| p)))
+            .expect("nowhere to click")
+    }
+
+    fn click_on(ws: &mut Workspace, wanted: impl Fn(Option<Pick>) -> bool) {
+        let c = spot(ws, wanted);
+        ws.click_at(c, false);
+        tick(ws);
+    }
+
+    fn face_pick(ws: &Workspace, k: usize) -> Pick {
+        Pick::Face { body: ws.session.doc.bodies[k].id, face: top_of(&ws.session, k) }
+    }
+
+    fn square_spot(ws: &Workspace, i: usize) -> egui::Pos2 {
+        let m = ws.origin_tile_side();
+        ws.to_screen([DVec3::new(m, -m, 0.0), DVec3::new(m, 0.0, m), DVec3::new(0.0, -m, m)][i]).unwrap()
+    }
+
+    fn param(ws: &Workspace, step: usize, key: &str) -> Option<serde_json::Value> {
+        ws.session.all_steps()[step].entries[0].params.get(key).cloned()
+    }
+
+    fn the_plane_tool(ws: &Workspace) -> OffsetPlaneTool {
+        let Tool::OffsetPlane(t) = &ws.tool else { panic!("{:?}", ws.tool) };
+        t.clone()
+    }
+
+    fn edited_green(ws: &Workspace) -> Vec<shapecraft_doc::ItemId> {
+        ws.split_tints().iter().filter(|(_, c)| *c == EDITED_PLANE_TINT).map(|(i, _)| *i).collect()
+    }
+
+    #[test]
+    fn editing_the_plane_shows_the_model_from_before_the_step() {
+        let (mut ws, step) = plane_over_a(|_| ());
+        let (own, handle) = (ws.session.doc.planes[1].id, ws.arrow_handle());
+        plane_edit(&mut ws, true);
+        for _ in 0..2 {
+            let shown = ws.shown_doc();
+            assert_eq!((shown.bodies.len(), shown.planes.len(), shown.planes[1].id), (2, 2, own));
+            assert_eq!((edited_green(&ws), greens(&ws)), (vec![own], vec![false, false]));
+            assert_eq!(ws.offset_plane_squares(), Some(None), "squares, none picked");
+            assert_eq!((ws.pick_doc().bodies.len(), ws.pick_doc().planes.len()), (2, 1));
+            assert_eq!(ws.arrow_handle(), handle);
+            assert!(ws.done_ready());
+            tick(&mut ws);
+        }
+        plane_edit(&mut ws, false);
+        tick(&mut ws);
+        assert_eq!((ws.shown_doc().bodies.len(), ws.shown_doc().planes.len()), (3, 3));
+        assert_eq!((edited_green(&ws), greens(&ws)), (vec![], vec![false, true, false]));
+        assert_eq!((ws.offset_plane_squares(), ws.history.open), (None, Some(step)));
+    }
+
+    #[test]
+    fn a_pick_changes_the_step_at_once_and_keeps_the_offset() {
+        let (mut ws, step) = plane_edited();
+        ws.run("edit_step", json!({"step": step, "params": {"size": 8}})).unwrap();
+        tick(&mut ws);
+        assert!(the_plane_tool(&ws).editing, "a change on the card goes on with the editing");
+        let (depth, b) = (ws.session.undo_depth(), face_pick(&ws, 1));
+        click_on(&mut ws, |p| p == Some(b));
+        let Pick::Face { body, face } = b else { panic!() };
+        assert_eq!(param(&ws, step, "from"), Some(json!({"body": body.0, "face": face})));
+        assert_eq!((param(&ws, step, "distance"), param(&ws, step, "size")), (Some(json!("h / 2")), None));
+        assert_eq!(ws.session.undo_depth(), depth + 1);
+        let t = the_plane_tool(&ws);
+        assert!(t.editing && t.anchor.distance(DVec3::new(50.0, 50.0, 10.0)) < 1e-6, "{t:?}");
+        let later = ws.session.doc.planes[2].plane.origin;
+        assert!(later.distance(DVec3::new(50.0, 50.0, 25.0)) < 1e-6, "the later plane follows: {later}");
+        // An origin square: the size a new plane from it gets.
+        ws.click_at(square_spot(&ws, 2), false);
+        tick(&mut ws);
+        assert_eq!((param(&ws, step, "from"), ws.offset_plane_squares()), (Some(json!("yz")), Some(Some(2))));
+        let size = param(&ws, step, "size").and_then(|v| v.as_f64()).unwrap();
+        assert!((size - ws.origin_tile_side() * 1.3).abs() < 1e-6, "{size}");
+        assert_eq!(param(&ws, step, "distance"), Some(json!("h / 2")));
+        // A plane and a sketch from before the step.
+        let aside = ws.session.doc.planes[0].id;
+        click_on(&mut ws, |p| p == Some(Pick::Plane { plane: aside }));
+        assert_eq!((param(&ws, step, "from"), param(&ws, step, "size")), (Some(json!({"plane": aside.0})), None));
+        let sketch = ws.session.doc.sketches.last().unwrap().id;
+        click_on(&mut ws, |p| p == Some(Pick::Region { sketch, region: 0 }));
+        assert_eq!((param(&ws, step, "from"), param(&ws, step, "size")), (Some(json!({"sketch": sketch.0})), None));
+        assert!(the_plane_tool(&ws).editing && ws.session.selection.is_empty());
+    }
+
+    #[test]
+    fn a_click_on_what_is_picked_or_on_nothing_changes_nothing() {
+        let (mut ws, step) = plane_edited();
+        let state = |ws: &Workspace| (ws.session.all_steps()[step].entries[0].params.clone(), ws.session.undo_depth());
+        let was = state(&ws);
+        let a = face_pick(&ws, 0);
+        click_on(&mut ws, |p| p == Some(a));
+        click_on(&mut ws, |p| p.is_none());
+        click_on(&mut ws, |p| matches!(p, Some(Pick::Edge { .. })));
+        assert_eq!(state(&ws), was);
+        assert!(the_plane_tool(&ws).editing && ws.history.open == Some(step));
+        ws.click_at(square_spot(&ws, 0), false);
+        tick(&mut ws);
+        let was = state(&ws);
+        ws.click_at(square_spot(&ws, 0), false);
+        tick(&mut ws);
+        assert_eq!(state(&ws), was, "the square it starts from");
+    }
+
+    #[test]
+    fn a_double_click_while_the_plane_is_edited_only_picks() {
+        let (mut ws, _) = plane_edited();
+        let b = face_pick(&ws, 1);
+        let c = spot(&ws, |p| p == Some(b));
+        ws.click_at(c, false);
+        assert!(ws.double_click(c));
+        tick(&mut ws);
+        assert!(the_plane_tool(&ws).editing && ws.session.selection.is_empty());
+    }
+
+    #[test]
+    fn a_pull_and_a_card_change_work_while_the_plane_is_edited() {
+        let (mut ws, step) = plane_edited();
+        let own = ws.session.doc.planes[1].id;
+        let z = |ws: &Workspace| ws.shown_doc().plane(own).unwrap().plane.origin.z;
+        ws.tool =
+            Tool::OffsetPlane(OffsetPlaneTool { distance: 25.0, dragging: Some((egui::pos2(0.0, 0.0), 10.0)), ..the_plane_tool(&ws) });
+        ws.update_preview();
+        tick(&mut ws);
+        assert!((z(&ws) - 35.0).abs() < 1e-6, "{}", z(&ws));
+        assert_eq!((ws.shown_doc().bodies.len(), param(&ws, step, "distance")), (2, Some(json!("h / 2"))));
+        ws.tool = Tool::OffsetPlane(OffsetPlaneTool { dragging: None, ..the_plane_tool(&ws) });
+        ws.commit_tool();
+        tick(&mut ws);
+        assert_eq!(param(&ws, step, "distance"), Some(json!(25.0)));
+        ws.run("edit_step", json!({"step": step, "params": {"distance": 12, "size": 9}})).unwrap();
+        tick(&mut ws);
+        assert!((z(&ws) - 22.0).abs() < 1e-6);
+        assert_eq!(ws.shown_doc().plane(own).unwrap().size, 9.0);
+        assert!(the_plane_tool(&ws).editing);
+    }
+
+    #[test]
+    fn the_start_is_lit_only_while_the_plane_is_edited() {
+        let (mut ws, _) = plane_over_a(|_| ());
+        let blue_face = |ws: &Workspace| {
+            ws.overlays().iter().any(|o| matches!(o, Overlay::Fill { color, tris } if *color == OFFSET_PICKED && !tris.is_empty()))
+        };
+        let hold = |ws: &mut Workspace, held: bool| {
+            let dragging = held.then_some((egui::pos2(0.0, 0.0), 10.0));
+            ws.tool = Tool::OffsetPlane(OffsetPlaneTool { dragging, ..the_plane_tool(ws) });
+        };
+        assert!(!blue_face(&ws));
+        plane_edit(&mut ws, true);
+        assert!(blue_face(&ws));
+        hold(&mut ws, true);
+        assert!(!blue_face(&ws), "not while pulled");
+        hold(&mut ws, false);
+        let aside = ws.session.doc.planes[0].id;
+        click_on(&mut ws, |p| p == Some(Pick::Plane { plane: aside }));
+        let blue_plane = |ws: &Workspace| ws.split_tints().contains(&(aside, OFFSET_PICKED));
+        assert!(blue_plane(&ws) && !blue_face(&ws));
+        hold(&mut ws, true);
+        assert!(!blue_plane(&ws));
+        hold(&mut ws, false);
+        plane_edit(&mut ws, false);
+        assert!(!blue_plane(&ws));
+    }
+
+    #[test]
+    fn escape_ends_the_editing_then_cancels() {
+        for by_card in [false, true] {
+            let (mut ws, step) = plane_over_a(|_| ());
+            let was = ws.session.all_steps()[step].entries[0].params.clone();
+            plane_edit(&mut ws, true);
+            let b = face_pick(&ws, 1);
+            click_on(&mut ws, |p| p == Some(b));
+            let picked = param(&ws, step, "from");
+            if by_card {
+                plane_edit(&mut ws, false)
+            } else {
+                ws.escape()
+            }
+            tick(&mut ws);
+            assert_eq!((the_plane_tool(&ws).editing, ws.history.open, param(&ws, step, "from")), (false, Some(step), picked));
+            ws.escape();
+            assert_eq!((&ws.session.all_steps()[step].entries[0].params, ws.history.open), (&was, None));
+            assert!(matches!(ws.tool, Tool::Idle));
+        }
+    }
+
+    #[test]
+    fn done_while_the_plane_is_edited_keeps_the_pick_and_closes() {
+        for by_key in [false, true] {
+            let (mut ws, step) = plane_edited();
+            let b = face_pick(&ws, 1);
+            click_on(&mut ws, |p| p == Some(b));
+            let picked = param(&ws, step, "from");
+            if by_key {
+                ws.key(egui::Key::Enter, egui::Modifiers::NONE)
+            } else {
+                ws.press_done()
+            }
+            assert_eq!((param(&ws, step, "from"), ws.history.open), (picked, None));
+            assert!(matches!(ws.tool, Tool::Idle));
+            assert_eq!(ws.shown_doc().planes.len(), 3);
+        }
+    }
+
+    #[test]
+    fn undo_while_the_plane_is_edited_takes_back_one_pick() {
+        let (mut ws, step) = plane_edited();
+        let b = face_pick(&ws, 1);
+        click_on(&mut ws, |p| p == Some(b));
+        let first = param(&ws, step, "from");
+        ws.click_at(square_spot(&ws, 2), false);
+        tick(&mut ws);
+        ws.act(crate::workspace::toolbar::Action::Command("undo"), "undo");
+        tick(&mut ws);
+        let t = the_plane_tool(&ws);
+        assert_eq!((param(&ws, step, "from"), t.editing), (first, true));
+        assert!(t.anchor.distance(DVec3::new(50.0, 50.0, 10.0)) < 1e-6);
+    }
+
+    #[test]
+    fn a_pick_a_later_step_cant_follow_is_kept() {
+        // Where the step's plane meets A's side; a start parallel to that side leaves nothing to meet.
+        let (mut ws, step) = plane_over_a(|s| {
+            let a = &s.doc.bodies[0];
+            let side = (0..s.kernel.face_count(&a.shape).unwrap())
+                .find(|&f| s.kernel.face_plane(&a.shape, f).unwrap().is_some_and(|p| p.normal.x > 0.99))
+                .unwrap();
+            let (own, side) = (json!({"plane": s.doc.planes[1].id.0}), json!({"body": a.id.0, "face": side}));
+            s.execute("axis_2planes", &json!({"a": own, "b": side})).unwrap();
+        });
+        plane_edit(&mut ws, true);
+        ws.click_at(square_spot(&ws, 2), false);
+        tick(&mut ws);
+        let steps = ws.session.all_steps();
+        assert_eq!((param(&ws, step, "from"), steps[step].error.is_none()), (Some(json!("yz")), true));
+        assert!(steps.last().unwrap().error.is_some());
+        assert!(the_plane_tool(&ws).editing);
+    }
+
+    #[test]
+    fn historys_rows_dim_while_the_plane_is_edited() {
+        let (mut ws, _) = plane_over_a(|_| ());
+        assert!(!crate::workspace::history::rows_busy(&ws));
+        plane_edit(&mut ws, true);
+        assert!(crate::workspace::history::rows_busy(&ws));
+    }
+
+    #[test]
+    fn the_first_steps_plane_can_be_edited() {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "First plane");
+        s.execute("offset_plane", &json!({"from": "xy", "distance": 5})).unwrap();
+        s.execute("primitive", &json!({"kind": "box", "at": [40, 40, 0], "length": 20, "width": 20, "height": 10})).unwrap();
+        s.selection.clear();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        tick(&mut ws);
+        ws.open_history_step(0);
+        tick(&mut ws);
+        plane_edit(&mut ws, true);
+        tick(&mut ws);
+        assert_eq!((ws.shown_doc().bodies.len(), ws.shown_doc().planes.len(), ws.pick_doc().planes.len()), (0, 1, 0));
+        ws.click_at(square_spot(&ws, 2), false);
+        tick(&mut ws);
+        assert_eq!((param(&ws, 0, "from"), param(&ws, 0, "distance")), (Some(json!("yz")), Some(json!(5))));
+    }
+
+    #[test]
+    fn a_number_being_typed_counts_when_another_face_is_picked() {
+        let (mut ws, step) = plane_edited();
+        let b = face_pick(&ws, 1);
+        let c = spot(&ws, |p| p == Some(b));
+        ws.numeric = Some("25".into());
+        ws.click_at(c, false);
+        tick(&mut ws);
+        assert_eq!(param(&ws, step, "distance"), Some(json!(25.0)));
+        assert_eq!(param(&ws, step, "from").unwrap()["body"], json!(ws.session.doc.bodies[1].id.0));
+        assert!(ws.numeric.is_none());
+    }
+
+    #[test]
+    fn later_things_cant_be_picked_while_the_plane_is_edited() {
+        let (mut ws, step) = plane_over_a(|_| ());
+        let (c, later) = (face_pick(&ws, 2), ws.session.doc.planes[2].id);
+        let spots = [spot(&ws, |p| p == Some(c)), spot(&ws, |p| p == Some(Pick::Plane { plane: later }))];
+        plane_edit(&mut ws, true);
+        let was = param(&ws, step, "from");
+        for at in spots {
+            assert!(!matches!(ws.pick_at(at), Some((Pick::Plane { plane }, _)) if plane == later));
+            if ws.pick_at(at).is_none() && ws.tile_under(at).is_none() {
+                ws.click_at(at, false);
+                tick(&mut ws);
+                assert_eq!(param(&ws, step, "from"), was);
+            }
+        }
+        assert!(ws.pick_at(spots[0]).is_none(), "C is away");
     }
 
     /// Two 10 mm blocks at x = 0 and 30; the second turned whole and the first's top tilted, 20° about the line along
@@ -6017,7 +6396,7 @@ mod open_step_click_tests {
     /// The teal shapes drawn over the model: how see-through each is, and its lowest and highest corner.
     fn teal(ws: &Workspace) -> Vec<(u8, DVec3, DVec3)> {
         let shape = |o| match o {
-            shapecraft_render::Overlay::Fill { tris, color } if color.with_alpha(0) == ALIGN_TINT.with_alpha(0) => {
+            Overlay::Fill { tris, color } if color.with_alpha(0) == ALIGN_TINT.with_alpha(0) => {
                 let (lo, hi) =
                     tris.iter().flatten().fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(l, h), p| (l.min(*p), h.max(*p)));
                 Some((color.3, lo.round(), hi.round()))

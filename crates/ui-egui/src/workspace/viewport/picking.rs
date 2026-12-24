@@ -14,7 +14,7 @@ use crate::workspace::tools::{AXES, AxisPick, MirrorField, MirrorPlane, Tool, Tu
 /// A square picked as a splitting tool or as the mirror.
 pub(super) const SPLIT_PICKED: Rgba = Rgba::hex(0x8a7cf0).with_alpha(200);
 /// The square Offset Plane starts from, and the same under the pointer.
-const OFFSET_PICKED: Rgba = Rgba::hex(0x0b7794).with_alpha(200);
+pub(super) const OFFSET_PICKED: Rgba = Rgba::hex(0x0b7794).with_alpha(200);
 const OFFSET_PICKED_HOVER: Rgba = Rgba::hex(0x439ab1).with_alpha(200);
 
 impl Workspace {
@@ -358,13 +358,15 @@ impl Workspace {
     }
 
     /// Offset Plane shows the squares from its start until it ends, unless it runs from a face, a plane or a sketch
-    /// region, a sketch is open, or it is a step opened from History. `Some(the one picked)` while they show.
+    /// region, a sketch is open, or it is a step opened from History, unless what
+    /// that is measured from is edited. `Some(the one picked)` while they show.
     pub(super) fn offset_plane_squares(&self) -> Option<Option<usize>> {
         if self.session.active_sketch.is_some() || self.section_pick.is_some() {
             return None;
         }
         match &self.tool {
             Tool::Await { kind: ToolKind::OffsetPlane, .. } => Some(None),
+            Tool::OffsetPlane(t) if t.editing => Some(t.square()),
             Tool::OffsetPlane(t) if t.step.is_none() => t.square().map(Some),
             _ => None,
         }
