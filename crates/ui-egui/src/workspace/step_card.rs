@@ -291,6 +291,17 @@ fn options_card(ws: &Workspace) -> Option<(&'static str, Vec<Row>)> {
         Tool::RotateAxis(t) if !t.curves && t.step.is_none() => {
             ("Rotate Around Axis", rotate_rows(t.selection(), t.about.as_ref().map(super::tools::axis_noun), t.angle, None, t.copy))
         }
+        // (A fillet's face changes that fillet, which has its own card.)
+        Tool::OffsetFace(t) if t.fillet.is_none() && t.step.is_none() => {
+            let types = match (t.kinds, t.radius.is_some()) {
+                (false, _) => &[],
+                (true, false) => OFFSET_TYPES,
+                (true, true) => ROUND_TYPES,
+            };
+            let faces = t.faces.len() + t.more.iter().map(|(_, f)| f.len()).sum::<usize>();
+            let kind = ws.offset_kind(t);
+            ("Offset Face", offset_rows(faces, kind, types, t.shown(kind), None))
+        }
         _ => return None,
     })
 }
@@ -608,6 +619,7 @@ fn shell_rows(faces: usize, thickness: f64, expr: Option<String>, round: bool) -
     ]
 }
 const OFFSET_TYPES: &[(&str, &str, bool)] = &[("Offset", "offset", true), ("Total", "total", true)];
+const ROUND_TYPES: &[(&str, &str, bool)] = &[("Offset", "offset", true), ("Radius", "radius", true), ("Diameter", "diameter", true)];
 
 /// Offset Face's card: the faces moved, Distance Type (one of `types`, when there's a choice), the distance it measures
 /// and under Total the opposite face.
@@ -1685,8 +1697,12 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                     // An opened circular pattern's Center, picked on the canvas by its tool.
                     let center_picking = matches!((&source, *label), (Source::Step(_), "Center"))
                         && matches!(&ws.tool, Tool::CircularPattern(t) if t.picking_center);
+                    // The running Offset Face's Opposite Face: picked again only when asked, unlike its Face.
+                    let opposite = matches!(source, Source::Options) && *label == "Opposite Face";
+                    let opposite_picking = opposite && matches!(&ws.tool, Tool::OffsetFace(t) if t.picking_opposite);
                     let editing = slot_editing
                         || edge_editing
+                        || opposite_picking
                         || center_picking
                         || match cut_step {
                             Some(i) => ws.cut_edit.as_ref().is_some_and(|(s, _)| *s == i),
@@ -1696,7 +1712,8 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                     let link = Rect::from_min_max(pos2(rx - 50.0, y + 8.0), pos2(rx, y + 28.0));
                     // Split Body's rows are only their chips (s29-027); a running tool's are always being picked, as the dot
                     // at their right says.
-                    let editable = !matches!(source, Source::Split { .. } | Source::Feature(_) | Source::Options | Source::Thread(_));
+                    let editable =
+                        opposite || !matches!(source, Source::Split { .. } | Source::Feature(_) | Source::Options | Source::Thread(_));
                     // Rotate Around Axis's Axis row: its dot beats while clicks pick the axis, and a click on the row
                     // has them do so.
                     let rotate_axis = rotate_turned.filter(|_| *label == "Axis");
@@ -1718,6 +1735,10 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                         }
                         if row_clicked(ui, n, Rect::from_min_max(pos2(lx, y), pos2(rx, y + 30.0)), dot) {
                             mirror_row = Some(MirrorField::Plane);
+                        }
+                    } else if opposite {
+                        if opposite_picking {
+                            beating_dot(ui, &p, pos2(rx - 6.0, y + 48.0));
                         }
                     } else if matches!(source, Source::Feature(_) | Source::Options | Source::Thread(_)) {
                         p.circle_filled(pos2(rx - 6.0, y + 48.0), 6.5, Tokens::accent().gamma_multiply(0.3));
@@ -1750,6 +1771,7 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                     if editable && ui.interact(link, ui.scope_id().with(("profile-edit", n)), Sense::click()).clicked() {
                         match (&source, *label) {
                             _ if slot.is_some() => slot_click = slot,
+                            _ if opposite => pick_opposite(ws, !opposite_picking),
                             (Source::Tool(_), "To Object") => tool_to = Some(true),
                             (Source::Step(i), "Profile") => profile_click = Some(*i),
                             (Source::Step(i), l) if is_target_row(l) => cut_click = Some(*i),
@@ -1825,7 +1847,8 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                         || extrude_picking
                         || center_picking
                         || profile_row && editing
-                        || matches!(source, Source::Feature(_) | Source::Options | Source::Thread(_));
+                        || opposite_picking
+                        || !opposite && matches!(source, Source::Feature(_) | Source::Options | Source::Thread(_));
                     let row_of = rows.iter().take(n).filter(|r| matches!(r, Row::Picks(..))).count();
                     let mut cx = lx;
                     for k in 0..if each { count } else { 1 } {
@@ -2249,6 +2272,14 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                 list.remove(k);
             }
         };
+        if matches!(ws.tool, Tool::OffsetFace(_)) {
+            if row == 0 {
+                super::offset_face::let_go(ws, k);
+            } else {
+                pick_opposite(ws, true);
+            }
+            return;
+        }
         let mut tool = std::mem::replace(&mut ws.tool, Tool::Idle);
         let drop_id = |list: &mut Vec<shapecraft_doc::ItemId>, at: usize| {
             if k == usize::MAX {
@@ -2330,6 +2361,13 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
     }
     if let Some((key, value)) = change {
         apply(ws, source, key, value);
+    }
+}
+
+/// Has the next click on the model take the running Offset Face's opposite face, or no longer.
+fn pick_opposite(ws: &mut Workspace, on: bool) {
+    if let Tool::OffsetFace(t) = &mut ws.tool {
+        t.picking_opposite = on;
     }
 }
 
@@ -2929,6 +2967,28 @@ fn apply(ws: &mut Workspace, source: Source, key: &'static str, value: Value) {
                             ws.commit_tool();
                         }
                     }
+                    _ => {}
+                }
+            } else if let Tool::OffsetFace(t) = &ws.tool {
+                match (key, value.as_str(), value.as_f64()) {
+                    // As a distance typed on the canvas.
+                    ("distance", _, Some(v)) if v.is_finite() => {
+                        let mut t = t.clone();
+                        t.set_shown(ws.offset_kind(&t), v);
+                        ws.tool = Tool::OffsetFace(t);
+                        ws.numeric = None;
+                        ws.commit_tool();
+                    }
+                    // As the type pill.
+                    ("distance_type", Some(v), _) if t.radius.is_some() => {
+                        ws.offset_round = match v {
+                            "radius" => OffsetKind::Radius,
+                            "diameter" => OffsetKind::Diameter,
+                            _ => OffsetKind::Offset,
+                        };
+                        ws.preview = None;
+                    }
+                    ("distance_type", Some(v), _) => super::offset_face::set_total(ws, v == "total"),
                     _ => {}
                 }
             } else if key == "option"
@@ -9848,15 +9908,20 @@ mod cut_tests {
         json!({"body": body, "faces": [face], "distance": distance, "distance_type": "total", "opposite": {"body": body, "face": opposite}})
     }
 
-    /// A 20 × 20 × 20 box cut away 5 deep under half of it: 20 and 15 lie behind its top. The top is pushed out 2, as a
-    /// total from the lower face.
+    /// A 20 × 20 × 20 box cut away 5 deep under half of it: 20 and 15 lie behind its top.
+    fn notched_box(s: &mut shapecraft_engine::Session) {
+        s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+        let body = s.doc.bodies[0].id.0;
+        s.execute("primitive", &json!({"kind": "box", "at": [15, 0, -5], "length": 20, "width": 60, "height": 10})).unwrap();
+        let tool = s.doc.bodies[1].id.0;
+        s.execute("subtract", &json!({"target": body, "tools": [tool]})).unwrap();
+        s.selection.clear();
+    }
+
+    /// [`notched_box`] with its top pushed out 2, as a total from the lower face.
     fn notched(distance: Value) -> (Workspace, usize) {
         offset_on(|s| {
-            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
-            let body = s.doc.bodies[0].id.0;
-            s.execute("primitive", &json!({"kind": "box", "at": [15, 0, -5], "length": 20, "width": 60, "height": 10})).unwrap();
-            let tool = s.doc.bodies[1].id.0;
-            s.execute("subtract", &json!({"target": body, "tools": [tool]})).unwrap();
+            notched_box(s);
             total_params(s, flat_at(s, glam::DVec3::Z, 20.0), flat_at(s, glam::DVec3::NEG_Z, 0.0), distance.clone())
         })
     }
@@ -9981,5 +10046,219 @@ mod cut_tests {
         ws.escape();
         step_tool(&mut ws);
         assert_eq!((step_params(&ws, step), offset_shown(&ws)), (was, 22.0));
+    }
+
+    /// Offset Face started on these faces of the first body of what `make` builds, its card open.
+    fn running_offset(
+        make: impl Fn(&mut shapecraft_engine::Session),
+        faces: impl Fn(&shapecraft_engine::Session) -> Vec<u32>,
+    ) -> Workspace {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset Face");
+        make(&mut s);
+        let body = s.doc.bodies[0].id;
+        s.selection = faces(&s).into_iter().map(|face| shapecraft_doc::Pick::Face { body, face }).collect();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.start_tool(crate::workspace::ToolKind::OffsetFace);
+        ws.options_menu = Some(egui::pos2(0.0, 0.0));
+        ws
+    }
+
+    /// Offset Face on the top of [`notched_box`].
+    fn running_notched() -> Workspace {
+        running_offset(notched_box, |s| vec![flat_at(s, glam::DVec3::Z, 20.0)])
+    }
+
+    fn running_labels(ws: &Workspace) -> (&'static str, Vec<&'static str>) {
+        let (title, rows) = options_card(ws).unwrap();
+        let label = |r: &Row| match r {
+            Row::Picks(l, ..) | Row::Choice(l, ..) | Row::Number(l, ..) => *l,
+            _ => "other",
+        };
+        (title, rows.iter().map(label).collect())
+    }
+
+    /// The running card's Distance Type and number.
+    fn running_reads(ws: &Workspace) -> (Option<&'static str>, f64) {
+        let (_, rows) = options_card(ws).unwrap();
+        let kind = rows.iter().find_map(|r| if let Row::Choice(_, _, v, _) = r { Some(*v) } else { None });
+        let value = rows.iter().find_map(|r| if let Row::Number(_, _, _, v, _) = r { Some((v * 1e6).round() / 1e6) } else { None });
+        (kind, value.unwrap())
+    }
+
+    fn a_cylinder(s: &mut shapecraft_engine::Session) {
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 10, "height": 20})).unwrap();
+    }
+
+    fn its_wall(s: &shapecraft_engine::Session) -> Vec<u32> {
+        let b = &s.doc.bodies[0].shape;
+        (0..s.kernel.face_count(b).unwrap()).filter(|&f| s.kernel.face_plane(b, f).unwrap().is_none()).collect()
+    }
+
+    #[test]
+    fn the_running_offset_face_card_reads_in_order() {
+        let mut ws = running_notched();
+        assert_eq!(running_labels(&ws), ("Offset Face", vec!["Face", "Distance Type", "Total Distance", "Opposite Face"]));
+        super::super::offset_face::set_total(&mut ws, false);
+        assert_eq!(running_labels(&ws).1, ["Face", "Distance Type", "Offset Distance"]);
+        let ws = running_offset(notched_box, |s| vec![flat(s, glam::DVec3::Z), flat(s, glam::DVec3::NEG_X)]);
+        assert_eq!(running_labels(&ws).1, ["Face", "Offset Distance"]);
+        assert!(matches!(options_card(&ws).unwrap().1[0], Row::Picks("Face", _, 2)));
+        let mut ws = running_offset(a_cylinder, its_wall);
+        for (kind, number) in [("offset", "Offset Distance"), ("radius", "Radius"), ("diameter", "Diameter")] {
+            apply(&mut ws, Source::Options, "distance_type", json!(kind));
+            assert_eq!(running_labels(&ws).1, ["Face", "Distance Type", number]);
+        }
+    }
+
+    #[test]
+    fn a_fillets_face_has_no_offset_card() {
+        let ws = running_offset(
+            |s| {
+                s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+                let body = s.doc.bodies[0].id.0;
+                s.execute("fillet", &json!({"body": body, "edges": [0], "radius": 3})).unwrap();
+            },
+            its_wall,
+        );
+        assert!(offset_tool(&ws).fillet.is_some() && options_card(&ws).is_none());
+    }
+
+    #[test]
+    fn the_running_cards_distance_and_type_are_the_canvass() {
+        let mut ws = running_notched();
+        assert_eq!(running_reads(&ws), (Some("Total"), 20.0));
+        apply(&mut ws, Source::Options, "distance", json!(25.0));
+        assert!(ws.is_live() && (offset_tool(&ws).distance - 5.0).abs() < 1e-9);
+        assert!((top(&ws.session.doc) - 25.0).abs() < 1e-4);
+        for (kind, name, reads) in [("offset", "Offset", 5.0), ("total", "Total", 25.0)] {
+            apply(&mut ws, Source::Options, "distance_type", json!(kind));
+            assert_eq!((running_reads(&ws), ws.offset_kind(&offset_tool(&ws)).label()), ((Some(name), reads), name));
+        }
+        super::super::offset_face::set_total(&mut ws, false);
+        assert_eq!(running_reads(&ws), (Some("Offset"), 5.0));
+
+        let mut ws = running_offset(a_cylinder, its_wall);
+        // As if its wall had been clicked: the arrow points out of it there.
+        ws.last_hit = Some(glam::DVec3::new(5.0, 0.0, 10.0));
+        ws.tool = Tool::Idle;
+        ws.start_tool(crate::workspace::ToolKind::OffsetFace);
+        for (kind, name, reads) in [("offset", "Offset", 0.0), ("radius", "Radius", 5.0), ("diameter", "Diameter", 10.0)] {
+            apply(&mut ws, Source::Options, "distance_type", json!(kind));
+            assert_eq!((running_reads(&ws), ws.offset_kind(&offset_tool(&ws)).label()), ((Some(name), reads), name));
+        }
+        apply(&mut ws, Source::Options, "distance", json!(12.0));
+        assert!(ws.is_live() && (offset_tool(&ws).distance - 1.0).abs() < 1e-6);
+    }
+
+    /// A click on the first body's flat face along `dir` at `at`, with the pointer, seen from below.
+    fn click_from_below(ws: &mut Workspace, dir: glam::DVec3, at: f64) {
+        use shapecraft_render::{Camera, StandardView};
+        ws.camera = Camera::standard(StandardView::Bottom, glam::DVec3::new(0.0, 0.0, 10.0), 100.0);
+        let ctx = egui::Context::default();
+        let frame = |ws: &mut Workspace, events: Vec<egui::Event>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0)));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| ws.ui(ui, None));
+            out.textures_delta.clear();
+        };
+        ws.options_menu = None;
+        frame(ws, Vec::new());
+        frame(ws, Vec::new());
+        let face = flat_at(&ws.session, dir, at);
+        let b = &ws.session.doc.bodies[0];
+        let (_, center) = ws.session.kernel.measure(&b.shape, shapecraft_kernel::SubShape::Face(face)).unwrap();
+        let pos = ws.to_screen(center).unwrap();
+        frame(ws, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let button = egui::PointerButton::Primary;
+            frame(ws, vec![egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE }]);
+        }
+    }
+
+    #[test]
+    fn an_opposite_face_is_taken_by_the_next_click() {
+        for live in [false, true] {
+            let mut ws = running_notched();
+            let (low, high) = (flat_at(&ws.session, glam::DVec3::NEG_Z, 0.0), flat_at(&ws.session, glam::DVec3::NEG_Z, -5.0));
+            // The lower one first, whichever was found by itself.
+            pick_opposite(&mut ws, true);
+            click_from_below(&mut ws, glam::DVec3::NEG_Z, 0.0);
+            assert_eq!((offset_tool(&ws).opposite, running_reads(&ws).1), (Some(low), 20.0));
+            if live {
+                apply(&mut ws, Source::Options, "distance", json!(25.0));
+            }
+            let (z, reads, steps) = (top(&ws.session.doc), running_reads(&ws).1, ws.session.all_steps().len());
+            pick_opposite(&mut ws, true);
+            click_from_below(&mut ws, glam::DVec3::NEG_Z, -5.0);
+            let t = offset_tool(&ws);
+            assert_eq!((t.opposite, t.picking_opposite, ws.is_live()), (Some(high), false, live));
+            assert_eq!((running_reads(&ws).1, top(&ws.session.doc)), (reads - 5.0, z));
+            assert_eq!(ws.session.all_steps().len(), steps);
+            if live {
+                let p = step_params(&ws, steps - 1);
+                assert_eq!((p["opposite"]["face"].as_u64(), p["distance"].as_f64().map(f64::round)), (Some(u64::from(high)), Some(20.0)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_face_that_cant_be_the_opposite_one_says_why() {
+        for live in [false, true] {
+            let mut ws = running_notched();
+            if live {
+                apply(&mut ws, Source::Options, "distance", json!(25.0));
+            }
+            let was = (offset_tool(&ws).opposite, running_reads(&ws));
+            pick_opposite(&mut ws, true);
+            let body = ws.session.doc.bodies[0].id;
+            for dir in [glam::DVec3::Z, glam::DVec3::NEG_X] {
+                ws.toasts.clear();
+                let face = flat(&ws.session, dir);
+                super::super::offset_face::take_opposite(&mut ws, Some(shapecraft_doc::Pick::Face { body, face }));
+                assert_eq!((ws.toasts.len(), offset_tool(&ws).picking_opposite), (1, true));
+            }
+            // A click on nothing leaves it all.
+            super::super::offset_face::take_opposite(&mut ws, None);
+            assert_eq!((offset_tool(&ws).opposite, running_reads(&ws)), was);
+            ws.escape();
+            assert!(!offset_tool(&ws).picking_opposite && ws.is_live() == live, "Escape ends only the picking");
+        }
+    }
+
+    #[test]
+    fn offset_ends_picking_the_opposite_face() {
+        let mut ws = running_notched();
+        pick_opposite(&mut ws, true);
+        apply(&mut ws, Source::Options, "distance_type", json!("offset"));
+        assert!(!offset_tool(&ws).picking_opposite);
+    }
+
+    #[test]
+    fn another_face_finds_its_own_opposite() {
+        let mut ws = running_notched();
+        pick_opposite(&mut ws, true);
+        click_from_below(&mut ws, glam::DVec3::NEG_Z, -5.0);
+        let top = flat(&ws.session, glam::DVec3::Z);
+        click_from_below(&mut ws, glam::DVec3::NEG_Z, -5.0);
+        let t = offset_tool(&ws);
+        assert_eq!((t.opposite, t.thickness.map(f64::round), t.picking_opposite), (Some(top), Some(15.0), false));
+    }
+
+    #[test]
+    fn the_faces_x_lets_them_go() {
+        for live in [false, true] {
+            let mut ws = running_notched();
+            if live {
+                apply(&mut ws, Source::Options, "distance", json!(25.0));
+            }
+            let steps = ws.session.all_steps().len();
+            super::super::offset_face::let_go(&mut ws, 0);
+            assert!(matches!(ws.tool, Tool::Await { kind: crate::workspace::ToolKind::OffsetFace, .. }), "{:?}", ws.tool);
+            assert!(ws.session.selection.is_empty() && !ws.is_live());
+            assert_eq!((ws.session.all_steps().len(), top(&ws.session.doc).round()), (steps, if live { 25.0 } else { 20.0 }));
+        }
+        // One of two leaves the other.
+        let mut ws = running_offset(notched_box, |s| vec![flat(s, glam::DVec3::Z), flat(s, glam::DVec3::NEG_X)]);
+        super::super::offset_face::let_go(&mut ws, 0);
+        assert_eq!((offset_tool(&ws).faces.len(), offset_tool(&ws).dir.x.round()), (1, -1.0));
     }
 }

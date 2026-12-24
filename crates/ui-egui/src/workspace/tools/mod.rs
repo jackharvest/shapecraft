@@ -941,6 +941,8 @@ pub struct OffsetFaceTool {
     pub whole: bool,
     /// An Offset Face step opened from History: its place there and the undo depth when it was opened.
     pub step: Option<(usize, usize)>,
+    /// The next click on the model takes the opposite face (the card's Opposite Face ▸ Edit...).
+    pub picking_opposite: bool,
 }
 
 #[derive(Clone, Debug)]

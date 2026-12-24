@@ -3,11 +3,13 @@
 use egui::{Pos2, Vec2};
 
 use serde_json::{Map, Value, json};
-use shapecraft_doc::{HistoryStep, Pick};
+use shapecraft_doc::{Body, HistoryStep, Pick};
 use shapecraft_engine::{Session, history};
+use shapecraft_kernel::{Kernel, SubShape};
 
 use super::Workspace;
 use super::step_picks::{self, Held, Slot};
+use super::toolbar::ToolKind;
 use super::tools::{OffsetFaceTool, Tool};
 
 /// How far the nearer pill's edge stays from the arrow when the pills sit past it, and the gap between the two.
@@ -50,6 +52,7 @@ pub(super) fn set_total(ws: &mut Workspace, total: bool) {
         return;
     }
     t.total = total;
+    t.picking_opposite = false;
     if let Some((_, from)) = t.dragging.take() {
         t.distance = from;
     }
@@ -59,6 +62,65 @@ pub(super) fn set_total(ws: &mut Workspace, total: bool) {
         // The step keeps the type and the number it shows.
         ws.commit_tool();
     }
+}
+
+/// A click while Opposite Face is picked: the flat face under it becomes the running tool's opposite face and the moved
+/// face stays where it is. A face that can't be says why, and the picking goes on.
+pub(super) fn take_opposite(ws: &mut Workspace, hit: Option<Pick>) {
+    let (Tool::OffsetFace(t), Some(hit)) = (&ws.tool, hit) else { return };
+    let live = ws.is_live();
+    let found = || {
+        let Pick::Face { body, face } = hit else { return None };
+        let (k, moved) = (ws.session.kernel.as_ref(), *t.faces.last()?);
+        // The step is made on the model from before it, whose faces can have other numbers.
+        let before = if live { ws.session.before_last_step()? } else { &ws.session.doc };
+        let b = before.body(body).filter(|_| body == t.body)?;
+        let face = if live { same_face(k, ws.session.doc.body(body)?, face, b)? } else { face };
+        Some((face, shapecraft_engine::cmd::face_gap(k, b, moved, face).ok()?))
+    };
+    let Some((face, gap)) = found() else {
+        ws.toast(NOT_OPPOSITE);
+        return;
+    };
+    let Tool::OffsetFace(t) = &mut ws.tool else { return };
+    (t.opposite, t.thickness, t.picking_opposite) = (Some(face), Some(gap), false);
+    ws.numeric = None;
+    ws.preview = None;
+    if live {
+        ws.commit_tool();
+    }
+}
+
+/// The flat face of `before` in the plane of `now`'s flat face `face`; of several, the one nearest to it.
+fn same_face(k: &dyn Kernel, now: &Body, face: u32, before: &Body) -> Option<u32> {
+    let plane = k.face_plane(&now.shape, face).ok()??;
+    let middle = |b: &Body, f| k.measure(&b.shape, SubShape::Face(f)).ok().map(|(_, at)| at);
+    let at = middle(now, face)?;
+    (0..k.face_count(&before.shape).ok()?)
+        .filter(|&f| {
+            k.face_plane(&before.shape, f)
+                .ok()
+                .flatten()
+                .is_some_and(|p| p.normal.dot(plane.normal) > 1.0 - 1e-6 && (p.origin - plane.origin).dot(plane.normal).abs() < 1e-6)
+        })
+        .filter_map(|f| Some((f, middle(before, f)?.distance(at))))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(f, _)| f)
+}
+
+/// The x on the running card's `k`th Face chip: that face lets go (all of them past the last chip), and with none left
+/// the tool waits for faces. A step already made stays.
+pub(super) fn let_go(ws: &mut Workspace, k: usize) {
+    if k < ws.session.selection.len() {
+        ws.session.selection.remove(k);
+    } else {
+        ws.session.selection.clear();
+    }
+    ws.live_step = None;
+    ws.numeric = None;
+    ws.preview = None;
+    ws.tool = Tool::Idle;
+    ws.start_tool(ToolKind::OffsetFace);
 }
 
 /// The faces an Offset Face step moves, on every body.
@@ -162,7 +224,7 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::super::toolbar::{ToolKind, UiAction};
+    use super::super::toolbar::UiAction;
     use super::super::tools::OffsetKind;
     use super::*;
     use egui::{pos2, vec2};

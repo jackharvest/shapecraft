@@ -4744,6 +4744,10 @@ msgstr ""
 msgid "Offset"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Offset Distance"
+msgstr ""
+
 #: crates/engine/src/cmd/sketch.rs
 #: crates/kernel/src/lib.rs
 #: crates/ui-egui/src/menubar.rs
@@ -4944,6 +4948,10 @@ msgstr ""
 
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Opposite Face"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/import_prefs.rs
@@ -5209,6 +5217,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Pick a face to change, then the face it should be replaced with."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/offset_face.rs
+msgid "Pick a flat face behind the moved one and parallel to it"
 msgstr ""
 
 #: crates/ui-egui/src/app.rs
@@ -6693,6 +6705,10 @@ msgstr ""
 #: crates/ui-egui/src/workspace/start_tool.rs
 #: crates/ui-egui/src/workspace/tools/mod.rs
 msgid "Select edges or faces to create an offset sketch"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Select faces..."
 msgstr ""
 
 #: crates/ui-egui/src/workspace/start_tool.rs
@@ -8368,6 +8384,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/badges.rs
 msgid "Total Angle"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "Total Distance"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/viewport/annotations.rs
