@@ -20,6 +20,8 @@ const UNDO_FLASH_PEAK: f32 = 0.55;
 const UNDO_FLASH_COLOR: Rgba = Rgba(0x9c, 0xc4, 0xff, 255);
 /// A hovered History step's faces: matched to the reference's look (faces × about 0.77 / 0.84 / 0.73).
 const STEP_TINT: Rgba = Rgba(12, 60, 0, 70);
+/// The plane of a hovered or open Offset Plane step.
+pub(super) const STEP_PLANE_TINT: Rgba = Rgba(107, 133, 91, 110);
 /// The copies a hovered circular pattern step joined onto other bodies.
 const STEP_FAINT: Rgba = Rgba(12, 60, 0, 20);
 /// How see-through the bodies a hovered Intersect pattern worked on show, as they were before it.
@@ -956,6 +958,7 @@ impl Workspace {
                 tints.push((*id, Rgba(mix(own.0, hi.0), mix(own.1, hi.1), mix(own.2, hi.2), 255)));
             }
         }
+        tints.extend(self.step_plane().map(|(id, _)| (id, STEP_PLANE_TINT)));
         tints
     }
 

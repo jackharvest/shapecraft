@@ -5424,7 +5424,7 @@ mod open_step_click_tests {
     use shapecraft_doc::Pick;
 
     use super::super::in_app::{frame, pass};
-    use super::super::scene::ALIGN_TINT;
+    use super::super::scene::{ALIGN_TINT, STEP_PLANE_TINT};
     use crate::workspace::Workspace;
     use crate::workspace::step_card::{rotate_edit, rotate_edit_end, rotate_step_drop};
     use crate::workspace::tools::{ExtrudeTool, Tool, TurnField};
@@ -5595,6 +5595,101 @@ mod open_step_click_tests {
         assert!(ws.session.selection.is_empty());
         click(&mut ws, DVec3::new(58.0, 42.0, 10.0));
         assert!(ws.history.open.is_none());
+    }
+
+    /// The planes the view shows, each with whether it's drawn as the plane of a hovered or open step.
+    fn planes_shown(ws: &Workspace) -> Vec<(shapecraft_doc::ConstructionPlane, bool)> {
+        let (doc, tints) = (ws.shown_doc(), ws.split_tints());
+        let green = |id| tints.iter().any(|(i, c)| *i == id && *c == STEP_PLANE_TINT);
+        doc.planes.iter().filter(|p| doc.item_shown(p.id)).map(|p| (p.clone(), green(p.id))).collect()
+    }
+
+    fn greens(ws: &Workspace) -> Vec<bool> {
+        planes_shown(ws).into_iter().map(|(_, g)| g).collect()
+    }
+
+    /// `step`'s row under the pointer, no step open.
+    fn hover_row(ws: &mut Workspace, step: usize) {
+        ws.history.open = None;
+        ws.tool = Tool::Idle;
+        ws.history.hovered = Some((step, ws.now));
+        ws.refresh_step_look(&egui::Context::default());
+    }
+
+    #[test]
+    fn a_hovered_offset_plane_row_lights_its_own_plane() {
+        let (mut ws, step) = plane_opened();
+        for (row, lit) in [(step, [true, false]), (step + 1, [false, true])] {
+            hover_row(&mut ws, row);
+            assert_eq!(greens(&ws), lit);
+        }
+        ws.history.hovered = None;
+        assert_eq!(greens(&ws), [false, false]);
+        // The project's first step.
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "First plane");
+        s.execute("offset_plane", &json!({"from": "xy", "distance": 5})).unwrap();
+        s.execute("offset_plane", &json!({"from": "yz", "distance": 5})).unwrap();
+        s.selection.clear();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        frame(&egui::Context::default(), &mut ws, Vec::new());
+        hover_row(&mut ws, 0);
+        assert_eq!(greens(&ws), [true, false]);
+    }
+
+    #[test]
+    fn an_open_offset_plane_step_is_green_at_rest_and_while_pulled() {
+        let (mut ws, _) = plane_opened();
+        assert_eq!(greens(&ws), [true, false]);
+        let Tool::OffsetPlane(t) = &mut ws.tool else { panic!("{:?}", ws.tool) };
+        (t.distance, t.dragging) = (15.0, Some((egui::pos2(0.0, 0.0), 30.0)));
+        for _ in 0..400 {
+            ws.now += 0.1;
+            ws.update_preview();
+            if !ws.preview_pending() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let shown = planes_shown(&ws);
+        assert_eq!(shown.iter().map(|(p, g)| (p.plane.origin.z.round(), *g)).collect::<Vec<_>>(), [(15.0, true), (20.0, false)]);
+    }
+
+    #[test]
+    fn a_hidden_offset_plane_stays_hidden() {
+        let (mut ws, step) = plane_opened();
+        ws.session.doc.planes[0].visible = false;
+        ws.refresh_step_look(&egui::Context::default());
+        assert_eq!(greens(&ws), [false], "open: only the later plane shows");
+        assert!(ws.arrow_handle().is_some());
+        hover_row(&mut ws, step);
+        assert_eq!(greens(&ws), [false]);
+    }
+
+    #[test]
+    fn a_plane_a_later_step_changed_shows_where_its_step_made_it() {
+        for (command, left) in [("translate", 2), ("delete", 1)] {
+            let (ws, step) = plane_opened();
+            let made = ws.session.doc.planes[0].clone();
+            let mut s = ws.session;
+            let params =
+                if command == "translate" { json!({"by": [30, 0, 0], "items": [made.id.0]}) } else { json!({"items": [made.id.0]}) };
+            s.execute(command, &params).unwrap();
+            s.selection.clear();
+            let mut ws = Workspace::new(s, crate::settings::Settings::default());
+            let ctx = egui::Context::default();
+            frame(&ctx, &mut ws, Vec::new());
+            assert_eq!(ws.session.doc.planes.len(), left, "{command}");
+            ws.open_history_step(step);
+            frame(&ctx, &mut ws, Vec::new());
+            let shown = planes_shown(&ws);
+            assert_eq!(shown.len(), left + 1, "{command}: {shown:?}");
+            let lit: Vec<_> = shown.iter().filter(|(_, g)| *g).map(|(p, _)| (p.plane, p.size)).collect();
+            assert_eq!(lit, [(made.plane, made.size)], "{command}");
+            let Tool::OffsetPlane(t) = &ws.tool else { panic!("{:?}", ws.tool) };
+            assert!(t.anchor.length() < 1e-9);
+            // It's only drawn: clicks don't find it.
+            assert_eq!(ws.pick_doc().planes.len(), left);
+        }
     }
 
     /// Two 10 mm blocks at x = 0 and 30; the second turned whole and the first's top tilted, 20° about the line along
