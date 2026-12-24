@@ -1139,6 +1139,10 @@ impl Kernel for RustKernel {
         surgery::move_rim(exact(shape)?, edge, linear, offset)
     }
 
+    fn move_rims(&self, shape: &Shape, edges: &[u32], linear: shapecraft_kernel::DMat3, offset: DVec3) -> Result<Shape> {
+        surgery::move_rims(exact(shape)?, edges, linear, offset)
+    }
+
     fn chamfer_edges(&self, shape: &Shape, edges: &[u32], distance: f64) -> Result<Shape> {
         let s = exact(shape)?;
         per_body(s, &edges_of(s), edges, |m, b, es| Ok(arris::ops::chamfer(m, b, &es, distance, C).map_err(op("chamfer"))?.0))
