@@ -47,7 +47,16 @@ impl Shape {
         }
     }
 
-    /// A rectangle's or slot's middle, which a recorded join has as the third point of this line of it.
+    /// Its curves by number, to compare shapes by.
+    pub(crate) fn numbers(&self) -> [u32; 5] {
+        let mut numbers = [u32::MAX; 5];
+        numbers.iter_mut().zip(self.curves()).for_each(|(slot, k)| *slot = *k);
+        numbers.sort_unstable();
+        numbers
+    }
+
+    /// A rectangle's or slot's middle, which a recorded join has as the third point of this line of it. (Or of another of a
+    /// rectangle's sides, when this one is another shape's too.)
     fn middle(&self) -> Option<(u32, Element)> {
         match *self {
             Shape::One(_) => None,
@@ -61,7 +70,8 @@ impl Shape {
 
     /// The point of the shape that a recorded join has as `[curve, point]`.
     pub(crate) fn key(&self, [entity, index]: [u32; 2]) -> Option<Element> {
-        let middle = self.middle().filter(|(k, _)| [*k, 2] == [entity, index]).map(|(_, el)| el);
+        let names = |k: u32| index == 2 && (entity == k || matches!(self, Shape::Rectangle(lines) if lines.contains(&entity)));
+        let middle = self.middle().filter(|(k, _)| names(*k)).map(|(_, el)| el);
         middle.or_else(|| Some(Element::Point { entity, index }).filter(|el| self.has(*el)))
     }
 
@@ -71,6 +81,16 @@ impl Shape {
         let mut keys: Vec<_> = self.curves().iter().flat_map(|k| of(*k)).filter(|(key, _)| self.key(*key).is_some()).collect();
         keys.extend(self.middle().and_then(|(k, el)| Some(([k, 2], point_of(entities, el)?))));
         keys
+    }
+
+    /// The center of a slot beside this end of one of its sides.
+    pub(crate) fn center_beside(&self, el: Element) -> Option<Element> {
+        let (Shape::Slot([top, _, bottom, _, middle]), Element::Point { entity, index: index @ (0 | 1) }) = (*self, el) else {
+            return None;
+        };
+        // (The sides run opposite ways.)
+        let index = if entity == top { index } else { 1 - index };
+        (entity == top || entity == bottom).then_some(Element::Point { entity: middle, index })
     }
 
     /// Where an element is on a slot's center line, from 0 to 1.
@@ -274,6 +294,51 @@ pub(crate) fn moved(entities: &[SketchEntity], shape: &Shape, to: &[(Element, DV
             Some(curves.into_iter().zip(made).collect())
         }
     }
+}
+
+/// The curves with these shapes, that share sides, stretched along the first one's sides: these points of them go where they're
+/// given, and what lies between them goes along in proportion, so all that's in line stays so. None when that turns one around,
+/// or two in line are given different ways.
+pub(crate) fn stretched(entities: &[SketchEntity], shapes: &[Shape], to: &[(Element, DVec2)]) -> Option<Vec<SketchEntity>> {
+    let [p, q] = ends(entities, *shapes.first()?.curves().first()?)?;
+    let u = (q - p).try_normalize()?;
+    let axes = [u, u.perp()];
+    let near = to.iter().map(|(_, p)| reach(p.extend(0.0))).fold(0.0, f64::max);
+    let mut given: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
+    for (el, to) in to {
+        let was = point_of(entities, *el)?;
+        given.iter_mut().zip(axes).for_each(|(given, axis)| given.push((was.dot(axis), to.dot(axis))));
+    }
+    for given in &mut given {
+        given.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let fits = |[(a, p), (b, q)]: [(f64, f64); 2]| if b - a <= near { (q - p).abs() <= near } else { q - p > near };
+        if !given.windows(2).all(|w| matches!(*w, [a, b] if fits([a, b]))) {
+            return None;
+        }
+        given.dedup_by(|b, a| b.0 - a.0 <= near);
+    }
+    let along = |x: f64, given: &[(f64, f64)]| {
+        let after = given.partition_point(|(was, _)| *was < x);
+        match (after.checked_sub(1).and_then(|k| given.get(k)), given.get(after)) {
+            (Some((a, p)), Some((b, q))) => p + (q - p) * (x - a) / (b - a),
+            (Some((a, p)), None) | (None, Some((a, p))) => p + (x - a),
+            (None, None) => x,
+        }
+    };
+    let place = |p: DVec2| axes[0] * along(p.dot(axes[0]), &given[0]) + axes[1] * along(p.dot(axes[1]), &given[1]);
+    let mut now = entities.to_vec();
+    // (A slot keeps its radius; its sides are as a rectangle needs them that has one too.)
+    for shape in shapes {
+        let Shape::Slot([.., middle]) = *shape else { continue };
+        let centers = [0, 1].map(|index| Element::Point { entity: middle, index });
+        let to = centers.into_iter().map(|el| Some((el, place(point_of(entities, el)?)))).collect::<Option<Vec<_>>>()?;
+        now = with_curves(&now, &moved(entities, shape, &to)?);
+    }
+    for k in shapes.iter().filter(|shape| matches!(shape, Shape::Rectangle(_))).flat_map(Shape::curves) {
+        let [a, b] = ends(entities, *k)?;
+        *now.get_mut(*k as usize)? = SketchEntity::Line { a: place(a), b: place(b) };
+    }
+    Some(now)
 }
 
 /// The curve moved by `by`, its sizes untouched.

@@ -1706,6 +1706,17 @@ pub fn solve(es: &[SketchEntity], cs: &[Constraint], pinned: &BTreeSet<u32>) -> 
     source_first(es, cs, pinned).or_else(|| solve_together(es, cs, pinned))
 }
 
+/// How many numbers [`solve`] has to find with nothing pinned, none when the constraints hold already. It takes memory by the
+/// square of that, and time by the cube.
+pub fn unknowns(es: &[SketchEntity], cs: &[Constraint]) -> usize {
+    let size = es.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length()));
+    if error(es, cs) <= size * 1e-9 {
+        return 0;
+    }
+    let curves: BTreeSet<u32> = with_joins(es, cs, size).iter().flat_map(|c| c.entities()).collect();
+    curves.iter().filter_map(|k| es.get(*k as usize)).map(|e| params(e).len()).sum()
+}
+
 /// The curves that own a locked point.
 pub fn point_locked_curves(cs: &[Constraint]) -> BTreeSet<u32> {
     cs.iter()

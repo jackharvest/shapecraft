@@ -989,9 +989,10 @@ fn a_live_edit_ignores_the_mark_of_a_whole_shape() {
     let given = json!({"sketch": id.0, "entity": 0, "value": {"type": "circle", "center": [10, 20], "radius": 6}});
     let mut marked = given.clone();
     marked["whole"] = json!(true);
+    marked["still"] = json!([0]);
     s.execute("set_entity", &marked).unwrap();
     assert_eq!(last_logged(&s), given);
-    s.execute("constrain", &json!({"kind": "radius", "entities": [0], "value": 7, "whole": true})).unwrap();
+    s.execute("constrain", &json!({"kind": "radius", "entities": [0], "value": 7, "whole": true, "still": [0]})).unwrap();
     assert_eq!(last_logged(&s), json!({"kind": "radius", "entities": [0], "value": 7}));
 }
 
@@ -1478,4 +1479,388 @@ fn many_shapes_at_one_place_are_joined_quickly() {
     assert!(joins.into_values().flatten().eq((0..COUNT).map(|k| [k, 0, COUNT, 1])));
     let took = started.elapsed();
     assert!(took.as_secs_f64() < 2.0, "{took:?}");
+}
+
+/// Two rectangles in a row that share a side, as seven lines, with their corners at these x: line 3 is that side, the left one
+/// has 0 to 2 too and the right one 4 to 6.
+fn side_by_side([left, middle, right]: [f64; 3], [low, top]: [f64; 2]) -> Vec<(u32, SketchEntity)> {
+    let ends = [
+        [[middle, top], [left, top]],
+        [[left, top], [left, low]],
+        [[left, low], [middle, low]],
+        [[middle, low], [middle, top]],
+        [[middle, top], [right, top]],
+        [[right, top], [right, low]],
+        [[right, low], [middle, low]],
+    ];
+    (0..).zip(ends.map(|[a, b]| SketchEntity::Line { a: a.into(), b: b.into() })).collect()
+}
+
+/// A sketch on the board's top with these lines, drawn one by one.
+fn drawn_as_lines(lines: &[(u32, SketchEntity)]) -> Session {
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    sketch_at_20(&mut s);
+    draw_lines(&mut s, lines);
+    s
+}
+
+fn draw_lines(s: &mut Session, lines: &[(u32, SketchEntity)]) {
+    for (_, e) in lines {
+        let [a, b] = points(e)[..] else { panic!("{e:?}") };
+        s.execute("line", &json!({"a": a.to_array(), "b": b.to_array()})).unwrap();
+    }
+}
+
+/// Puts these curves in the sketch in one edit, and drops them by a point if one is given.
+fn edit_all(s: &mut Session, curves: &[(u32, SketchEntity)], hold: Option<[u32; 2]>) {
+    s.execute("set_entity", &json!({"sketch": s.active_sketch.unwrap().0, "entities": edits(curves.to_vec()), "hold": hold})).unwrap();
+}
+
+/// The open sketch has these curves, by number.
+fn assert_curves(s: &Session, want: &[(u32, SketchEntity)]) {
+    for (k, e) in want {
+        let now = &entities(s)[*k as usize];
+        assert!(points(now).into_iter().zip(points(e)).all(|(p, q)| p.distance(q) < 1e-4), "curve {k}: {now:?}, not {e:?}");
+    }
+}
+
+/// Both go along whole with the one that is linked, whichever that is, on its own corner or on one of both, and with
+/// constraints at the corners or without.
+#[test]
+fn rectangles_that_share_a_side_go_along_together() {
+    for (x, hold) in [([100.0, 150.0, 200.0], [5, 0]), ([200.0, 250.0, 300.0], [1, 0]), ([150.0, 200.0, 250.0], [3, 1])] {
+        for joined in [false, true] {
+            let mut s = drawn_as_lines(&side_by_side(x, [60.0, 90.0]));
+            for [a, b] in if joined { &[[[0, 0], [3, 1]], [[4, 0], [3, 1]], [[2, 1], [3, 0]], [[6, 1], [3, 0]]][..] } else { &[] } {
+                let elements = [a, b].map(|[entity, index]| json!({"kind": "point", "entity": entity, "index": index}));
+                s.execute("constrain", &json!({"kind": "coincident", "elements": elements})).unwrap();
+            }
+            edit_all(&mut s, &side_by_side(x, [60.0, 100.0]), Some(hold));
+            assert_eq!(linked(&s), [point(hold[0], hold[1])]);
+            edit_all(&mut s, &side_by_side(x, [40.0, 100.0]), None);
+            for (length, by) in [(LONGER, 100.0), (400.0, 0.0)] {
+                edit_first_step(&mut s, json!({"length": length}));
+                assert_curves(&s, &side_by_side(x.map(|x| x + by), [40.0, 100.0]));
+                assert_eq!(links(&s), 1);
+            }
+        }
+    }
+}
+
+/// Only the right one's far corner is on the linked line: it goes first, though the other has lower numbers.
+#[test]
+fn a_rectangle_goes_along_with_one_on_a_linked_line_that_has_a_side_of_it() {
+    let from = |low: f64| -> Vec<_> { (1..).zip(side_by_side([100.0, 150.0, 200.0], [low, 100.0]).into_iter().map(|(_, e)| e)).collect() };
+    let mut s = with_linked_line();
+    draw_lines(&mut s, &from(60.0));
+    edit_all(&mut s, &from(40.0), None);
+    let joins: Vec<[u32; 4]> = serde_json::from_value(last_logged(&s)["joins"].clone()).unwrap();
+    // The left one is on a side that only the right one has, not on their common one.
+    assert!(joins.contains(&[1, 0, 5, 0]) && joins.contains(&[3, 1, 7, 1]), "{joins:?}");
+    grown_goes_along(s, 1..8, "two with a common side");
+}
+
+/// Linked at its outer corner each, one keeps its size and the other gets wider from their common side.
+#[test]
+fn rectangles_with_a_common_side_stay_together_when_their_links_go_apart() {
+    let x = [-200.0, 150.0, 200.0];
+    let mut s = drawn_as_lines(&side_by_side([-190.0, 150.0, 190.0], [60.0, 90.0]));
+    edit_all(&mut s, &side_by_side([-200.0, 150.0, 190.0], [60.0, 100.0]), Some([1, 0]));
+    edit_all(&mut s, &side_by_side(x, [60.0, 100.0]), Some([5, 0]));
+    assert_eq!(linked(&s), [point(1, 0), point(5, 0)]);
+    grow(&mut s);
+    assert_eq!(links(&s), 2);
+    assert_curves(&s, &side_by_side([-300.0, 50.0, 300.0], [60.0, 100.0]));
+}
+
+/// Linked to corners that go up and down, both get higher with their common side.
+#[test]
+fn rectangles_with_a_common_side_stay_together_between_links_at_opposite_corners() {
+    let x = [-200.0, 150.0, 200.0];
+    let mut s = drawn_as_lines(&side_by_side([-190.0, 150.0, 190.0], [-90.0, 90.0]));
+    edit_all(&mut s, &side_by_side([-200.0, 150.0, 190.0], [-100.0, 90.0]), Some([1, 1]));
+    edit_all(&mut s, &side_by_side(x, [-100.0, 100.0]), Some([5, 0]));
+    assert_eq!(linked(&s), [point(1, 1), point(5, 0)]);
+    edit_first_step(&mut s, json!({"width": 260}));
+    assert_eq!(linked(&s), [point(1, 1), point(5, 0)]);
+    assert_curves(&s, &side_by_side(x, [-130.0, 130.0]));
+}
+
+/// Two rectangles in a row with their lower outer corners linked to the centers of holes at y = 0, one after the other.
+fn on_two_holes() -> Session {
+    let mut s = session();
+    holed_board(&mut s, &[-50.0]);
+    // (Wider than the first: a hole that moves lets go when another could be taken for it.)
+    solid(&mut s, json!({"kind": "cylinder", "at": [50, 0, -5], "diameter": 14, "height": 40, "result": "subtract"}));
+    sketch_at_20(&mut s);
+    draw_lines(&mut s, &side_by_side([-40.0, 10.0, 40.0], [0.0, 60.0]));
+    let there = side_by_side([-50.0, 10.0, 50.0], [0.0, 60.0]);
+    edit_all(&mut s, &there[..3], Some([1, 1]));
+    edit_all(&mut s, &there[4..], Some([5, 1]));
+    assert_eq!(linked(&s), [point(1, 1), point(5, 1)]);
+    s
+}
+
+/// One of the holes goes up: nothing but a turned rectangle could be on both. The one linked last lets go, and stays on the side
+/// of the other one, wherever that went.
+#[test]
+fn rectangles_with_a_common_side_let_go_of_links_that_would_turn_them() {
+    for (step, x, low) in [(1, -50, 20.0), (2, 50, 0.0)] {
+        let mut s = on_two_holes();
+        change_step(&mut s, step, json!({"at": [x, 20, -5]}));
+        assert_eq!(linked(&s), [point(1, 1)]);
+        assert_curves(&s, &side_by_side([-50.0, 10.0, 50.0], [low, 60.0]));
+        // Side by side again, both hold.
+        let mut s = on_two_holes();
+        change_step(&mut s, step, json!({"at": [x * 2, 0, -5]}));
+        assert_eq!(links(&s), 2);
+    }
+}
+
+/// Cells between these x and y as single lines: first the level ones, row by row, then the upright ones.
+fn grid(x: &[f64], y: &[f64]) -> Vec<(u32, SketchEntity)> {
+    let line = |a: [f64; 2], b: [f64; 2]| SketchEntity::Line { a: a.into(), b: b.into() };
+    let level = y.iter().flat_map(|y| x.windows(2).map(move |x| line([x[0], *y], [x[1], *y])));
+    let upright = y.windows(2).flat_map(|y| x.iter().map(move |x| line([*x, y[0]], [*x, y[1]])));
+    (0..).zip(level.chain(upright)).collect()
+}
+
+/// The lines of such a grid that are different in the other.
+fn changed(from: &[(u32, SketchEntity)], to: &[(u32, SketchEntity)]) -> Vec<(u32, SketchEntity)> {
+    from.iter().zip(to).filter(|(a, b)| a != b).map(|(_, b)| b.clone()).collect()
+}
+
+/// Has the lines of the grid meet, and lie level or upright, by constraints.
+fn constrain_grid(s: &mut Session, lines: &[(u32, SketchEntity)]) {
+    let ends: Vec<(u32, u32, DVec2)> =
+        lines.iter().flat_map(|(k, e)| (0..).zip(points(e)).map(|(i, p)| (*k, i, p)).collect::<Vec<_>>()).collect();
+    let mut seen: Vec<(u32, u32, DVec2)> = Vec::new();
+    for &(entity, index, p) in &ends {
+        if let Some((first, i, _)) = seen.iter().find(|(.., q)| *q == p) {
+            let elements = json!([{"kind": "point", "entity": first, "index": i}, {"kind": "point", "entity": entity, "index": index}]);
+            s.execute("constrain", &json!({"kind": "coincident", "elements": elements})).unwrap();
+        } else {
+            seen.push((entity, index, p));
+        }
+    }
+    for (k, _) in lines {
+        s.execute("constrain", &json!({"kind": "horizontal_vertical", "entities": [k]})).unwrap();
+    }
+}
+
+/// The open sketch is a grid with these outer corners.
+fn assert_grid(s: &Session, [cols, rows]: [usize; 2], low: [f64; 2], high: [f64; 2], what: &str) {
+    let of = |k: usize| points(&entities(s)[k]);
+    let mut x: Vec<f64> = (0..cols).map(|k| of(k)[0].x).collect();
+    let mut y: Vec<f64> = (0..rows).map(|k| of(cols * k)[0].y).collect();
+    x.push(of(cols - 1)[1].x);
+    y.push(of(cols * rows)[0].y);
+    assert!(x.is_sorted() && y.is_sorted(), "{what}: {x:?} {y:?}");
+    assert!((DVec2::new(x[0], y[0]) - DVec2::from(low)).length() < 1e-4, "{what}: {x:?} {y:?}");
+    assert!((DVec2::new(x[cols], y[rows]) - DVec2::from(high)).length() < 1e-4, "{what}: {x:?} {y:?}");
+    assert_curves(s, &grid(&x, &y));
+}
+
+/// Rows and grids of cells that are linked to the board at two opposite corners fill it, whatever way it grows: with
+/// constraints or without, all changed at once or only the lines that move.
+#[test]
+fn cells_linked_at_opposite_corners_stay_a_grid() {
+    let spread = |lo: f64, hi: f64, n: usize| (0..=n).map(|i| lo + (hi - lo) * i as f64 / n as f64).collect::<Vec<_>>();
+    for [cols, rows] in [[2, 1], [3, 1], [2, 2], [3, 2], [3, 3]] {
+        for (joined, at_once) in [(false, true), (true, true), (false, false), (true, false)] {
+            let of = |x: [f64; 2], y: [f64; 2]| {
+                let ([mut xs, mut ys], [x, y]) = ([spread(-150.0, 150.0, cols), spread(-60.0, 60.0, rows)], [x, y]);
+                (xs[0], xs[cols], ys[0], ys[rows]) = (x[0], x[1], y[0], y[1]);
+                grid(&xs, &ys)
+            };
+            let steps = [of([-150.0, 150.0], [-60.0, 60.0]), of([-200.0, 150.0], [-100.0, 60.0]), of([-200.0, 200.0], [-100.0, 100.0])];
+            let mut s = drawn_as_lines(&steps[0]);
+            if joined {
+                constrain_grid(&mut s, &steps[0]);
+            }
+            let last = (cols * (rows + 1) - 1) as u32;
+            for (step, hold) in steps.windows(2).zip([[0, 0], [last, 1]]) {
+                let lines = if at_once { step[1].clone() } else { changed(&step[0], &step[1]) };
+                edit_all(&mut s, &lines, Some(hold));
+            }
+            assert_eq!(linked(&s), [point(0, 0), point(last, 1)]);
+            for (size, high) in [(json!({"length": 600}), [300.0, 100.0]), (json!({"length": 400, "width": 260}), [200.0, 130.0])] {
+                let what = format!("{cols} x {rows}, joined {joined}, at once {at_once}, {size}");
+                edit_first_step(&mut s, size);
+                assert_eq!(links(&s), 2, "{what}");
+                assert_grid(&s, [cols, rows], high.map(|x: f64| -x), high, &what);
+            }
+        }
+    }
+}
+
+/// One corner of four cells is dropped on the board's: the cell across the middle isn't changed, but both its sides there
+/// are the others' too. The dropped one stays on it, so all of them go on meeting.
+#[test]
+fn a_cell_that_was_not_edited_holds_its_corner_among_edited_ones() {
+    let at = |x: [f64; 3], y: [f64; 3]| grid(&x, &y);
+    let was = at([-100.0, 10.0, 100.0], [-50.0, 5.0, 50.0]);
+    for (now, hold, name) in [
+        (at([-200.0, 10.0, 100.0], [-100.0, 5.0, 50.0]), [0, 0], [-1.0, -1.0]),
+        (at([-100.0, 10.0, 200.0], [-50.0, 5.0, 100.0]), [5, 1], [1.0, 1.0]),
+    ] {
+        let mut s = drawn_as_lines(&was);
+        edit_all(&mut s, &changed(&was, &now), Some(hold));
+        assert_eq!(linked(&s), [point(hold[0], hold[1])]);
+        for (size, [x, y]) in [(json!({"length": 600}), [300.0, 100.0]), (json!({"length": 400, "width": 260}), [200.0, 130.0])] {
+            edit_first_step(&mut s, size);
+            assert_eq!(links(&s), 1);
+            let (low, high) = if name[0] < 0.0 { ([-x, -y], [100.0, 50.0]) } else { ([-100.0, -50.0], [x, y]) };
+            assert_curves(&s, &at([low[0], 10.0, high[0]], [low[1], 5.0, high[1]]));
+        }
+    }
+}
+
+/// Recorded sides that aren't there, or that moved, don't count as ones that stayed.
+#[test]
+fn recorded_sides_that_did_not_stay_are_left_out() {
+    let x = [100.0, 150.0, 200.0];
+    let mut s = drawn_as_lines(&side_by_side([100.0, 150.0, 190.0], [60.0, 100.0]));
+    edit_all(&mut s, &side_by_side(x, [60.0, 100.0])[4..], Some([5, 0]));
+    assert_eq!(last_logged(&s)["still"], json!([3]));
+    for (still, right) in
+        [(json!((0..20_000).collect::<Vec<u32>>()), 300.0), (json!([3, 3, u32::MAX, 5]), 300.0), (json!([-1]), 0.0), (json!({}), 0.0)]
+    {
+        let mut s = s.fork();
+        s.doc.history.last_mut().unwrap().entries.last_mut().unwrap().params["still"] = still;
+        grow(&mut s);
+        assert_eq!(links(&s), 1);
+        if right > 0.0 {
+            assert_curves(&s, &side_by_side([100.0, 150.0, right], [60.0, 100.0]));
+        }
+    }
+}
+
+/// An edit of the right one only: their common side stays on the left one, which only moves when the link needs it to.
+#[test]
+fn a_side_of_a_rectangle_that_was_not_edited_stays_on_it() {
+    let x = [100.0, 150.0, 200.0];
+    let mut s = drawn_as_lines(&side_by_side([100.0, 150.0, 190.0], [60.0, 100.0]));
+    edit_all(&mut s, &side_by_side(x, [60.0, 100.0])[4..], Some([5, 0]));
+    assert_eq!(linked(&s), [point(5, 0)]);
+    let mut wider = s.fork();
+    grow(&mut s);
+    assert_eq!(links(&s), 1);
+    assert_curves(&s, &side_by_side([100.0, 150.0, 300.0], [60.0, 100.0]));
+    // Up, both get higher.
+    edit_first_step(&mut wider, json!({"width": 260}));
+    assert_eq!(links(&wider), 1);
+    assert_curves(&wider, &side_by_side(x, [60.0, 130.0]));
+}
+
+/// A rectangle drawn on a slot's side goes along with the slot, and the slot with it.
+#[test]
+fn a_slot_and_a_rectangle_on_its_side_go_along_together() {
+    let side = |a: [f64; 2], b: [f64; 2]| SketchEntity::Line { a: a.into(), b: b.into() };
+    for by_slot in [true, false] {
+        // The slot's upper side, line 0, from (100, y + 10) to (150, y + 10), is the rectangle's lower one.
+        let curves = |x: f64, y: f64| -> Vec<(u32, SketchEntity)> {
+            let slot = crate::cmd::slot_curves(DVec2::new(x, y), DVec2::new(x + 50.0, y), 10.0).unwrap();
+            let (low, top) = (y + 10.0, y + 40.0);
+            let rectangle = [side([x, low], [x, top]), side([x, top], [x + 50.0, top]), side([x + 50.0, top], [x + 50.0, low])];
+            (0..).zip(slot.into_iter().chain(rectangle)).collect()
+        };
+        let mut s = session();
+        solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+        sketch_at_20(&mut s);
+        s.execute("slot", &json!({"a": [100, 0], "b": [150, 0], "radius": 10})).unwrap();
+        draw_lines(&mut s, &curves(100.0, 0.0)[5..]);
+        let (y, hold) = if by_slot { (100.0, [4, 1]) } else { (60.0, [6, 1]) };
+        edit_all(&mut s, &curves(150.0, y), Some(hold));
+        assert_eq!(linked(&s), [point(hold[0], hold[1])]);
+        grow(&mut s);
+        assert_eq!(links(&s), 1);
+        assert_curves(&s, &curves(250.0, y));
+    }
+}
+
+/// A rectangle's corner is dropped on the board's; a circle drawn before it, on its other corner, goes along and doesn't
+/// hold it back.
+#[test]
+fn a_circle_on_a_shape_that_meets_the_dropped_one_goes_along() {
+    let circle = |x: f64, y: f64| SketchEntity::Circle { center: DVec2::new(x, y), radius: 5.0 };
+    let rectangle = |a: [f64; 2], b: [f64; 2]| SketchEntity::rectangle_lines(a.into(), b.into());
+    let mut s = drawn_as_lines(&[]);
+    s.execute("circle", &json!({"center": [100, 20], "radius": 5})).unwrap();
+    s.execute("rectangle", &json!({"corner": [100, 20], "opposite": [150, 60]})).unwrap();
+    s.execute("circle", &json!({"center": [150, 60], "radius": 5})).unwrap();
+    let there = |x: f64| -> Vec<_> {
+        let sides = rectangle([x - 50.0, 60.0], [x, 100.0]);
+        (0..).zip([circle(x - 50.0, 60.0)].into_iter().chain(sides).chain([circle(x, 100.0)])).collect()
+    };
+    edit_all(&mut s, &there(200.0), Some([5, 0]));
+    assert_eq!(linked(&s), [point(5, 0)]);
+    grow(&mut s);
+    assert_curves(&s, &there(300.0));
+}
+
+/// `s` after step `step` changed, with these `others` in the sketch, and then the edit to `curves` that was dropped by `hold`
+/// before that made again. (Drawing many curves one by one takes long.)
+fn dropped_again(s: &Session, curves: &[(u32, SketchEntity)], hold: [u32; 2], (step, change): (usize, Value), others: &Others) -> Session {
+    let (mut s, mut dropped) = (s.fork(), s.fork());
+    edit_all(&mut dropped, curves, Some(hold));
+    let logged = last_logged(&dropped);
+    change_step(&mut s, step, change);
+    let id = s.active_sketch.unwrap();
+    let sk = s.doc.sketch_mut(id).unwrap();
+    sk.entities.extend_from_slice(&others.0);
+    sk.constraints.extend_from_slice(&others.1);
+    s.replaying = true;
+    crate::links::edit(&mut s, &crate::Params::new(&logged), id, &serde_json::from_value::<Vec<_>>(logged["entities"].clone()).unwrap())
+        .unwrap();
+    assert_eq!(entities(&s)[7 + others.0.len()..], []);
+    s
+}
+
+type Others = (Vec<SketchEntity>, Vec<Constraint>);
+
+/// Two cells with a common side that go on being linked at opposite corners only when they're solved for: the right one's
+/// width is typed.
+fn with_a_typed_width(others: &Others) -> Session {
+    let mut s = drawn_as_lines(&side_by_side([-190.0, 150.0, 190.0], [-90.0, 90.0]));
+    edit_all(&mut s, &side_by_side([-200.0, 150.0, 190.0], [-100.0, 90.0]), Some([1, 1]));
+    s.execute("constrain", &json!({"kind": "distance", "entities": [4], "value": 50})).unwrap();
+    let both = side_by_side([-200.0, 150.0, 200.0], [-100.0, 100.0]);
+    dropped_again(&s, &both, [5, 0], (0, json!({"length": 600, "width": 260})), others)
+}
+
+/// What the cells are fitted to is only what hangs together with them. (More curves than are ever fitted at once are beside
+/// them here, so with those nothing would be; it would also take a minute.)
+#[test]
+fn cells_are_fitted_together_beside_many_other_rectangles() {
+    let corner = |k: u32| DVec2::new(400.0 + f64::from(k % 25) * 10.0, f64::from(k / 25) * 10.0);
+    let plain: Vec<_> = (0..250).flat_map(|k| SketchEntity::rectangle_lines(corner(k), corner(k) + 5.0)).collect();
+    let joined = |k: u32| Constraint::Coincident { a: point(k, 1), b: point(if (k - 7) % 4 == 3 { k - 3 } else { k + 1 }, 0) };
+    for constraints in [Vec::new(), (7..1007).map(joined).collect()] {
+        let others = (plain.clone(), constraints);
+        let s = with_a_typed_width(&others);
+        assert_eq!(linked(&s), [point(1, 1), point(5, 0)]);
+        assert_curves(&s, &side_by_side([-300.0, 250.0, 300.0], [-130.0, 130.0]));
+        assert_eq!(entities(&s)[7..], plain);
+        // Links that can't fit let go as they do on their own.
+        let mut s = on_two_holes();
+        s.execute("undo", &json!({})).unwrap();
+        let right = &side_by_side([-50.0, 10.0, 50.0], [0.0, 60.0])[4..];
+        let s = dropped_again(&s, right, [5, 1], (1, json!({"at": [-50, 20, -5]})), &others);
+        assert_eq!(linked(&s), [point(1, 1)]);
+        assert_curves(&s, &side_by_side([-50.0, 10.0, 50.0], [20.0, 60.0]));
+        assert_eq!(entities(&s)[7..], plain);
+    }
+}
+
+/// Fitting takes memory by the square of what hangs together: past a size the links let go instead.
+#[test]
+fn links_let_go_when_too_much_hangs_together_to_be_fitted() {
+    for (count, kept) in [(10, 2), (1100, 0)] {
+        let spline = SketchEntity::Spline { points: (0..count).map(|i| DVec2::new(f64::from(i), 200.0)).collect() };
+        let on_side = Constraint::Coincident { a: point(7, 0), b: point(3, 0) };
+        let s = with_a_typed_width(&(vec![spline], vec![on_side]));
+        assert_eq!(links(&s), kept, "{count} points");
+    }
 }
