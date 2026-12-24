@@ -1682,6 +1682,44 @@ fn rotate_turns_faces_like_move_faces() {
 }
 
 #[test]
+fn rotate_turns_a_round_wall_like_move_faces() {
+    // A tube 100 across with an 80 hole, 50 tall: its inner wall.
+    let make = || {
+        let mut s = session();
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+        s.execute(
+            "primitive",
+            &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 80, "height": 50, "result": "subtract", "from": [1]}),
+        )
+        .unwrap();
+        let shape = &s.doc.bodies[0].shape;
+        let wall = (0..s.kernel.face_count(shape).unwrap())
+            .find(|f| {
+                s.kernel.face_plane(shape, *f).unwrap().is_none()
+                    && s.kernel.face_edges(shape, *f).unwrap().iter().any(|e| {
+                        matches!(s.kernel.edge_curve(shape, *e).unwrap(), shapecraft_kernel::EdgeCurve::Circle { radius, .. } if (radius - 40.0).abs() < 1e-3)
+                    })
+            })
+            .unwrap();
+        (s, wall)
+    };
+    for axis in [[1, 0, 0], [1, 1, 0]] {
+        let (mut s, wall) = make();
+        let (mut twin, _) = make();
+        s.execute("rotate", &json!({"faces": [{"body": 1, "faces": [wall]}], "origin": [0, 0, 25], "axis": axis, "angle": 5}))
+            .unwrap_or_else(|e| panic!("{axis:?}: {e}"));
+        twin.execute("move_faces", &json!({"body": 1, "faces": [wall], "origin": [0, 0, 25], "axis": axis, "angle": 5}))
+            .unwrap_or_else(|e| panic!("{axis:?}: {e}"));
+        assert_same_body(&mut s, &mut twin, 1, 1e-6);
+        let mut edges = make().0;
+        let rims = super::edges_where(&edges, 0, |p| (p[0].hypot(p[1]) - 40.0).abs() < 1e-3);
+        assert_eq!(rims.len(), 2);
+        edges.execute("move_edge", &json!({"body": 1, "edges": rims, "origin": [0, 0, 25], "axis": axis, "angle": 5})).unwrap();
+        assert_same_body(&mut s, &mut edges, 1, 1e-6);
+    }
+}
+
+#[test]
 fn rotate_copies_a_holes_wall_like_move_faces() {
     // A flat plate's faces can't be copied alone; a through hole's wall can: a second hole is cut.
     let make = || {

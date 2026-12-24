@@ -5,7 +5,7 @@ use glam::DVec3;
 use shapecraft_doc::Body;
 use shapecraft_kernel::{EdgeCurve, KernelError, Shape};
 
-use super::faces::{edge_like, length_and_center};
+use super::faces::{edge_like, length_and_center, not_rims};
 use crate::{EngineError, Result, Session};
 
 /// Runs a fillet or chamfer (`run`, on a shape and its edges) on the picked `edges` of `body`, replacing the rounds
@@ -270,10 +270,11 @@ pub(super) fn move_under_rounds(s: &Session, body: &Body, edges: &[u32], linear:
     if rounds.len() == along {
         return first.map(Some);
     }
-    if let Ok(done) = first
-        && keeps(s, &done.0, &rounds)?
-    {
-        return Ok(Some(done));
+    match first {
+        Ok(done) if keeps(s, &done.0, &rounds)? => return Ok(Some(done)),
+        // Several edges that aren't of the kind that moves together: said as it is, for the callers that try other ways.
+        Err(e) if edges.len() > 1 && not_rims(&e) => return Err(e),
+        _ => {}
     }
     under(s, shape, edges, &own, &rounds, linear, offset).map(Some)
 }
