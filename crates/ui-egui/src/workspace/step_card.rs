@@ -412,6 +412,7 @@ fn nothing_picked(label: &str) -> &'static str {
         "Path" => "Select edges or curves...",
         "To Object" | "Mirror Plane" => "Select a face or a plane...",
         "To Mirror" => "Select bodies or faces...",
+        "Opposite Face" => "Select a face...",
         "Union With" | "Intersect With" | "Subtract From" => "Select bodies...",
         _ => "Select...",
     }
@@ -1805,7 +1806,10 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                         continue;
                     }
                     if count == 0 && (slot.is_some() || matches!(source, Source::Feature(_) | Source::Tool(_) | Source::Options)) {
-                        p.text(pos2(lx, y + 48.0), Align2::LEFT_CENTER, tr(nothing_picked(label)), theme::body(11.5), Tokens::text_dim());
+                        // (Offset Face's Face row holds several.)
+                        let many = *label == "Face" && slot.is_some_and(|(_, s)| s.held == step_picks::Held::Faces);
+                        let asks = if many { "Select faces..." } else { nothing_picked(label) };
+                        p.text(pos2(lx, y + 48.0), Align2::LEFT_CENTER, tr(asks), theme::body(11.5), Tokens::text_dim());
                         y += h;
                         continue;
                     }
@@ -9730,19 +9734,13 @@ mod cut_tests {
         assert_eq!(offset_tool(&ws).dir.z.round(), 1.0);
     }
 
-    /// A box and a cylinder beside it, Offset Face run with `params(box, cylinder)` and its step opened.
+    /// A box and a cylinder beside it, Offset Face run with these parameters and its step opened.
     fn opened_offset_of(params: impl Fn(&shapecraft_engine::Session) -> Value) -> (Workspace, usize) {
-        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset step");
-        s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
-        s.execute("primitive", &json!({"kind": "cylinder", "at": [60, 0, 0], "diameter": 20, "height": 20})).unwrap();
-        let p = params(&s);
-        s.execute("offset_face", &p).unwrap();
-        s.selection.clear();
-        let step = s.all_steps().len() - 1;
-        let mut ws = Workspace::new(s, crate::settings::Settings::default());
-        ws.open_history_step(step);
-        step_tool(&mut ws);
-        (ws, step)
+        offset_on(|s| {
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+            s.execute("primitive", &json!({"kind": "cylinder", "at": [60, 0, 0], "diameter": 20, "height": 20})).unwrap();
+            params(s)
+        })
     }
 
     fn wall(s: &shapecraft_engine::Session) -> u32 {
@@ -9820,5 +9818,168 @@ mod cut_tests {
         step_tool(&mut ws);
         assert!(ws.pick_edit.is_none());
         assert_eq!((step_param(&ws, step, "distance"), offset_shown(&ws)), (Some(22.0), 22.0));
+    }
+
+    /// Offset Face run on a body with `params` made by `make` (which returns them), then its step opened.
+    fn offset_on(make: impl Fn(&mut shapecraft_engine::Session) -> Value) -> (Workspace, usize) {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset step");
+        let p = make(&mut s);
+        s.execute("offset_face", &p).unwrap();
+        s.selection.clear();
+        let step = s.all_steps().len() - 1;
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.open_history_step(step);
+        step_tool(&mut ws);
+        (ws, step)
+    }
+
+    /// The first body's flat face looking along `dir` that lies `at` along it.
+    fn flat_at(s: &shapecraft_engine::Session, dir: glam::DVec3, at: f64) -> u32 {
+        let b = &s.doc.bodies[0].shape;
+        (0..s.kernel.face_count(b).unwrap())
+            .find(|&f| {
+                s.kernel.face_plane(b, f).unwrap().is_some_and(|p| p.normal.dot(dir) > 0.99 && (p.origin.dot(dir) - at).abs() < 1e-6)
+            })
+            .unwrap()
+    }
+
+    fn total_params(s: &shapecraft_engine::Session, face: u32, opposite: u32, distance: Value) -> Value {
+        let body = s.doc.bodies[0].id.0;
+        json!({"body": body, "faces": [face], "distance": distance, "distance_type": "total", "opposite": {"body": body, "face": opposite}})
+    }
+
+    /// A 20 × 20 × 20 box cut away 5 deep under half of it: 20 and 15 lie behind its top. The top is pushed out 2, as a
+    /// total from the lower face.
+    fn notched(distance: Value) -> (Workspace, usize) {
+        offset_on(|s| {
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+            let body = s.doc.bodies[0].id.0;
+            s.execute("primitive", &json!({"kind": "box", "at": [15, 0, -5], "length": 20, "width": 60, "height": 10})).unwrap();
+            let tool = s.doc.bodies[1].id.0;
+            s.execute("subtract", &json!({"target": body, "tools": [tool]})).unwrap();
+            total_params(s, flat_at(s, glam::DVec3::Z, 20.0), flat_at(s, glam::DVec3::NEG_Z, 0.0), distance.clone())
+        })
+    }
+
+    /// Edit... on the card's row `label`, clicks on the faces, then Done.
+    fn pick_again(ws: &mut Workspace, step: usize, label: &str, faces: &[(glam::DVec3, f64)]) {
+        let slot = *step_picks::step_slots(&ws.session.all_steps()[step]).iter().find(|s| s.label == label).unwrap();
+        ws.tool = Tool::Idle;
+        step_picks::begin(ws, step, slot, serde_json::Map::new());
+        let body = ws.session.doc.bodies[0].id;
+        for (dir, at) in faces {
+            // The face there goes before the new one is taken.
+            if slot.held == step_picks::Held::Faces {
+                ws.pick_edit.as_mut().unwrap().picks.clear();
+            }
+            let face = flat_at(&ws.session, *dir, *at);
+            step_picks::click(ws, Some(shapecraft_doc::Pick::Face { body, face }));
+        }
+        step_picks::end(ws, true);
+        step_tool(ws);
+    }
+
+    #[test]
+    fn another_face_keeps_an_offset_steps_offset() {
+        let (mut ws, step) = offset_on(|s| {
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 30, "width": 20, "height": 40})).unwrap();
+            total_params(s, flat(s, glam::DVec3::Z), flat(s, glam::DVec3::NEG_Z), json!(42))
+        });
+        let before = ws.session.model_before_rebuilt(step).unwrap();
+        let x = before.bodies[0].mesh.positions.iter().map(|p| f64::from(p[0])).fold(f64::MIN, f64::max);
+        pick_again(&mut ws, step, "Face", &[(glam::DVec3::X, x)]);
+        let t = offset_tool(&ws);
+        assert_eq!((t.distance.round(), t.dir.x.round(), t.total), (2.0, 1.0, true));
+        assert!((step_param(&ws, step, "distance").unwrap() - 32.0).abs() < 1e-6);
+        let mut base = ws.session.fork();
+        base.doc = before;
+        assert_eq!(step_params(&ws, step)["opposite"]["face"].as_u64(), Some(u64::from(flat(&base, glam::DVec3::NEG_X))));
+    }
+
+    #[test]
+    fn a_face_with_nothing_opposite_makes_a_total_an_offset() {
+        let (mut ws, step) = offset_on(|s| {
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+            let body = s.doc.bodies[0].id.0;
+            s.execute("chamfer", &json!({"body": body, "edges": [0], "distance": 5})).unwrap();
+            total_params(s, flat(s, glam::DVec3::Z), flat(s, glam::DVec3::NEG_Z), json!(22))
+        });
+        let before = ws.session.model_before_rebuilt(step).unwrap();
+        let k = ws.session.kernel.clone();
+        let b = &before.bodies[0];
+        let slanted = (0..k.face_count(&b.shape).unwrap())
+            .filter_map(|f| k.face_plane(&b.shape, f).unwrap())
+            .find(|p| p.normal.abs().max_element() < 0.9)
+            .unwrap();
+        pick_again(&mut ws, step, "Face", &[(slanted.normal, slanted.origin.dot(slanted.normal))]);
+        let p = step_params(&ws, step);
+        assert_eq!((p["distance"].as_f64().map(|d| (d * 1e6).round() / 1e6), p.get("opposite")), (Some(2.0), None));
+        assert_eq!(p["distance_type"].as_str(), Some("offset"));
+        assert_eq!(labels(&ws, step).1, ["Face", "Offset Distance"]);
+    }
+
+    #[test]
+    fn an_offset_step_stays_offset_with_another_face() {
+        let (mut ws, step) = opened_offset(false);
+        apply(&mut ws, Source::Step(step), "distance", json!("1 + 1"));
+        pick_again(&mut ws, step, "Face", &[(glam::DVec3::X, 20.0)]);
+        let p = step_params(&ws, step);
+        assert_eq!((p["distance"].as_str(), p.get("distance_type"), offset_tool(&ws).dir.x.round()), (Some("1 + 1"), None, 1.0));
+        assert_eq!(step_picks::step_slots(&ws.session.all_steps()[step]).len(), 1, "no Opposite Face");
+    }
+
+    #[test]
+    fn done_with_the_same_picks_leaves_a_total_as_it_was() {
+        // Its opposite face isn't the one found by itself.
+        let (mut ws, step) = notched(json!("20 + 2"));
+        pick_again(&mut ws, step, "Opposite Face", &[(glam::DVec3::NEG_Z, -5.0)]);
+        apply(&mut ws, Source::Step(step), "distance", json!("15 + 2"));
+        let was = step_params(&ws, step);
+        for label in ["Face", "Opposite Face"] {
+            pick_again(&mut ws, step, label, &[]);
+            assert_eq!(step_params(&ws, step), was, "{label}");
+        }
+    }
+
+    #[test]
+    fn another_opposite_face_keeps_the_shape() {
+        let (mut ws, step) = notched(json!(22));
+        pick_again(&mut ws, step, "Opposite Face", &[(glam::DVec3::NEG_Z, -5.0)]);
+        assert!((step_param(&ws, step, "distance").unwrap() - 17.0).abs() < 1e-6);
+        assert!((offset_shown(&ws) - 17.0).abs() < 1e-6 && (offset_tool(&ws).distance - 2.0).abs() < 1e-6);
+        assert!((top(&ws.session.doc) - 22.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn only_a_face_behind_is_taken_as_the_opposite_face() {
+        let (mut ws, step) = notched(json!(22));
+        let was = step_params(&ws, step);
+        let slot = step_picks::step_slots(&ws.session.all_steps()[step])[1];
+        ws.tool = Tool::Idle;
+        step_picks::begin(&mut ws, step, slot, serde_json::Map::new());
+        let picked = ws.pick_edit.as_ref().unwrap().picks.clone();
+        let body = ws.session.doc.bodies[0].id;
+        let (side, moved) = (flat(&ws.session, glam::DVec3::NEG_X), flat(&ws.session, glam::DVec3::Z));
+        for (body, face) in [(body, side), (body, moved), (shapecraft_doc::ItemId(body.0 + 100), 0)] {
+            ws.toasts.clear();
+            step_picks::click(&mut ws, Some(shapecraft_doc::Pick::Face { body, face }));
+            assert_eq!(ws.pick_edit.as_ref().unwrap().picks, picked);
+            assert_eq!(ws.toasts.len(), 1, "says why");
+        }
+        step_picks::end(&mut ws, true);
+        assert_eq!(step_params(&ws, step), was);
+    }
+
+    #[test]
+    fn the_opposite_faces_x_picks_it_again() {
+        let (mut ws, step) = notched(json!(22));
+        let was = step_params(&ws, step);
+        let slot = step_picks::step_slots(&ws.session.all_steps()[step])[1];
+        ws.tool = Tool::Idle;
+        step_picks::drop_one(&mut ws, step, slot, 0);
+        assert!(ws.pick_edit.as_ref().is_some_and(|e| e.picks.is_empty() && e.slot == slot));
+        ws.escape();
+        step_tool(&mut ws);
+        assert_eq!((step_params(&ws, step), offset_shown(&ws)), (was, 22.0));
     }
 }
