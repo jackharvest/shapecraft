@@ -755,6 +755,8 @@ pub(super) fn turn_edge(s: &mut Session, body: ItemId, edge: u32, axis: shapecra
     move_one_edge(s, body, edge, rot, axis.origin - rot * axis.origin)
 }
 
+const CROSSES: &str = "the edge can't move that far: the body would cross itself";
+
 /// Moves or turns one edge of a body by x' = linear·x + offset, the faces beside it following and every other edge
 /// staying ([`shapecraft_kernel::Kernel::move_rim`]). A round edge is refused where the body would cross itself. Gives
 /// the edge's number afterwards when it can be found.
@@ -773,9 +775,31 @@ fn move_one_edge(s: &mut Session, body: ItemId, edge: u32, linear: glam::DMat3, 
     };
     set_body_shape(s, body, moved)?;
     if round && s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &now)) {
-        return Err(EngineError::NotAvailable("the edge can't move that far: the body would cross itself".into()));
+        return Err(EngineError::NotAvailable(CROSSES.into()));
     }
     Ok(now.first().copied())
+}
+
+/// Moves or turns several closed edges of a body together (x' = linear·x + offset). Gives each edge's number
+/// afterwards, in the order given, `None` for one that can't be found. The selection is left alone.
+pub(super) fn move_edges(s: &mut Session, body: ItemId, edges: &[u32], linear: glam::DMat3, offset: DVec3) -> Result<Vec<Option<u32>>> {
+    let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
+    let was: Vec<(f64, DVec3)> = edges.iter().map(|e| length_and_center(s, &b.shape, *e)).collect::<Result<_>>()?;
+    let moved = s.kernel.move_rims(&b.shape, edges, linear, offset)?;
+    let now: Vec<Option<u32>> =
+        was.iter().map(|(length, center)| edge_like(s, &moved, *length, linear * *center + offset)).collect::<Result<_>>()?;
+    set_body_shape(s, body, moved)?;
+    let found: Vec<u32> = now.iter().flatten().copied().collect();
+    if s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &found)) {
+        return Err(EngineError::NotAvailable(CROSSES.into()));
+    }
+    Ok(now)
+}
+
+/// Whether `e` is the kernel saying the edges aren't of the kind that moves together.
+#[expect(dead_code, reason = "for the callers that try other ways to move the edges")]
+pub(super) fn not_rims(e: &EngineError) -> bool {
+    matches!(e, EngineError::Kernel(e) if shapecraft_kernel::is_not_rims(e))
 }
 
 /// The edge with this length and center: a move or a turn keeps the one and carries the other along, and two circles
@@ -874,9 +898,9 @@ fn side_through(a: &Triangle, b: &Triangle, near: f64) -> bool {
     })
 }
 
-/// Leaves the moved edge picked, and known to the next step as the one this step moved: the step keeps a `mark` of its
-/// own, which the next one remembers.
-fn pick_moved(s: &mut Session, p: &Params, body: ItemId, now: Option<u32>) -> Result<()> {
+/// Leaves the moved edges picked (those that were found), and known to the next step as the ones this step moved: the
+/// step keeps a `mark` of its own, which the next one remembers.
+fn pick_moved(s: &mut Session, p: &Params, body: ItemId, now: &[Option<u32>]) -> Result<()> {
     const MARK: &str = "mark";
     let mark = if p.has(MARK) {
         p.f64(MARK)? as u64
@@ -890,41 +914,106 @@ fn pick_moved(s: &mut Session, p: &Params, body: ItemId, now: Option<u32>) -> Re
         params.insert(MARK.into(), json!(mark));
     }
     s.log_params = Some(logged);
-    s.selection = now.map(|edge| Pick::Edge { body, edge }).into_iter().collect();
-    s.moved_edge = now.zip(s.doc.body(body)).map(|(edge, b)| (body, edge, mark, b.mesh.clone()));
+    let found: Vec<u32> = now.iter().flatten().copied().collect();
+    s.selection = found.iter().map(|edge| Pick::Edge { body, edge: *edge }).collect();
+    s.moved_edges = s.doc.body(body).filter(|_| !found.is_empty()).map(|b| (body, found, mark, b.mesh.clone()));
     Ok(())
+}
+
+const SEVERAL_ROUND: &str = "several edges move together only when all of them are round";
+const ONE_BODY: &str = "pick edges of one body to move them together";
+const ONLY_PART: &str = "this is only part of the fillet's edge, which a turn can split: undo the turn to move the edge further";
+
+/// The turn a command asks for ("origin", "axis", "angle" in degrees).
+fn turn_asked(p: &Params) -> Result<(shapecraft_kernel::Axis, f64)> {
+    let (origin, axis, angle) = (p.vec3("origin")?, p.vec3("axis")?, p.f64("angle")?);
+    if !origin.is_finite() || !axis.is_finite() || axis.length() < 1e-12 || !angle.is_finite() {
+        return Err(EngineError::BadParams("a turn needs a finite origin, axis and angle".into()));
+    }
+    Ok((shapecraft_kernel::Axis::new(origin, axis.normalize()), angle))
+}
+
+/// [`move_edge`] with several edges of one body: all round ones, moved or turned together. They stay picked.
+fn move_several(s: &mut Session, p: &Params, body: ItemId, edges: &[u32]) -> Result<Value> {
+    if edges.len() > shapecraft_kernel::MAX_RIMS {
+        return Err(EngineError::BadParams(format!("at most {} edges move together", shapecraft_kernel::MAX_RIMS)));
+    }
+    if edges.iter().enumerate().any(|(k, e)| edges.iter().skip(k + 1).any(|f| f == e)) {
+        return Err(EngineError::BadParams("an edge is named twice".into()));
+    }
+    let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
+    for &edge in edges {
+        if !b.mesh.edge_ids.contains(&edge) {
+            return Err(EngineError::BadParams(format!("body {} has no edge {edge}", body.0)));
+        }
+        if !is_closed(&b.mesh, edge) {
+            let part = super::unround::is_part_of_ring(s, b, edge)?;
+            return Err(EngineError::NotAvailable(if part { ONLY_PART } else { SEVERAL_ROUND }.into()));
+        }
+    }
+    let now = if p.has("angle") {
+        let (axis, angle) = turn_asked(p)?;
+        if angle.abs() < 1e-9 {
+            edges.iter().copied().map(Some).collect()
+        } else {
+            let rot = glam::DMat3::from_axis_angle(axis.dir.normalize(), angle.to_radians());
+            move_edges(s, body, edges, rot, axis.origin - rot * axis.origin)?
+        }
+    } else {
+        let by = p.vec3("by")?;
+        if !by.is_finite() {
+            return Err(EngineError::BadParams("by must be finite".into()));
+        }
+        if by.length() < 1e-12 {
+            return Ok(json!({ "body": body.0 }));
+        }
+        move_edges(s, body, edges, glam::DMat3::IDENTITY, by)?
+    };
+    pick_moved(s, p, body, &now)?;
+    Ok(json!({ "body": body.0 }))
 }
 
 /// Moves an edge of a body. A round one moves alone, the faces beside it running straight to it. A straight one: each
 /// flat face beside it turns about its far side to meet the moved edge (a face the move stays within just stretches);
-/// refused beside faces that aren't flat. The edge stays picked.
+/// refused beside faces that aren't flat. The edge stays picked. Several round edges of one body (`"edges"`, or all
+/// picked) move together.
 pub(super) fn move_edge(s: &mut Session, p: &Params) -> Result<Value> {
     const CANT: &str = "this edge can't be moved";
-    let (body, edge) = if p.has("edge") {
-        (p.id("body")?, p.f64("edge")? as u32)
+    const SELECT: &str = "select one edge to move";
+    let (body, edges) = if p.has("edge") {
+        (p.id("body")?, vec![p.f64("edge")? as u32])
+    } else if p.has("edges") {
+        (p.id("body")?, p.u32s("edges")?)
     } else {
-        match s.selection.as_slice() {
-            [Pick::Edge { body, edge }] => (*body, *edge),
-            _ => return Err(EngineError::NotAvailable("select one edge to move".into())),
+        let picked = |pick: &Pick| match pick {
+            Pick::Edge { body, edge } => Some((*body, *edge)),
+            _ => None,
+        };
+        let picked: Vec<(ItemId, u32)> =
+            s.selection.iter().map(picked).collect::<Option<_>>().ok_or_else(|| EngineError::NotAvailable(SELECT.into()))?;
+        let &(body, _) = picked.first().ok_or_else(|| EngineError::NotAvailable(SELECT.into()))?;
+        if picked.iter().any(|(other, _)| *other != body) {
+            return Err(EngineError::NotAvailable(ONE_BODY.into()));
         }
+        (body, picked.into_iter().map(|(_, edge)| edge).collect())
+    };
+    let edge = match edges[..] {
+        [edge] => edge,
+        [] => return Err(EngineError::BadParams("'edges' must name an edge".into())),
+        _ => return move_several(s, p, body, &edges),
     };
     if let Some(b) = s.doc.body(body)
         && !is_closed(&b.mesh, edge)
         && super::unround::is_part_of_ring(s, b, edge)?
     {
-        return Err(EngineError::NotAvailable(
-            "this is only part of the fillet's edge, which a turn can split: undo the turn to move the edge further".into(),
-        ));
+        return Err(EngineError::NotAvailable(ONLY_PART.into()));
     }
     // A turn ("origin", "axis", "angle" in degrees): the edge's ends (or the whole rim) go round the axis and the
     // faces round them follow.
     if p.has("angle") {
-        let (origin, axis, angle) = (p.vec3("origin")?, p.vec3("axis")?, p.f64("angle")?);
-        if !origin.is_finite() || !axis.is_finite() || axis.length() < 1e-12 || !angle.is_finite() {
-            return Err(EngineError::BadParams("a turn needs a finite origin, axis and angle".into()));
-        }
-        let now = turn_edge(s, body, edge, shapecraft_kernel::Axis::new(origin, axis.normalize()), angle)?;
-        pick_moved(s, p, body, now)?;
+        let (axis, angle) = turn_asked(p)?;
+        let now = turn_edge(s, body, edge, axis, angle)?;
+        pick_moved(s, p, body, &[now])?;
         return Ok(json!({ "body": body.0 }));
     }
     let by = p.vec3("by")?;
@@ -943,7 +1032,7 @@ pub(super) fn move_edge(s: &mut Session, p: &Params) -> Result<Value> {
     let (Some(&a), Some(&e)) = (pts.first(), pts.last()) else { return Err(EngineError::NotAvailable(CANT.into())) };
     if is_closed(&m, edge) {
         let now = move_one_edge(s, body, edge, glam::DMat3::IDENTITY, by)?;
-        pick_moved(s, p, body, now)?;
+        pick_moved(s, p, body, &[now])?;
         return Ok(json!({ "body": body.0 }));
     }
     let dir = (e - a).normalize_or_zero();
