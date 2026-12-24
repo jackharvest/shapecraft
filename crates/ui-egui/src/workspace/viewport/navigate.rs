@@ -224,6 +224,11 @@ impl Workspace {
             self.hover = None;
             return;
         }
+        // Nor behind the dot of a spline's tangent handle.
+        if self.spline_handle_at(c).is_some() {
+            self.hover = None;
+            return;
+        }
         match &mut self.tool {
             Tool::PickPlane { .. } => {
                 let tile = self.tile_under(c);

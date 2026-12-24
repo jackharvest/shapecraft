@@ -1066,9 +1066,12 @@ fn sketch_entity(curve: &shapecraft_shapr::SketchCurve) -> Option<(SketchEntity,
             let m = (a0 + a1) / 2.0;
             (r > 1e-9).then(|| (SketchEntity::Arc { a: s, mid: c + glam::DVec2::new(m.cos(), m.sin()) * r, b: e }, *construction))
         }
-        C::Spline { points, poles, construction, .. } => {
+        C::Spline { points, poles, slopes, construction, .. } => {
             let e = if points.len() >= 2 {
-                SketchEntity::Spline { points: points.iter().map(|p| v(*p)).collect() }
+                let k = shapecraft_kernel::spline::handle_scale(points.len());
+                let handles =
+                    if slopes.iter().any(Option::is_some) { slopes.iter().map(|s| s.map(|s| v(s) / k)).collect() } else { Vec::new() };
+                SketchEntity::Spline { points: points.iter().map(|p| v(*p)).collect(), handles }
             } else {
                 SketchEntity::ControlSpline { poles: poles.iter().map(|p| v(*p)).collect() }
             };
@@ -1118,8 +1121,15 @@ fn shapr_sketch(sk: &Sketch) -> shapecraft_shapr::Sketch {
                     let (start, end) = if ccw { (a, b) } else { (b, a) };
                     curves.push(C::Arc { id: 0, center: c.to_array(), start: start.to_array(), end: end.to_array(), construction });
                 }
-                SketchEntity::Spline { points } => {
-                    curves.push(C::Spline { id: 0, points: points.iter().map(|p| p.to_array()).collect(), poles: Vec::new(), construction })
+                SketchEntity::Spline { points, handles } => {
+                    let k = shapecraft_kernel::spline::handle_scale(points.len());
+                    curves.push(C::Spline {
+                        id: 0,
+                        points: points.iter().map(|p| p.to_array()).collect(),
+                        poles: Vec::new(),
+                        slopes: handles.iter().map(|h| h.map(|h| (h * k).to_array())).collect(),
+                        construction,
+                    })
                 }
                 // As .shapr files keep an ellipse: two rational halves, each a control-point curve over a box.
                 SketchEntity::Ellipse { center, rx, ry, angle } => {

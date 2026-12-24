@@ -100,7 +100,25 @@ impl Workspace {
         let point = constraints::point_of(&sk.entities, Element::Point { entity: *entity, index: *index })?;
         let at = self.to_screen(sk.plane.to_world(point))?;
         // Beside the padlock, which is shown for every point.
-        Some((point_button(at + vec2(-POINT_BUTTON_PAIR, POINT_BUTTON_BELOW)), *sketch, *entity, *index))
+        let dx = -POINT_BUTTON_PAIR * if self.corner_point().is_some() { 2.0 } else { 1.0 };
+        Some((point_button(at + vec2(dx, POINT_BUTTON_BELOW)), *sketch, *entity, *index))
+    }
+
+    /// The picked point, when it's one of a fit-point spline's between its ends: the spline and where the point is.
+    fn corner_point(&self) -> Option<(ItemId, u32, DVec2)> {
+        let (entity, Some(index)) = self.picked_fit_spline()? else { return None };
+        let sk = self.session.active_sketch()?;
+        let points = constraints::points(sk.entities.get(entity as usize)?);
+        (index > 0 && index as usize + 1 < points.len()).then(|| (sk.id, entity, points[index as usize]))
+    }
+
+    /// The button right of the padlock that breaks a spline in two at the picked point, leaving a corner there.
+    pub(super) fn corner_button(&self) -> Option<(Rect, ItemId, u32, DVec2)> {
+        self.lock_button()?;
+        let (sketch, entity, point) = self.corner_point()?;
+        let at = self.to_screen(self.session.active_sketch()?.plane.to_world(point))?;
+        let dx = POINT_BUTTON_PAIR * if self.link_button().is_some() { 2.0 } else { 1.0 };
+        Some((point_button(at + vec2(dx, POINT_BUTTON_BELOW)), sketch, entity, point))
     }
 
     /// The padlock button under the one picked point or rectangle center: its rect, the sketch, the point, and
@@ -115,7 +133,11 @@ impl Workspace {
         let sk = self.session.active_sketch()?;
         let el = pick.point_element(sk)?;
         let at = self.to_screen(sk.plane.to_world(constraints::point_of(&sk.entities, el)?))?;
-        let dx = if self.link_button().is_some() { POINT_BUTTON_PAIR } else { 0.0 };
+        let dx = match (self.link_button().is_some(), self.corner_point().is_some()) {
+            (true, false) => POINT_BUTTON_PAIR,
+            (false, true) => -POINT_BUTTON_PAIR,
+            _ => 0.0,
+        };
         let locked = constraints::locked_at(&sk.entities, &sk.constraints, el).is_some();
         Some((point_button(at + vec2(dx, POINT_BUTTON_BELOW)), *sketch, el, locked))
     }
@@ -328,6 +350,17 @@ impl Workspace {
             // Under the pointer the padlock darkens, almost to the canvas (the link button lightens instead).
             painter.rect_filled(r, radius(4), if hot { theme::c(0x1e1e20) } else { theme::c(0x2c2c2f) });
             crate::icons::paint(painter, r.shrink(2.0), padlock_icon(locked, hot), Color32::WHITE);
+        }
+        if let Some((r, ..)) = self.corner_button()
+            && !painter.ctx().input(|i| i.pointer.any_down() && i.pointer.is_decidedly_dragging())
+        {
+            let hot = hover.is_some_and(|p| r.contains(p));
+            painter.rect_filled(r, radius(4), if hot { theme::c(0x4a4a4e) } else { theme::c(0x2c2c2f) });
+            // Two strokes that almost meet at the top.
+            let pen = Stroke::new(1.25, if hot { Color32::WHITE } else { theme::c(0xb4b4b8) });
+            for side in [-1.0, 1.0] {
+                painter.line_segment([r.center() + vec2(side * 1.4, -2.2), r.center() + vec2(side * 6.0, 2.6)], pen);
+            }
         }
     }
 }

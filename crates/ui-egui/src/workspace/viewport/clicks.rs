@@ -375,6 +375,18 @@ impl Workspace {
             }
             return;
         }
+        if let Some((r, sketch, entity, at)) = self.corner_button()
+            && r.contains(c)
+        {
+            if self.run("break_curve", json!({ "sketch": sketch.0, "entity": entity, "at": [at.x, at.y] })).is_some() {
+                self.session.selection.clear();
+            }
+            return;
+        }
+        // The dot of a tangent handle only drags.
+        if self.spline_handle_at(c).is_some() {
+            return;
+        }
         // A constraint badge: select it (Delete removes it).
         if let Some((_, sketch, i, _)) = self.constraint_badges().into_iter().find(|b| b.0.contains(c)) {
             self.selected_constraint = Some((sketch, i));
@@ -605,7 +617,7 @@ impl Workspace {
     /// camera staying put, with the curve's chain or the region's outline selected. Elsewhere nothing happens.
     pub(super) fn double_click(&mut self, c: Pos2) -> bool {
         // A step's picks being picked again: its first click was the pick.
-        if self.pick_edit.is_some() {
+        if self.pick_edit.is_some() || self.spline_handle_at(c).is_some() {
             return true;
         }
         // An opened Rotate Around Axis step's To Rotate being edited: the second click takes the whole body.

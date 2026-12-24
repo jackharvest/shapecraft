@@ -127,9 +127,12 @@ pub enum SketchEntity {
         ry: f64,
         angle: f64,
     },
-    /// A smooth curve through the points.
+    /// A smooth curve through the points. `handles`: the tangent handles set by hand, each from its point to the handle's
+    /// end (`None`, or missing at the end: the curve finds its own way there).
     Spline {
         points: Vec<DVec2>,
+        #[serde(default, skip_serializing_if = "no_handles")]
+        handles: Vec<Option<DVec2>>,
     },
     /// A smooth curve pulled toward its control points (a clamped B-spline); it starts and ends on the first and last.
     ControlSpline {
@@ -147,11 +150,26 @@ pub enum SketchEntity {
     },
 }
 
+fn no_handles(handles: &[Option<DVec2>]) -> bool {
+    handles.iter().all(Option::is_none)
+}
+
+/// The smooth curve through the points with the handles set on it (see [`SketchEntity::Spline`]), as the kernel makes it.
+pub fn spline_fit(points: &[DVec2], handles: &[Option<DVec2>]) -> Option<shapecraft_kernel::spline::Fit> {
+    let flat: Vec<DVec3> = points.iter().map(|p| p.extend(0.0)).collect();
+    fit_in_space(&flat, &handles.iter().map(|h| h.map(|h| h.extend(0.0))).collect::<Vec<_>>())
+}
+
+/// (Handles that can't be met are left out rather than the curve.)
+fn fit_in_space(points: &[DVec3], handles: &[Option<DVec3>]) -> Option<shapecraft_kernel::spline::Fit> {
+    use shapecraft_kernel::spline;
+    spline::fit_handles(points, handles).or_else(|| spline::fit(points))
+}
+
 /// Points along the smooth curve through the points (the kernel and Shapr3D make the same curve), `per_segment`
 /// between each pair.
-pub fn spline_points(pts: &[DVec2], per_segment: usize) -> Vec<DVec2> {
-    let flat: Vec<DVec3> = pts.iter().map(|p| p.extend(0.0)).collect();
-    match shapecraft_kernel::spline::fit(&flat) {
+pub fn spline_points(pts: &[DVec2], handles: &[Option<DVec2>], per_segment: usize) -> Vec<DVec2> {
+    match spline_fit(pts, handles) {
         Some(f) => f.sample(per_segment).into_iter().map(|p| p.truncate()).collect(),
         None => pts.to_vec(),
     }
@@ -335,7 +353,7 @@ impl SketchEntity {
         use SketchEntity::*;
         match self {
             Line { a, b } | Arc { a, b, .. } => vec![*a, *b],
-            Spline { points } => points.first().into_iter().chain(points.last()).copied().collect(),
+            Spline { points, .. } => points.first().into_iter().chain(points.last()).copied().collect(),
             ControlSpline { poles } => poles.first().into_iter().chain(poles.last()).copied().collect(),
             _ => Vec::new(),
         }
@@ -422,7 +440,7 @@ impl SketchEntity {
                     })
                     .collect()
             }
-            SketchEntity::Spline { ref points } => spline_points(points, 16),
+            SketchEntity::Spline { ref points, ref handles } => spline_points(points, handles, 16),
             SketchEntity::ControlSpline { ref poles } => bspline_points(poles, 16),
             SketchEntity::Circle { center, radius } => {
                 let n = 96;
@@ -667,11 +685,24 @@ impl Sketch {
     }
 
     /// Gives spline `entity` other points. What was tied to its point `i` goes on with point `to(i)`, or lets go where
-    /// there is none; so do the points of its copies in a linked pattern, which are remade from it.
+    /// there is none; so do the points of its copies in a linked pattern, which are remade from it. The handles set at
+    /// its points go with them.
     pub fn set_spline_points(&mut self, entity: u32, points: Vec<DVec2>, to: impl Fn(u32) -> Option<u32>) {
         use crate::Element;
         match self.entities.get_mut(entity as usize) {
-            Some(SketchEntity::Spline { points: slot } | SketchEntity::ControlSpline { poles: slot }) => *slot = points,
+            Some(SketchEntity::Spline { points: slot, handles }) => {
+                let mut kept = vec![None; points.len()];
+                for (i, h) in handles.iter().enumerate() {
+                    if let Some(place) = to(i as u32).and_then(|k| kept.get_mut(k as usize)) {
+                        *place = *h;
+                    }
+                }
+                if no_handles(&kept) {
+                    kept.clear();
+                }
+                (*slot, *handles) = (points, kept);
+            }
+            Some(SketchEntity::ControlSpline { poles }) => *poles = points,
             _ => return,
         }
         let mut ours = vec![entity];
@@ -796,7 +827,14 @@ impl Sketch {
                 let major = self.plane.x * angle.cos() + self.plane.y * angle.sin();
                 out.push(PlanarCurve::Ellipse { center: w(center), major, rx, ry });
             }
-            SketchEntity::Spline { ref points } => out.push(PlanarCurve::Spline { points: points.iter().map(|p| w(*p)).collect() }),
+            SketchEntity::Spline { ref points, ref handles } => {
+                let points: Vec<DVec3> = points.iter().map(|p| w(*p)).collect();
+                let turned = |h: DVec2| self.plane.x * h.x + self.plane.y * h.y;
+                let fitted = (!no_handles(handles))
+                    .then(|| fit_in_space(&points, &handles.iter().map(|h| h.map(turned)).collect::<Vec<_>>()))
+                    .flatten();
+                out.push(fitted.map_or_else(|| PlanarCurve::Spline { points }, PlanarCurve::Fitted));
+            }
             SketchEntity::ControlSpline { ref poles } => out.push(PlanarCurve::BSpline { poles: poles.iter().map(|p| w(*p)).collect() }),
             SketchEntity::Rectangle { .. } | SketchEntity::Polygon { .. } | SketchEntity::Text { .. } => {
                 for pts in e.outlines() {
@@ -912,7 +950,7 @@ impl Sketch {
         for &(i, e) in &live {
             let ends = match e {
                 SketchEntity::Line { a, b } | SketchEntity::Arc { a, b, .. } => [*a, *b],
-                SketchEntity::Spline { points } => match (points.first(), points.last()) {
+                SketchEntity::Spline { points, .. } => match (points.first(), points.last()) {
                     (Some(a), Some(b)) if points.len() > 1 => [*a, *b],
                     _ => continue,
                 },

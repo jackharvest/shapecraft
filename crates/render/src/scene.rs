@@ -838,7 +838,7 @@ fn key_points(e: &shapecraft_doc::SketchEntity) -> Vec<DVec2> {
         }
         Arc { a, mid, b } => vec![a, mid, b],
         Ellipse { center, .. } => vec![center],
-        Spline { ref points } => points.clone(),
+        Spline { ref points, .. } => points.clone(),
         // The curve passes through its first and last control points only.
         ControlSpline { ref poles } => poles.first().into_iter().chain(poles.last()).copied().collect(),
         Text { origin, .. } => vec![origin],

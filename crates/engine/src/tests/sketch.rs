@@ -50,7 +50,7 @@ fn ellipse_extrudes_exactly() {
 /// The points of the open sketch's first curve, a spline of either kind.
 fn spline_points(s: &Session) -> Vec<glam::DVec2> {
     use shapecraft_doc::SketchEntity as E;
-    let Some(E::Spline { points } | E::ControlSpline { poles: points }) = s.active_sketch().unwrap().entities.first() else {
+    let Some(E::Spline { points, .. } | E::ControlSpline { poles: points }) = s.active_sketch().unwrap().entities.first() else {
         panic!("no spline")
     };
     points.clone()
@@ -175,7 +175,7 @@ fn spline_points_survive_a_rebuild_and_bad_ones_are_refused() {
     s.execute("edit_step", &json!({"step": 1, "params": {"distance": 8}})).unwrap();
     assert!((volume(&mut s) - 2.0 * four).abs() < 1e-6, "{} {four}", volume(&mut s));
     assert!(s.doc.history.iter().all(|h| h.error.is_none()));
-    let shapecraft_doc::SketchEntity::Spline { points: again } = &s.doc.sketches[0].entities[0] else { panic!() };
+    let shapecraft_doc::SketchEntity::Spline { points: again, .. } = &s.doc.sketches[0].entities[0] else { panic!() };
     assert_eq!(*again, points);
 }
 /// What a tall spline closes used to be no region. It is one now, after the others: a step saved before still finds
@@ -196,6 +196,100 @@ fn a_tall_spline_closes_a_region_numbered_after_the_others() {
     assert!((volume(&mut s) - 2.0 * areas[2]).abs() < 1e-2);
     s.execute("edit_step", &json!({"step": 1, "params": {"distance": 4}})).unwrap();
     assert!((volume(&mut s) - 4.0 * areas[2]).abs() < 1e-2);
+}
+
+/// A sketch with a spline whose middle point's tangent handle is set, closed by a line. Gives its handle.
+fn a_handled_spline() -> (Session, glam::DVec2) {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("spline", &json!({"points": [[1, 1], [13, 11], [31, 1]]})).unwrap();
+    s.execute("line", &json!({"a": [31, 1], "b": [1, 1]})).unwrap();
+    let value = json!({"type": "spline", "points": [[1, 1], [13, 11], [31, 1]], "handles": [null, [5, 3], null]});
+    s.execute("set_entity", &json!({"sketch": 1, "entity": 0, "value": value})).unwrap();
+    (s, glam::DVec2::new(5.0, 3.0))
+}
+
+fn spline_handles(sk: &shapecraft_doc::Sketch) -> Vec<Vec<Option<glam::DVec2>>> {
+    let of = |e: &shapecraft_doc::SketchEntity| match e {
+        shapecraft_doc::SketchEntity::Spline { handles, .. } => Some(handles.clone()),
+        _ => None,
+    };
+    sk.entities.iter().filter_map(of).collect()
+}
+
+#[test]
+fn a_set_handle_shapes_the_body_and_survives_saving() {
+    let mut plain = session();
+    plain.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    plain.execute("spline", &json!({"points": [[1, 1], [13, 11], [31, 1]]})).unwrap();
+    plain.execute("line", &json!({"a": [31, 1], "b": [1, 1]})).unwrap();
+    let flat = plain.active_sketch().unwrap().regions()[0].area;
+    let (mut s, handle) = a_handled_spline();
+    assert_eq!(spline_handles(s.active_sketch().unwrap()), [vec![None, Some(handle), None]]);
+    let area = s.active_sketch().unwrap().regions()[0].area;
+    assert!((area - flat).abs() > 1.0, "{area} {flat}");
+    s.execute("extrude", &json!({"sketch": 1, "region": 0, "distance": 2})).unwrap();
+    // The body has the drawn outline (which is measured on short lines).
+    assert!((volume(&mut s) - 2.0 * area).abs() < 2e-3 * area, "{} {area}", volume(&mut s));
+    let was = volume(&mut s);
+    let dir = std::env::temp_dir().join(format!("shapecraft-handles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    s.execute("save", &json!({"path": dir.to_string_lossy()})).unwrap();
+    let doc = shapecraft_doc::project::load(&*super::kernel(), &dir).unwrap();
+    assert_eq!(spline_handles(&doc.sketches[0]), [vec![None, Some(handle), None]]);
+    let mut again = Session::with_document(super::kernel(), doc, Some(dir.clone()));
+    again.execute("edit_step", &json!({"step": 1, "params": {"distance": 4}})).unwrap();
+    assert!((volume(&mut again) - 2.0 * was).abs() < 1e-6);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_set_handle_goes_along_with_its_curve() {
+    let (mut s, handle) = a_handled_spline();
+    // Points come and go: it stays with its own.
+    s.execute("add_spline_point", &json!({"entity": 0, "at": [4, 6]})).unwrap();
+    assert_eq!(spline_handles(s.active_sketch().unwrap())[0].iter().position(|h| *h == Some(handle)), Some(2));
+    pick_points(&mut s, &[1]);
+    s.execute("delete", &json!({})).unwrap();
+    assert_eq!(spline_handles(s.active_sketch().unwrap()), [vec![None, Some(handle), None]]);
+    pick_points(&mut s, &[1]);
+    s.execute("delete", &json!({})).unwrap();
+    assert!(spline_handles(s.active_sketch().unwrap())[0].iter().all(Option::is_none), "it goes with its point");
+    s.execute("undo", &json!({})).unwrap();
+    // A break elsewhere keeps it, a break at its point drops it.
+    s.execute("break_curve", &json!({"entity": 0, "at": [22, 6]})).unwrap();
+    assert_eq!(spline_handles(s.active_sketch().unwrap()).iter().flatten().flatten().count(), 1);
+    s.execute("undo", &json!({})).unwrap();
+    s.execute("break_curve", &json!({"entity": 0, "at": [13, 11]})).unwrap();
+    assert_eq!(spline_handles(s.active_sketch().unwrap()).iter().flatten().flatten().count(), 0);
+}
+
+#[test]
+fn bad_handles_are_refused() {
+    let (mut s, _) = a_handled_spline();
+    let before = s.active_sketch().unwrap().entities.clone();
+    let points = json!([[1, 1], [13, 11], [31, 1]]);
+    for handles in [json!([null, [1e300, 1e300], null]), json!([null, ["x", 1], null]), json!([null, null, null, null, [1, 1]])] {
+        let value = json!({"type": "spline", "points": points, "handles": handles});
+        assert!(s.execute("set_entity", &json!({"sketch": 1, "entity": 0, "value": value})).is_err(), "{handles}");
+        assert_eq!(s.active_sketch().unwrap().entities, before);
+    }
+    let value = json!({"type": "spline", "points": points, "handles": [null, null, [4, 0]]});
+    s.execute("set_entity", &json!({"sketch": 1, "entity": 0, "value": value})).unwrap();
+}
+
+#[test]
+fn a_set_handle_goes_out_to_shapr3d_and_back() {
+    let (mut s, handle) = a_handled_spline();
+    let out = std::env::temp_dir().join(format!("shapecraft-handles-{}.shapr", std::process::id()));
+    s.execute("export_shapr", &json!({"path": out})).unwrap();
+    let mut t = session();
+    t.execute("import_file", &json!({"path": out})).unwrap();
+    let _ = std::fs::remove_file(&out);
+    let back: Vec<_> = t.doc.sketches.iter().flat_map(spline_handles).collect();
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, false], "{back:?}");
+    assert!(back[0][1].unwrap().distance(handle) < 1e-6, "{back:?}");
 }
 
 #[test]

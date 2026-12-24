@@ -2,6 +2,9 @@
 //! B-spline (cubic, lower with fewer points) through the points, each point's parameter set by the square root of
 //! the chord before it with the first and last chords counting half, and the inner knots averaged from those
 //! parameters. Measured on Shapr3D's own splines (4 and 6 points: poles to 1e-17, knots to 1e-16).
+//!
+//! A point can have its tangent set by a handle: the curve then gets one more pole and one more knot for it, the point's
+//! parameter counting twice in the averages. Measured on screen (3 and 5 points, one or two set: half a pixel).
 
 use glam::DVec3;
 
@@ -15,10 +18,31 @@ pub struct Fit {
     pub params: Vec<f64>,
 }
 
+/// The most points a spline has, and the most poles it's built with.
+pub const MOST: usize = 1000;
+
 /// The spline through `points`; `None` for fewer than two, more than 1000, or two in the same place.
 pub fn fit(points: &[DVec3]) -> Option<Fit> {
+    fit_with(points, params_of(points)?)
+}
+
+/// How many times longer the derivative at a point (over the 0–1 parameter) is than its handle, for `n` points.
+pub fn handle_scale(n: usize) -> f64 {
+    2.0 * n as f64
+}
+
+/// The spline through `points` with the tangents some of them are given: `handles[i]` reaches from point `i` to the end
+/// of its handle. Without any it's [`fit`]'s; `None` as there, or when the handles ask for too much.
+pub fn fit_handles(points: &[DVec3], handles: &[Option<DVec3>]) -> Option<Fit> {
+    let k = handle_scale(points.len());
+    let slopes: Vec<Option<DVec3>> = (0..points.len()).map(|i| handles.get(i).copied().flatten().map(|h| h * k)).collect();
+    through(points, &slopes, params_of(points)?)
+}
+
+/// Where a fit passes each point.
+fn params_of(points: &[DVec3]) -> Option<Vec<f64>> {
     let n = points.len();
-    if !(2..=1000).contains(&n) || points.iter().any(|p| !p.is_finite()) {
+    if !(2..=MOST).contains(&n) || points.iter().any(|p| !p.is_finite()) {
         return None;
     }
     let mut w: Vec<f64> = points.windows(2).map(|s| s[0].distance(s[1]).sqrt()).collect();
@@ -38,14 +62,23 @@ pub fn fit(points: &[DVec3]) -> Option<Fit> {
         params.push(at);
     }
     params[n - 1] = 1.0;
-    fit_with(points, params)
+    Some(params)
 }
 
 /// The spline through `points` passing each at the parameter given (0 to 1, rising): two point sets fitted at the same
 /// parameters share their knots, so a ruled surface can run between them pole for pole.
 pub fn fit_with(points: &[DVec3], params: Vec<f64>) -> Option<Fit> {
+    through(points, &[], params)
+}
+
+/// The spline through `points` at `params`, with the first derivative `slopes[i]` at point `i` where one is given.
+fn through(points: &[DVec3], slopes: &[Option<DVec3>], params: Vec<f64>) -> Option<Fit> {
     let n = points.len();
-    if !(2..=1000).contains(&n) || params.len() != n || points.iter().any(|p| !p.is_finite()) {
+    if !(2..=MOST).contains(&n) || params.len() != n || points.iter().any(|p| !p.is_finite()) {
+        return None;
+    }
+    let slope = |i: usize| slopes.get(i).copied().flatten();
+    if (0..n).filter_map(slope).any(|d| !d.is_finite()) {
         return None;
     }
     if params.first() != Some(&0.0)
@@ -54,19 +87,38 @@ pub fn fit_with(points: &[DVec3], params: Vec<f64>) -> Option<Fit> {
     {
         return None;
     }
-    let p = (n - 1).min(3);
+    // What the curve has to meet, one pole for each: its points, and the slope after a point that has one.
+    let at: Vec<f64> = (0..n).flat_map(|i| std::iter::repeat_n(params[i], 1 + usize::from(slope(i).is_some()))).collect();
+    let count = at.len();
+    if count > MOST {
+        return None;
+    }
+    // (A straight line can't turn, so two points take the degree their slopes need.)
+    let p = if n == 2 { count - 1 } else { (n - 1).min(3) };
     let mut knots = vec![0.0; p + 1];
-    knots.extend((1..n - p).map(|j| params[j..j + p].iter().sum::<f64>() / p as f64));
+    knots.extend((1..count - p).map(|j| at[j..j + p].iter().sum::<f64>() / p as f64));
     knots.extend(std::iter::repeat_n(1.0, p + 1));
     // Solve basis(params) · poles = points.
-    let mut a = vec![vec![0.0; n]; n];
+    let mut a = vec![vec![0.0; count]; count];
+    let mut x = Vec::with_capacity(count);
     for (i, &u) in params.iter().enumerate() {
         let (span, b) = basis(&knots, p, u);
         for (k, v) in b.iter().enumerate() {
-            a[i][span - p + k] = *v;
+            a[x.len()][span - p + k] = *v;
+        }
+        x.push(points[i]);
+        if let Some(d) = slope(i) {
+            let (_, b) = crate::nurbs::basis_ders(&knots, p, span, u);
+            for (k, v) in b.iter().enumerate() {
+                a[x.len()][span - p + k] = *v;
+            }
+            x.push(d);
         }
     }
-    let poles = solve(a, points.to_vec())?;
+    let poles = solve(a, x)?;
+    if poles.iter().any(|p| !p.is_finite()) {
+        return None;
+    }
     Some(Fit { degree: p, poles, knots, params })
 }
 
@@ -90,6 +142,12 @@ impl Fit {
             .collect();
         let d = Fit { degree: p - 1, poles, knots: self.knots[1..self.knots.len() - 1].to_vec(), params: Vec::new() };
         d.point(u)
+    }
+
+    /// Every point's handle: from the point to the handle's end, as it's drawn and as [`fit_handles`] takes it.
+    pub fn handles(&self) -> Vec<DVec3> {
+        let k = handle_scale(self.params.len());
+        self.params.iter().map(|&u| self.derivative(u) / k).collect()
     }
 
     /// Points along the curve, `per_span` between each pair of points it passes.
@@ -132,6 +190,8 @@ fn basis(knots: &[f64], p: usize, u: f64) -> (usize, Vec<f64>) {
 #[allow(clippy::needless_range_loop)]
 fn solve(mut a: Vec<Vec<f64>>, mut x: Vec<DVec3>) -> Option<Vec<DVec3>> {
     let n = x.len();
+    // Past its last value a row is all zeros, and stays so until a longer row is taken from it.
+    let mut ends: Vec<usize> = a.iter().map(|r| r.iter().rposition(|v| *v != 0.0).map_or(0, |k| k + 1)).collect();
     for c in 0..n {
         let pivot = (c..n).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
         if a[pivot][c].abs() < 1e-14 {
@@ -139,19 +199,21 @@ fn solve(mut a: Vec<Vec<f64>>, mut x: Vec<DVec3>) -> Option<Vec<DVec3>> {
         }
         a.swap(c, pivot);
         x.swap(c, pivot);
+        ends.swap(c, pivot);
         for r in c + 1..n {
             let f = a[r][c] / a[c][c];
             if f != 0.0 {
-                for k in c..n {
+                for k in c..ends[c] {
                     a[r][k] -= f * a[c][k];
                 }
+                ends[r] = ends[r].max(ends[c]);
                 x[r] = x[r] - x[c] * f;
             }
         }
     }
     for c in (0..n).rev() {
         let mut v = x[c];
-        for k in c + 1..n {
+        for k in c + 1..ends[c] {
             v -= x[k] * a[c][k];
         }
         x[c] = v / a[c][c];
@@ -162,6 +224,66 @@ fn solve(mut a: Vec<Vec<f64>>, mut x: Vec<DVec3>) -> Option<Vec<DVec3>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn v(x: f64, y: f64) -> DVec3 {
+        DVec3::new(x, y, 0.0)
+    }
+
+    #[test]
+    fn handles_are_as_long_as_the_reference_draws_them() {
+        // Read off the screen, in its points: a spline's points and the ends of the handles they had.
+        let q = [v(300.0, 600.0), v(376.0, 376.5), v(500.0, 300.0), v(624.5, 542.0), v(780.0, 580.0)];
+        let seen = [v(33.4, -164.5), v(47.6, -84.0), v(32.4, 27.5), v(69.5, 53.2), v(145.6, -8.4)];
+        for (h, s) in fit(&q).unwrap().handles().iter().zip(seen) {
+            assert!(h.distance(s) < 1.0, "{h} for {s}");
+        }
+        let three = fit(&[v(400.0, 600.0), v(520.0, 400.0), v(760.0, 400.0)]).unwrap();
+        assert!(three.handles()[1].distance(v(59.5, -34.0)) < 0.7);
+    }
+
+    #[test]
+    fn a_set_handle_bends_the_curve_as_the_reference_does() {
+        // One handle of three set: the free ones at the ends turn to where the reference showed them.
+        let q = [v(400.0, 600.0), v(520.0, 400.0), v(760.0, 400.0)];
+        let set = v(120.0, 40.0);
+        let f = fit_handles(&q, &[None, Some(set), None]).unwrap();
+        assert_eq!((f.degree, f.poles.len()), (2, 4));
+        let h = f.handles();
+        assert!(h[1].distance(set) < 1e-9);
+        assert!(h[0].distance(v(-39.0, -174.0)) < 1.0 && h[2].distance(v(39.0, -40.0)) < 1.0, "{h:?}");
+        // And with five points: spots of its curve on the screen.
+        let q = [v(300.0, 600.0), v(376.0, 376.5), v(500.0, 300.0), v(624.5, 542.0), v(780.0, 580.0)];
+        let f = fit_handles(&q, &[None, None, Some(v(100.0, -40.0)), None, None]).unwrap();
+        for s in [v(385.0, 351.0), v(580.0, 279.0), v(626.0, 340.0), v(617.0, 485.0), v(700.0, 594.0)] {
+            let near = (0..=4000).map(|k| f.point(f64::from(k) / 4000.0).distance(s)).fold(f64::MAX, f64::min);
+            assert!(near < 3.0, "{near} px from {s}");
+        }
+    }
+
+    #[test]
+    fn handles_hold_with_any_number_of_points() {
+        for n in 2..=9usize {
+            let q: Vec<DVec3> = (0..n).map(|i| v(i as f64 * 10.0, (i * i % 7) as f64 * 3.0)).collect();
+            let plain = fit(&q).unwrap();
+            assert_eq!(fit_handles(&q, &[]).unwrap(), plain);
+            assert_eq!(fit_handles(&q, &vec![None; n]).unwrap(), plain);
+            for set in 1..1usize << n {
+                let handles: Vec<_> = (0..n).map(|i| (set >> i & 1 == 1).then(|| v(4.0 - i as f64, 3.0))).collect();
+                let f = fit_handles(&q, &handles).unwrap();
+                assert!(f.knots.windows(2).all(|w| w[0] <= w[1]));
+                for (i, p) in q.iter().enumerate() {
+                    assert!(f.point(f.params[i]).distance(*p) < 1e-8, "{n} points, set {set:b}");
+                    if let Some(h) = handles[i] {
+                        assert!(f.handles()[i].distance(h) < 1e-8, "{n} points, set {set:b}");
+                    }
+                }
+            }
+        }
+        let (a, b) = (v(0.0, 0.0), v(10.0, 0.0));
+        assert!(fit_handles(&[a, b], &[Some(v(f64::NAN, 0.0)), None]).is_none());
+        let many: Vec<DVec3> = (0..600).map(|i| v(f64::from(i), 0.0)).collect();
+        assert!(fit_handles(&many, &vec![Some(v(1.0, 0.0)); 600]).is_none());
+    }
 
     #[test]
     fn six_points_make_shapr3ds_knots_and_poles() {

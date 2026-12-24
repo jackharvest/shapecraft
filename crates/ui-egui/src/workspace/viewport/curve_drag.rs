@@ -54,6 +54,9 @@ enum Grab {
     Scale,
     /// One of several selected curves: they all move together, as far as their constraints let them.
     Group,
+    /// A dot of a spline's tangent handle: the spline's point it belongs to, and which side of it (1 along the curve,
+    /// -1 against it). `start` is then how far beside the dot the press was.
+    Handle(u32, f64),
 }
 
 impl CurveDrag {
@@ -92,6 +95,17 @@ impl CurveDrag {
         }
         let Some(e) = self.base.get(self.entity as usize) else { return Vec::new() };
         match (self.grab, e) {
+            (Grab::Handle(index, side), SketchEntity::Spline { points, handles }) => {
+                let Some(point) = points.get(index as usize) else { return Vec::new() };
+                let by = (at - self.start - *point) * side;
+                if !by.is_finite() || by.length() < 1e-6 {
+                    return Vec::new();
+                }
+                let mut handles = handles.clone();
+                handles.resize(points.len(), None);
+                handles[index as usize] = Some(by);
+                vec![json!([self.entity, SketchEntity::Spline { points: points.clone(), handles }])]
+            }
             (Grab::Side, SketchEntity::Line { a, b }) => {
                 let n = (*b - *a).normalize_or_zero().perp();
                 let by = (at - self.start).dot(n);
@@ -207,6 +221,7 @@ pub(super) fn unmoved(before: &[SketchEntity], after: &[SketchEntity]) -> bool {
     let sizes = |e: &SketchEntity| match e {
         SketchEntity::Circle { radius, .. } | SketchEntity::Polygon { radius, .. } => vec![*radius],
         SketchEntity::Ellipse { rx, ry, angle, .. } => vec![*rx, *ry, *angle],
+        SketchEntity::Spline { handles, .. } => handles.iter().flat_map(|h| h.unwrap_or_default().to_array()).collect(),
         _ => Vec::new(),
     };
     before.len() == after.len()
@@ -376,9 +391,9 @@ impl Workspace {
         }
     }
 
-    /// Whether a press at `p` would drag a point or a rectangle's corner.
+    /// Whether a press at `p` would drag a point, a rectangle's corner or a spline's tangent handle.
     pub(super) fn grabs_point(&self, p: Pos2) -> bool {
-        self.grab_curve(p).is_some_and(|d| matches!(d.grab, Grab::Point | Grab::Corner(..)))
+        self.grab_curve(p).is_some_and(|d| matches!(d.grab, Grab::Point | Grab::Corner(..) | Grab::Handle(..)))
     }
 
     /// What a press at `p` would drag: a rectangle's corner, else the curve under it.
@@ -397,6 +412,9 @@ impl Workspace {
             group: None,
             last_good: Vec::new(),
         };
+        if let Some(dot) = self.spline_handle_at(p) {
+            return Some(CurveDrag { start: start - dot.end, ..drag(dot.entity, Grab::Handle(dot.index, dot.side)) });
+        }
         // A press on one of several selected curves takes them all along.
         let selected: BTreeSet<u32> = self
             .session
@@ -498,13 +516,15 @@ impl Workspace {
                 self.refused_drag = true;
                 return true;
             }
-            if drag.grab != Grab::Point {
+            let handle = matches!(drag.grab, Grab::Handle(..));
+            if drag.grab != Grab::Point && !handle {
                 drag.start = self.grid_snapped(drag.start);
             }
             self.live_step = None;
             self.dim_edit = None;
             self.numeric = None;
-            if drag.grab != Grab::Group {
+            // (What a handle belongs to stays picked.)
+            if drag.grab != Grab::Group && !handle {
                 self.session.selection = vec![drag.pick()];
             }
             self.held_note = None;
@@ -513,7 +533,13 @@ impl Workspace {
         let Some(drag) = self.curve_drag.clone() else { return false };
         if let Some(at) = ui.input(|i| i.pointer.interact_pos()).and_then(|p| self.on_sketch(p)) {
             // A point goes where the sketch's snaps put it (key points, curves, guide lines, the grid).
-            let at = if drag.snaps_as_point() { self.sketch_cursor().unwrap_or(at) } else { self.grid_snapped(at) };
+            let handle = matches!(drag.grab, Grab::Handle(..));
+            let at = match drag.grab {
+                // (A handle snaps to nothing, as observed.)
+                Grab::Handle(..) => at,
+                _ if drag.snaps_as_point() => self.sketch_cursor().unwrap_or(at),
+                _ => self.grid_snapped(at),
+            };
             let mut edits = match self.curve_drag.as_mut() {
                 Some(d) if d.grab == Grab::Group => d.group_step(at),
                 _ => drag.edits(at),
@@ -537,7 +563,7 @@ impl Workspace {
             self.run_live("set_entity", params, nothing);
             let held = !nothing && self.session.doc.sketch(drag.sketch).is_none_or(|sk| unmoved(&drag.base, &sk.entities));
             self.held_note = held.then_some(self.session.revision);
-            if drag.grab != Grab::Group {
+            if drag.grab != Grab::Group && !handle {
                 self.session.selection = vec![picked];
             }
         }

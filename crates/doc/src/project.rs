@@ -13,10 +13,12 @@ use crate::{
     SketchPlane, Units,
 };
 
-/// The newest version, which only a project with a point lock (or a history that locks or unlocks points) is saved as.
+/// The newest version, which only a project with a tangent handle set on a spline (now or in its history) is saved as.
 /// Each project gets the lowest version that can hold it, so earlier versions keep opening it, and one they would
 /// misread says it was made by a newer ShapeCraft instead.
-pub const FILE_VERSION: u32 = 8;
+pub const FILE_VERSION: u32 = 9;
+/// Projects with a point lock, or a history that locks or unlocks points.
+const FILE_VERSION_POINT_LOCKS: u32 = 8;
 /// Projects whose history moves an angle, an offset or a radius past its center, or deletes an offset.
 const FILE_VERSION_MOVED: u32 = 7;
 /// Projects with a polygon of more than 64 sides.
@@ -246,10 +248,15 @@ fn version_of(doc: &Document) -> u32 {
         e.command == "unlock"
             || (e.command == "constrain" && e.params["kind"] == "lock" && e.params["elements"].as_array().is_some_and(|a| !a.is_empty()))
     };
-    if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
-        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(locks_points)
+    let handled = |e: &SketchEntity| matches!(e, SketchEntity::Spline { handles, .. } if handles.iter().any(Option::is_some));
+    if doc.sketches.iter().flat_map(|s| s.entities.iter().chain(&s.bounds)).any(handled)
+        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(|e| sets_handles(&e.params))
     {
         FILE_VERSION
+    } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
+        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(locks_points)
+    {
+        FILE_VERSION_POINT_LOCKS
     } else if doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(newer) {
         FILE_VERSION_MOVED
     } else if doc.sketches.iter().flat_map(|s| &s.entities).any(|e| matches!(e, SketchEntity::Polygon { sides: 65.., .. })) {
@@ -262,6 +269,15 @@ fn version_of(doc: &Document) -> u32 {
         FILE_VERSION_MESHES
     } else {
         FILE_VERSION_NO_MESHES
+    }
+}
+
+/// Whether a step's parameters give a spline with handles.
+fn sets_handles(params: &serde_json::Value) -> bool {
+    match params {
+        serde_json::Value::Object(m) => m.contains_key("handles") || m.values().any(sets_handles),
+        serde_json::Value::Array(a) => a.iter().any(sets_handles),
+        _ => false,
     }
 }
 
@@ -1747,6 +1763,39 @@ mod file_ops_tests {
             2,
             "a curve-only lock from the toolbar sends an empty list"
         );
+    }
+
+    #[test]
+    fn a_project_with_a_set_tangent_handle_needs_version_9() {
+        let mut doc = Document::new("Part");
+        let id = doc.alloc_id();
+        let mut sketch = Sketch::new(id, "Sketch 01".into(), SketchPlane::XY, None);
+        let points = vec![glam::DVec2::ZERO, glam::DVec2::new(5.0, 9.0), glam::DVec2::new(10.0, 0.0)];
+        sketch.entities.push(SketchEntity::Spline { points: points.clone(), handles: Vec::new() });
+        doc.sketches.push(sketch);
+        assert_eq!(file_of(&doc).version, 2, "a plain spline opens in any version");
+        // And is written as it always was; one written before reads back the same.
+        let plain = serde_json::to_value(&doc.sketches[0].entities[0]).unwrap();
+        assert!(plain.get("handles").is_none(), "{plain}");
+        assert_eq!(serde_json::from_value::<SketchEntity>(plain).unwrap(), doc.sketches[0].entities[0]);
+        let handles = vec![None, Some(glam::DVec2::new(3.0, 1.0)), None];
+        doc.sketches[0].entities[0] = SketchEntity::Spline { points, handles };
+        assert_eq!(file_of(&doc).version, 9);
+        // So does one that only its history sets.
+        let value = serde_json::to_value(&doc.sketches[0].entities[0]).unwrap();
+        doc.sketches.clear();
+        assert_eq!(file_of(&doc).version, 2);
+        doc.history = vec![HistoryStep {
+            entries: vec![crate::LogEntry {
+                command: "set_entity".into(),
+                params: serde_json::json!({"entity": 0, "value": value}),
+                selection: Vec::new(),
+                active_sketch: None,
+                refs: Vec::new(),
+            }],
+            ..Default::default()
+        }];
+        assert_eq!(file_of(&doc).version, 9);
     }
 
     #[test]

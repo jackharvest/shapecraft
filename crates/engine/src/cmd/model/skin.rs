@@ -100,6 +100,7 @@ fn drawn(frame: PlaneFrame, c: &PlanarCurve) -> Vec<DVec3> {
             Some(f) => (0..=N).map(|i| f.point(f64::from(i) / f64::from(N))).collect(),
             None => points.clone(),
         },
+        PlanarCurve::Fitted(f) => (0..=N).map(|i| f.point(f64::from(i) / f64::from(N))).collect(),
         PlanarCurve::BSpline { poles } => {
             let p = (poles.len().max(2) - 1).min(3);
             let spans = poles.len().saturating_sub(p).max(1);

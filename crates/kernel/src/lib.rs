@@ -202,6 +202,8 @@ pub enum PlanarCurve {
     Spline {
         points: Vec<DVec3>,
     },
+    /// The same with tangents set at some of its points, worked out already.
+    Fitted(spline::Fit),
     /// A clamped B-spline (cubic, or lower with fewer poles) pulled toward its control points; it starts and
     /// ends on the first and last.
     BSpline {

@@ -732,7 +732,7 @@ mod tests {
     fn points(ws: &Workspace) -> usize {
         use shapecraft_doc::SketchEntity as E;
         match &ws.session.active_sketch().unwrap().entities[0] {
-            E::Spline { points } | E::ControlSpline { poles: points } => points.len(),
+            E::Spline { points, .. } | E::ControlSpline { poles: points } => points.len(),
             e => panic!("{e:?}"),
         }
     }
@@ -804,6 +804,41 @@ mod tests {
         pen.slide(&mut ws, from, to);
         assert!(ws.area.is_some());
         pen.lift(&mut ws, to);
+    }
+
+    #[test]
+    fn the_pen_drags_a_splines_handle_at_once_or_after_a_rest() {
+        let (mut ws, ctx, at) = a_spline(false);
+        let mut pen = Pen::new(&ctx);
+        pen.frame(&mut ws, Some((PointerPhase::Hover, at)));
+        pen.frame(&mut ws, Some((PointerPhase::Down, at)));
+        pen.lift(&mut ws, at);
+        let set = |ws: &Workspace| match &ws.session.active_sketch().unwrap().entities[0] {
+            shapecraft_doc::SketchEntity::Spline { handles, .. } => handles.get(1).copied().flatten(),
+            e => panic!("{e:?}"),
+        };
+        for rest in [false, true] {
+            assert!(matches!(ws.session.selection[..], [Pick::SketchEntity { entity: 0, .. }]), "{:?}", ws.session.selection);
+            let picked = ws.session.selection.clone();
+            let dot = ws.spline_handles().into_iter().find(|d| d.index == 1 && d.side > 0.0).unwrap();
+            // The tip lands a little beside the dot.
+            let (from, by) = (screen(&ws, dot.end) + vec2(3.0, -4.0), vec2(35.0, -45.0));
+            let before = set(&ws);
+            if rest {
+                pen.hold(&mut ws, from);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                pen.frame(&mut ws, Some((PointerPhase::Hover, from)));
+                pen.frame(&mut ws, Some((PointerPhase::Down, from)));
+            }
+            assert!(ws.wheel.is_none() && points(&ws) == 4 && set(&ws) == before, "resting on it does nothing");
+            pen.slide(&mut ws, from, from + by);
+            pen.lift(&mut ws, from + by);
+            let now = ws.spline_handles().into_iter().find(|d| d.index == 1 && d.side > 0.0).unwrap();
+            assert!(now.set && screen(&ws, now.end).distance(from + by - vec2(3.0, -4.0)) < 1.0, "{now:?}");
+            assert_eq!(ws.session.selection, picked);
+            assert!(ws.wheel.is_none() && ws.context_menu.is_none() && ws.area.is_none() && points(&ws) == 4);
+        }
     }
 
     #[test]

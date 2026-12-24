@@ -3,10 +3,10 @@
 
 use std::f64::consts::TAU;
 
-use glam::{DVec2, DVec3};
+use glam::DVec2;
 use shapecraft_kernel::{nurbs, spline};
 
-use crate::sketch::{SketchEntity, bspline_at};
+use crate::sketch::{SketchEntity, bspline_at, spline_fit};
 
 /// An ellipse or a spline, its parameter running from 0 to 1.
 pub(crate) enum Curve {
@@ -22,10 +22,7 @@ impl Curve {
     pub fn of(e: &SketchEntity) -> Option<Curve> {
         Some(match e {
             SketchEntity::Ellipse { center, rx, ry, angle } => Curve::Ellipse { center: *center, rx: *rx, ry: *ry, angle: *angle },
-            SketchEntity::Spline { points } => {
-                let flat: Vec<DVec3> = points.iter().map(|p| p.extend(0.0)).collect();
-                Curve::Fit(Box::new(spline::fit(&flat)?))
-            }
+            SketchEntity::Spline { points, handles } => Curve::Fit(Box::new(spline_fit(points, handles)?)),
             SketchEntity::ControlSpline { poles } if poles.len() >= 2 => Curve::Control(poles.clone()),
             _ => return None,
         })
@@ -131,10 +128,9 @@ impl Curve {
 
 /// Where the spline through `points` takes a new point for a press at `near`: its place among them, and the spot on the
 /// curve nearest the press. `None` where it has a point already.
-pub fn spline_spot(points: &[DVec2], near: DVec2) -> Option<(usize, DVec2)> {
+pub fn spline_spot(points: &[DVec2], handles: &[Option<DVec2>], near: DVec2) -> Option<(usize, DVec2)> {
     const EACH: usize = 24;
-    let flat: Vec<DVec3> = points.iter().map(|p| p.extend(0.0)).collect();
-    let fit = spline::fit(&flat).filter(|_| near.is_finite())?;
+    let fit = spline_fit(points, handles).filter(|_| near.is_finite())?;
     let off = |t: f64| fit.point(t).truncate().distance_squared(near);
     // The nearest of a few spots between each two points, then closer in around it.
     let spots = fit.params.windows(2).enumerate().flat_map(|(i, w)| {
@@ -286,15 +282,15 @@ mod tests {
     #[test]
     fn a_new_spline_point_is_on_the_curve() {
         let points: Vec<DVec2> = [(0.0, 0.0), (13.0, 21.0), (31.0, 0.0)].iter().map(|&p| p.into()).collect();
-        let c = Curve::of(&SketchEntity::Spline { points: points.clone() }).unwrap();
+        let c = Curve::of(&SketchEntity::Spline { points: points.clone(), handles: Vec::new() }).unwrap();
         let near = |p: DVec2| (0..=4000).map(|k| c.at(f64::from(k) / 4000.0).distance(p)).fold(f64::MAX, f64::min);
         for (at, place) in [(DVec2::new(3.0, 11.0), 1), (DVec2::new(25.0, 14.0), 2)] {
-            let (i, spot) = spline_spot(&points, at).unwrap();
+            let (i, spot) = spline_spot(&points, &[], at).unwrap();
             assert_eq!(i, place);
             assert!(near(spot) < 0.02 && spot.distance(at) <= near(at) + 0.02, "{spot}");
         }
-        assert_eq!(spline_spot(&points, points[1]), None, "there is one already");
-        assert_eq!(spline_spot(&points, DVec2::new(-5.0, -5.0)), None, "past the end is the end");
+        assert_eq!(spline_spot(&points, &[], points[1]), None, "there is one already");
+        assert_eq!(spline_spot(&points, &[], DVec2::new(-5.0, -5.0)), None, "past the end is the end");
     }
     #[test]
     fn curves_cross_where_they_cross() {

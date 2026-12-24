@@ -460,7 +460,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 if p.bool_or("control", false) {
                     return add_entity(s, p, SketchEntity::ControlSpline { poles: points });
                 }
-                add_entity(s, p, SketchEntity::Spline { points })
+                add_entity(s, p, SketchEntity::Spline { points, handles: Vec::new() })
             },
         },
         CommandSpec {
@@ -469,7 +469,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Replace a sketch element, e.g. after editing one of its dimensions (several at once with \"entities\")",
-            params: r#"{"sketch": id, "entity": n, "value": {"type": "line", "a": [u,v], "b": [u,v]} | …} | {"sketch": id, "entities": [[n, value], …]}; "hold": [n, 0|1]? (a line's or arc's end, dropped there: it links to the body edge or corner it's on); "keep_sizes": bool? (dimensions on the elements keep their values, as drags ask; without it they take the new sizes)"#,
+            params: r#"{"sketch": id, "entity": n, "value": {"type": "line", "a": [u,v], "b": [u,v]} | {"type": "spline", "points": [[u,v], …], "handles": [[du,dv] | null, …]? (tangent handles, from each point to its handle's end)} | …} | {"sketch": id, "entities": [[n, value], …]}; "hold": [n, 0|1]? (a line's or arc's end, dropped there: it links to the body edge or corner it's on); "keep_sizes": bool? (dimensions on the elements keep their values, as drags ask; without it they take the new sizes)"#,
             modifies: true,
             enabled: |_| true,
             run: set_entity,
@@ -510,7 +510,14 @@ fn set_entity(s: &mut Session, p: &Params) -> Result<Value> {
             SketchEntity::Polygon { radius, sides, .. } => *radius > 1e-9 && (3..=SketchEntity::MAX_SIDES).contains(sides),
             SketchEntity::Ellipse { rx, ry, .. } => *rx > 1e-9 && *ry > 1e-9,
             SketchEntity::Arc { a, mid, b } => shapecraft_doc::circle_through(*a, *mid, *b).is_some(),
-            SketchEntity::Spline { points } | SketchEntity::ControlSpline { poles: points } => (2..=1000).contains(&points.len()),
+            SketchEntity::Spline { points, handles } => {
+                let set = handles.iter().flatten().count();
+                (2..=1000).contains(&points.len())
+                    && handles.len() <= points.len()
+                    && points.len() + set <= shapecraft_kernel::spline::MOST
+                    && handles.iter().flatten().all(|h| (1e-9..1e7).contains(&h.length()))
+            }
+            SketchEntity::ControlSpline { poles } => (2..=1000).contains(&poles.len()),
             SketchEntity::Text { text, size, .. } => {
                 !text.is_empty() && text.chars().count() <= shapecraft_doc::text::MAX_CHARS && *size > 1e-6
             }
@@ -742,7 +749,7 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
             let m = at_angle(tm);
             [SketchEntity::Arc { a, mid: at_angle(tm / 2.0), b: m }, SketchEntity::Arc { a: m, mid: at_angle((tm + tb) / 2.0), b }]
         }
-        SketchEntity::Spline { points } if points.len() >= 2 => {
+        SketchEntity::Spline { points, handles } if points.len() >= 2 => {
             // Into the span nearest the point, then split there: the two halves share it.
             let (k, m) = points
                 .windows(2)
@@ -764,7 +771,14 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
             if first.len() < 2 || second.len() < 2 {
                 return Err(EngineError::NotAvailable("pick a point inside the spline".into()));
             }
-            [SketchEntity::Spline { points: first }, SketchEntity::Spline { points: second }]
+            // Handles set at other points stay on them; the one at the break goes, as observed.
+            let kept = |half: &[DVec2]| -> Vec<Option<DVec2>> {
+                let of = |q: &DVec2| points.iter().position(|p| p == q && p.distance(m) > 1e-9).and_then(|i| *handles.get(i)?);
+                let kept: Vec<_> = half.iter().map(of).collect();
+                if kept.iter().any(Option::is_some) { kept } else { Vec::new() }
+            };
+            let (one, two) = (kept(&first), kept(&second));
+            [SketchEntity::Spline { points: first, handles: one }, SketchEntity::Spline { points: second, handles: two }]
         }
         _ => return Err(EngineError::NotAvailable("only lines, arcs and splines can be broken".into())),
     };

@@ -1531,6 +1531,13 @@ fn take_shapes(arr: *mut *mut ffi::SkShape, n: usize) -> Result<Vec<Shape>> {
 #[cfg(test)]
 mod tests;
 
+/// A worked-out spline as the shim takes it: poles, degree and every knot.
+fn fitted(f: &shapecraft_kernel::spline::Fit, data: &mut Vec<f64>) {
+    data.extend([f.poles.len() as f64, f.degree as f64, f.knots.len() as f64]);
+    data.extend(f.poles.iter().flat_map(|p| [p.x, p.y, p.z]));
+    data.extend(&f.knots);
+}
+
 /// Plane frame (9 doubles) plus the curves in the shim's encoding (see `curve_edge` in shim.cpp).
 fn encode_curves(frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<([f64; 9], Vec<i32>, Vec<f64>)> {
     let plane = [frame.origin.x, frame.origin.y, frame.origin.z, frame.x.x, frame.x.y, frame.x.z, frame.y.x, frame.y.y, frame.y.z];
@@ -1563,14 +1570,19 @@ fn encode_curves(frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<([f64; 9],
                 // The reference's own fit, so the curve is the same one there.
                 if let Some(f) = shapecraft_kernel::spline::fit(points) {
                     kinds.push(6);
-                    data.extend([f.poles.len() as f64, f.degree as f64, f.knots.len() as f64]);
-                    data.extend(f.poles.iter().flat_map(|p| [p.x, p.y, p.z]));
-                    data.extend(&f.knots);
+                    fitted(&f, &mut data);
                     continue;
                 }
                 kinds.push(4);
                 data.push(points.len() as f64);
                 data.extend(points.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+            PlanarCurve::Fitted(f) => {
+                if f.poles.len() > shapecraft_kernel::spline::MOST {
+                    return Err(KernelError::InvalidInput("spline has too many points".into()));
+                }
+                kinds.push(6);
+                fitted(f, &mut data);
             }
             PlanarCurve::BSpline { poles } => {
                 if poles.len() > 1000 {

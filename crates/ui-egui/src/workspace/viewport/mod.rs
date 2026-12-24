@@ -53,6 +53,7 @@ mod presses;
 mod scene;
 pub(in crate::workspace) use scene::UNDO_FLASH_S;
 pub(in crate::workspace) mod snap;
+mod spline_handles;
 mod thread_overlay;
 mod value_text;
 pub(in crate::workspace) use value_text::Caret;

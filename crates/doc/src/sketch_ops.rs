@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use glam::{DAffine2, DVec2};
 
 use crate::constraints::{self, Constraint, Element, OffsetPair, OffsetSpot};
-use crate::sketch::{SketchEntity, arc_points, bspline_points, circle_through, spline_points};
+use crate::sketch::{SketchEntity, arc_points, bspline_points, circle_through, spline_fit, spline_points};
 use crate::sketch_curve::Curve;
 
 const EPS: f64 = 1e-9;
@@ -762,7 +762,24 @@ pub fn offset(e: &SketchEntity, d: f64) -> Option<SketchEntity> {
             let s = |p: DVec2| c + (p - c) * k;
             SketchEntity::Arc { a: s(a), mid: s(mid), b: s(b) }
         }
-        SketchEntity::Spline { ref points } => {
+        SketchEntity::Spline { ref points, ref handles } if handles.iter().any(Option::is_some) => {
+            // With handles set the curve's own direction at a point is known, and how its offset runs there.
+            let fit = spline_fit(points, handles)?;
+            let beside = |u: f64| {
+                let t = fit.derivative(u).truncate().try_normalize()?;
+                Some(fit.point(u).truncate() + t.perp() * d)
+            };
+            let k = shapecraft_kernel::spline::handle_scale(points.len());
+            let (mut moved, mut turned) = (Vec::new(), Vec::new());
+            for (i, &u) in fit.params.iter().enumerate() {
+                moved.push(beside(u)?);
+                let (from, to) = ((u - 1e-5).max(0.0), (u + 1e-5).min(1.0));
+                let along = (beside(to)? - beside(from)?) / (to - from) / k;
+                turned.push(handles.get(i).copied().flatten().map(|_| along));
+            }
+            SketchEntity::Spline { points: moved, handles: turned }
+        }
+        SketchEntity::Spline { ref points, .. } => {
             let n = points.len();
             if n < 2 {
                 return None;
@@ -773,11 +790,12 @@ pub fn offset(e: &SketchEntity, d: f64) -> Option<SketchEntity> {
                     t.try_normalize().map(|t| points[i] + t.perp() * d)
                 })
                 .collect::<Option<Vec<_>>>()?;
-            SketchEntity::Spline { points: moved }
+            SketchEntity::Spline { points: moved, handles: Vec::new() }
         }
         // Poles moved along the control polygon's normals: close to an offset for gentle curves.
-        SketchEntity::ControlSpline { ref poles } => match offset(&SketchEntity::Spline { points: poles.clone() }, d)? {
-            SketchEntity::Spline { points } => SketchEntity::ControlSpline { poles: points },
+        SketchEntity::ControlSpline { ref poles } => match offset(&SketchEntity::Spline { points: poles.clone(), handles: Vec::new() }, d)?
+        {
+            SketchEntity::Spline { points, .. } => SketchEntity::ControlSpline { poles: points },
             _ => return None,
         },
         // The offset of an ellipse isn't an ellipse; not drawn yet. Text doesn't offset.
@@ -812,7 +830,7 @@ pub fn fit_polyline(points: &[DVec2]) -> Option<SketchEntity> {
     if pts.len() > 1000 {
         return None;
     }
-    Some(SketchEntity::Spline { points: pts })
+    Some(SketchEntity::Spline { points: pts, handles: Vec::new() })
 }
 
 /// A curve flattened onto another sketch's plane, where `m` takes one plane's coordinates to the other's. Parallel planes
@@ -867,9 +885,9 @@ pub fn flatten(e: &SketchEntity, m: DAffine2) -> Vec<SketchEntity> {
     match *e {
         SketchEntity::Arc { a, mid, b } => fit_polyline(&mapped(arc_points(a, mid, b, 32))).into_iter().collect(),
         // Through more points than it was drawn with: the curve through the flattened ones alone would bulge otherwise.
-        SketchEntity::Spline { ref points } => {
+        SketchEntity::Spline { ref points, ref handles } => {
             let per = (900 / points.len().max(1)).clamp(1, 16);
-            vec![SketchEntity::Spline { points: mapped(spline_points(points, per)) }]
+            vec![SketchEntity::Spline { points: mapped(spline_points(points, handles, per)), handles: Vec::new() }]
         }
         SketchEntity::ControlSpline { ref poles } => vec![SketchEntity::ControlSpline { poles: mapped(poles.clone()) }],
         _ => mapped(e.outline()).windows(2).filter_map(|w| straight(w[0], w[1])).collect(),
@@ -888,7 +906,10 @@ pub fn transform(e: &SketchEntity, m: DAffine2) -> Vec<SketchEntity> {
         SketchEntity::Line { a, b } => vec![SketchEntity::Line { a: p(a), b: p(b) }],
         SketchEntity::Circle { center, radius } => vec![SketchEntity::Circle { center: p(center), radius: radius * k }],
         SketchEntity::Arc { a, mid, b } => vec![SketchEntity::Arc { a: p(a), mid: p(mid), b: p(b) }],
-        SketchEntity::Spline { ref points } => vec![SketchEntity::Spline { points: points.iter().map(|q| p(*q)).collect() }],
+        SketchEntity::Spline { ref points, ref handles } => vec![SketchEntity::Spline {
+            points: points.iter().map(|q| p(*q)).collect(),
+            handles: handles.iter().map(|h| h.map(|h| m.transform_vector2(h))).collect(),
+        }],
         SketchEntity::ControlSpline { ref poles } => vec![SketchEntity::ControlSpline { poles: poles.iter().map(|q| p(*q)).collect() }],
         SketchEntity::Polygon { center, radius, sides, angle, inner } => {
             vec![SketchEntity::Polygon { center: p(center), radius: radius * k, sides, angle: angle_of(angle), inner }]
@@ -924,13 +945,53 @@ mod tests {
     }
 
     #[test]
+    fn a_splines_handles_go_along_with_it() {
+        let e = SketchEntity::Spline {
+            points: vec![v(0.0, 0.0), v(4.0, 9.0), v(12.0, 1.0), v(20.0, 6.0)],
+            handles: vec![None, Some(v(1.0, 3.0))],
+        };
+        let drawn = |e: &SketchEntity| match e {
+            SketchEntity::Spline { points, handles } => spline_points(points, handles, 16),
+            _ => panic!("{e:?}"),
+        };
+        for m in [
+            DAffine2::from_translation(v(3.0, -7.0)),
+            DAffine2::from_angle(0.7),
+            DAffine2::from_scale(v(2.5, 2.5)),
+            DAffine2::from_scale(v(-1.0, 1.0)),
+        ] {
+            let made = transform(&e, m);
+            let [moved] = &made[..] else { panic!("{made:?}") };
+            for (a, b) in drawn(&e).into_iter().zip(drawn(moved)) {
+                assert!(m.transform_point2(a).distance(b) < 1e-9, "{m:?}");
+            }
+        }
+        // An offset runs beside it all the way, closer than a plain spline's does (both are met exactly at the points only).
+        let e = SketchEntity::Spline {
+            points: vec![v(0.0, 0.0), v(4.0, 9.0), v(12.0, 1.0), v(20.0, 6.0)],
+            handles: vec![None, Some(v(1.8, 1.6))],
+        };
+        let curve = drawn(&e);
+        for d in [0.5, -0.5] {
+            for p in drawn(&offset(&e, d).unwrap()) {
+                let off = curve.windows(2).map(|w| point_to_line(p, w[0], w[1])).fold(f64::MAX, f64::min);
+                assert!((off - 0.5).abs() < 0.1, "{off} at {p}");
+            }
+        }
+    }
+    fn point_to_line(p: DVec2, a: DVec2, b: DVec2) -> f64 {
+        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+        p.distance(a + (b - a) * t)
+    }
+
+    #[test]
     fn flattening_keeps_curves_on_parallel_planes() {
         let kinds = [
             SketchEntity::Line { a: v(1.0, 2.0), b: v(3.0, 4.0) },
             SketchEntity::Arc { a: v(1.0, 0.0), mid: v(0.0, 1.0), b: v(-1.0, 0.0) },
             SketchEntity::Circle { center: v(2.0, 2.0), radius: 3.0 },
             SketchEntity::Ellipse { center: v(0.0, 0.0), rx: 5.0, ry: 2.0, angle: 0.3 },
-            SketchEntity::Spline { points: vec![v(0.0, 0.0), v(3.0, 2.0), v(5.0, 0.0)] },
+            SketchEntity::Spline { points: vec![v(0.0, 0.0), v(3.0, 2.0), v(5.0, 0.0)], handles: Vec::new() },
             SketchEntity::ControlSpline { poles: vec![v(0.0, 0.0), v(3.0, 2.0), v(5.0, 0.0)] },
             SketchEntity::Rectangle { min: v(0.0, 0.0), max: v(4.0, 2.0) },
         ];
@@ -962,7 +1023,7 @@ mod tests {
         // Arcs and curves through points: along the flattened original to a few thousandths.
         for e in [
             SketchEntity::Arc { a: v(10.0, 0.0), mid: v(0.0, 10.0), b: v(-10.0, 0.0) },
-            SketchEntity::Spline { points: vec![v(0.0, 0.0), v(3.0, 9.0), v(12.0, -4.0), v(20.0, 0.0)] },
+            SketchEntity::Spline { points: vec![v(0.0, 0.0), v(3.0, 9.0), v(12.0, -4.0), v(20.0, 0.0)], handles: Vec::new() },
             SketchEntity::ControlSpline { poles: vec![v(0.0, 0.0), v(3.0, 9.0), v(12.0, -4.0), v(20.0, 0.0)] },
         ] {
             let made = flatten(&e, m);
@@ -1134,7 +1195,9 @@ mod tests {
     #[test]
     fn trim_splines_between_crossings() {
         let points = vec![v(0.0, 0.0), v(10.0, 8.0), v(20.0, -8.0), v(30.0, 0.0)];
-        for spline in [SketchEntity::Spline { points: points.clone() }, SketchEntity::ControlSpline { poles: points.clone() }] {
+        for spline in
+            [SketchEntity::Spline { points: points.clone(), handles: Vec::new() }, SketchEntity::ControlSpline { poles: points.clone() }]
+        {
             let es = vec![
                 spline,
                 SketchEntity::Line { a: v(5.0, -20.0), b: v(5.0, 20.0) },

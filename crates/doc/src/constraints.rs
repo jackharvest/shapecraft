@@ -1015,7 +1015,9 @@ pub fn params(e: &SketchEntity) -> Vec<f64> {
         SketchEntity::Polygon { center, radius, angle, .. } => vec![center.x, center.y, *radius, *angle],
         SketchEntity::Arc { a, mid, b } => vec![a.x, a.y, mid.x, mid.y, b.x, b.y],
         SketchEntity::Ellipse { center, rx, ry, angle } => vec![center.x, center.y, *rx, *ry, *angle],
-        SketchEntity::Spline { points } | SketchEntity::ControlSpline { poles: points } => points.iter().flat_map(|p| [p.x, p.y]).collect(),
+        SketchEntity::Spline { points, .. } | SketchEntity::ControlSpline { poles: points } => {
+            points.iter().flat_map(|p| [p.x, p.y]).collect()
+        }
         SketchEntity::Text { origin, .. } => vec![origin.x, origin.y],
     }
 }
@@ -1032,7 +1034,9 @@ pub fn with_params(e: &SketchEntity, v: &[f64]) -> SketchEntity {
         }
         SketchEntity::Arc { .. } => SketchEntity::Arc { a: p(0), mid: p(2), b: p(4) },
         SketchEntity::Ellipse { .. } => SketchEntity::Ellipse { center: p(0), rx: s(2), ry: s(3), angle: s(4) },
-        SketchEntity::Spline { points } => SketchEntity::Spline { points: (0..points.len()).map(|i| p(i * 2)).collect() },
+        SketchEntity::Spline { points, handles } => {
+            SketchEntity::Spline { points: (0..points.len()).map(|i| p(i * 2)).collect(), handles: handles.clone() }
+        }
         SketchEntity::ControlSpline { poles } => SketchEntity::ControlSpline { poles: (0..poles.len()).map(|i| p(i * 2)).collect() },
         SketchEntity::Text { text, size, angle, font, .. } => {
             SketchEntity::Text { origin: p(0), text: text.clone(), size: *size, angle: *angle, font: font.clone() }
@@ -1059,7 +1063,7 @@ pub fn points(e: &SketchEntity) -> Vec<DVec2> {
             let c = circle_through(*a, *mid, *b).map_or((*a + *b) / 2.0, |(c, _)| c);
             vec![*a, *b, c]
         }
-        SketchEntity::Spline { points } | SketchEntity::ControlSpline { poles: points } => points.clone(),
+        SketchEntity::Spline { points, .. } | SketchEntity::ControlSpline { poles: points } => points.clone(),
         SketchEntity::Text { origin, .. } => vec![*origin],
     }
 }
@@ -1100,10 +1104,10 @@ pub fn with_point(e: &SketchEntity, index: usize, to: DVec2) -> Option<SketchEnt
             1 => SketchEntity::Arc { a: *a, mid: *mid, b: to },
             _ => SketchEntity::Arc { a: *a + by, mid: *mid + by, b: *b + by },
         },
-        SketchEntity::Spline { points } => {
+        SketchEntity::Spline { points, handles } => {
             let mut points = points.clone();
             *points.get_mut(index)? = to;
-            SketchEntity::Spline { points }
+            SketchEntity::Spline { points, handles: handles.clone() }
         }
         SketchEntity::ControlSpline { poles } => {
             let mut poles = poles.clone();
@@ -2309,7 +2313,7 @@ mod tests {
     fn a_group_with_text_and_spline_translates() {
         let es = vec![
             SketchEntity::Text { origin: DVec2::new(1.0, 1.0), text: "Hi".into(), size: 5.0, angle: 0.0, font: None },
-            SketchEntity::Spline { points: vec![DVec2::ZERO, DVec2::new(3.0, 4.0), DVec2::new(6.0, 0.0)] },
+            SketchEntity::Spline { points: vec![DVec2::ZERO, DVec2::new(3.0, 4.0), DVec2::new(6.0, 0.0)], handles: Vec::new() },
         ];
         let out = group_move(&es, &[], &all(2), DVec2::new(1.0, 2.0)).unwrap();
         for (a, b) in es.iter().zip(&out) {

@@ -35,10 +35,10 @@ pub(super) fn add(s: &mut Session, p: &Params) -> Result<Value> {
         if n < MOST { Ok(()) } else { Err(EngineError::NotAvailable("This spline has as many points as it can.".into())) }
     };
     match sketch.entities.get(entity as usize).cloned() {
-        Some(SketchEntity::Spline { mut points }) => {
-            full(points.len())?;
-            let (place, spot) =
-                spline_spot(&points, at).ok_or_else(|| EngineError::NotAvailable("The spline already has a point there.".into()))?;
+        Some(SketchEntity::Spline { mut points, handles }) => {
+            full(points.len() + handles.iter().flatten().count())?;
+            let (place, spot) = spline_spot(&points, &handles, at)
+                .ok_or_else(|| EngineError::NotAvailable("The spline already has a point there.".into()))?;
             points.insert(place, spot);
             let new = place as u32;
             sketch.set_spline_points(entity, points, |i| Some(if i < new { i } else { i + 1 }));
@@ -104,7 +104,7 @@ pub(super) fn delete_picked(s: &mut Session) -> Result<Option<usize>> {
         let mut ended: BTreeSet<u32> = BTreeSet::new();
         for (entity, gone) in curves {
             refuse_copy(sketch, entity)?;
-            let Some(SketchEntity::Spline { points } | SketchEntity::ControlSpline { poles: points }) =
+            let Some(SketchEntity::Spline { points, .. } | SketchEntity::ControlSpline { poles: points }) =
                 sketch.entities.get(entity as usize)
             else {
                 continue;

@@ -470,7 +470,7 @@ impl Workspace {
             (Tool::Spline { points, control }, Some(pl), Some((c, _))) if !points.is_empty() => {
                 let mut pts = points.clone();
                 pts.push(c);
-                let curve = if *control { shapecraft_doc::bspline_points(&pts, 16) } else { shapecraft_doc::spline_points(&pts, 16) };
+                let curve = if *control { shapecraft_doc::bspline_points(&pts, 16) } else { shapecraft_doc::spline_points(&pts, &[], 16) };
                 if *control {
                     // The control polygon, dashed purple, as observed.
                     let dash = self.camera.world_per_pixel(self.size().y) * 5.0;
@@ -650,6 +650,7 @@ impl Workspace {
                 size: if over { 9.5 } else { 7.5 },
             });
         }
+        self.draw_spline_handles(&mut out);
         // Picked key points, and a line's end under the pointer.
         if let (Some(pl), Some(sk)) = (self.sketch_plane(), self.session.active_sketch()) {
             let mut picked = self.picked_points();

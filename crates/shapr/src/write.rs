@@ -1069,18 +1069,22 @@ impl Writer {
                 ),
                 // A fit spline as Shapr3D fits one (it drops a spline whose poles aren't its own fit): points,
                 // poles, knots, and the derivative at each point.
-                SketchCurve::Spline { points, construction, .. } => {
-                    let flat: Vec<glam::DVec3> = points.iter().map(|p| glam::DVec3::new(p[0], p[1], 0.0)).collect();
-                    let Some(f) = shapecraft_kernel::spline::fit(&flat) else { continue };
+                SketchCurve::Spline { points, slopes, construction, .. } => {
+                    let space = |p: &[f64; 2]| glam::DVec3::new(p[0], p[1], 0.0);
+                    let flat: Vec<glam::DVec3> = points.iter().map(space).collect();
+                    let k = shapecraft_kernel::spline::handle_scale(points.len());
+                    let handles: Vec<Option<glam::DVec3>> = slopes.iter().map(|s| s.as_ref().map(|s| space(s) / k)).collect();
+                    let Some(f) = shapecraft_kernel::spline::fit_handles(&flat, &handles) else { continue };
                     let last = points.len() - 1;
                     let through: Vec<serde_json::Value> = points.iter().enumerate().map(|(k, p)| at(*p, k == 0 || k == last)).collect();
                     let xy = |v: glam::DVec3| serde_json::json!({ "x": m(v.x), "y": m(v.y) });
                     let slopes: Vec<serde_json::Value> = f
                         .params
                         .iter()
-                        .map(|&u| {
+                        .enumerate()
+                        .map(|(i, &u)| {
                             let d = f.derivative(u);
-                            serde_json::json!({ "x": m(d.x), "y": m(d.y), "forced": false })
+                            serde_json::json!({ "x": m(d.x), "y": m(d.y), "forced": handles.get(i).is_some_and(Option::is_some) })
                         })
                         .collect();
                     let (knots, mults) = f.knot_runs();

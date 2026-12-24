@@ -1140,7 +1140,7 @@ fn key_points(e: &SketchEntity) -> Vec<DVec2> {
         }
         SketchEntity::Arc { a, mid, b } => vec![a, mid, b],
         SketchEntity::Ellipse { center, .. } => vec![center],
-        SketchEntity::Spline { ref points } => points.clone(),
+        SketchEntity::Spline { ref points, .. } => points.clone(),
         SketchEntity::ControlSpline { ref poles } => poles.first().into_iter().chain(poles.last()).copied().collect(),
         SketchEntity::Text { origin, .. } => vec![origin],
     }
