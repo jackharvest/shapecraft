@@ -7,12 +7,12 @@
 //! - Move Edge on a straight edge of flat faces: its ends move, the faces round them are fitted again (flat where
 //!   they stay flat, a bilinear patch for a four-sided face that twists).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use arris::topo::entity::BodyKind as ABodyKind;
 use arris::topo::{EdgeId, Model};
 use shapecraft_kernel::brep::{BodyKind, Brep, Curve, Edge, Face, Fin, Nurbs, NurbsSurface, Surface};
-use shapecraft_kernel::{DMat3, DVec3, Kernel, Result, Shape};
+use shapecraft_kernel::{DMat3, DVec3, Kernel, MAX_RIMS, NOT_RIMS, Result, Shape};
 
 use crate::{ArShape, RustKernel, bad, edges_of, pack, wrap};
 
@@ -568,6 +568,159 @@ pub fn move_rim(s: &ArShape, pick: u32, linear: DMat3, offset: DVec3) -> Result<
     b.vertices[v] = rim.center + rim.x * rim.radius;
     b.curves.push(Curve::Circle { center: rim.center, normal, x: rim.x, radius: rim.radius });
     b.edges[e].curve = Some(b.curves.len() - 1);
+    for (f, surface, flip, fins) in made {
+        let loops = match (&surface, fins.as_slice()) {
+            (Surface::BSpline(_), [p, q]) => {
+                let (Some(from), Some(to)) = (b.edges[p.edge].start, b.edges[q.edge].start) else { return Err(bad(RIM)) };
+                let origin = b.vertices[from];
+                b.curves.push(Curve::Line { origin, dir: (b.vertices[to] - origin).normalize_or_zero() });
+                b.edges.push(Edge { curve: Some(b.curves.len() - 1), reversed: false, start: Some(from), end: Some(to), tolerance: None });
+                let seam = |forward| Fin { edge: b.edges.len() - 1, forward, pcurve: None };
+                vec![vec![*p, seam(true), *q, seam(false)]]
+            }
+            _ => fins.into_iter().map(|fin| vec![fin]).collect(),
+        };
+        b.surfaces.push(surface);
+        let face = &mut b.faces[f];
+        face.surface = b.surfaces.len() - 1;
+        face.flip = flip;
+        face.loops = loops;
+    }
+    for fin in b.faces.iter_mut().flat_map(|f| f.loops.iter_mut().flatten()) {
+        fin.pcurve = None;
+    }
+    rebuild(s, o.body, &o.brep)
+}
+
+/// Whether the face running straight between two circles comes out flat.
+fn level(far: Ring, rim: Ring, size: f64) -> bool {
+    rim.normal.cross(far.normal).length() < 1e-9 && (rim.center - far.center).dot(far.normal).abs() < 1e-7 * size
+}
+
+/// Moves or turns several round edges together ([`Kernel::move_rims`]).
+pub fn move_rims(s: &ArShape, picks: &[u32], linear: DMat3, offset: DVec3) -> Result<Shape> {
+    if !linear.is_finite() || !offset.is_finite() {
+        return Err(bad("move edge needs finite numbers"));
+    }
+    if picks.is_empty() || picks.len() > MAX_RIMS {
+        return Err(bad(format!("move edge takes 1 to {MAX_RIMS} edges")));
+    }
+    if picks.iter().enumerate().any(|(i, p)| picks[..i].contains(p)) {
+        return Err(bad("move edge takes each edge once"));
+    }
+    let mut o = open(s, picks)?;
+    let b = &o.brep;
+    let on = |e: usize| (0..b.faces.len()).filter(move |f| b.faces[*f].loops.iter().flatten().any(|x| x.edge == e));
+    // Every circle on a face that changes, as it is and as it ends up; each such face once, with a picked circle on
+    // it and its other circle if it has one; and the picked circles that close a wall with a flat end.
+    let mut rings: BTreeMap<usize, (Ring, Ring)> = BTreeMap::new();
+    let mut faces: Vec<(usize, usize, Option<usize>)> = Vec::new();
+    let mut ends = Vec::new();
+    for &e in &o.edges {
+        let around: Vec<usize> = on(e).collect();
+        let (Some(old), [f1, f2]) = (ring(b, e), around.as_slice()) else { return Err(bad(NOT_RIMS)) };
+        let mut fars = Vec::with_capacity(2);
+        for f in [*f1, *f2] {
+            let far = match beside(b, f, e) {
+                Beside::Disc => None,
+                Beside::Band { far } => Some(far),
+                Beside::Flat | Beside::Curved => return Err(bad(NOT_RIMS)),
+            };
+            if let Some(far) = far {
+                let there = ring(b, far).ok_or_else(|| bad(NOT_RIMS))?;
+                rings.entry(far).or_insert((there, there));
+                fars.push(far);
+            }
+            if !faces.iter().any(|(g, ..)| *g == f) {
+                faces.push((f, e, far));
+            }
+        }
+        if let [far] = fars.as_slice() {
+            ends.push((e, *far));
+        }
+        let normal = (linear * old.normal).normalize_or_zero();
+        rings.insert(e, (old, Ring { center: linear * old.center + offset, normal, x: linear * old.x, radius: old.radius }));
+    }
+    let size = 1.0 + size_of(b);
+    let at = |rings: &BTreeMap<usize, (Ring, Ring)>, c: usize| rings.get(&c).copied().ok_or_else(|| bad(RIM));
+    // Circles joined by a face that isn't flat start at the same angle, or its seam would cut one of them in two. A
+    // circle that keeps a face of another kind stays as it is and the ones joined to it follow; where none does, the
+    // first picked one starts as near as it can to where it did. One that isn't picked but starts anew is in `loose`.
+    let kept = |c: usize| {
+        !o.edges.contains(&c)
+            && on(c)
+                .any(|f| !faces.iter().any(|(g, ..)| *g == f) && !matches!(b.surfaces.get(b.faces[f].surface), Some(Surface::Plane { .. })))
+    };
+    let mut settled: Vec<usize> = rings.keys().copied().filter(|c| kept(*c)).collect();
+    let mut loose = Vec::new();
+    let mut next = 0;
+    loop {
+        while let Some(&from) = settled.get(next) {
+            next += 1;
+            let x = at(&rings, from)?.1.x;
+            for (_, rim, far) in &faces {
+                let Some(far) = *far else { continue };
+                let to = if *rim == from {
+                    far
+                } else if far == from {
+                    *rim
+                } else {
+                    continue;
+                };
+                if settled.contains(&to) || level(at(&rings, far)?.1, at(&rings, *rim)?.1, size) {
+                    continue;
+                }
+                if let Some((_, ring)) = rings.get_mut(&to) {
+                    ring.x = starts_like(x, ring.normal).unwrap_or(ring.x);
+                }
+                if !o.edges.contains(&to) {
+                    loose.push(to);
+                }
+                settled.push(to);
+            }
+        }
+        let Some(&e) = o.edges.iter().find(|e| !settled.contains(e)) else { break };
+        if let Some((old, ring)) = rings.get_mut(&e) {
+            ring.x = starts_like(old.x, ring.normal).unwrap_or(ring.x);
+        }
+        settled.push(e);
+    }
+    // A flat end that lands past the wall's other end, or faces it the other way, would turn the body inside out.
+    for (e, far) in ends {
+        let ((old, rim), (was, far)) = (at(&rings, e)?, at(&rings, far)?);
+        if (old.center - was.center).dot(old.normal) * (rim.center - far.center).dot(rim.normal) <= 0.0 {
+            return Err(bad("the edge can't move that far: the body would cross itself"));
+        }
+    }
+    let mut made = Vec::with_capacity(faces.len());
+    for (f, e, far) in &faces {
+        let rim = at(&rings, *e)?.1;
+        let (surface, natural, into) = match far {
+            Some(far) => {
+                let far = at(&rings, *far)?.1;
+                let (surface, natural) = between(far, rim, size)?;
+                // Into the face: toward the other circle, across this one.
+                let into = far.center + (rim.x - far.normal * rim.x.dot(far.normal)).normalize_or(far.x) * far.radius;
+                (surface, natural, into - (rim.center + rim.x * rim.radius))
+            }
+            None => (Surface::Plane { origin: rim.center, normal: rim.normal, x: rim.x }, rim.normal, -rim.x),
+        };
+        let fins = open_fins(&b.faces[*f]);
+        let along = fins.iter().find(|fin| fin.edge == *e).is_some_and(|fin| fin.forward != b.edges[*e].reversed);
+        let run = rim.normal.cross(rim.x) * if along { 1.0 } else { -1.0 };
+        made.push((*f, surface, run.cross(into).dot(natural) < 0.0, fins));
+    }
+    // Write it in: each circle's vertex, the picked ones' circles, then each face with its loops, a seam only where
+    // the surface needs one.
+    let b = &mut o.brep;
+    for &c in o.edges.iter().chain(&loose) {
+        let (rim, Some(v)) = (at(&rings, c)?.1, b.edges[c].start) else { return Err(bad(RIM)) };
+        b.vertices[v] = rim.center + rim.x * rim.radius;
+        if o.edges.contains(&c) {
+            b.curves.push(Curve::Circle { center: rim.center, normal: rim.normal, x: rim.x, radius: rim.radius });
+            b.edges[c].curve = Some(b.curves.len() - 1);
+        }
+    }
     for (f, surface, flip, fins) in made {
         let loops = match (&surface, fins.as_slice()) {
             (Surface::BSpline(_), [p, q]) => {
