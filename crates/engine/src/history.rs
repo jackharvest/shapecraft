@@ -582,6 +582,10 @@ impl Session {
                 params.insert(k.clone(), v.clone());
             }
         }
+        // Only a total has an opposite face.
+        if entry.command == "offset_face" && params.get("distance_type").and_then(Value::as_str) != Some("total") {
+            params.remove("opposite");
+        }
         if crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection) {
             // The new numbers are those of the model just before the step, wherever a breakpoint stands.
             let mut before = self.fork_empty();
