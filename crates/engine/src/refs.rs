@@ -183,9 +183,9 @@ fn direction(line: &[[f32; 3]]) -> Option<DVec3> {
     line.iter().map(mesh_point).all(on).then_some(dir)
 }
 
-/// The edges of `body` that the last Move Edge moved and that step's mark, as long as nothing has changed the body
-/// since.
-fn moved_edges<'a>(s: &'a Session, body: &Body) -> Option<(&'a [u32], u64)> {
+/// The edges of `body` that the last Move Edge moved (`None` for one it lost) and that step's mark, as long as nothing
+/// has changed the body since.
+fn moved_edges<'a>(s: &'a Session, body: &Body) -> Option<(&'a [Option<u32>], u64)> {
     let (id, edges, mark, mesh) = s.moved_edges.as_ref()?;
     (*id == body.id && std::sync::Arc::ptr_eq(mesh, &body.mesh)).then_some((edges.as_slice(), *mark))
 }
@@ -228,7 +228,7 @@ fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
     };
     // Its place among the edges the last Move Edge moved, with that step's mark.
     let moved = moved_edges(s, body).filter(|_| edge).and_then(|(edges, mark)| {
-        let at = edges.iter().position(|e| *e == index)?;
+        let at = edges.iter().position(|e| *e == Some(index))?;
         Some((mark, u32::try_from(at).ok()?))
     });
     Some(TopoRef {
@@ -277,7 +277,7 @@ fn find(s: &Session, r: &TopoRef) -> Option<TopoRef> {
     if r.moved != 0
         && let Some((edges, mark)) = moved_edges(s, body)
         && mark == r.moved
-        && let Some(edge) = edges.get(r.moved_at as usize)
+        && let Some(Some(edge)) = edges.get(r.moved_at as usize)
     {
         return look(s, body, true, *edge);
     }
@@ -461,5 +461,35 @@ fn remap_picks(s: &Session, e: &mut LogEntry) {
             Pick::Edge { body, edge } => *edge = moved.get(&(*body, true, *edge)).copied().unwrap_or(*edge),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_edge_the_last_move_lost_is_not_taken_for_the_next_one() {
+        let mut s = Session::new(crate::tests::kernel(), "Test");
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+        let body = &s.doc.bodies[0];
+        let circles: Vec<u32> = (0..s.kernel.edge_count(&body.shape).unwrap())
+            .filter(|e| matches!(s.kernel.edge_curve(&body.shape, *e).unwrap(), EdgeCurve::Circle { .. }))
+            .collect();
+        assert_eq!(circles.len(), 2, "a cylinder has two circles");
+        let (lost, kept) = (circles[0], circles[1]);
+        let plain = look(&s, body, true, lost).unwrap();
+        // A step that moved both, the first of which it couldn't find afterwards.
+        s.moved_edges = Some((body.id, vec![None, Some(kept)], 7, body.mesh.clone()));
+        let body = &s.doc.bodies[0];
+        let second = look(&s, body, true, kept).unwrap();
+        assert_eq!((second.moved, second.moved_at), (7, 1));
+        assert_eq!(find(&s, &second).unwrap().index, kept);
+        let first = TopoRef { moved: 7, moved_at: 0, ..plain };
+        assert_eq!(find(&s, &first).unwrap().index, lost, "found by its looks, not as the step's other edge");
     }
 }

@@ -916,7 +916,7 @@ fn pick_moved(s: &mut Session, p: &Params, body: ItemId, now: &[Option<u32>]) ->
     s.log_params = Some(logged);
     let found: Vec<u32> = now.iter().flatten().copied().collect();
     s.selection = found.iter().map(|edge| Pick::Edge { body, edge: *edge }).collect();
-    s.moved_edges = s.doc.body(body).filter(|_| !found.is_empty()).map(|b| (body, found, mark, b.mesh.clone()));
+    s.moved_edges = s.doc.body(body).filter(|_| !found.is_empty()).map(|b| (body, now.to_vec(), mark, b.mesh.clone()));
     Ok(())
 }
 
