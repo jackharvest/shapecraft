@@ -944,7 +944,7 @@ impl Workspace {
         if !t.kinds {
             return tools::OffsetKind::Offset;
         }
-        match (t.radius.is_some(), t.total && t.thickness.is_some()) {
+        match (t.radius.is_some(), t.total_from().is_some()) {
             (true, _) => self.offset_round,
             (false, true) => tools::OffsetKind::Total,
             (false, false) => tools::OffsetKind::Offset,

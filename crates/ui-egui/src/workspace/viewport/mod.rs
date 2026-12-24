@@ -545,7 +545,7 @@ impl Workspace {
             Tool::CircularPattern(t) => t.ready(),
             Tool::RotateAxis(t) => t.angle.abs() > 1e-9,
             Tool::BodyEdgeOffset(t) => t.distance.abs() > 1e-9,
-            Tool::OffsetFace(t) => t.whole,
+            Tool::OffsetFace(t) => t.whole || t.step.is_some(),
             // Ready to make: without Done only Return would (no way on for a mouse or a finger).
             // Pulled back to 0° there's nothing to make, unless an angle is being typed.
             Tool::Revolve(t) => t.params(t.angle).is_some() && (t.angle.abs() > 1e-9 || self.numeric.is_some()),
@@ -573,7 +573,7 @@ impl Workspace {
         let live = self.is_live() && !matches!(self.tool, Tool::Idle);
         let boolean = self.done_ready();
         // Nothing pulled yet: Done just ends it.
-        if !live && matches!(self.tool, Tool::OffsetFace(_)) {
+        if !live && matches!(&self.tool, Tool::OffsetFace(t) if t.step.is_none()) {
             self.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
         } else if self.tool.opened_step().is_some() {
             if self.numeric.is_some() && self.typed_ok() {

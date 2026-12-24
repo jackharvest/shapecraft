@@ -181,6 +181,19 @@ impl Workspace {
                     }
                 }
             }
+            // A History step opened on the canvas: the step changes, unless it is at that distance already (what was
+            // typed for it stays then).
+            Tool::OffsetFace(mut t) if t.step.is_some() => {
+                if let Some(v) = typed {
+                    t.set_shown(self.offset_kind(&t), v);
+                }
+                t.dragging = None;
+                let moved = crate::workspace::offset_face::step_offset(self, &t).is_some_and(|d| (d - t.distance).abs() > 1e-9);
+                self.tool = Tool::OffsetFace(t);
+                if let Some((step, params)) = self.tool.step_edit().filter(|_| moved) {
+                    let _ = self.run("edit_step", json!({ "step": step, "params": params }));
+                }
+            }
             Tool::OffsetFace(mut t) => {
                 if let Some(v) = typed {
                     t.set_shown(self.offset_kind(&t), v);

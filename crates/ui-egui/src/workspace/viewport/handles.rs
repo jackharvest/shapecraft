@@ -384,7 +384,7 @@ impl Workspace {
             let along = (p - p0).dot(sdir) as f64 / px_per_mm.max(1e-9) * per_mm;
             let onto = self.extrude_onto(p, s0, sdir);
             let onto_offset = match &self.tool {
-                Tool::OffsetFace(t) if t.fillet.is_none() && t.faces.len() == 1 => {
+                Tool::OffsetFace(t) if t.fillet.is_none() && t.step.is_none() && t.faces.len() == 1 => {
                     self.onto_face(p, s0, sdir, t.anchor, t.dir, Some((t.body, t.faces[0]))).map(|(.., d)| d)
                 }
                 _ => None,

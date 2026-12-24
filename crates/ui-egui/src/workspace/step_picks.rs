@@ -67,7 +67,8 @@ pub(super) fn slots(kind: &str) -> &'static [Slot] {
     const SWEEP: &[Slot] = &[slot("Profile", "face", "profile", Held::Profile), slot("Path", "curve", "path", Held::Path)];
     const REVOLVE: &[Slot] = &[slot("Axis", "axis", "axis", Held::Axis)];
     const SHELL: &[Slot] = &[Slot { label: "Open Faces", noun: "face", key: "faces", held: Held::Faces, optional: true }];
-    const OFFSET: &[Slot] = &[slot("Faces", "face", "faces", Held::Faces)];
+    const OFFSET: &[Slot] = &[slot("Face", "face", "faces", Held::Faces)];
+    const MOVED_FACES: &[Slot] = &[slot("Faces", "face", "faces", Held::Faces)];
     const REPLACE: &[Slot] =
         &[slot("Faces to Replace", "face", "faces", Held::Faces), slot("Replacing Face", "face", "to", Held::Target { bodies: false })];
     const THREAD: &[Slot] = &[slot("Faces to Thread", "face", "faces", Held::Faces)];
@@ -102,7 +103,8 @@ pub(super) fn slots(kind: &str) -> &'static [Slot] {
         "fill" => FILL,
         "revolve" => REVOLVE,
         "shell" => SHELL,
-        "offset_face" | "move_faces" => OFFSET,
+        "offset_face" => OFFSET,
+        "move_faces" => MOVED_FACES,
         "replace_face" => REPLACE,
         "thread" => THREAD,
         "union" | "subtract" | "intersect" => BOOLEAN,
