@@ -491,6 +491,53 @@ fn between(far: Ring, rim: Ring, size: f64) -> Result<(Surface, DVec3)> {
     Ok((Surface::BSpline(surface), natural))
 }
 
+/// A face beside a moved circle, made again: the face, its surface, whether it's flipped, and its edges.
+type Made = (usize, Surface, bool, Vec<Fin>);
+
+/// Face `f` beside circle `e` as it ends up at `rim`: flat at the circle when it has no other (`far`), or running
+/// straight between the two.
+fn face_beside(b: &Brep, f: usize, e: usize, rim: Ring, far: Option<Ring>, size: f64) -> Result<Made> {
+    let (surface, natural, into) = match far {
+        Some(far) => {
+            let (surface, natural) = between(far, rim, size)?;
+            // Into the face: toward the other circle, across this one.
+            let into = far.center + (rim.x - far.normal * rim.x.dot(far.normal)).normalize_or(far.x) * far.radius;
+            (surface, natural, into - (rim.center + rim.x * rim.radius))
+        }
+        None => (Surface::Plane { origin: rim.center, normal: rim.normal, x: rim.x }, rim.normal, -rim.x),
+    };
+    let fins = open_fins(&b.faces[f]);
+    let along = fins.iter().find(|fin| fin.edge == e).is_some_and(|fin| fin.forward != b.edges[e].reversed);
+    let run = rim.normal.cross(rim.x) * if along { 1.0 } else { -1.0 };
+    Ok((f, surface, run.cross(into).dot(natural) < 0.0, fins))
+}
+
+/// Writes the made faces in, each with its loops (a seam only where the surface needs one), and drops every pcurve.
+fn write_faces(b: &mut Brep, made: Vec<Made>) -> Result<()> {
+    for (f, surface, flip, fins) in made {
+        let loops = match (&surface, fins.as_slice()) {
+            (Surface::BSpline(_), [p, q]) => {
+                let (Some(from), Some(to)) = (b.edges[p.edge].start, b.edges[q.edge].start) else { return Err(bad(RIM)) };
+                let origin = b.vertices[from];
+                b.curves.push(Curve::Line { origin, dir: (b.vertices[to] - origin).normalize_or_zero() });
+                b.edges.push(Edge { curve: Some(b.curves.len() - 1), reversed: false, start: Some(from), end: Some(to), tolerance: None });
+                let seam = |forward| Fin { edge: b.edges.len() - 1, forward, pcurve: None };
+                vec![vec![*p, seam(true), *q, seam(false)]]
+            }
+            _ => fins.into_iter().map(|fin| vec![fin]).collect(),
+        };
+        b.surfaces.push(surface);
+        let face = &mut b.faces[f];
+        face.surface = b.surfaces.len() - 1;
+        face.flip = flip;
+        face.loops = loops;
+    }
+    for fin in b.faces.iter_mut().flat_map(|f| f.loops.iter_mut().flatten()) {
+        fin.pcurve = None;
+    }
+    Ok(())
+}
+
 /// Moves or turns one round edge alone ([`Kernel::move_rim`]).
 pub fn move_rim(s: &ArShape, pick: u32, linear: DMat3, offset: DVec3) -> Result<Shape> {
     if !linear.is_finite() || !offset.is_finite() {
@@ -547,20 +594,11 @@ pub fn move_rim(s: &ArShape, pick: u32, linear: DMat3, offset: DVec3) -> Result<
     let b = &o.brep;
     let mut made = Vec::with_capacity(2);
     for (f, side) in &sides {
-        let (surface, natural, into) = match side {
-            Beside::Band { far } => {
-                let far = ring(b, *far).ok_or_else(|| bad(RIM))?;
-                let (surface, natural) = between(far, rim, size)?;
-                // Into the face: toward the other circle, across this one.
-                let into = far.center + (rim.x - far.normal * rim.x.dot(far.normal)).normalize_or(far.x) * far.radius;
-                (surface, natural, into - (rim.center + rim.x * rim.radius))
-            }
-            _ => (Surface::Plane { origin: rim.center, normal, x: rim.x }, normal, -rim.x),
+        let far = match side {
+            Beside::Band { far } => Some(ring(b, *far).ok_or_else(|| bad(RIM))?),
+            _ => None,
         };
-        let fins = open_fins(&b.faces[*f]);
-        let along = fins.iter().find(|fin| fin.edge == e).is_some_and(|fin| fin.forward != b.edges[e].reversed);
-        let run = normal.cross(rim.x) * if along { 1.0 } else { -1.0 };
-        made.push((*f, surface, run.cross(into).dot(natural) < 0.0, fins));
+        made.push(face_beside(b, *f, e, rim, far, size)?);
     }
     // Write it in: the edge's vertex and circle, then each face with its loops, a seam only where the surface needs one.
     let b = &mut o.brep;
@@ -568,27 +606,7 @@ pub fn move_rim(s: &ArShape, pick: u32, linear: DMat3, offset: DVec3) -> Result<
     b.vertices[v] = rim.center + rim.x * rim.radius;
     b.curves.push(Curve::Circle { center: rim.center, normal, x: rim.x, radius: rim.radius });
     b.edges[e].curve = Some(b.curves.len() - 1);
-    for (f, surface, flip, fins) in made {
-        let loops = match (&surface, fins.as_slice()) {
-            (Surface::BSpline(_), [p, q]) => {
-                let (Some(from), Some(to)) = (b.edges[p.edge].start, b.edges[q.edge].start) else { return Err(bad(RIM)) };
-                let origin = b.vertices[from];
-                b.curves.push(Curve::Line { origin, dir: (b.vertices[to] - origin).normalize_or_zero() });
-                b.edges.push(Edge { curve: Some(b.curves.len() - 1), reversed: false, start: Some(from), end: Some(to), tolerance: None });
-                let seam = |forward| Fin { edge: b.edges.len() - 1, forward, pcurve: None };
-                vec![vec![*p, seam(true), *q, seam(false)]]
-            }
-            _ => fins.into_iter().map(|fin| vec![fin]).collect(),
-        };
-        b.surfaces.push(surface);
-        let face = &mut b.faces[f];
-        face.surface = b.surfaces.len() - 1;
-        face.flip = flip;
-        face.loops = loops;
-    }
-    for fin in b.faces.iter_mut().flat_map(|f| f.loops.iter_mut().flatten()) {
-        fin.pcurve = None;
-    }
+    write_faces(b, made)?;
     rebuild(s, o.body, &o.brep)
 }
 
@@ -694,21 +712,8 @@ pub fn move_rims(s: &ArShape, picks: &[u32], linear: DMat3, offset: DVec3) -> Re
     }
     let mut made = Vec::with_capacity(faces.len());
     for (f, e, far) in &faces {
-        let rim = at(&rings, *e)?.1;
-        let (surface, natural, into) = match far {
-            Some(far) => {
-                let far = at(&rings, *far)?.1;
-                let (surface, natural) = between(far, rim, size)?;
-                // Into the face: toward the other circle, across this one.
-                let into = far.center + (rim.x - far.normal * rim.x.dot(far.normal)).normalize_or(far.x) * far.radius;
-                (surface, natural, into - (rim.center + rim.x * rim.radius))
-            }
-            None => (Surface::Plane { origin: rim.center, normal: rim.normal, x: rim.x }, rim.normal, -rim.x),
-        };
-        let fins = open_fins(&b.faces[*f]);
-        let along = fins.iter().find(|fin| fin.edge == *e).is_some_and(|fin| fin.forward != b.edges[*e].reversed);
-        let run = rim.normal.cross(rim.x) * if along { 1.0 } else { -1.0 };
-        made.push((*f, surface, run.cross(into).dot(natural) < 0.0, fins));
+        let far = far.map(|far| at(&rings, far)).transpose()?;
+        made.push(face_beside(b, *f, *e, at(&rings, *e)?.1, far.map(|far| far.1), size)?);
     }
     // Write it in: each circle's vertex, the picked ones' circles, then each face with its loops, a seam only where
     // the surface needs one.
@@ -721,27 +726,7 @@ pub fn move_rims(s: &ArShape, picks: &[u32], linear: DMat3, offset: DVec3) -> Re
             b.edges[c].curve = Some(b.curves.len() - 1);
         }
     }
-    for (f, surface, flip, fins) in made {
-        let loops = match (&surface, fins.as_slice()) {
-            (Surface::BSpline(_), [p, q]) => {
-                let (Some(from), Some(to)) = (b.edges[p.edge].start, b.edges[q.edge].start) else { return Err(bad(RIM)) };
-                let origin = b.vertices[from];
-                b.curves.push(Curve::Line { origin, dir: (b.vertices[to] - origin).normalize_or_zero() });
-                b.edges.push(Edge { curve: Some(b.curves.len() - 1), reversed: false, start: Some(from), end: Some(to), tolerance: None });
-                let seam = |forward| Fin { edge: b.edges.len() - 1, forward, pcurve: None };
-                vec![vec![*p, seam(true), *q, seam(false)]]
-            }
-            _ => fins.into_iter().map(|fin| vec![fin]).collect(),
-        };
-        b.surfaces.push(surface);
-        let face = &mut b.faces[f];
-        face.surface = b.surfaces.len() - 1;
-        face.flip = flip;
-        face.loops = loops;
-    }
-    for fin in b.faces.iter_mut().flat_map(|f| f.loops.iter_mut().flatten()) {
-        fin.pcurve = None;
-    }
+    write_faces(b, made)?;
     rebuild(s, o.body, &o.brep)
 }
 
