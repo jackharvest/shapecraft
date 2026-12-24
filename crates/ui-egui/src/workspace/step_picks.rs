@@ -93,6 +93,7 @@ pub(super) fn slots(kind: &str) -> &'static [Slot] {
         Slot { label: "Boundary Profiles", noun: "profile", key: "profiles", held: Held::Profiles, optional: true },
         Slot { label: "Guide Curves", noun: "curve", key: "guides", held: Held::Path, optional: true },
     ];
+    const OFFSET_PLANE: &[Slot] = &[slot("Plane", "face", "from", Held::Target { bodies: false })];
     const FROM: &[Slot] = &[slot("Reference", "item", "from", Held::Target { bodies: false })];
     const TWO: &[Slot] =
         &[slot("Plane #1", "item", "a", Held::Target { bodies: false }), slot("Plane #2", "item", "b", Held::Target { bodies: false })];
@@ -117,7 +118,8 @@ pub(super) fn slots(kind: &str) -> &'static [Slot] {
         "align" => ALIGN,
         "project_edge" => PROJECT,
         "wrap_emboss" => WRAP,
-        "offset_plane" | "plane_parallel_face" => FROM,
+        "offset_plane" => OFFSET_PLANE,
+        "plane_parallel_face" => FROM,
         "midplane" | "axis_2planes" => TWO,
         "plane_through_edge" | "plane_on_curve" | "plane_perp_edge" | "axis_along_edge" => EDGE,
         "axis_perp_face" | "axis_cylinder" => FACE,

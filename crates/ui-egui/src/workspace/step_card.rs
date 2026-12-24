@@ -113,7 +113,7 @@ impl CardUi {
     /// Opens a number of the card for typing, as a click on it does (the control channel's `ui.card_edit`); the
     /// field comes up focused and empty on the next frame. Only the card's own number keys are taken.
     pub(crate) fn edit(&mut self, key: &str) -> bool {
-        const KEYS: &[&str] = &["distance", "radius", "angle", "thickness", "draft", "offset", "length", "count", "spacing"];
+        const KEYS: &[&str] = &["distance", "radius", "angle", "thickness", "draft", "offset", "length", "count", "spacing", "size"];
         let Some(k) = KEYS.iter().chain(DIR_KEYS.iter().flat_map(|d| &d[1..])).find(|k| **k == key) else { return false };
         self.editing = Some((k, String::new(), true));
         true
@@ -421,7 +421,7 @@ fn nothing_picked(label: &str) -> &'static str {
         "Guides" => "Select edges or curves...",
         "Guide Curves" => "Select sketch edges...",
         "Path" => "Select edges or curves...",
-        "To Object" | "Mirror Plane" => "Select a face or a plane...",
+        "To Object" | "Mirror Plane" | "Plane" => "Select a face or a plane...",
         "To Mirror" => "Select bodies or faces...",
         "Opposite Face" => "Select a face...",
         "Union With" | "Intersect With" | "Subtract From" => "Select bodies...",
@@ -666,6 +666,29 @@ fn step_offset_rows(ws: &Workspace, i: usize, step: &shapecraft_doc::HistoryStep
     let offered = works && (kind == OffsetKind::Total || ws.card.total_offered == Some(place));
     let faces = step_picks::picks(step, &step_picks::slots("offset_face")[0]).len();
     Some(offset_rows(faces, kind, if offered { OFFSET_TYPES } else { &[] }, value, expr))
+}
+
+/// An Offset Plane step, as its card lists it: what the plane is measured from, how far (the pull while its arrow is
+/// held) and how big it is drawn. Without a size of its own the step's plane says how big that is.
+fn step_plane_rows(ws: &Workspace, i: usize, step: &shapecraft_doc::HistoryStep) -> Option<Vec<Row>> {
+    let params = &step.entries.first()?.params;
+    let vars = &ws.session.doc.variables;
+    let nothing = params.get("from").and_then(Value::as_object).is_some_and(Map::is_empty);
+    let offset = history::feature("offset_plane")?.fields.first()?;
+    let tool = if let Tool::OffsetPlane(t) = &ws.tool { Some(t).filter(|t| t.step.is_some_and(|(s, _)| s == i)) } else { None };
+    let (value, expr) = match tool.filter(|t| t.dragging.is_some()) {
+        Some(t) => (t.distance, None),
+        None => (history::value(step, offset, vars), history::expression(step, offset).map(str::to_string)),
+    };
+    let mut rows =
+        vec![Row::Picks("Plane", "face", usize::from(!nothing)), Row::Number(offset.label, offset.key, offset.kind, value, expr)];
+    let made = tool.and_then(|t| t.made.as_ref()).map(|p| p.size);
+    if made.is_some() || params.get("size").is_some() {
+        let size = history::Field { key: "size", label: "Size", kind: FieldKind::Length, default: made.unwrap_or_default() };
+        let expr = history::expression(step, &size).map(str::to_string);
+        rows.push(Row::Number(size.label, size.key, size.kind, history::value(step, &size, vars), expr));
+    }
+    Some(rows)
 }
 
 const SIZE_TYPES: &[&str] = &["radius", "chordal"];
@@ -1304,6 +1327,11 @@ fn step_rows(ws: &Workspace, i: usize) -> Option<(String, Vec<Row>, String)> {
     }
     if step.kind == "offset_face"
         && let Some(rows) = step_offset_rows(ws, i, step)
+    {
+        return Some((step.label.clone(), rows, String::new()));
+    }
+    if step.kind == "offset_plane"
+        && let Some(rows) = step_plane_rows(ws, i, step)
     {
         return Some((step.label.clone(), rows, String::new()));
     }
@@ -10037,6 +10065,60 @@ mod cut_tests {
         ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
         assert_eq!(step_param(&ws, step, "distance"), Some(10.0));
         assert!((plane_z(&ws.session.doc, 0) - 30.0).abs() < 1e-6, "h is 20 again");
+    }
+
+    #[test]
+    fn an_offset_plane_steps_card_has_plane_offset_and_size() {
+        for (ws, step) in [opened_plane(on_top, json!(10)), opened_plane(|_| json!("xy"), json!(10))] {
+            assert_eq!(labels(&ws, step).1, ["Plane", "Offset", "Size"]);
+            let (_, rows, _) = step_rows(&ws, step).unwrap();
+            assert!(matches!(rows[0], Row::Picks("Plane", "face", 1)));
+            assert_eq!(card_value(&ws, step, "size"), Some(ws.session.doc.planes[0].size));
+        }
+    }
+
+    #[test]
+    fn a_size_on_the_card_resizes_the_plane_where_it_is() {
+        let (mut ws, step) = opened_plane(on_top, json!(10));
+        let (was, tool, steps) = (ws.session.doc.planes[0].plane, plane_tool(&ws), ws.session.all_steps().len());
+        for asked in [json!(8), json!(0.5), json!(2e6)] {
+            apply(&mut ws, Source::Step(step), "size", asked);
+            step_tool(&mut ws);
+            assert_eq!((step_param(&ws, step, "size"), card_value(&ws, step, "size")), (Some(8.0), Some(8.0)));
+            let (plane, t) = (&ws.session.doc.planes[0], plane_tool(&ws));
+            assert_eq!((plane.size, plane.plane.origin, plane.plane.x), (8.0, was.origin, was.x));
+            assert_eq!((t.anchor, t.distance, ws.session.all_steps().len()), (tool.anchor, tool.distance, steps));
+        }
+        ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
+        assert!(step_params(&ws, step).get("size").is_none());
+    }
+
+    #[test]
+    fn an_automatic_size_stays_automatic() {
+        let (mut ws, step) = opened_plane(on_top, json!(10));
+        pull_plane(&mut ws, 15.0);
+        ws.press_done();
+        assert!(step_params(&ws, step).get("size").is_none());
+    }
+
+    #[test]
+    fn the_card_follows_a_held_offset_plane_arrow() {
+        let (mut ws, step) = opened_plane(on_top, json!("h / 2"));
+        let offset = |ws: &Workspace| step_rows(ws, step).unwrap().1.into_iter().nth(1);
+        assert!(matches!(offset(&ws), Some(Row::Number("Offset", "distance", _, 10.0, Some(e))) if e == "h / 2"));
+        ws.tool = Tool::OffsetPlane(super::super::tools::OffsetPlaneTool {
+            distance: 15.0,
+            dragging: Some((egui::pos2(0.0, 0.0), 10.0)),
+            ..plane_tool(&ws)
+        });
+        assert!(matches!(offset(&ws), Some(Row::Number("Offset", "distance", _, 15.0, None))));
+    }
+
+    #[test]
+    fn other_planes_keep_their_reference_row() {
+        let slots = step_picks::slots("plane_parallel_face");
+        assert_eq!((slots[0].label, slots[0].noun), ("Reference", "item"));
+        assert_eq!(nothing_picked(step_picks::slots("offset_plane")[0].label), "Select a face or a plane...");
     }
 
     /// A box and a cylinder beside it, Offset Face run with these parameters and its step opened.

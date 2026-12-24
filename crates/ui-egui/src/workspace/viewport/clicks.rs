@@ -1187,7 +1187,10 @@ impl Workspace {
         if self.open_step_alone()
             && let Some(step) = self.history.open
         {
-            if self.pick_at(c).is_some_and(|(_, at)| crate::workspace::history::on_step(self, step, at)) {
+            let hit = self.pick_at(c);
+            let made = if let Tool::OffsetPlane(t) = &self.tool { t.made.as_ref().map(|p| p.id) } else { None };
+            let on_made = made.is_some_and(|plane| matches!(hit, Some((p, _)) if p == Pick::Plane { plane }));
+            if on_made || hit.is_some_and(|(_, at)| crate::workspace::history::on_step(self, step, at)) {
                 return;
             }
             self.accept_open_step();
@@ -5576,6 +5579,22 @@ mod open_step_click_tests {
         assert!(ws.empty_canvas_at(empty));
         ws.click_at(empty, false);
         assert_eq!(distance(&ws, step), 25.0);
+    }
+
+    #[test]
+    fn a_click_on_the_open_steps_plane_keeps_it_open() {
+        let (mut ws, step) = plane_opened();
+        // The later plane lies over it, so it goes out of the way.
+        let later = ws.session.doc.planes[1].id;
+        ws.session.doc.planes[1].visible = false;
+        assert_ne!(ws.session.doc.planes[0].id, later);
+        let on_plane = DVec3::new(-15.0, 15.0, 30.0);
+        assert!(matches!(ws.pick_at(ws.to_screen(on_plane).unwrap()), Some((Pick::Plane { .. }, _))));
+        click(&mut ws, on_plane);
+        assert_eq!((ws.tool.opened_step().map(|(i, _)| i), ws.history.open), (Some(step), Some(step)));
+        assert!(ws.session.selection.is_empty());
+        click(&mut ws, DVec3::new(58.0, 42.0, 10.0));
+        assert!(ws.history.open.is_none());
     }
 
     /// Two 10 mm blocks at x = 0 and 30; the second turned whole and the first's top tilted, 20° about the line along

@@ -91,7 +91,7 @@ pub const FEATURES: &[Feature] = &[
         name: "Thread",
         fields: &[f("length", "Length", Length, 0.0), f("clearance", "Print Clearance", Length, 0.0)],
     },
-    Feature { command: "offset_plane", name: "Plane - Offset", fields: &[f("distance", "Distance", Length, 0.0)] },
+    Feature { command: "offset_plane", name: "Plane - Offset", fields: &[f("distance", "Offset", Length, 0.0)] },
     Feature { command: "midplane", name: "Plane - Midplane", fields: &[] },
     Feature { command: "plane_3points", name: "Plane - 3 Points", fields: &[] },
     Feature { command: "plane_through_edge", name: "Plane - Through Edge", fields: &[f("angle", "Angle", Angle, 0.0)] },
