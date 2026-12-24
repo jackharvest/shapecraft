@@ -2233,3 +2233,338 @@ fn a_disconnect_does_without_the_points_it_freed_besides() {
     s.execute("edit_step", &json!({"step": 1, "params": {"at": [-170, -70, -5]}})).unwrap();
     assert!(s.doc.history.last().unwrap().error.is_some());
 }
+
+/// The board, and a sketch on its top where (u, v) is world (x, y).
+fn on_the_plain_board() -> Session {
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    sketch_at_20(&mut s);
+    s
+}
+
+/// The curves are these ones moved together: no size or angle is another.
+fn assert_same_form(s: &Session, was: &[SketchEntity], what: &str) {
+    assert_eq!(entities(s).len(), was.len(), "{what}");
+    let all = |es: &[SketchEntity]| es.iter().flat_map(points).collect::<Vec<_>>();
+    let (from, to) = (all(was), all(entities(s)));
+    let by = to[0] - from[0];
+    let radius = |e: &SketchEntity| shapecraft_doc::constraints::curve(e).map_or(0.0, |(_, r)| r);
+    let sized = was.iter().zip(entities(s)).all(|(a, b)| (radius(a) - radius(b)).abs() < 1e-5);
+    assert!(sized && from.iter().zip(&to).all(|(p, q)| (*q - *p).distance(by) < 1e-5), "{what}: {was:?}, then {:?}", entities(s));
+}
+
+/// Free of its only link, a shape is resized: it keeps the size and form it was left with, whatever the body does.
+#[test]
+fn an_unlinked_shape_resized_later_keeps_its_form() {
+    type Resize = fn(&mut Session);
+    let push: Resize = |s| {
+        let was = entities(s).to_vec();
+        let pushed = sides(s, [200.0, 100.0], [120.0, 30.0]).into_iter().filter(|(k, e)| was[*k as usize] != *e).collect::<Vec<_>>();
+        assert_eq!(pushed.len(), 3);
+        edit_all(s, &pushed, None);
+        assert_rectangle(s, [200.0, 100.0], [120.0, 30.0]);
+    };
+    let typed: Resize = |s| {
+        s.execute("constrain", &json!({"kind": "distance", "entities": [0], "value": 90})).unwrap();
+    };
+    let free_end: Resize = |s| {
+        let to = [(point(4, 0), DVec2::new(110.0, 50.0)), (point(4, 1), DVec2::new(200.0, 100.0))];
+        let made = moved(entities(s), &Shape::Slot([0, 1, 2, 3, 4]), &to).unwrap();
+        edit_all(s, &made, None);
+    };
+    let bigger: Resize = |s| {
+        let mut e = entities(s)[0].clone();
+        match &mut e {
+            SketchEntity::Circle { radius, .. } | SketchEntity::Polygon { radius, .. } => *radius = 25.0,
+            SketchEntity::Ellipse { rx, .. } => *rx = 25.0,
+            SketchEntity::Spline { points } => points[1] = DVec2::new(140.0, 20.0),
+            _ => panic!("{e:?}"),
+        }
+        edit_all(s, &[(0, e)], None);
+    };
+    let corner = [200, 100];
+    let rectangle = json!({"corner": corner, "opposite": [120, 40]});
+    let cases: [(&str, Value, Element, Resize); 7] = [
+        ("rectangle", rectangle.clone(), point(2, 0), push),
+        ("rectangle", rectangle, point(2, 0), typed),
+        ("slot", json!({"a": [120, 60], "b": corner, "radius": 8}), point(4, 1), free_end),
+        ("circle", json!({"center": corner, "radius": 10}), point(0, 0), bigger),
+        ("ellipse", json!({"center": corner, "rx": 20, "ry": 10}), point(0, 0), bigger),
+        ("polygon", json!({"center": corner, "radius": 20, "sides": 5, "angle": 10}), point(0, 0), bigger),
+        ("spline", json!({"points": [[100, 40], [150, 40], corner]}), point(0, 2), bigger),
+    ];
+    for (n, (command, params, el, resize)) in cases.into_iter().enumerate() {
+        for (deleted, dropped) in [(false, false), (true, false), (false, true), (true, true)] {
+            let what = format!("{n}: {command}, deleted {deleted}, dropped {dropped}");
+            let mut s = on_the_plain_board();
+            if dropped {
+                s.execute(command, &params).unwrap();
+                drop_by(&mut s, &[(el, [150.0, 60.0])]);
+                drop_by(&mut s, &[(el, [200.0, 100.0])]);
+            } else {
+                draw(&mut s, command, params.clone());
+            }
+            assert_eq!(links(&s), 1, "{what}");
+            let el = linked(&s)[0];
+            if deleted {
+                delete_link(&mut s, el)
+            } else {
+                assert_eq!(disconnect(&mut s, el), 1)
+            }
+            resize(&mut s);
+            let was = s.active_sketch().unwrap().clone();
+            rebuild_unchanged(&mut s);
+            assert_same_curves(&s, &was);
+            for length in [600, 300, 400] {
+                edit_first_step(&mut s, json!({"length": length}));
+                assert_eq!(links(&s), 0, "{what}");
+                assert_same_form(&s, &was.entities, &format!("{what}, {length}"));
+            }
+            assert_same_curves(&s, &was);
+        }
+    }
+}
+
+/// A plain rectangle with a dimension to a linked circle that slides along an edge: when both were changed by a push of the
+/// rectangle's side, it keeps its size and the circle its link, whatever the body does.
+#[test]
+fn a_dimension_from_a_plain_rectangle_leaves_a_sliding_link() {
+    for level in [false, true] {
+        let mut s = on_the_plain_board();
+        draw(&mut s, "circle", json!({"center": [200, 50], "radius": 10}));
+        s.execute("rectangle", &json!({"corner": [20, -40], "opposite": [90, 10]})).unwrap();
+        if level {
+            s.execute("constrain", &json!({"kind": "horizontal_vertical", "entities": [1]})).unwrap();
+        }
+        let corner = Element::Point { entity: 1, index: 1 };
+        s.execute("constrain", &json!({"kind": "point_distance", "elements": [corner, point(0, 0)], "value": 120})).unwrap();
+        let at = |s: &Session, k: u32, index: u32| point_of(entities(s), point(k, index)).unwrap();
+        let (a, b) = (at(&s, 1, 0), at(&s, 3, 0));
+        let out = (b - at(&s, 3, 1)).normalize() * 15.0;
+        let pushed: Vec<_> = (1..).zip(SketchEntity::rectangle_lines(a, b + out)).collect();
+        let id = s.active_sketch.unwrap();
+        s.execute("set_entity", &json!({"sketch": id.0, "entities": edits(pushed), "keep_sizes": true})).unwrap();
+        let size = |s: &Session| [1, 2].map(|k| at(s, k, 0).distance(at(s, k, 1)));
+        let was = s.active_sketch().unwrap().clone();
+        assert_eq!(links(&s), 1);
+        let [w, h] = size(&s);
+        rebuild_unchanged(&mut s);
+        assert_same_curves(&s, &was);
+        for length in [420, 380, 400] {
+            edit_first_step(&mut s, json!({"length": length}));
+            let what = format!("level {level}, {length}: {:?}", entities(&s));
+            assert_eq!(links(&s), 1, "{what}");
+            let [x, y] = size(&s);
+            assert!((x - w).abs() < 1e-3 && (y - h).abs() < 1e-3, "{w} x {h}, then {what}");
+            assert!((at(&s, 1, 1).distance(at(&s, 0, 0)) - 120.0).abs() < 1e-3, "{what}");
+        }
+        assert_same_curves(&s, &was);
+    }
+}
+
+/// How long the lines of the sketch are and which way they run, and the radii of its round curves.
+fn sizes(s: &Session) -> Vec<DVec2> {
+    let size = |e: &SketchEntity| match e {
+        SketchEntity::Line { a, b } => *b - *a,
+        e => DVec2::new(shapecraft_doc::constraints::curve(e).unwrap().1, 0.0),
+    };
+    entities(s).iter().map(size).collect()
+}
+
+/// A plain rectangle with a dimension to a linked shape, its side then pushed out or typed: on a rebuild both only move, as far
+/// as the link lets them.
+#[test]
+fn a_dimension_to_a_linked_shape_resizes_nothing() {
+    let shapes = [
+        ("slides", "circle", json!({"center": [200, 50], "radius": 10})),
+        ("slides", "slot", json!({"a": [200, 53], "b": [160, -17], "radius": 8})),
+        ("slides", "rectangle", json!({"corner": [200, 50], "opposite": [170, 80]})),
+        ("stays", "circle", json!({"center": [200, -100], "radius": 10})),
+        ("stays", "rectangle", json!({"corner": [200, 100], "opposite": [170, 80]})),
+    ];
+    let mut wrong = Vec::new();
+    for (kind, command, params) in shapes {
+        for (level, then) in [false, true].into_iter().flat_map(|level| ["pushed", "typed", "left", "as it was"].map(|then| (level, then)))
+        {
+            let mut s = on_the_plain_board();
+            draw(&mut s, command, params.clone());
+            let el = linked(&s)[0];
+            let k = entities(&s).len() as u32;
+            s.execute("rectangle", &json!({"corner": [20, -40], "opposite": [90, 10]})).unwrap();
+            if level {
+                s.execute("constrain", &json!({"kind": "horizontal_vertical", "entities": [k]})).unwrap();
+            }
+            let corner = point(k, 1);
+            let away = |s: &Session| point_of(entities(s), corner).unwrap().distance(point_of(entities(s), el).unwrap());
+            let value = if then == "as it was" { away(&s) } else { away(&s).round() + 1.0 };
+            s.execute("constrain", &json!({"kind": "point_distance", "elements": [corner, el], "value": value})).unwrap();
+            if then == "typed" {
+                s.execute("constrain", &json!({"kind": "distance", "entities": [k], "value": 85})).unwrap();
+            } else if then == "pushed" {
+                let [a, b] = [point(k, 0), point(k + 2, 0)].map(|el| point_of(entities(&s), el).unwrap());
+                let out = (b - point_of(entities(&s), point(k + 2, 1)).unwrap()).normalize() * 15.0;
+                let u = (point_of(entities(&s), corner).unwrap() - a).normalize();
+                let c = [a, a + u * ((b - a).dot(u) + 15.0), b + out, a + (b - a) - u * (b - a).dot(u)];
+                let pushed: Vec<_> = (0..4).map(|i| (k + i as u32, SketchEntity::Line { a: c[i], b: c[(i + 1) % 4] })).collect();
+                let id = s.active_sketch.unwrap();
+                s.execute("set_entity", &json!({"sketch": id.0, "entities": edits(pushed), "keep_sizes": true})).unwrap();
+            }
+            let was = s.active_sketch().unwrap().clone();
+            let before = sizes(&s);
+            rebuild_unchanged(&mut s);
+            assert_same_curves(&s, &was);
+            for length in [420, 380, 400] {
+                edit_first_step(&mut s, json!({"length": length}));
+                let off = sizes(&s).iter().zip(&before).map(|(a, b)| a.distance(*b)).fold(0.0, f64::max);
+                let (count, gap) = (links(&s), (away(&s) - value).abs());
+                if count != 1 || off > 1e-3 || gap > 1e-3 {
+                    wrong.push(format!(
+                        "{command} {kind}, level {level}, {then}, {length}: {count} links, sizes off by {off:.2}, dimension by {gap:.4}"
+                    ));
+                }
+            }
+            assert_same_curves(&s, &was);
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The rectangle, linked partway along the board's right side, is moved up by its lower side, then its upper one, past the
+/// side's end at y = 100.
+fn slid_past_the_corner() -> Session {
+    let mut s = on_the_plain_board();
+    draw(&mut s, "rectangle", json!({"corner": [200, 80], "opposite": [150, 95]}));
+    assert_eq!(linked(&s), [point(1, 0)]);
+    for (low, top) in [(80.0, 140.0), (115.0, 140.0)] {
+        let pushed = sides(&s, [200.0, low], [150.0, top]);
+        edit_all(&mut s, &pushed, None);
+    }
+    assert_rectangle(&s, [200.0, 115.0], [150.0, 140.0]);
+    s
+}
+
+#[test]
+fn a_shape_that_slid_past_its_edges_end_stays_there() {
+    let mut circle = on_the_plain_board();
+    draw(&mut circle, "circle", json!({"center": [200, 50], "radius": 10}));
+    edit_all(&mut circle, &[(0, SketchEntity::Circle { center: DVec2::new(200.0, 130.0), radius: 10.0 })], None);
+    assert_circle(&circle, 0, [200.0, 130.0], 10.0);
+    let mut typed = slid_past_the_corner();
+    typed.execute("constrain", &json!({"kind": "distance", "entities": [0], "value": 70})).unwrap();
+    let mut saved = slid_past_the_corner();
+    saved.execute("exit_sketching", &json!({})).unwrap();
+    let mut saved = saved_and_loaded(&mut saved, "past");
+    reopen(&mut saved);
+    for (what, mut s) in [("circle", circle), ("rectangle", slid_past_the_corner()), ("typed width", typed), ("saved", saved)] {
+        assert_eq!(links(&s), 1, "{what}");
+        let was = s.active_sketch().unwrap().clone();
+        rebuild_unchanged(&mut s);
+        assert_same_curves(&s, &was);
+        assert_eq!(constraints(&s), was.constraints, "{what}");
+        for length in [600.0, 400.0] {
+            edit_first_step(&mut s, json!({"length": length}));
+            assert_eq!(links(&s), 1, "{what}");
+            assert_moved(&s, &was.entities, [length / 2.0 - 200.0, 0.0]);
+        }
+    }
+}
+
+/// On a round edge it's past the end when it's on the rest of the circle.
+#[test]
+fn a_shape_that_slid_past_a_round_edges_end_stays_there() {
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    solid(&mut s, json!({"kind": "cylinder", "at": [200, 0, -5], "diameter": 100, "height": 40, "result": "subtract"}));
+    sketch_at_20(&mut s);
+    draw(&mut s, "circle", json!({"center": [160, 30], "radius": 10}));
+    assert!(matches!(constraints(&s).last(), Some(Constraint::Coincident { b: Element::BodyEdge { .. }, .. })), "{:?}", constraints(&s));
+    edit_all(&mut s, &[(0, SketchEntity::Circle { center: DVec2::new(230.0, 40.0), radius: 10.0 })], None);
+    assert_circle(&s, 0, [230.0, 40.0], 10.0);
+    let was = s.active_sketch().unwrap().clone();
+    rebuild_unchanged(&mut s);
+    assert_same_curves(&s, &was);
+    change_step(&mut s, 1, json!({"at": [198, 0, -5]}));
+    assert_eq!(links(&s), 1);
+    let p = points(&entities(&s)[0])[0];
+    assert!((p.distance(DVec2::new(198.0, 0.0)) - 50.0).abs() < 1e-4 && p.distance(DVec2::new(230.0, 40.0)) < 2.0, "{p:?}");
+}
+
+/// One that was within its edge goes no further than the edge does when that gets shorter.
+#[test]
+fn a_shape_within_its_edge_stays_on_it_when_it_gets_shorter() {
+    let mut s = on_the_plain_board();
+    draw(&mut s, "circle", json!({"center": [200, 50], "radius": 10}));
+    edit_all(&mut s, &[(0, SketchEntity::Circle { center: DVec2::new(200.0, 80.0), radius: 10.0 })], None);
+    assert!(last_logged(&s).get("past").is_none());
+    edit_first_step(&mut s, json!({"width": 100}));
+    assert_circle(&s, 0, [200.0, 50.0], 10.0);
+    edit_first_step(&mut s, json!({"width": 200}));
+    assert_circle(&s, 0, [200.0, 80.0], 10.0);
+}
+
+/// Points that aren't linked, or aren't there, are no trouble in "past", and a live call's isn't kept.
+#[test]
+fn recorded_points_past_an_edge_that_dont_fit_are_left_out() {
+    let mut s = slid_past_the_corner();
+    let good = last_logged(&s)["past"].clone();
+    assert_eq!(good, json!([point(1, 0)]));
+    for (past, y) in [(json!([point(9, 9), point(0, 0), good[0]]), 115.0), (json!([point(9, 9)]), 100.0), (json!("x"), 100.0)] {
+        let mut s = s.fork();
+        s.doc.history.last_mut().unwrap().entries.last_mut().unwrap().params["past"] = past;
+        grow(&mut s);
+        assert_eq!(links(&s), 1);
+        assert_rectangle(&s, [300.0, y], [250.0, y + 25.0]);
+    }
+    edit_first_step(&mut s, json!({"length": 400}));
+    let within = edits(sides(&s, [200.0, 60.0], [150.0, 90.0]));
+    let id = s.active_sketch.unwrap();
+    s.execute("set_entity", &json!({"sketch": id.0, "entities": within, "past": [point(1, 0)]})).unwrap();
+    assert!(last_logged(&s).get("past").is_none());
+}
+
+/// Curves that no sketch can have aren't built from a recorded step: their corners alone could fill the memory.
+#[test]
+fn recorded_polygons_with_too_many_sides_are_left_out() {
+    use crate::links::recorded_curves;
+    let polygon = |sides: u32| json!([[0, {"type": "polygon", "center": [0, 0], "radius": 5, "sides": sides, "angle": 0}]]);
+    for (sides, fits) in [(2, false), (3, true), (5000, true), (5001, false), (20_000_000, false)] {
+        assert_eq!(recorded_curves(Some(&polygon(sides))).is_some(), fits, "{sides}");
+    }
+    // What the app can have recorded stays good: a line that the solver left without a length, and an imported spline.
+    let spline = SketchEntity::Spline { points: (0..1500).map(|x| DVec2::new(f64::from(x), 0.0)).collect() };
+    let line = SketchEntity::Line { a: DVec2::ONE, b: DVec2::ONE };
+    assert_eq!(recorded_curves(Some(&json!([[0, line], [1, spline]]))), Some(vec![(0, line), (1, spline)]));
+    // In a whole rebuild.
+    let mut s = on_the_plain_board();
+    draw(&mut s, "polygon", json!({"center": [200, 100], "radius": 20, "sides": 5, "angle": 0}));
+    let to = SketchEntity::Polygon { center: DVec2::new(200.0, 100.0), radius: 30.0, sides: 5, angle: 0.0, inner: false };
+    edit_all(&mut s, &[(0, to)], None);
+    s.execute("constrain", &json!({"kind": "radius", "entities": [0], "value": 40})).unwrap();
+    let step = s.doc.history.last_mut().unwrap();
+    for (entry, key) in step.entries.iter_mut().rev().zip(["to", "was"]) {
+        assert_eq!(entry.params[key][0][1]["sides"], json!(5));
+        entry.params[key][0][1]["sides"] = json!(20_000_000);
+    }
+    grow(&mut s);
+    assert!(matches!(entities(&s), [SketchEntity::Polygon { sides: 5, .. }]), "{:?}", entities(&s));
+}
+
+#[test]
+fn disconnect_takes_a_limited_number_of_points() {
+    let mut s = on_the_plain_board();
+    draw(&mut s, "circle", json!({"center": [200, 100], "radius": 10}));
+    let was = constraints(&s).to_vec();
+    let many = vec![[0, 0]; 10_001];
+    let err = s.execute("disconnect", &json!({"points": many})).unwrap_err().to_string();
+    assert!(err.contains("too many"), "{err}");
+    assert_eq!(constraints(&s), was);
+    s.execute("disconnect", &json!({"points": many[1..]})).unwrap();
+    assert_eq!(links(&s), 0);
+    // The points it freed besides, in a recorded step.
+    let entry = s.doc.history.last_mut().unwrap().entries.last_mut().unwrap();
+    (entry.params["points"], entry.params["also"]) = (json!([[0, 0]]), json!(many));
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 0, "params": {"length": LONGER}})).unwrap();
+    let error = s.doc.history.last().unwrap().error.clone();
+    assert!(error.as_ref().is_some_and(|e| e.contains("too many")), "{error:?}");
+}

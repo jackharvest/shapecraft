@@ -7,12 +7,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use glam::{DVec2, DVec3};
 use serde_json::{Map, Value, json};
 use shapecraft_doc::constraints::{
-    error, is_rectangle, params, placed as place_of, point_of, points, residuals, solve, with_params, with_point,
+    curve, error, is_rectangle, params, placed as place_of, point_of, points, residuals, solve, with_params, with_point,
 };
-use shapecraft_doc::{Constraint, Element, ItemId, Sketch, SketchEntity, rectangle_loop};
+use shapecraft_doc::{Along, Constraint, EdgeShape, Element, ItemId, Sketch, SketchEntity, rectangle_loop};
 
 use crate::cmd::slot_curves;
-use crate::links::{KEYS, has_links, link_at, log, now, parsed, reach, with_curves, yields_to_origin};
+use crate::links::{KEYS, has_links, link_at, log, now, only_moved, parsed, reach, with_curves, yields_to_origin};
 use crate::{Params, Result, Session};
 
 /// The curves that move as one when a point of theirs is linked.
@@ -394,9 +394,35 @@ pub(crate) fn placed(
     Some(with_curves(entities, &moved(entities, shape, given).or_else(without_sliding)?))
 }
 
+/// What lets a rectangle or slot only move: its sides keep their length and which way they run, and a slot's ends their radius.
+/// Nothing for any other shape.
+pub(crate) fn rigid(entities: &[SketchEntity], shape: &Shape) -> Vec<Constraint> {
+    let (sides, lengths, round): (&[u32], &[u32], &[u32]) = match shape {
+        Shape::One(_) => return Vec::new(),
+        Shape::Rectangle(sides) => (sides, &sides[..2], &[]),
+        Shape::Slot([top, right, bottom, left, middle]) => (&[*top, *bottom, *middle], &[*middle], &[*right, *left]),
+    };
+    let side = |entity: u32| Element::Segment { entity, index: 0 };
+    // (Parallel to a long line, as an edge's ends are kept to a millionth of a millimeter.)
+    let way = |k: &u32| {
+        let [a, b] = ends(entities, *k)?;
+        let shape = EdgeShape::of(&SketchEntity::Line { a: DVec2::ZERO, b: (b - a).try_normalize()? * 1000.0 })?;
+        Some(Constraint::Parallel { a: side(*k), b: Element::BodyEdge { body: ItemId(0), edge: 0, shape, far: false } })
+    };
+    let length = |k: &u32| {
+        let [a, b] = ends(entities, *k)?;
+        Some(Constraint::Distance { a: side(*k), value: a.distance(b), along: Along::Absolute, spot: None })
+    };
+    let radius = |k: &u32| {
+        let (_, value) = curve(entities.get(*k as usize)?)?;
+        Some(Constraint::Radius { a: Element::Curve { entity: *k }, value, spot: None })
+    };
+    sides.iter().filter_map(way).chain(lengths.iter().filter_map(length)).chain(round.iter().filter_map(radius)).collect()
+}
+
 /// The curves with the shape where its `given` points put it, moved as little further as its constraints need: earlier
-/// curves hold still, unless `others_move` and there's no other way. None when they can't all hold, or when a rectangle
-/// would turn.
+/// curves hold still, unless `others_move` and there's no other way. It changes size only when it can't just move, with the
+/// others if they do. None when they can't all hold, or when a rectangle would turn.
 pub(crate) fn fitted(
     entities: &[SketchEntity],
     constraints: &[Constraint],
@@ -412,8 +438,10 @@ pub(crate) fn fitted(
         start
     } else {
         let others: BTreeSet<u32> = (0..).zip(entities).map(|(k, _)| k).filter(|k| !ours.contains(k)).collect();
+        let kept: Vec<Constraint> = own.iter().cloned().chain(rigid(&start, shape)).collect();
         let all_free = || if others_move { solve(&start, constraints, &BTreeSet::new()) } else { None };
-        solve(&start, &own, &others).or_else(all_free)?
+        let all_moved = || if others_move { only_moved(&start, constraints) } else { None };
+        solve(&start, &kept, &others).or_else(all_moved).or_else(|| solve(&start, &own, &others)).or_else(all_free)?
     };
     let level = |k: &u32| {
         let (Some([a, b]), Some([p, q])) = (ends(entities, *k), ends(&fitted, *k)) else { return false };

@@ -802,8 +802,10 @@ fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
     } else {
         (picked_entities(s, p)?.1, Vec::new(), Vec::new())
     };
-    if centers.len() > 10_000 {
-        return Err(EngineError::BadParams("too many centers".into()));
+    // (Nobody named "also": what isn't there any more holds nothing.)
+    let also: Vec<[u32; 2]> = crate::links::parsed(p.raw("also").filter(|_| s.replaying)).unwrap_or_default();
+    if [points.len(), centers.len(), also.len()].into_iter().any(|n| n > 10_000) {
+        return Err(EngineError::BadParams("too many points or centers".into()));
     }
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     let mut held = BTreeSet::new();
@@ -814,8 +816,6 @@ fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
             }
             held.extend(holds_at(&sketch.entities, &sketch.constraints, entity, index));
         }
-        // (Nobody named these: one that isn't there any more holds nothing.)
-        let also: Vec<[u32; 2]> = crate::links::parsed(p.raw("also").filter(|_| s.replaying)).unwrap_or_default();
         for &[entity, index] in &also {
             if point_of(&sketch.entities, Element::Point { entity, index }).is_some() {
                 held.extend(holds_at(&sketch.entities, &sketch.constraints, entity, index));
@@ -864,15 +864,17 @@ fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
 fn constrain(s: &mut Session, p: &Params) -> Result<Value> {
     let id = target_sketch(s, p)?;
     let before = crate::links::start_where_left(s, p, id);
-    let added = add_constraint(s, p);
-    match before {
-        // It may not fit any more from where the curves were left, but from where they are now.
-        Some(entities) if added.is_err() => {
-            s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?.entities = entities;
-            add_constraint(s, p)
-        }
-        _ => added,
+    let start = s.doc.sketch(id).filter(|_| s.replaying).map(|sk| sk.entities.clone());
+    let mut added = add_constraint(s, p);
+    // It may not fit any more from where the curves were left, but from where they are now.
+    if let Some(entities) = before.filter(|_| added.is_err()) {
+        s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?.entities = entities;
+        added = add_constraint(s, p);
     }
+    if let Some(start) = start.filter(|_| added.is_ok()) {
+        crate::links::only_move(s, p, id, &start);
+    }
+    added
 }
 
 fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
