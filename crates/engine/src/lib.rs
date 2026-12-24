@@ -50,6 +50,10 @@ pub type Result<T> = std::result::Result<T, EngineError>;
 
 const UNDO_LIMIT: usize = 200;
 
+/// A body, the edges the last Move Edge moved on it in the step's own order (`None` for one that wasn't found
+/// afterwards), that step's mark, and the mesh the edges are in: once the body changes again, they mean nothing.
+pub(crate) type MovedEdges = (ItemId, Vec<Option<u32>>, u64, Arc<shapecraft_kernel::Mesh>);
+
 pub struct Session {
     pub doc: Document,
     pub kernel: Arc<dyn Kernel>,
@@ -95,9 +99,8 @@ pub struct Session {
     pub(crate) looped_links: BTreeSet<(ItemId, u32)>,
     /// A replay without any sketch links: curves go where they were drawn.
     pub(crate) links_off: bool,
-    /// The edges the last Move Edge moved, that step's mark, and the mesh the edges are in: once the body changes again,
-    /// they mean nothing.
-    pub(crate) moved_edges: Option<(ItemId, Vec<u32>, u64, Arc<shapecraft_kernel::Mesh>)>,
+    /// What the last Move Edge moved.
+    pub(crate) moved_edges: Option<MovedEdges>,
 }
 
 #[derive(Clone)]

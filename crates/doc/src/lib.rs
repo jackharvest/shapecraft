@@ -790,7 +790,7 @@ pub struct TopoRef {
     /// wherever that step now puts it. 0: none did.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub moved: u64,
-    /// Which of the edges that step left picked this one is: its place in the step's list.
+    /// Which of that step's edges this one is: its place in the step's list.
     #[serde(default, skip_serializing_if = "is_first")]
     pub moved_at: u32,
 }
