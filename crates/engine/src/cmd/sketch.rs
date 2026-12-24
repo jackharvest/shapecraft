@@ -1522,7 +1522,7 @@ fn delete_constraint(s: &mut Session, p: &Params) -> Result<Value> {
         if kind == "distance" && p.raw("type").is_some() {
             p.str("type")?;
         }
-        let elements: Vec<Element> = p.parse("elements")?;
+        let Some(elements) = crate::links::dimension_elements(s, p, id)? else { return Ok(json!({})) };
         if let ("offset", &[source, copy]) = (kind, &elements[..]) {
             return delete_offset(s, id, source, copy);
         }
@@ -1600,7 +1600,7 @@ fn place_dimension(s: &mut Session, p: &Params) -> Result<Value> {
     let bad = |m: &str| EngineError::BadParams(m.into());
     let number = |key: &str| p.f64(key).and_then(|v| if v.abs() <= 1e9 { Ok(v) } else { Err(bad("that's too far away")) });
     let id = target_sketch(s, p)?;
-    let els: Vec<Element> = p.parse("elements")?;
+    let Some(els) = crate::links::dimension_elements(s, p, id)? else { return Ok(json!({})) };
     let on_line = || Ok::<_, EngineError>(Some(LineSpot { along: number("along")?, out: number("out")? }));
     let moved = match (p.str("kind")?, &els[..]) {
         ("distance", &[a]) => Constraint::Distance { a, value: 0.0, along: distance_type(p, "type")?, spot: on_line()? },
