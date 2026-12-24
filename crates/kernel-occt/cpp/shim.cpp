@@ -4138,7 +4138,7 @@ int sk_move_rims(const SkShape* s, const uint32_t* edges, size_t n, const double
     const int picked = was.Extent();
     // Each face that changes, once: a picked circle on it and its other circle (0 for a disc). And the picked circles
     // that close a wall with a flat end, each with the wall's other circle.
-    struct Made { int rim, far; };
+    struct Made { int rim, other; };
     TopTools_MapOfShape changed;
     std::vector<Made> made;
     std::vector<Made> ends;
@@ -4153,16 +4153,16 @@ int sk_move_rims(const SkShape* s, const uint32_t* edges, size_t n, const double
         TopoDS_Wire far_w;
         const Beside side = beside_rim(TopoDS::Face(around(k)), rim, far_w);
         if (side != Beside::Disc && side != Beside::Band) return fail(kNotRims);
-        int far = 0;
+        int other = 0;
         if (side == Beside::Band) {
           TopTools_IndexedMapOfShape loop;
           TopExp::MapShapes(far_w, TopAbs_EDGE, loop);
           if (loop.Extent() != 1 || !circle(TopoDS::Edge(loop(1)))) return fail(kNotRims);
-          far = was.Add(loop(1));
-          if (far > int(now.size())) now.push_back(TopoDS::Edge(loop(1)));
-          fars.push_back(far);
+          other = was.Add(loop(1));
+          if (other > int(now.size())) now.push_back(TopoDS::Edge(loop(1)));
+          fars.push_back(other);
         }
-        if (changed.Add(around(k))) made.push_back({e, far});
+        if (changed.Add(around(k))) made.push_back({e, other});
       }
       if (fars.size() == 1) ends.push_back({e, fars[0]});
     }
@@ -4172,7 +4172,7 @@ int sk_move_rims(const SkShape* s, const uint32_t* edges, size_t n, const double
     auto ring = [](const TopoDS_Shape& c) { return BRepAdaptor_Curve(TopoDS::Edge(c)).Circle(); };
     // Whether the face running straight between two circles, as they end up, comes out flat.
     auto level = [&](const Made& f) {
-      const gp_Circ a = ring(now[f.far - 1]), b = ring(now[f.rim - 1]);
+      const gp_Circ a = ring(now[f.other - 1]), b = ring(now[f.rim - 1]);
       const gp_Vec n(a.Axis().Direction());
       return a.Axis().Direction().IsParallel(b.Axis().Direction(), 1e-9) && std::abs(gp_Vec(a.Location(), b.Location()).Dot(n)) < tol;
     };
@@ -4191,13 +4191,13 @@ int sk_move_rims(const SkShape* s, const uint32_t* edges, size_t n, const double
       for (; next < settled.size(); ++next) {
         const int from = settled[next];
         for (const Made& f : made) {
-          if (f.far == 0 || (f.rim != from && f.far != from)) continue;
-          const int to = f.rim == from ? f.far : f.rim;
+          if (f.other == 0 || (f.rim != from && f.other != from)) continue;
+          const int to = f.rim == from ? f.other : f.rim;
           if (is_settled(to) || level(f)) continue;
           // The face is made from its far circle's start laid onto its rim's plane (`round_band`): a rim follows
           // that way, and a far circle starts where that lands on the rim's start.
           gp_Vec like = start_of(now[from - 1]);
-          if (to == f.far) {
+          if (to == f.other) {
             const gp_Vec n_rim(ring(now[from - 1]).Axis().Direction()), n_far(ring(now[to - 1]).Axis().Direction());
             const double lean = n_rim.Dot(n_far);
             like = std::abs(lean) > 1e-9 ? like - n_rim * (like.Dot(n_far) / lean) : gp_Vec();
@@ -4224,8 +4224,8 @@ int sk_move_rims(const SkShape* s, const uint32_t* edges, size_t n, const double
       const gp_Circ old = ring(was(end.rim)), is = ring(now[end.rim - 1]);
       const gp_Vec before(old.Axis().Direction());
       const gp_Vec after = before.Transformed(tr);
-      if (gp_Vec(ring(was(end.far)).Location(), old.Location()).Dot(before) *
-              gp_Vec(ring(now[end.far - 1]).Location(), is.Location()).Dot(after) <= 0.0)
+      if (gp_Vec(ring(was(end.other)).Location(), old.Location()).Dot(before) *
+              gp_Vec(ring(now[end.other - 1]).Location(), is.Location()).Dot(after) <= 0.0)
         return fail("the edge can't move that far: the body would cross itself");
     }
     std::vector<TopoDS_Wire> wires;
@@ -4234,10 +4234,10 @@ int sk_move_rims(const SkShape* s, const uint32_t* edges, size_t n, const double
     for (TopExp_Explorer x(s->shape, TopAbs_FACE); x.More(); x.Next())
       if (!changed.Contains(x.Current())) sew.Add(anew->Apply(x.Current()));
     for (const Made& f : made) {
-      const TopoDS_Wire far_w = f.far == 0 ? TopoDS_Wire() : wires[f.far - 1];
+      const TopoDS_Wire far_w = f.other == 0 ? TopoDS_Wire() : wires[f.other - 1];
       const TopoDS_Wire& rim_w = wires[f.rim - 1];
       // Only a face that needs a seam (neither flat, a cylinder nor a cone) needs its circles to start together.
-      if (f.far != 0 && !level(f) && !one_axis(ring(now[f.far - 1]).Position(), ring(now[f.rim - 1]).Position(), tol) &&
+      if (f.other != 0 && !level(f) && !one_axis(ring(now[f.other - 1]).Position(), ring(now[f.rim - 1]).Position(), tol) &&
           round_band(far_w, rim_w, tol).IsNull())
         return fail("the edges beside this one start at different places");
       const char* err = nullptr;
@@ -4375,8 +4375,8 @@ bool freeform_blend(const BRepAdaptor_Surface& sf, double& radius, gp_Pnt& cente
         radius = arc.Radius();
         center = arc.Location();
       }
-      double near = 1e-4 * radius;  // the kernel's fillets are exact at a few sections, near enough between them
-      if (std::abs(arc.Radius() - radius) > near || arc.Distance(at(section, 0.25)) > near || arc.Distance(at(section, 0.75)) > near) {
+      double slack = 1e-4 * radius;  // the kernel's fillets are exact at a few sections, near enough between them
+      if (std::abs(arc.Radius() - radius) > slack || arc.Distance(at(section, 0.25)) > slack || arc.Distance(at(section, 0.75)) > slack) {
         same = false;
         break;
       }
