@@ -2176,6 +2176,8 @@ impl Workspace {
                     }
                     None => self.session.selection.clear(),
                 }
+                // Offset Face's Distance Type stays while nothing is pulled yet.
+                let total = if let Tool::OffsetFace(t) = &self.tool { Some(t.total).filter(|_| !self.is_live()) } else { None };
                 // Selecting something else while a tool runs moves the tool to it, if it applies (a new step).
                 self.live_step = None;
                 // A tool the selection only predicted is predicted again from the new selection, as a first click
@@ -2219,6 +2221,9 @@ impl Workspace {
                     self.start_tool(kind);
                 } else if matches!(self.tool, Tool::Idle) {
                     self.predict_tool();
+                }
+                if let (Some(total), Tool::OffsetFace(t)) = (total, &mut self.tool) {
+                    t.total = total;
                 }
             }
         }

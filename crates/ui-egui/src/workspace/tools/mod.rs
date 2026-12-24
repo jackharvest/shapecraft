@@ -924,6 +924,10 @@ pub struct OffsetFaceTool {
     pub dragging: Option<(egui::Pos2, f64)>,
     /// How far the part reaches behind the face to an opposite parallel face (the "Total" distance type).
     pub thickness: Option<f64>,
+    /// That opposite face, of `body`.
+    pub opposite: Option<u32>,
+    /// Whether the distance shown is the total from the opposite face, where there is one, not the offset.
+    pub total: bool,
     /// A face turned about an axis (cylinder, cone): the radius at the anchor and the axis point level with it.
     /// Its distance type is Radius (dashed line to the axis) or Diameter (dashed line across to the far wall).
     pub radius: Option<(f64, DVec3)>,
@@ -2623,11 +2627,11 @@ pub fn fillet_request(t: &FilletTool, size: f64) -> (&'static str, serde_json::V
     (if t.chamfer { "chamfer" } else { "fillet" }, serde_json::Value::Object(p))
 }
 
-/// Casts a ray from a point on `face` into the part (against `out`) and returns how far it is to the first face it
-/// meets, if that face is parallel to the start (an opposite wall). Uses the display mesh.
-fn opposite_face_distance(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, face: u32) -> Option<f64> {
+/// Casts a ray from a point on `face` into the part (against `out`) and returns the first face it
+/// meets. Uses the display mesh.
+fn face_behind(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, face: u32) -> Option<u32> {
     let d = -out;
-    let mut best: Option<(f64, DVec3)> = None;
+    let mut best: Option<(f64, u32)> = None;
     for (t, f) in m.triangle_faces.iter().enumerate() {
         if *f == face {
             continue;
@@ -2650,11 +2654,10 @@ fn opposite_face_distance(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, 
             continue;
         }
         if best.is_none_or(|(bd, _)| dist < bd) {
-            best = Some((dist, e1.cross(e2).normalize_or_zero()));
+            best = Some((dist, *f));
         }
     }
-    let (dist, n) = best?;
-    (n.dot(out).abs() > 0.999).then_some(dist)
+    best.map(|(_, f)| f)
 }
 
 /// The point halfway along a polyline (by length).

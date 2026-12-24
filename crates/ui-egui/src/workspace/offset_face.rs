@@ -1,0 +1,152 @@
+//! Offset Face on the canvas: its Distance Type and where its value and type pills go.
+
+use egui::{Pos2, Vec2};
+
+use super::Workspace;
+use super::tools::Tool;
+
+/// How far the nearer pill's edge stays from the arrow when the pills sit past it, and the gap between the two.
+const PAST_ARROW: f32 = 28.0;
+const GAP: f32 = 5.0;
+/// The room the arrow and the line's tip take off the line when the pills lie on it.
+const LINE_ENDS: f32 = 40.0;
+
+/// Where the value and the type pill go (their centers) and the way they read: the value first, on the line from the
+/// arrow at `s0` to `end` when both fit, else past the arrow, `away` from the part.
+pub(super) fn pills(s0: Pos2, away: Vec2, end: Option<Pos2>, value_half: f32, kind_half: f32) -> (Pos2, Pos2, Vec2) {
+    let length = 2.0 * (value_half + kind_half) + GAP;
+    let line = end.map(|e| e - s0).filter(|l| l.length() >= length + LINE_ENDS);
+    let (along, middle) = match line {
+        Some(l) => (l.normalized(), s0 + l * 0.5),
+        None => (away, s0 + away * (PAST_ARROW + length / 2.0)),
+    };
+    let reads = Vec2::angled(super::viewport::paint::upright(along));
+    let first = middle - reads * (length / 2.0);
+    (first + reads * value_half, first + reads * (length - kind_half), reads)
+}
+
+/// Sets Offset Face's Distance Type to Total (from the opposite face) or Offset (from where the face was). The shape
+/// stays; the number changes with the type.
+pub(super) fn set_total(ws: &mut Workspace, total: bool) {
+    let live = ws.is_live();
+    let Tool::OffsetFace(t) = &mut ws.tool else { return };
+    t.total = total;
+    if let Some((_, from)) = t.dragging.take() {
+        t.distance = from;
+    }
+    ws.numeric = None;
+    ws.preview = None;
+    if live {
+        // The step keeps the type and the number it shows.
+        ws.commit_tool();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::super::toolbar::{ToolKind, UiAction};
+    use super::super::tools::{OffsetFaceTool, OffsetKind};
+    use super::*;
+    use egui::{pos2, vec2};
+    use serde_json::json;
+    use shapecraft_doc::Pick;
+    use std::sync::Arc;
+
+    /// A 20 mm box and its face looking along `dir`.
+    fn block(dir: glam::DVec3) -> (Workspace, Pick) {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset Face");
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 20]})).unwrap();
+        s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": 20, "result": "new"})).unwrap();
+        s.selection.clear();
+        let ws = Workspace::new(s, crate::settings::Settings::default());
+        let face = face(&ws, dir);
+        (ws, face)
+    }
+
+    fn face(ws: &Workspace, dir: glam::DVec3) -> Pick {
+        let b = &ws.session.doc.bodies[0];
+        let k = &ws.session.kernel;
+        let face = (0..k.face_count(&b.shape).unwrap())
+            .find(|&f| k.face_plane(&b.shape, f).unwrap().is_some_and(|p| p.normal.dot(dir) > 0.99))
+            .unwrap();
+        Pick::Face { body: b.id, face }
+    }
+
+    fn start(ws: &mut Workspace, pick: Pick) {
+        ws.session.selection = vec![pick];
+        ws.start_tool(ToolKind::OffsetFace);
+    }
+
+    fn tool(ws: &Workspace) -> OffsetFaceTool {
+        let Tool::OffsetFace(t) = &ws.tool else { panic!("no offset tool: {:?}", ws.tool) };
+        t.clone()
+    }
+
+    fn kind(ws: &Workspace) -> OffsetKind {
+        ws.offset_kind(&tool(ws))
+    }
+
+    fn top(ws: &Workspace) -> f64 {
+        shapecraft_engine::cmd::body_box(&ws.session, &ws.session.doc.bodies[0]).unwrap().max.z
+    }
+
+    #[test]
+    fn the_value_comes_first_as_the_text_reads() {
+        for away in [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] {
+            for reach in [Some(300.0), Some(60.0), None] {
+                let s0 = pos2(500.0, 500.0);
+                let (value, kind, dir) = pills(s0, away, reach.map(|r| s0 - away * r), 20.0, 25.0);
+                // Text reads to the right, or upwards when it stands.
+                let reads = if away.y == 0.0 { vec2(1.0, 0.0) } else { vec2(0.0, -1.0) };
+                assert!((kind - value).dot(reads) >= 50.0 - 1e-3, "{away:?} {reach:?}");
+                assert!(dir.dot(away).abs() > 0.999);
+                let on_the_line = (value - s0).dot(away) < 0.0 && (kind - s0).dot(away) < 0.0;
+                assert_eq!(on_the_line, reach == Some(300.0), "{away:?} {reach:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_offset_face_starts_on_total() {
+        let (mut ws, pick) = block(glam::DVec3::Z);
+        start(&mut ws, pick);
+        assert_eq!(kind(&ws), OffsetKind::Total);
+        set_total(&mut ws, false);
+        assert_eq!(kind(&ws), OffsetKind::Offset);
+        ws.ui_action(UiAction::ToolCancel);
+        start(&mut ws, pick);
+        assert_eq!(kind(&ws), OffsetKind::Total);
+    }
+
+    #[test]
+    fn a_pulled_total_makes_a_total_step() {
+        let (mut ws, pick) = block(glam::DVec3::Z);
+        let Pick::Face { face: bottom, .. } = face(&ws, glam::DVec3::NEG_Z) else { panic!() };
+        start(&mut ws, pick);
+        let (steps, depth) = (ws.session.all_steps().len(), ws.session.undo_depth());
+        ws.tool = Tool::OffsetFace(OffsetFaceTool { distance: 5.0, ..tool(&ws) });
+        ws.commit_tool();
+        let step = |ws: &Workspace| ws.session.all_steps().last().unwrap().entries[0].params.clone();
+        let p = step(&ws);
+        assert_eq!((p["distance_type"].as_str(), p["distance"].as_f64()), (Some("total"), Some(25.0)));
+        assert_eq!(p["opposite"]["face"].as_u64(), Some(u64::from(bottom)));
+        set_total(&mut ws, false);
+        let p = step(&ws);
+        assert_eq!((p.get("distance_type"), p["distance"].as_f64(), p.get("opposite")), (None, Some(5.0), None));
+        assert!((top(&ws) - 25.0).abs() < 1e-5);
+        assert_eq!((ws.session.all_steps().len(), ws.session.undo_depth()), (steps + 1, depth + 1), "one step, one undo");
+    }
+
+    #[test]
+    fn a_total_is_only_offered_opposite_a_parallel_face() {
+        let (mut ws, pick) = block(glam::DVec3::Z);
+        start(&mut ws, pick);
+        let t = tool(&ws);
+        assert_eq!((t.thickness.map(|d| (d * 1e6).round() / 1e6), t.kinds), (Some(20.0), true));
+        ws.session.selection = vec![pick, face(&ws, glam::DVec3::X)];
+        ws.start_tool(ToolKind::OffsetFace);
+        assert_eq!(kind(&ws), OffsetKind::Offset, "two faces");
+    }
+}

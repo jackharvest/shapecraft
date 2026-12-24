@@ -204,13 +204,13 @@ pub(super) fn distance_menu(ws: &mut Workspace, ui: &mut Ui, at: Pos2) {
         && ui.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|q| !shown.response.rect.contains(q)));
     if let Some(v) = chosen {
         match &mut ws.tool {
+            Tool::OffsetFace(_) if !round => crate::workspace::offset_face::set_total(ws, v == 1),
             Tool::Pattern(t) => {
                 ws.pattern_total = v == 1;
                 t.active_dir_mut().total = v == 1;
             }
             Tool::Fillet(t) => t.chamfer = v == 1,
-            _ if round => ws.offset_round = [K::Offset, K::Total, K::Radius, K::Diameter][v as usize],
-            _ => ws.offset_total = v == 1,
+            _ => ws.offset_round = [K::Offset, K::Total, K::Radius, K::Diameter][v as usize],
         }
         ws.preview = None;
     }
