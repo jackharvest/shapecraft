@@ -2,12 +2,12 @@
 
 use egui::{Pos2, Vec2};
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use shapecraft_doc::{HistoryStep, Pick};
-use shapecraft_engine::history;
+use shapecraft_engine::{Session, history};
 
 use super::Workspace;
-use super::step_picks;
+use super::step_picks::{self, Held, Slot};
 use super::tools::{OffsetFaceTool, Tool};
 
 /// How far the nearer pill's edge stays from the arrow when the pills sit past it, and the gap between the two.
@@ -72,6 +72,51 @@ fn step_faces(h: &HistoryStep) -> Vec<Pick> {
 fn step_distance(ws: &Workspace, h: &HistoryStep) -> Option<f64> {
     let field = history::feature("offset_face")?.fields.first()?;
     Some(history::value(h, field, &ws.session.doc.variables))
+}
+
+/// Whether an Offset Face step measures its total from an opposite face.
+pub(super) fn is_total(h: &HistoryStep) -> bool {
+    h.kind == "offset_face" && h.entries.first().is_some_and(|e| e.params.get("distance_type").and_then(Value::as_str) == Some("total"))
+}
+
+/// Why a face can't be the opposite one.
+pub(super) const NOT_OPPOSITE: &str = "Pick a flat face behind the moved one and parallel to it";
+
+/// How far `opposite` lies behind the face a total step moves, in `s`, the model from before the step. None when it
+/// can't be its opposite face.
+pub(super) fn gap_to(s: &Session, h: &HistoryStep, opposite: Pick) -> Option<f64> {
+    let (Pick::Face { body, face }, Pick::Face { body: far, face: opposite }) = (*step_faces(h).first()?, opposite) else { return None };
+    let b = s.doc.body(body).filter(|_| far == body)?;
+    shapecraft_engine::cmd::face_gap(s.kernel.as_ref(), b, face, opposite).ok()
+}
+
+/// What else changes in a total Offset Face step whose `slot` is now `picks`, so that its offset stays: the total, and
+/// for another face also its opposite face, or the type where it has none. The session holds the model from before
+/// the step. Empty when the picks are the step's own.
+pub(super) fn repicked(ws: &Workspace, step: usize, slot: &Slot, picks: &[Pick]) -> Map<String, Value> {
+    let changes = || {
+        let s = &ws.session;
+        let h = s.doc.history.iter().chain(&s.doc.future).nth(step).filter(|h| is_total(h))?;
+        if step_picks::picks(h, slot) == picks {
+            return None;
+        }
+        let was = step_picks::entry(h.entries.first()?.params.get("opposite")?).first().copied()?;
+        let offset = step_distance(ws, h)? - gap_to(s, h, was)?;
+        if slot.held == Held::Opposite {
+            return Some(json!({ "distance": offset + gap_to(s, h, *picks.first()?)? }));
+        }
+        let mut base = s.fork();
+        base.selection = picks.to_vec();
+        let t = OffsetFaceTool::from_selection(&base, None)?;
+        Some(match t.total_from() {
+            Some((face, _)) => json!({ "distance": t.measured(offset), "opposite": { "body": t.body.0, "face": face } }),
+            None => json!({ "distance": offset, "distance_type": "offset" }),
+        })
+    };
+    match changes() {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
 }
 
 /// How far the opened step moves the face its tool `t` stands on.
