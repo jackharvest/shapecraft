@@ -1180,6 +1180,86 @@ mod tests {
             assert!(!ws.constraint_applies("disconnect"));
         }
 
+        #[test]
+        fn the_link_button_frees_a_shapes_point() {
+            for (shape, command) in ["circle", "spline", "rectangle", "rectangle"].into_iter().enumerate() {
+                let (mut ws, ctx) = on_holed_board();
+                let [hole, a, b] = [[50.0, 0.0], [-50.0, 40.0], [100.0, 60.0]].map(|[x, y]| uv(&ws, x, y));
+                let params = match shape {
+                    0 => json!({"center": hole.to_array(), "radius": 20, "hold": true}),
+                    1 => json!({"points": [a.to_array(), hole.to_array(), b.to_array()], "hold": true}),
+                    2 => json!({"corner": hole.to_array(), "opposite": b.to_array(), "hold": true}),
+                    _ => json!({"center": hole.to_array(), "size": [60, 40], "hold": true}),
+                };
+                ws.session.execute(command, &params).unwrap();
+                assert_eq!(link_count(&ws), 1, "{command}");
+                let sk = ws.session.active_sketch().unwrap();
+                let (sketch, own) = (sk.id, sk.constraints.len() - 1);
+                let there = |(entity, e): (u32, &SketchEntity)| {
+                    let index = shapecraft_doc::constraints::points(e).iter().position(|p| p.distance(hole) < 1e-3)?;
+                    Some(Pick::SketchPoint { sketch, entity, index: index as u32 })
+                };
+                let pick = (0..).zip(&sk.entities).find_map(there).unwrap_or(Pick::SketchCenter { sketch, entity: 0 });
+                assert_eq!(matches!(pick, Pick::SketchCenter { .. }), shape == 3);
+                ws.session.selection = vec![pick];
+                assert!(ws.constraint_applies("disconnect"), "{command}");
+                let button_at = pad_center(&ws, hole, -POINT_BUTTON_PAIR);
+                assert_eq!(ws.link_button().unwrap().0.center(), button_at, "{command}");
+                tap(&ctx, &mut ws, button_at);
+                assert_eq!(link_count(&ws), 0, "{command}");
+                assert_eq!(ws.session.active_sketch().unwrap().constraints.len(), own, "{command}");
+                assert!(ws.link_button().is_none() && !ws.constraint_applies("disconnect"), "{command}");
+            }
+        }
+
+        #[test]
+        fn a_middle_held_only_on_the_origin_shows_no_link_button() {
+            use shapecraft_doc::{Constraint, Element};
+
+            let (mut ws, _ctx) = on_board();
+            ws.session.execute("rectangle", &json!({"center": [0, 0], "size": [60, 40]})).unwrap();
+            let sk = ws.session.active_sketch().unwrap();
+            let on_origin = |c: &Constraint| matches!(c, Constraint::Coincident { a: Element::Center { .. }, b: Element::Origin { .. } });
+            assert!(sk.constraints.iter().any(on_origin), "{:?}", sk.constraints);
+            ws.session.selection = vec![Pick::SketchCenter { sketch: sk.id, entity: 0 }];
+            assert!(ws.lock_button().is_some());
+            assert!(ws.link_button().is_none());
+        }
+
+        /// No point or button reaches a slot's middle, so its link has a badge on the center line, whatever it's on.
+        #[test]
+        fn a_slots_linked_middle_has_a_badge() {
+            use shapecraft_doc::{Constraint, Element};
+
+            // The board's corner, its hole's center and the middle of another body's top.
+            for (n, middle) in [[200.0, 100.0], [50.0, 0.0], [0.0, 170.0]].into_iter().enumerate() {
+                let board = json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20});
+                let hole = json!({"kind": "cylinder", "at": [50, 0, -5], "diameter": 10, "height": 40, "result": "subtract"});
+                let block = json!({"kind": "box", "at": [0, 170, 0], "length": 60, "width": 40, "height": 20, "result": "new"});
+                let (mut ws, _ctx) = on_bodies(&[board, hole, block], 850.0);
+                let m = uv(&ws, middle[0], middle[1]);
+                let b = m + DVec2::new(20.0, 0.0);
+                ws.session.execute("slot", &json!({"middle": m.to_array(), "b": b.to_array(), "radius": 8, "hold": true})).unwrap();
+                ws.session.selection.clear();
+                let links: Vec<_> = ws.session.active_sketch().unwrap().constraints.iter().filter(|c| c.on_body()).cloned().collect();
+                let [Constraint::Coincident { a: Element::Segment { .. }, b: on }] = links[..] else { panic!("{links:?}") };
+                let expected = match on {
+                    Element::BodyCorner { .. } => 0,
+                    Element::BodyPoint { .. } => 1,
+                    Element::BodyFace { .. } => 2,
+                    _ => panic!("{on:?}"),
+                };
+                assert_eq!(n, expected, "{on:?}");
+                let badges = ws.constraint_badges();
+                let [(at, sketch, index, _)] = badges[..] else { panic!("{}", badges.len()) };
+                assert!(at.center().distance(screen(&ws, m)) < 25.0, "{at:?}");
+                ws.selected_constraint = Some((sketch, index));
+                ws.delete_selection();
+                assert_eq!(link_count(&ws), 0);
+                assert!(ws.constraint_badges().is_empty());
+            }
+        }
+
         fn pad_center(ws: &Workspace, p: DVec2, dx: f32) -> egui::Pos2 {
             screen(ws, p) + vec2(dx, POINT_BUTTON_BELOW)
         }

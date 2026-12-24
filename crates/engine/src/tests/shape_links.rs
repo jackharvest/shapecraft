@@ -3,7 +3,7 @@
 use glam::DVec2;
 use serde_json::{Value, json};
 use shapecraft_doc::constraints::{point_of, points, with_point};
-use shapecraft_doc::{BodySpot, Constraint, Element, SketchEntity};
+use shapecraft_doc::{BodySpot, Constraint, Element, Pick, SketchEntity};
 
 use super::links::{
     assert_end, assert_same_curves, board, change_step, draw as draw_line, edit_first_step, holed_board, last_logged, links, move_hole,
@@ -1863,4 +1863,373 @@ fn links_let_go_when_too_much_hangs_together_to_be_fitted() {
         let s = with_a_typed_width(&(vec![spline], vec![on_side]));
         assert_eq!(links(&s), kept, "{count} points");
     }
+}
+
+const SLOT_MIDDLE: Element = Element::Segment { entity: 4, index: 0 };
+
+/// Frees this point or rectangle's middle, and gives how many constraints that took.
+fn disconnect(s: &mut Session, el: Element) -> Value {
+    let params = match el {
+        Element::Center { lines } => json!({"centers": [lines]}),
+        Element::Point { entity, index } => json!({"points": [[entity, index]]}),
+        _ => panic!("{el:?}"),
+    };
+    s.execute("disconnect", &params).unwrap().value["removed"].clone()
+}
+
+/// Deletes the constraint that links this element to the body.
+fn delete_link(s: &mut Session, el: Element) {
+    let index = constraints(s).iter().position(|c| c.on_body() && c.elements()[0] == el).unwrap();
+    s.execute("delete_constraint", &json!({"index": index})).unwrap();
+}
+
+/// The board with a hole at x = 50, and a sketch on its top where (u, v) is world (x, y).
+fn on_one_hole() -> Session {
+    let mut s = session();
+    holed_board(&mut s, &[50.0]);
+    sketch_at_20(&mut s);
+    s
+}
+
+#[test]
+fn disconnect_frees_a_linked_middle() {
+    for picked in [false, true] {
+        let mut s = on_one_hole();
+        let id = s.active_sketch.unwrap();
+        s.execute("rectangle", &json!({"center": [50, 0], "size": [300, -200]})).unwrap();
+        let own = constraints(&s).to_vec();
+        s.execute("undo", &json!({})).unwrap();
+        draw(&mut s, "rectangle", json!({"center": [50, 0], "size": [300, -200]}));
+        assert_eq!(linked(&s), [MIDDLE, point(1, 0)]);
+        // The lines in any order, or the middle picked.
+        let params = if picked {
+            s.selection = vec![Pick::SketchCenter { sketch: id, entity: 0 }];
+            json!({})
+        } else {
+            json!({"centers": [[3, 1, 0, 2]]})
+        };
+        assert_eq!(s.execute("disconnect", &params).unwrap().value["removed"], 1);
+        assert_eq!(last_logged(&s)["centers"].as_array().map(Vec::len), Some(1));
+        assert_eq!(linked(&s), [point(1, 0)]);
+        assert_eq!(constraints(&s).iter().filter(|c| !c.on_body()).cloned().collect::<Vec<_>>(), own);
+        // The corner's link alone moves it.
+        grow(&mut s);
+        assert_eq!(linked(&s), [point(1, 0)]);
+        let mut s = saved_and_loaded(&mut s, "free-middle");
+        reopen(&mut s);
+        change_step(&mut s, 1, json!({"at": [80, 0, -5]}));
+        assert_eq!(linked(&s), [point(1, 0)]);
+        assert_at(&s, point(1, 0), [300.0, -100.0]);
+    }
+}
+
+/// Makes the circle 0, or the rectangle, half as big again about its point `el`.
+fn resize_about(s: &mut Session, el: Element) {
+    let curves = match &entities(s)[0] {
+        SketchEntity::Circle { center, radius } => vec![(0, SketchEntity::Circle { center: *center, radius: radius * 1.5 })],
+        _ => {
+            let [at, corner] = [el, point(0, 0)].map(|el| point_of(entities(s), el).unwrap());
+            moved(entities(s), &Shape::Rectangle([0, 1, 2, 3]), &[(el, at), (point(0, 0), at + (corner - at) * 1.5)]).unwrap()
+        }
+    };
+    edit_all(s, &curves, None);
+}
+
+/// A circle on the board's corner is freed by the corner of a rectangle that only lies there, and doesn't go along with it.
+#[test]
+fn a_link_freed_by_another_point_there_stays_free() {
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    sketch_at_20(&mut s);
+    draw(&mut s, "circle", json!({"center": [200, 100], "radius": 10}));
+    s.execute("rectangle", &json!({"corner": [200, 100], "opposite": [240, 130]})).unwrap();
+    assert_eq!(disconnect(&mut s, point(1, 0)), 1);
+    assert_eq!(links(&s), 0);
+    grow(&mut s);
+    assert_eq!(links(&s), 0);
+}
+
+/// Drawn or dropped with a link, resized or not, before the body changes or after: once free, always free.
+#[test]
+fn a_disconnected_shape_stays_free() {
+    let shapes = [
+        ("circle", json!({"center": [200, 100], "radius": 10}), point(0, 0), [200.0, 100.0]),
+        ("circle", json!({"center": [50, 0], "radius": 10}), point(0, 0), [50.0, 0.0]),
+        ("rectangle", json!({"center": [200, 100], "size": [40, 20]}), MIDDLE, [200.0, 100.0]),
+        ("rectangle", json!({"center": [50, 0], "size": [40, 20]}), MIDDLE, [50.0, 0.0]),
+        ("rectangle", json!({"corner": [200, 100], "opposite": [160, 80]}), point(2, 0), [200.0, 100.0]),
+    ];
+    for (command, params, el, target) in shapes {
+        for (dropped, resized, moved_before) in (0..8).map(|n| (n & 1 > 0, n & 2 > 0, n & 4 > 0)) {
+            let what = format!("{command} {params}, dropped {dropped}, resized {resized}, moved before {moved_before}");
+            let mut s = on_one_hole();
+            if dropped {
+                s.execute(command, &params).unwrap();
+                drop_by(&mut s, &[(el, [target[0] - 30.0, target[1] - 30.0])]);
+                assert_eq!(links(&s), 0, "{what}");
+                drop_by(&mut s, &[(el, target)]);
+            } else {
+                draw(&mut s, command, params.clone());
+            }
+            assert_eq!(links(&s), 1, "{what}");
+            let move_target = |s: &mut Session, to: f64| {
+                if target[0] > 100.0 { edit_first_step(s, json!({"length": to * 2.0})) } else { move_hole(s, 1, to / 4.0) }
+            };
+            if resized {
+                resize_about(&mut s, el);
+            }
+            if moved_before {
+                move_target(&mut s, 250.0);
+            }
+            assert_eq!(links(&s), 1, "{what}");
+            let before = constraints(&s).len();
+            assert_eq!(disconnect(&mut s, el), 1, "{what}");
+            for to in [300.0, 200.0] {
+                move_target(&mut s, to);
+                assert_eq!((links(&s), constraints(&s).len()), (0, before - 1), "{what}");
+                resize_about(&mut s, el);
+            }
+            let mut s = saved_and_loaded(&mut s, "free");
+            reopen(&mut s);
+            move_target(&mut s, 300.0);
+            assert_eq!(links(&s), 0, "{what}");
+        }
+    }
+}
+
+/// Two rectangles with a common side, both linked by their middles: only the one asked for lets go.
+#[test]
+fn a_freed_middle_leaves_a_rectangle_beside_it_linked() {
+    let mut s = session();
+    holed_board(&mut s, &[-50.0]);
+    solid(&mut s, json!({"kind": "cylinder", "at": [50, 0, -5], "diameter": 14, "height": 40, "result": "subtract"}));
+    sketch_at_20(&mut s);
+    draw_lines(&mut s, &side_by_side([-90.0, 0.0, 90.0], [-30.0, 30.0]));
+    let there = side_by_side([-100.0, 0.0, 100.0], [-30.0, 30.0]);
+    let id = s.active_sketch.unwrap();
+    let (left, right) = ([0, 1, 2, 3], [3, 4, 5, 6]);
+    for (curves, lines) in [(&there[..3], left), (&there[4..], right)] {
+        s.execute("set_entity", &json!({"sketch": id.0, "entities": edits(curves.to_vec()), "hold": {"center": lines}})).unwrap();
+    }
+    assert_eq!(linked(&s), [left, right].map(|lines| Element::Center { lines }));
+    for (free, stays) in [(left, right), (right, left)] {
+        let mut s = s.fork();
+        assert_eq!(disconnect(&mut s, Element::Center { lines: free }), 1);
+        for length in [500, 400] {
+            assert_eq!(linked(&s), [Element::Center { lines: stays }]);
+            edit_first_step(&mut s, json!({"length": length}));
+        }
+        assert_curves(&s, &there);
+    }
+}
+
+#[test]
+fn a_deleted_middle_link_stays_deleted() {
+    let rectangle = |[x, y]: [f64; 2]| ("rectangle", json!({"center": [x, y], "size": [40, 20]}), MIDDLE);
+    let slot = |[x, y]: [f64; 2]| ("slot", json!({"middle": [x, y], "b": [x + 40.0, y], "radius": 8}), SLOT_MIDDLE);
+    let (corner, hole) = ([200.0, 100.0], [50.0, 0.0]);
+    for (command, params, el) in [rectangle(corner), slot(corner), rectangle(hole), slot(hole)] {
+        for resized in [false, true] {
+            let what = format!("{command} {params}, resized {resized}");
+            let mut s = on_one_hole();
+            draw(&mut s, command, params.clone());
+            assert_eq!(linked(&s), [el], "{what}");
+            // (So the place it's deleted at isn't the one it was drawn at.)
+            edit_first_step(&mut s, json!({"length": 500}));
+            move_hole(&mut s, 1, 60.0);
+            if resized {
+                s.execute("constrain", &json!({"kind": "distance", "entities": [0], "value": 60})).unwrap();
+            }
+            assert_eq!(linked(&s), [el], "{what}");
+            let before = constraints(&s).len();
+            delete_link(&mut s, el);
+            for (length, x) in [(LONGER, 80.0), (400.0, 50.0)] {
+                edit_first_step(&mut s, json!({"length": length}));
+                move_hole(&mut s, 1, x);
+                assert_eq!((links(&s), constraints(&s).len()), (0, before - 1), "{what}");
+            }
+        }
+    }
+    // The middle of a face, which moves with the board.
+    let mut s = on_one_hole();
+    solid(&mut s, json!({"kind": "box", "at": [0, 300, 0], "length": 100, "width": 50, "height": 20}));
+    let step = s.doc.history.len() - 1;
+    sketch_at_20(&mut s);
+    draw(&mut s, "rectangle", json!({"center": [0, 300], "size": [40, 20]}));
+    assert!(matches!(constraints(&s).last(), Some(Constraint::Coincident { a: MIDDLE, b: Element::BodyFace { .. } })));
+    delete_link(&mut s, MIDDLE);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": step, "params": {"at": [20, 300, 0]}})).unwrap();
+    no_errors(&s);
+    assert!(s.doc.sketches.iter().flat_map(|sk| &sk.constraints).all(|c| !c.on_body()));
+}
+
+/// A point's links to a hole's rim are told apart by what of it they are on, and two crossings by where they are.
+#[test]
+fn a_deleted_link_isnt_taken_for_another_on_the_same_edge() {
+    let mut s = session();
+    let body = holed_board(&mut s, &[50.0]);
+    let id = sketch_at_20(&mut s);
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [10, 10]})).unwrap();
+    let on = |at: BodySpot, u: i64| Constraint::Coincident { a: MIDDLE, b: Element::BodyPoint { body, edge: 1, at, u, v: 0, far: false } };
+    let links = |by: i64| [on(BodySpot::Center, 50_000 + by), on(BodySpot::Crossing, 45_000 + by), on(BodySpot::Crossing, 55_000 + by)];
+    s.doc.sketch_mut(id).unwrap().constraints = links(1_000).to_vec();
+    s.replaying = true;
+    for (i, was) in links(0).into_iter().enumerate() {
+        let params = json!({"index": 0, "was": was});
+        assert_eq!(crate::links::to_delete(&mut s, &crate::Params::new(&params), id, 0.0).unwrap(), Some(i), "{was:?}");
+    }
+    let other = Constraint::Coincident { a: point(0, 0), b: links(0)[0].elements()[1] };
+    let params = json!({"index": 0, "was": other});
+    assert_eq!(crate::links::to_delete(&mut s, &crate::Params::new(&params), id, 0.0).unwrap(), None);
+}
+
+#[test]
+fn disconnect_refuses_what_is_no_middle() {
+    let mut s = on_one_hole();
+    draw(&mut s, "rectangle", json!({"center": [50, 0], "size": [40, 20]}));
+    s.execute("rectangle", &json!({"corner": [100, 20], "opposite": [120, 40]})).unwrap();
+    // (On the origin only: that isn't let go here.)
+    s.execute("rectangle", &json!({"center": [0, 0], "size": [20, 20]})).unwrap();
+    assert_eq!((links(&s), origin_holds(&s)), (1, 1));
+    let was = (s.active_sketch().unwrap().clone(), s.doc.history.clone());
+    let many = vec![[0, 1, 2, 3]; 10_001];
+    for (bad, why) in [
+        (json!([[0, 1, 2, 9]]), "no such rectangle"),
+        (json!([[0, 1, 2, 4]]), "no such rectangle"),
+        (json!([[0, 1, 2, 2]]), "no such rectangle"),
+        (json!([[0, 1, 2, u32::MAX]]), "no such rectangle"),
+        (json!([[0, 1, 2, 3], [0, 1, 2, 9]]), "no such rectangle"),
+        (json!([[4, 5, 6, 7]]), "isn't held"),
+        (json!([[8, 9, 10, 11]]), "isn't held"),
+        (json!([]), "isn't held"),
+        (json!([[0, 1, 2]]), "'centers'"),
+        (json!([[0, 1, 2, -3]]), "'centers'"),
+        (json!([0, 1, 2, 3]), "'centers'"),
+        (json!({"center": [0, 1, 2, 3]}), "'centers'"),
+        (json!(many), "too many"),
+    ] {
+        let err = s.execute("disconnect", &json!({"centers": bad})).unwrap_err().to_string();
+        assert!(err.contains(why), "{err}, not {why}");
+        let sk = s.active_sketch().unwrap();
+        assert_eq!((&sk.entities, &sk.constraints), (&was.0.entities, &was.0.constraints));
+        assert_eq!(s.doc.history.len(), was.1.len());
+        assert_eq!(s.doc.history.last().unwrap().entries.len(), was.1.last().unwrap().entries.len());
+    }
+}
+
+/// The board with a corner cut off as step 1, and a sketch on its top where (u, v) is world (x, y).
+fn on_a_cut_board() -> Session {
+    let mut s = session();
+    solid(&mut s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
+    solid(&mut s, json!({"kind": "box", "at": [-170, -70, -5], "length": 60, "width": 60, "height": 40, "result": "subtract"}));
+    assert_eq!(s.doc.bodies.len(), 1);
+    sketch_at_20(&mut s);
+    s
+}
+
+/// The cut goes to another corner, which gives the body's edges other numbers, and back.
+#[test]
+fn a_deleted_middle_link_stays_deleted_when_edges_get_other_numbers() {
+    let (corner, side) = ([200.0, 100.0], [200.0, 0.0]);
+    for (command, params, el, later) in [
+        ("slot", json!({"middle": corner, "b": [240, 100], "radius": 8}), SLOT_MIDDLE, None),
+        ("rectangle", json!({"center": corner, "size": [40, 20]}), MIDDLE, Some(side)),
+        ("rectangle", json!({"center": side, "size": [40, 20]}), MIDDLE, Some(corner)),
+    ] {
+        let mut s = on_a_cut_board();
+        draw(&mut s, command, params.clone());
+        assert_eq!(linked(&s), [el], "{command} {params}");
+        let target = |s: &Session| match constraints(s).iter().find(|c| c.on_body()).unwrap().elements()[1] {
+            Element::BodyCorner { edges, .. } => edges.to_vec(),
+            Element::BodyEdge { edge, .. } => vec![edge],
+            other => panic!("{other:?}"),
+        };
+        let mut kept = s.fork();
+        change_step(&mut kept, 1, json!({"at": [-170, 70, -5]}));
+        assert_ne!(target(&kept), target(&s), "{command} {params}: other numbers");
+        delete_link(&mut s, el);
+        // One that's made after that stays.
+        if let Some(at) = later {
+            let mut again = s.fork();
+            drop_by(&mut again, &[(el, at)]);
+            change_step(&mut again, 1, json!({"at": [-170, 70, -5]}));
+            assert_eq!(linked(&again), [el], "{command} {params}");
+            assert_at(&again, el, at);
+        }
+        for y in [70, -70, 70] {
+            change_step(&mut s, 1, json!({"at": [-170, y, -5]}));
+            assert_eq!(links(&s), 0, "{command} {params}, cut at {y}");
+        }
+    }
+}
+
+/// The edges that the deleted link was on can't be found: a link of the same middle to others isn't it, even if one of those
+/// has the old number now.
+#[test]
+fn a_link_to_something_else_isnt_deleted_for_one_that_let_go() {
+    let mut s = on_a_cut_board();
+    let id = s.active_sketch.unwrap();
+    draw(&mut s, "rectangle", json!({"center": [200, 100], "size": [40, 20]}));
+    let link = constraints(&s).iter().find(|c| c.on_body()).unwrap().clone();
+    let Element::BodyCorner { body, edges, .. } = link.elements()[1] else { panic!("{link:?}") };
+    let index = constraints(&s).iter().position(|c| *c == link);
+    let params = json!({"index": 0, "was": link, "holds": [link]});
+    s.replaying = true;
+    assert_eq!(crate::links::to_delete(&mut s, &crate::Params::new(&params), id, 0.0).unwrap(), index);
+    s.lost_links = [(body, edges[0])].into();
+    assert_eq!(crate::links::to_delete(&mut s, &crate::Params::new(&params), id, 0.0).unwrap(), None);
+}
+
+/// A plain rectangle that meets the cells only by a corner, where their common side comes to lie, goes along level.
+#[test]
+fn a_rectangle_on_a_corner_of_fitted_cells_costs_them_no_link() {
+    for (y, top) in [(130.0, 160.0), (-160.0, -130.0)] {
+        let plain = SketchEntity::rectangle_lines(DVec2::new(225.0, y), DVec2::new(285.0, top)).to_vec();
+        let s = with_a_typed_width(&(plain, Vec::new()));
+        assert_eq!(linked(&s), [point(1, 1), point(5, 0)], "at {y}");
+        assert_curves(&s, &side_by_side([-300.0, 250.0, 300.0], [-130.0, 130.0]));
+        for e in &entities(&s)[7..] {
+            let [a, b] = points(e)[..] else { panic!("{e:?}") };
+            assert!((a - b).abs().min_element() < 1e-4, "turned: {e:?}");
+        }
+    }
+}
+
+#[test]
+fn a_picked_middle_disconnected_without_parameters_is_freed_on_a_rebuild_too() {
+    let mut s = on_one_hole();
+    draw(&mut s, "rectangle", json!({"center": [50, 0], "size": [40, 20]}));
+    s.selection = vec![Pick::SketchCenter { sketch: s.active_sketch.unwrap(), entity: 0 }];
+    s.execute("disconnect", &Value::Null).unwrap();
+    assert_eq!(links(&s), 0);
+    move_hole(&mut s, 1, 80.0);
+    assert_eq!(links(&s), 0);
+}
+
+/// A point that a disconnect freed besides the given one is gone after an earlier step changed: nobody named it.
+#[test]
+fn a_disconnect_does_without_the_points_it_freed_besides() {
+    let mut s = on_a_cut_board();
+    draw(&mut s, "spline", json!({"points": [[100, 20], [150, 60], [200, 100]]}));
+    s.execute("rectangle", &json!({"corner": [200, 100], "opposite": [240, 130]})).unwrap();
+    assert_eq!(linked(&s), [point(0, 2)]);
+    assert_eq!(disconnect(&mut s, point(1, 0)), 1);
+    // What a live call says about such points isn't used, or kept.
+    s.execute("undo", &json!({})).unwrap();
+    s.execute("disconnect", &json!({"points": [[1, 0]], "also": [[7, 7]]})).unwrap();
+    assert_eq!((links(&s), last_logged(&s)["also"].clone()), (0, json!([[0, 2]])));
+    assert!(s.execute("disconnect", &json!({"points": [[0, 7]]})).is_err());
+    let step = s.doc.history.last_mut().unwrap();
+    let spline = step.entries.iter_mut().find(|e| e.command == "spline").unwrap();
+    spline.params["points"].as_array_mut().unwrap().pop();
+    change_step(&mut s, 1, json!({"at": [-170, 70, -5]}));
+    assert_eq!(points(&entities(&s)[0]).len(), 2);
+    assert_eq!(links(&s), 0);
+    // One that was named has to be there.
+    let step = s.doc.history.last_mut().unwrap();
+    step.entries.last_mut().unwrap().params["points"] = json!([[0, 2]]);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 1, "params": {"at": [-170, -70, -5]}})).unwrap();
+    assert!(s.doc.history.last().unwrap().error.is_some());
 }

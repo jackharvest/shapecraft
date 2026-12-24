@@ -8,7 +8,7 @@ use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use shapecraft_doc::constraints::{
-    error, holds_at, is_rectangle, placed, point_of, points, residuals, segment_of, solve, unknowns, with_point,
+    MAX_JOINED_POINTS, error, holds_at, is_rectangle, placed, point_of, points, residuals, segment_of, solve, unknowns, with_point,
 };
 use shapecraft_doc::sketch_ops::lies_on;
 use shapecraft_doc::{Body, BodySpot, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
@@ -503,7 +503,8 @@ pub(crate) fn record(s: &mut Session, p: &Value, sketch: ItemId, entity: u32, be
 
 /// Has the History keep a live call's params without the `keys` that only a replay uses, and with the `new` ones.
 pub(crate) fn log(s: &mut Session, p: &Params, keys: &[&str], new: Map<String, Value>) {
-    let Some(given) = p.all().as_object() else { return };
+    let none = Map::new();
+    let Some(given) = (if p.all().is_null() { Some(&none) } else { p.all().as_object() }) else { return };
     if new.is_empty() && !keys.iter().any(|k| given.contains_key(*k)) {
         return;
     }
@@ -1479,40 +1480,46 @@ impl<'a> Left<'a> {
             return None;
         }
         let at_place = |k: &u32| !self.whole.contains(k) || settled.contains(k) || curves.contains(k);
-        let mut constraints: Vec<Constraint> = constraints.iter().filter(|c| c.entities().iter().all(at_place)).cloned().collect();
+        let constraints: Vec<Constraint> = constraints.iter().filter(|c| c.entities().iter().all(at_place)).cloned().collect();
         let rectangles = || self.shapes.iter().chain(others).filter(|shape| matches!(shape, Shape::Rectangle(_)));
-        // Only what hangs together with these by sides and constraints: a sketch can have thousands of other curves.
-        let sharing = self.shapes.iter().chain(others).map(|shape| shape.curves().iter().copied().collect());
-        let reached = tied_to(&curves, sharing.chain(constraints.iter().map(Constraint::entities)));
-        constraints.retain(|c| !c.entities().is_disjoint(&reached));
-        // Rectangles stay level: only their sides along the axes of the sketch can be held so.
-        for &entity in rectangles().flat_map(Shape::curves).filter(|k| reached.contains(k)).collect::<BTreeSet<_>>() {
-            let a = Element::Segment { entity, index: 0 };
-            let Some((p, q)) = segment_of(if curves.contains(&entity) { &self.given } else { entities }, a) else { continue };
-            let turned = (q - p).normalize_or_zero().abs();
-            if turned.y < 1e-9 {
-                constraints.push(Constraint::Horizontal { a });
-            } else if turned.x < 1e-9 {
-                constraints.push(Constraint::Vertical { a });
+        // Only what hangs together with these by sides, constraints and points at one spot, as the solver starts from `start`: a
+        // sketch can have thousands of other curves.
+        let tied = |start: &[SketchEntity]| {
+            let sharing = self.shapes.iter().chain(others).map(|shape| shape.curves().iter().copied().collect());
+            let reached = tied_to(&curves, sharing.chain(constraints.iter().map(Constraint::entities)).chain(touching(start)));
+            let mut tied: Vec<Constraint> = constraints.iter().filter(|c| !c.entities().is_disjoint(&reached)).cloned().collect();
+            // Rectangles stay level: only their sides along the axes of the sketch can be held so.
+            for &entity in rectangles().flat_map(Shape::curves).filter(|k| reached.contains(k)).collect::<BTreeSet<_>>() {
+                let a = Element::Segment { entity, index: 0 };
+                let Some((p, q)) = segment_of(if curves.contains(&entity) { &self.given } else { entities }, a) else { continue };
+                let turned = (q - p).normalize_or_zero().abs();
+                if turned.y < 1e-9 {
+                    tied.push(Constraint::Horizontal { a });
+                } else if turned.x < 1e-9 {
+                    tied.push(Constraint::Vertical { a });
+                }
             }
-        }
+            tied
+        };
         let left: Vec<(u32, SketchEntity)> = self.edits.iter().filter(|(k, _)| curves.contains(k)).cloned().collect();
         let left = with_curves(entities, &left);
         let goes: Vec<Goes> = group.iter().map(|shape| self.goes(entities, &constraints, shape, settled, dropped)).collect();
         // (Off the points they were put on rather than off their links.)
         [true, false].into_iter().find_map(|on_others| {
-            let (mut to, mut constraints) = (Vec::new(), constraints.clone());
+            let (mut to, mut locks) = (Vec::new(), Vec::new());
             for (all, [_, held]) in &goes {
                 let (linked, on) = all.split_at(*held);
                 to.extend_from_slice(linked);
                 if on_others {
                     to.extend_from_slice(on);
-                    constraints.extend(on.iter().map(|&(a, at)| Constraint::LockPoint { a, at }));
+                    locks.extend(on.iter().map(|&(a, at)| Constraint::LockPoint { a, at }));
                 }
             }
             let shared = || goes.iter().flat_map(|(to, [shared, _])| to[..*shared].to_vec()).collect::<Vec<_>>();
             let start = shape_links::stretched(&left, group, &to).or_else(|| shape_links::stretched(&left, group, &shared()))?;
             let start = self.taken_along(start, &curves);
+            let mut constraints = tied(&start);
+            constraints.extend(locks);
             if unknowns(&start, &constraints) > MAX_UNKNOWNS {
                 return None;
             }
@@ -1566,16 +1573,28 @@ const MAX_UNKNOWNS: usize = 2048;
 /// These curves and those tied to them, also by way of others: each of the `ties` has curves that go together.
 fn tied_to(curves: &BTreeSet<u32>, ties: impl Iterator<Item = BTreeSet<u32>>) -> BTreeSet<u32> {
     let mut having: HashMap<u32, Vec<usize>> = HashMap::new();
-    let ties: Vec<BTreeSet<u32>> = ties.collect();
+    let mut ties: Vec<BTreeSet<u32>> = ties.collect();
     for (i, tie) in ties.iter().enumerate() {
         tie.iter().for_each(|k| having.entry(*k).or_default().push(i));
     }
     let (mut reached, mut next) = (curves.clone(), curves.iter().copied().collect::<Vec<_>>());
     while let Some(k) = next.pop() {
-        let tied = having.remove(&k).into_iter().flatten().flat_map(|i| &ties[i]);
-        next.extend(tied.filter(|k| reached.insert(**k)));
+        // (Each once: many curves can go together in one.)
+        let tied = having.remove(&k).into_iter().flatten().flat_map(|i| std::mem::take(&mut ties[i]));
+        next.extend(tied.filter(|k| reached.insert(*k)));
     }
     reached
+}
+
+/// The curves with a point at each spot, which [`solve`] keeps together there.
+fn touching(entities: &[SketchEntity]) -> Vec<BTreeSet<u32>> {
+    let mut spots = Places { near: near(entities), all: Vec::new(), squares: HashMap::new() };
+    let curves = (0..).zip(entities).filter(|(_, e)| !matches!(e, SketchEntity::Text { .. }));
+    let ends: Vec<([u32; 2], DVec2)> = curves.flat_map(|(k, e)| (0..).zip(points(e)).map(move |(i, p)| ([k, i], p))).collect();
+    if ends.len() <= MAX_JOINED_POINTS {
+        ends.into_iter().for_each(|(key, p)| spots.add(p, key, 0));
+    }
+    spots.all.iter().map(|spot| spot.keys.iter().map(|([k, _], _)| *k).collect()).collect()
 }
 
 /// The curves without those that are `gone`, by number.
@@ -2135,7 +2154,8 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
 }
 
 /// The parameters of a deletion that only a replay uses: the point whose link was deleted, or the place of the deleted
-/// constraint among those that aren't links to a body, and that constraint.
+/// constraint among those that aren't links to a body, and that constraint. "holds" has what a replay has to find again on the
+/// body: a dimension's two elements, or the constraint as the only one of a list.
 const DELETED: [&str; 4] = ["link", "plain", "was", "holds"];
 
 /// Whether two constraints are the same kind on the same elements, whatever their sizes and wherever the origin lies.
@@ -2144,10 +2164,15 @@ fn alike(a: &Constraint, b: &Constraint) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b) && a.elements().iter().zip(&b.elements()).all(same)
 }
 
-/// The same constraint as `was` on the same body edges, whatever shape they have now.
+/// The same constraint as `was` on the same body edges, points or faces, whatever shape or place they have now. (Two crossings
+/// of one edge count as the same here.)
 fn same_link(c: &Constraint, was: &Constraint) -> bool {
+    use Element::{BodyCorner, BodyEdge, BodyFace, BodyPoint};
     let same = |(x, y): (&Element, &Element)| match (x, y) {
-        (Element::BodyEdge { body, edge, .. }, Element::BodyEdge { body: b, edge: e, .. }) => (body, edge) == (b, e),
+        (BodyEdge { body, edge, .. }, BodyEdge { body: b, edge: e, .. }) => (body, edge) == (b, e),
+        (BodyCorner { body, edges, far, .. }, BodyCorner { body: b, edges: e, far: f, .. }) => (body, edges, far) == (b, e, f),
+        (BodyPoint { body, edge, at, far, .. }, BodyPoint { body: b, edge: e, at: a, far: f, .. }) => (body, edge, at, far) == (b, e, a, f),
+        (BodyFace { body, face, .. }, BodyFace { body: b, face: f, .. }) => (body, face) == (b, f),
         _ => x == y,
     };
     let (ours, theirs) = (c.elements(), was.elements());
@@ -2170,11 +2195,23 @@ pub(crate) fn to_delete(s: &mut Session, p: &Params, sketch: ItemId, index: f64)
             let end = Element::Point { entity: end[0], index: end[1] };
             return Ok(constraints.iter().position(|c| body_link(c).is_some_and(|(a, _)| a == end)));
         }
-        // A constraint to a body edge made with the chips: the same kind, between the same elements, wherever the edge is now.
-        if plain.is_none()
-            && let Some(was) = parsed::<Constraint>(was)
+        // A constraint to a body edge made with the chips, or the link of a rectangle's or slot's middle: the same kind, between the
+        // same elements, wherever what it's on is now. When that can't be found, the constraint let go too, and one that's there is
+        // another. (Older steps have only "was", with the numbers of then.)
+        let followed = parsed::<[Constraint; 1]>(holds).map(|[c]| c);
+        if let Some(c) = &followed
+            && !c.elements().into_iter().filter(|el| el.on_body()).all(|el| now(s, sketch, el).is_some())
         {
-            return Ok(constraints.iter().position(|c| same_link(c, &was)));
+            return Ok(None);
+        }
+        if plain.is_none()
+            && let Some(was) = followed.or_else(|| parsed(was))
+        {
+            // Of several, as an edge can have two crossings, the one nearest its place then.
+            let place = |c: &Constraint| c.elements().into_iter().filter(|el| el.on_body()).find_map(|el| point_of(&[], el));
+            let away = |c: &Constraint| place(c).zip(place(&was)).map_or(0.0, |(p, q)| p.distance(q));
+            let same = constraints.iter().enumerate().filter(|(_, c)| same_link(c, &was));
+            return Ok(same.min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b))).map(|(i, _)| i));
         }
         if let Some(place) = parsed::<usize>(plain) {
             let there = plain_ones.clone().nth(place);
@@ -2202,6 +2239,7 @@ pub(crate) fn to_delete(s: &mut Session, p: &Params, sketch: ItemId, index: f64)
                 new.insert("holds".into(), json!([a, b]));
             } else if deleted.on_body() {
                 new.insert("was".into(), json!(deleted));
+                new.insert("holds".into(), json!([deleted]));
             } else {
                 new.insert("plain".into(), json!(plain_ones.filter(|(i, _)| *i < at).count()));
                 new.insert("was".into(), json!(deleted));

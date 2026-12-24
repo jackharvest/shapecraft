@@ -14,9 +14,9 @@ use crate::{
 };
 
 /// The newest version, which only a project with a link to a round edge's center, a plane crossing or a face's middle (or a
-/// history that makes one, or that links a shape other than a line or arc) is saved as. Each project gets the lowest version
-/// that can hold it, so earlier versions keep opening it, and one they would misread says it was made by a newer ShapeCraft
-/// instead.
+/// history that makes one, or that links a shape other than a line or arc or frees a rectangle's middle) is saved as. Each
+/// project gets the lowest version that can hold it, so earlier versions keep opening it, and one they would misread says it
+/// was made by a newer ShapeCraft instead.
 pub const FILE_VERSION: u32 = 9;
 /// Projects with a point lock, or whose history locks or unlocks points.
 const FILE_VERSION_POINT_LOCKS: u32 = 8;
@@ -268,8 +268,11 @@ fn version_of(doc: &Document) -> u32 {
             || hold[0].as_u64().is_some_and(|curve| !line_or_arc(curve));
         e.command == "set_entity" && is_new && e.params["holds"].as_array().is_some_and(|holds| !holds.is_empty())
     };
+    // A rectangle's middle let go, where an earlier version would let go of what's selected.
+    let frees_middle = |e: &crate::LogEntry| e.command == "disconnect" && e.params.get("centers").is_some();
+    let links_shape = |e: &crate::LogEntry| holds_on_point(e) || holds_shape(e) || drops_shape(e) || frees_middle(e);
     if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| c.elements().iter().any(on_point))
-        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(|e| holds_on_point(e) || holds_shape(e) || drops_shape(e))
+        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(links_shape)
     {
         FILE_VERSION
     } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
@@ -1868,6 +1871,21 @@ mod file_ops_tests {
         ] {
             assert_eq!(with(hold.clone(), serde_json::json!([link])), version, "{hold}");
             assert_eq!(with(hold.clone(), serde_json::json!([])), 2, "without a link: {hold}");
+        }
+    }
+
+    #[test]
+    fn disconnecting_a_middle_needs_version_9() {
+        for (params, version) in
+            [(serde_json::json!({"sketch": 1, "centers": [[0, 1, 2, 3]]}), 9), (serde_json::json!({"sketch": 1, "points": [[0, 0]]}), 2)]
+        {
+            let entry =
+                crate::LogEntry { command: "disconnect".into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new() };
+            let mut doc = Document::new("Part");
+            doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
+            assert_eq!(file_of(&doc).version, version);
+            doc.future = std::mem::take(&mut doc.history);
+            assert_eq!(file_of(&doc).version, version, "in the future");
         }
     }
 

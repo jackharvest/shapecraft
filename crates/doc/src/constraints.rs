@@ -1660,6 +1660,16 @@ pub fn holds_at(es: &[SketchEntity], cs: &[Constraint], entity: u32, index: u32)
         .collect()
 }
 
+/// The constraints that hold the middle of the rectangle with these `lines` (lowest number first) on something but the origin.
+pub fn holds_center(cs: &[Constraint], lines: [u32; 4]) -> Vec<usize> {
+    let middle = Element::Center { lines };
+    let holds = |c: &Constraint| match *c {
+        Constraint::Coincident { a, b } | Constraint::Midpoint { a, b } => a == middle && !matches!(b, Element::Origin { .. }),
+        _ => false,
+    };
+    cs.iter().enumerate().filter(|(_, c)| holds(c)).map(|(i, _)| i).collect()
+}
+
 /// Total misfit of all constraints (root of the sum of squares).
 pub fn error(es: &[SketchEntity], cs: &[Constraint]) -> f64 {
     cs.iter().filter_map(|c| residuals(es, c)).flatten().map(|r| r * r).sum::<f64>().sqrt()
@@ -2046,12 +2056,14 @@ fn solve_together(es: &[SketchEntity], cs: &[Constraint], pinned: &BTreeSet<u32>
     (misfit(&cur) <= size * 1e-6 && !collapsed(&cur)).then_some(cur)
 }
 
+/// The most points a sketch can have, without those of texts, for [`solve`] to keep the ones at one spot together.
+pub const MAX_JOINED_POINTS: usize = 4000;
+
 /// The constraints plus the joins the sketch holds without saying so: ends drawn onto each other share a spot (a
 /// line chain drawn by clicks, a line snapped to an arc's end), and moving one must bring the other along, as a drag
 /// does. Only joins reachable from a constrained element are added; sketches with very many points get none.
 /// An offset comes back as one constraint per pair, so that each depends only on its own two curves.
 fn with_joins(es: &[SketchEntity], cs: &[Constraint], size: f64) -> Vec<Constraint> {
-    const MAX_POINTS: usize = 4000;
     let mut out = Vec::with_capacity(cs.len());
     for c in cs {
         match c {
@@ -2067,7 +2079,7 @@ fn with_joins(es: &[SketchEntity], cs: &[Constraint], size: f64) -> Vec<Constrai
         .filter(|(_, e)| !matches!(e, SketchEntity::Text { .. }))
         .flat_map(|(i, e)| points(e).into_iter().enumerate().map(move |(k, p)| (i as u32, k as u32, p)))
         .collect();
-    if pts.len() > MAX_POINTS {
+    if pts.len() > MAX_JOINED_POINTS {
         return out;
     }
     let eps = size * 1e-7;

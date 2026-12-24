@@ -237,7 +237,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Free the selected elements from their constraints",
-            params: r#"{"sketch": id?, "entities": [n]? | "points": [[entity, index], …]? (default: the selected elements or points)}"#,
+            params: r#"{"sketch": id?, "entities": [n]? | "points": [[entity, index], …]?, "centers": [[a, b, c, d], …]? (rectangles' middles, each by its four lines) (default: the selected elements, points or middles); "also" (what a replay uses)}"#,
             modifies: true,
             enabled: in_sketch,
             run: disconnect,
@@ -774,7 +774,7 @@ fn picked_entities(s: &Session, p: &Params) -> Result<(ItemId, Vec<u32>)> {
 }
 
 fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
-    use shapecraft_doc::constraints::{Element, holds_at, point_of};
+    use shapecraft_doc::constraints::{Element, holds_at, holds_center, is_rectangle, point_of};
 
     let id = target_sketch(s, p)?;
     let picked: Vec<[u32; 2]> = s
@@ -785,27 +785,57 @@ fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
             _ => None,
         })
         .collect();
+    // (A recorded step names its middles: one that was only selected stayed held.)
+    let sk = s.doc.sketch(id).filter(|_| !s.replaying);
+    let picked_centers: Vec<[u32; 4]> = s
+        .selection
+        .iter()
+        .filter_map(|pick| if let Element::Center { lines } = pick.point_element(sk?)? { Some(lines) } else { None })
+        .collect();
     let curves_picked = s.selection.iter().any(|pick| matches!(pick, Pick::SketchEntity { sketch, .. } if *sketch == id));
-    let (curves, points) = if p.has("points") {
-        (Vec::new(), p.parse("points")?)
-    } else if !p.has("entities") && !curves_picked && !picked.is_empty() {
-        (Vec::new(), picked)
+    let (curves, points, centers): (_, Vec<[u32; 2]>, _) = if p.has("points") || p.has("centers") {
+        let points = if p.has("points") { p.parse("points")? } else { Vec::new() };
+        let centers = if p.has("centers") { p.parse("centers")? } else { Vec::new() };
+        (Vec::new(), points, centers)
+    } else if !p.has("entities") && !curves_picked && !(picked.is_empty() && picked_centers.is_empty()) {
+        (Vec::new(), picked, picked_centers)
     } else {
-        (picked_entities(s, p)?.1, Vec::new())
+        (picked_entities(s, p)?.1, Vec::new(), Vec::new())
     };
+    if centers.len() > 10_000 {
+        return Err(EngineError::BadParams("too many centers".into()));
+    }
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     let mut held = BTreeSet::new();
     if curves.is_empty() {
-        for [entity, index] in points {
+        for &[entity, index] in &points {
             if point_of(&sketch.entities, Element::Point { entity, index }).is_none() {
                 return Err(EngineError::BadParams("no such sketch point".into()));
             }
             held.extend(holds_at(&sketch.entities, &sketch.constraints, entity, index));
         }
+        // (Nobody named these: one that isn't there any more holds nothing.)
+        let also: Vec<[u32; 2]> = crate::links::parsed(p.raw("also").filter(|_| s.replaying)).unwrap_or_default();
+        for &[entity, index] in &also {
+            if point_of(&sketch.entities, Element::Point { entity, index }).is_some() {
+                held.extend(holds_at(&sketch.entities, &sketch.constraints, entity, index));
+            }
+        }
+        for &(mut lines) in &centers {
+            lines.sort_unstable();
+            // (On a rebuild it may be none any more: then nothing holds it.)
+            if !is_rectangle(&sketch.entities, lines) && !s.replaying {
+                return Err(EngineError::BadParams("no such rectangle to free the middle of".into()));
+            }
+            held.extend(holds_center(&sketch.constraints, lines));
+        }
         if held.is_empty() && !s.replaying {
             return Err(EngineError::NotAvailable("that end isn't held on anything".into()));
         }
     }
+    let linked = held.iter().filter_map(|i| crate::links::body_link(sketch.constraints.get(*i)?));
+    let points_linked = linked.filter_map(|(a, _)| if let Element::Point { entity, index } = a { Some([entity, index]) } else { None });
+    let others: BTreeSet<[u32; 2]> = points_linked.filter(|point| !points.contains(point)).collect();
     let before = sketch.constraints.len();
     let mut i = 0;
     sketch.constraints.retain(|c| {
@@ -813,7 +843,22 @@ fn disconnect(s: &mut Session, p: &Params) -> Result<Value> {
         i += 1;
         keep
     });
-    Ok(json!({ "removed": before - sketch.constraints.len() }))
+    let removed = before - sketch.constraints.len();
+    if !s.replaying {
+        let mut named = serde_json::Map::new();
+        if !others.is_empty() || (!centers.is_empty() && !p.has("centers")) {
+            named.insert("points".into(), json!(points));
+            if !centers.is_empty() {
+                named.insert("centers".into(), json!(centers));
+            }
+        }
+        // A rebuild also frees those of others that were at the spot of a given one and may not be there then.
+        if !others.is_empty() {
+            named.insert("also".into(), json!(others));
+        }
+        crate::links::log(s, p, &["also"], named);
+    }
+    Ok(json!({ "removed": removed }))
 }
 
 fn constrain(s: &mut Session, p: &Params) -> Result<Value> {
