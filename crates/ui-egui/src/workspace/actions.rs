@@ -1174,6 +1174,160 @@ mod align_then_slide {
         assert!((v / want - 1.0).abs() < 1e-3, "{v} vs {want}");
     }
 
+    /// A tube 100 across and 50 tall with a hole 80 across, and its body.
+    fn wide_tube() -> (Workspace, shapecraft_doc::ItemId) {
+        let kernel = std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new());
+        let mut ws = Workspace::new(shapecraft_engine::Session::new(kernel, "Tube"), crate::settings::Settings::default());
+        let s = &mut ws.session;
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+        s.execute(
+            "primitive",
+            &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 80, "height": 50, "result": "subtract", "from": [1]}),
+        )
+        .unwrap();
+        let body = s.doc.bodies[0].id;
+        (ws, body)
+    }
+
+    /// The hole's rim at this height on the first body.
+    fn hole_rim(ws: &Workspace, z: f64) -> u32 {
+        let shape = &ws.session.doc.bodies[0].shape;
+        let k = &ws.session.kernel;
+        (0..k.edge_count(shape).unwrap())
+            .find(|e| {
+                matches!(k.edge_curve(shape, *e).unwrap(), shapecraft_kernel::EdgeCurve::Circle { center, radius, .. }
+                    if (center.z - z).abs() < 1e-3 && (radius - 40.0).abs() < 1e-3)
+            })
+            .unwrap()
+    }
+
+    /// Picks the hole's top and bottom rims and starts Move/Rotate; the rims as picked.
+    fn move_both_hole_rims(ws: &mut Workspace, body: shapecraft_doc::ItemId) -> (u32, u32) {
+        let (top, bottom) = (hole_rim(ws, 50.0), hole_rim(ws, 0.0));
+        let picks = json!([{"kind": "edge", "body": body.0, "edge": top}, {"kind": "edge", "body": body.0, "edge": bottom}]);
+        ws.session.execute("select", &json!({ "picks": picks })).unwrap();
+        ws.start_tool(crate::workspace::toolbar::ToolKind::Move);
+        (top, bottom)
+    }
+
+    fn volume(ws: &mut Workspace) -> f64 {
+        ws.session.execute("inspect", &json!({})).unwrap().value["bodies"][0]["volume_mm3"].as_f64().unwrap()
+    }
+
+    fn bounds(ws: &Workspace) -> shapecraft_kernel::Aabb {
+        shapecraft_engine::cmd::body_box(&ws.session, &ws.session.doc.bodies[0]).unwrap()
+    }
+
+    const TUBE_VOLUME: f64 = 45_000.0 * std::f64::consts::PI;
+
+    #[test]
+    fn two_rims_picked_move_together_with_the_gizmo() {
+        let (mut ws, body) = wide_tube();
+        let (top, bottom) = move_both_hole_rims(&mut ws, body);
+        let undo = ws.session.undo_depth();
+        let Tool::Move(t) = &mut ws.tool else { panic!("Move, not {:?}", ws.tool.hint()) };
+        assert_eq!(t.edge, Some((body, vec![top, bottom])));
+        assert!(t.pivot.distance(glam::DVec3::new(0.0, 0.0, 25.0)) < 1e-6, "{:?}", t.pivot);
+        assert_eq!(t.handle, tools::Handle::Arrow(2));
+        assert!(!t.copies(), "no Copy for edges");
+        let (id, params) = t.request(10.0);
+        assert_eq!((id, &params["edges"]), ("move_edge", &json!([top, bottom])));
+        assert!(params.get("edge").is_none(), "{params}");
+        t.value = 10.0;
+        ws.commit_tool();
+        let v = volume(&mut ws);
+        assert!((v / TUBE_VOLUME - 1.0).abs() < 1e-3, "{v}");
+        assert!((bounds(&ws).max.z - 60.0).abs() < 1e-6, "{:?}", bounds(&ws));
+        assert_eq!(ws.session.undo_depth(), undo + 1, "one step");
+        let again = tools::MoveTool::from_selection(&ws.session).unwrap();
+        assert_eq!(again.edge.map(|(of, edges)| (of, edges.len())), Some((body, 2)), "both rims stay picked");
+    }
+
+    /// Both rims turn 5° about the gizmo's middle: on a world ring, and on a ring whose axis leans away from X, Y and Z.
+    #[test]
+    fn two_rims_picked_turn_together_with_the_gizmo() {
+        let leaning = glam::DVec3::new(1.0, 2.0, 3.0).normalize();
+        let side = leaning.cross(glam::DVec3::Z).normalize();
+        for axes in [tools::GizmoFrame::WORLD.axes, [leaning, side, leaning.cross(side)]] {
+            let (mut ws, body) = wide_tube();
+            move_both_hole_rims(&mut ws, body);
+            let (undo, before) = (ws.session.undo_depth(), bounds(&ws));
+            let Tool::Move(t) = &mut ws.tool else { panic!("Move, not {:?}", ws.tool.hint()) };
+            t.frame.axes = axes;
+            assert!(t.frame.has(tools::Handle::Ring(0)), "the gizmo offers its rings");
+            t.handle = tools::Handle::Ring(0);
+            t.value = 5.0;
+            ws.commit_tool();
+            assert_eq!(ws.session.undo_depth(), undo + 1, "one step about {:?}", axes[0]);
+            let picked = &ws.session.selection;
+            assert!(picked.len() == 2 && picked.iter().all(|p| matches!(p, Pick::Edge { body: of, .. } if *of == body)), "{picked:?}");
+            let after = bounds(&ws);
+            assert!((after.max - before.max).length() > 1e-3, "about {:?}: {before:?} to {after:?}", axes[0]);
+        }
+    }
+
+    #[test]
+    fn two_straight_edges_picked_wait_for_items() {
+        let kernel = std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new());
+        let mut ws = Workspace::new(shapecraft_engine::Session::new(kernel, "Box"), crate::settings::Settings::default());
+        let s = &mut ws.session;
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [10, 20]})).unwrap();
+        s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": 5})).unwrap();
+        s.active_sketch = None;
+        let body = s.doc.bodies[0].id;
+        let edges = s.doc.bodies[0].mesh.edge_ids[..2].to_vec();
+        let picks = json!([{"kind": "edge", "body": body.0, "edge": edges[0]}, {"kind": "edge", "body": body.0, "edge": edges[1]}]);
+        s.execute("select", &json!({ "picks": picks })).unwrap();
+        let (undo, before) = (s.undo_depth(), bounds(&ws));
+        ws.start_tool(crate::workspace::toolbar::ToolKind::Move);
+        assert!(tools::MoveTool::from_selection(&ws.session).is_none_or(|t| t.edge.is_none()), "no gizmo on the edges");
+        assert!(!matches!(ws.tool, Tool::Move(_)), "waiting for items, not {:?}", ws.tool.hint());
+        ws.commit_tool();
+        let after = bounds(&ws);
+        assert_eq!(ws.session.undo_depth(), undo);
+        assert!((after.min - before.min).length() < 1e-9 && (after.max - before.max).length() < 1e-9, "{after:?}");
+        assert!((volume(&mut ws) - 1000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_cancelled_move_of_two_rims_leaves_the_body() {
+        let (mut ws, body) = wide_tube();
+        move_both_hole_rims(&mut ws, body);
+        let undo = ws.session.undo_depth();
+        let Tool::Move(t) = &mut ws.tool else { panic!("Move, not {:?}", ws.tool.hint()) };
+        t.value = 10.0;
+        // The live step, as a drag of the arrow leaves it.
+        ws.commit_tool();
+        assert!(ws.is_live() && (bounds(&ws).max.z - 60.0).abs() < 1e-6, "{:?}", bounds(&ws));
+        ws.ui_action(UiAction::ToolCancel);
+        let v = volume(&mut ws);
+        assert!((v / TUBE_VOLUME - 1.0).abs() < 1e-9, "{v}");
+        assert!((bounds(&ws).max.z - 50.0).abs() < 1e-6, "{:?}", bounds(&ws));
+        assert_eq!(ws.session.undo_depth(), undo, "the step is gone");
+        assert!(matches!(ws.tool, Tool::Idle));
+    }
+
+    #[test]
+    fn one_rim_picked_keeps_its_gizmo() {
+        let (mut ws, body) = wide_tube();
+        let rim = hole_rim(&ws, 50.0);
+        ws.session.execute("select", &json!({"picks": [{"kind": "edge", "body": body.0, "edge": rim}]})).unwrap();
+        ws.start_tool(crate::workspace::toolbar::ToolKind::Move);
+        let undo = ws.session.undo_depth();
+        let Tool::Move(t) = &mut ws.tool else { panic!("Move, not {:?}", ws.tool.hint()) };
+        assert_eq!(t.edge, Some((body, vec![rim])));
+        assert!(t.pivot.distance(glam::DVec3::new(0.0, 0.0, 50.0)) < 1e-6, "{:?}", t.pivot);
+        assert_eq!(t.handle, tools::Handle::Arrow(2));
+        let (id, params) = t.request(10.0);
+        assert_eq!((id, &params["edge"]), ("move_edge", &json!(rim)));
+        assert!(params.get("edges").is_none(), "{params}");
+        t.value = 10.0;
+        ws.commit_tool();
+        assert!((bounds(&ws).max.z - 60.0).abs() < 1e-6, "{:?}", bounds(&ws));
+        assert_eq!(ws.session.undo_depth(), undo + 1, "one step");
+    }
+
     /// Non-uniform Scale on a tube's outer wall (as observed): the X handle at 1.5 turns the wall into an ellipse
     /// 60 across X and 40 across Y, the hole and the height as they were; the Z handle (along the wall) at 1.5 makes
     /// the tube 1.5 times as tall about the wall's middle.

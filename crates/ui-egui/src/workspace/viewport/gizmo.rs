@@ -643,7 +643,7 @@ impl Workspace {
     }
 }
 
-/// After a live Move of faces or an edge settles, the tool takes the faces or edge the step left picked: the
+/// After a live Move of faces or edges settles, the tool takes the faces or edges the step left picked: the
 /// kernel may have renumbered them.
 fn settle_picks(t: &mut crate::workspace::tools::MoveTool, sel: &[Pick]) {
     for (body, faces) in t.faces.iter_mut().chain(t.more.iter_mut()) {
@@ -658,11 +658,18 @@ fn settle_picks(t: &mut crate::workspace::tools::MoveTool, sel: &[Pick]) {
             *faces = now;
         }
     }
-    if let Some((body, edge)) = &mut t.edge
-        && let [Pick::Edge { body: b, edge: e }] = sel
-        && b == body
-    {
-        *edge = *e;
+    if let Some((body, edges)) = &mut t.edge {
+        let now: Option<Vec<u32>> = sel
+            .iter()
+            .map(|p| match *p {
+                Pick::Edge { body: b, edge } if b == *body => Some(edge),
+                _ => None,
+            })
+            .collect();
+        // Only edges of that body, and no more of them than moved (a step may lose one).
+        if let Some(now) = now.filter(|now| !now.is_empty() && now.len() <= edges.len()) {
+            *edges = now;
+        }
     }
 }
 
@@ -673,6 +680,30 @@ mod copy_tests {
     use crate::workspace::tools::Handle;
     use serde_json::json;
     use std::sync::Arc;
+
+    /// After a step the tool's edges are the ones left picked: all of them, or fewer when the step lost one; a pick
+    /// that isn't only that body's edges, or more edges than moved, leaves the tool's edges as they were.
+    #[test]
+    fn settled_edges_are_the_ones_left_picked() {
+        let s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Tube");
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.session.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+        let body = ws.session.doc.bodies[0].id;
+        let edge = |edge| Pick::Edge { body, edge };
+        ws.session.selection = vec![Pick::Body { body }];
+        let mut t = crate::workspace::tools::MoveTool::from_selection(&ws.session).unwrap();
+        t.edge = Some((body, vec![3, 7]));
+        settle_picks(&mut t, &[edge(4), edge(8)]);
+        assert_eq!(t.edge, Some((body, vec![4, 8])));
+        settle_picks(&mut t, &[edge(5), Pick::Face { body, face: 0 }]);
+        settle_picks(&mut t, &[edge(1), edge(2), edge(3)]);
+        settle_picks(&mut t, &[]);
+        assert_eq!(t.edge, Some((body, vec![4, 8])));
+        settle_picks(&mut t, &[edge(9)]);
+        assert_eq!(t.edge, Some((body, vec![9])));
+        settle_picks(&mut t, &[edge(1), edge(2)]);
+        assert_eq!(t.edge, Some((body, vec![9])), "one edge stays one edge");
+    }
 
     /// Copy is a switch, and pressing it keeps what the last drag did: off after a copy, the next drag moves that
     /// copy; on again, the next drag copies it (pressing it took the copy back: the move turned into a plain move).
