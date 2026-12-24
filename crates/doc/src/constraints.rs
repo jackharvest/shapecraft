@@ -47,6 +47,30 @@ pub enum Element {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         far: bool,
     },
+    /// A point that a body's edge has besides its ends and its middle, in nanometres along the sketch's axes: a point drawn
+    /// onto it is held there. `far` as for [`Element::BodyEdge`].
+    BodyPoint {
+        body: ItemId,
+        edge: u32,
+        at: BodySpot,
+        u: i64,
+        v: i64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        far: bool,
+    },
+    /// The middle of a body's flat face on the sketch's plane, in nanometres along the sketch's axes: a point drawn onto it
+    /// is held there.
+    BodyFace { body: ItemId, face: u32, u: i64, v: i64 },
+}
+
+/// Which point of a body's edge an [`Element::BodyPoint`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodySpot {
+    /// The center of a circle or an arc.
+    Center,
+    /// Where the sketch's plane cuts through the edge.
+    Crossing,
 }
 
 /// A body edge's curve in the sketch, in nanometres, numbers in the order of [`params`]. An arc's middle number pair is
@@ -105,7 +129,7 @@ impl EdgeShape {
     }
 }
 
-/// What [`Element::entity`] gives for the origin and a body's edges and corners, which belong to no curve.
+/// What [`Element::entity`] gives for the origin and a body's edges, points and faces, which belong to no curve.
 pub const NO_ENTITY: u32 = u32::MAX;
 
 impl Element {
@@ -113,7 +137,11 @@ impl Element {
         match self {
             Element::Point { entity, .. } | Element::Segment { entity, .. } | Element::Curve { entity } => entity,
             Element::Center { lines } => lines[0],
-            Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } => NO_ENTITY,
+            Element::Origin { .. }
+            | Element::BodyEdge { .. }
+            | Element::BodyCorner { .. }
+            | Element::BodyPoint { .. }
+            | Element::BodyFace { .. } => NO_ENTITY,
         }
     }
 
@@ -122,14 +150,15 @@ impl Element {
         Some(Element::Origin { u: nm(p.x)?, v: nm(p.y)? })
     }
 
-    /// Whether it is a fixed place in the sketch that belongs to no curve: the origin, a body's edge or a corner of it.
+    /// Whether it is a fixed place in the sketch that belongs to no curve: the origin, or a body's edge, a point of
+    /// one or a face's middle.
     pub fn is_fixed(self) -> bool {
-        matches!(self, Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. })
+        matches!(self, Element::Origin { .. }) || self.on_body()
     }
 
-    /// Whether it is a body's edge or a corner of one.
+    /// Whether it is a body's edge, a point of one or a face's middle.
     pub fn on_body(self) -> bool {
-        matches!(self, Element::BodyEdge { .. } | Element::BodyCorner { .. })
+        matches!(self, Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } | Element::BodyFace { .. })
     }
 
     /// The same point, side or curve of element `e`. Fixed elements belong to no element and stay as they are.
@@ -139,14 +168,23 @@ impl Element {
             Element::Point { index, .. } => Element::Point { entity: e, index },
             Element::Segment { index, .. } => Element::Segment { entity: e, index },
             Element::Curve { .. } => Element::Curve { entity: e },
-            Element::Center { .. } | Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } => self,
+            Element::Center { .. }
+            | Element::Origin { .. }
+            | Element::BodyEdge { .. }
+            | Element::BodyCorner { .. }
+            | Element::BodyPoint { .. }
+            | Element::BodyFace { .. } => self,
         }
     }
 
     /// The curves it belongs to: its own, a rectangle's four for its middle, none for the origin or a body's edge.
     pub fn curves(self) -> Vec<u32> {
         match self {
-            Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } => Vec::new(),
+            Element::Origin { .. }
+            | Element::BodyEdge { .. }
+            | Element::BodyCorner { .. }
+            | Element::BodyPoint { .. }
+            | Element::BodyFace { .. } => Vec::new(),
             Element::Center { lines } => lines.to_vec(),
             _ => vec![self.entity()],
         }
@@ -155,7 +193,11 @@ impl Element {
     /// The same element on renumbered curves, or `None` when its curve is gone.
     pub fn remapped(self, map: &dyn Fn(u32) -> Option<u32>) -> Option<Element> {
         match self {
-            Element::Origin { .. } | Element::BodyEdge { .. } | Element::BodyCorner { .. } => Some(self),
+            Element::Origin { .. }
+            | Element::BodyEdge { .. }
+            | Element::BodyCorner { .. }
+            | Element::BodyPoint { .. }
+            | Element::BodyFace { .. } => Some(self),
             Element::Center { lines } => {
                 let mut l = [map(lines[0])?, map(lines[1])?, map(lines[2])?, map(lines[3])?];
                 l.sort_unstable();
@@ -1155,7 +1197,9 @@ pub fn point_of(es: &[SketchEntity], el: Element) -> Option<DVec2> {
         Element::Point { entity, index } => points(es.get(entity as usize)?).get(index as usize).copied(),
         Element::Curve { entity } => curve(es.get(entity as usize)?).map(|c| c.0),
         Element::Segment { entity, index } => segments(es.get(entity as usize)?).get(index as usize).map(|s| (s.0 + s.1) / 2.0),
-        Element::Origin { u, v } | Element::BodyCorner { u, v, .. } => Some(DVec2::new(mm(u), mm(v))),
+        Element::Origin { u, v } | Element::BodyCorner { u, v, .. } | Element::BodyPoint { u, v, .. } | Element::BodyFace { u, v, .. } => {
+            Some(DVec2::new(mm(u), mm(v)))
+        }
         Element::BodyEdge { .. } => None,
         Element::Center { lines } => {
             let mut sum = DVec2::ZERO;
@@ -1258,7 +1302,12 @@ pub fn residuals(es: &[SketchEntity], c: &Constraint) -> Option<Vec<f64>> {
         Constraint::Coincident { a, b } => {
             let p = point_of(es, a)?;
             match b {
-                Element::Point { .. } | Element::Origin { .. } | Element::Center { .. } | Element::BodyCorner { .. } => {
+                Element::Point { .. }
+                | Element::Origin { .. }
+                | Element::Center { .. }
+                | Element::BodyCorner { .. }
+                | Element::BodyPoint { .. }
+                | Element::BodyFace { .. } => {
                     let q = point_of(es, b)?;
                     vec![p.x - q.x, p.y - q.y]
                 }
@@ -1543,7 +1592,11 @@ pub fn placed(c: &Constraint, p: DVec2, now: Element) -> Option<DVec2> {
     };
     match (c, old, now) {
         (Constraint::Midpoint { .. }, _, Element::BodyEdge { shape, .. }) => shape.middle(),
-        (Constraint::Coincident { .. }, _, Element::BodyCorner { u, v, .. }) => Some(DVec2::new(mm(u), mm(v))),
+        (
+            Constraint::Coincident { .. },
+            _,
+            Element::BodyCorner { u, v, .. } | Element::BodyPoint { u, v, .. } | Element::BodyFace { u, v, .. },
+        ) => Some(DVec2::new(mm(u), mm(v))),
         (Constraint::Coincident { .. }, Element::BodyEdge { shape: was, .. }, Element::BodyEdge { shape: to, .. }) => {
             match (was.entity(), to.entity()) {
                 (SketchEntity::Line { a, b }, SketchEntity::Line { a: na, b: nb }) => {
@@ -2333,6 +2386,31 @@ mod tests {
         let out = solve(&es, &[mid.clone(), corner.clone()], &BTreeSet::new()).unwrap();
         assert!(points(&out[0])[0].distance(DVec2::new(25.0, 0.0)) < 1e-6 && points(&out[0])[1].distance(DVec2::new(50.0, 10.0)) < 1e-6);
         assert_eq!(fully_defined(&out, &[mid, corner]), vec![true]);
+    }
+
+    #[test]
+    fn a_body_point_and_a_faces_middle_hold_a_point() {
+        let es = vec![line((0.0, 4.0), (30.0, 40.0))];
+        let spot = |far| Element::BodyPoint { body: ItemId(1), edge: 3, at: BodySpot::Center, u: 5_000_000, v: -2_000_000, far };
+        let middle = Element::BodyFace { body: ItemId(1), face: 2, u: 50_000_000, v: 10_000_000 };
+        assert!([spot(false), middle].iter().all(|e| e.is_fixed() && e.on_body() && e.curves().is_empty()));
+        let on = |index, b| Constraint::Coincident { a: Element::Point { entity: 0, index }, b };
+        let cs = [on(0, spot(false)), on(1, middle)];
+        let out = solve(&es, &cs, &BTreeSet::new()).unwrap();
+        assert!(points(&out[0])[0].distance(DVec2::new(5.0, -2.0)) < 1e-6, "{out:?}");
+        assert!(points(&out[0])[1].distance(DVec2::new(50.0, 10.0)) < 1e-6, "{out:?}");
+        assert_eq!(fully_defined(&out, &cs), vec![true]);
+        // Moved, they take the point along.
+        let moved = Element::BodyFace { body: ItemId(1), face: 2, u: 0, v: 1_000_000 };
+        assert_eq!(placed(&cs[1], DVec2::new(50.0, 10.0), moved), Some(DVec2::new(0.0, 1.0)));
+        for (el, far) in [(spot(false), None), (spot(true), Some(true))] {
+            let json = serde_json::to_value(el).unwrap();
+            assert_eq!((&json["kind"], &json["at"]), (&"body_point".into(), &"center".into()));
+            assert_eq!(json.get("far").and_then(serde_json::Value::as_bool), far);
+            assert_eq!(serde_json::from_value::<Element>(json).unwrap(), el);
+        }
+        let json = serde_json::to_value(middle).unwrap();
+        assert_eq!((&json["kind"], serde_json::from_value::<Element>(json.clone()).unwrap()), (&"body_face".into(), middle));
     }
 
     #[test]

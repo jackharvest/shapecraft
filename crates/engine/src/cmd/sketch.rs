@@ -80,7 +80,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Line",
             shortcut: Some("L"),
             help: "Click point after point; Return ends the chain",
-            params: r#"{"a":[u,v], "b":[u,v], "hold": true? (keeps the ends on the curves and body edges they touch, and a line level, upright or square to the one it continues), "far": true? (with hold: also on body edges off the plane, where they are straight onto it), "entity", "holds", "joins" (what a replay uses)} in the active sketch's plane, millimeters"#,
+            params: r#"{"a":[u,v], "b":[u,v], "hold": true? (keeps the ends on the curves, body edges and body points they touch, and a line level, upright or square to the one it continues), "far": true? (with hold: also on body edges off the plane, where they are straight onto it), "entity", "holds", "joins" (what a replay uses)} in the active sketch's plane, millimeters"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
@@ -183,7 +183,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Arc",
             shortcut: Some("A"),
             help: "Click the start, the end, then a point the arc passes through",
-            params: r#"{"a":[u,v], "mid":[u,v], "b":[u,v], "hold": true? (keeps the ends on the curves and body edges they touch), "far": true? (with hold: also on body edges off the plane, where they are straight onto it), "entity", "holds", "joins" (what a replay uses)}  (start, a point on the arc, end)"#,
+            params: r#"{"a":[u,v], "mid":[u,v], "b":[u,v], "hold": true? (keeps the ends on the curves, body edges and body points they touch, and the center on the body point it is on), "far": true? (with hold: also on body edges off the plane, where they are straight onto it), "entity", "holds", "joins" (what a replay uses)}  (start, a point on the arc, end)"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
@@ -1279,8 +1279,8 @@ fn point_on(s: &mut Session, p: &Params, kind: &str) -> Result<Value> {
         }
         Element::Origin { .. } => true,
         Element::Center { .. } => shapecraft_doc::constraints::point_of(&sketch.entities, *e).is_some(),
-        // A body's edge is only ever linked by drawing onto it, never named by a caller.
-        Element::BodyEdge { .. } | Element::BodyCorner { .. } => false,
+        // A body's edge, point or face is only ever linked by drawing onto it, never named by a caller.
+        Element::BodyEdge { .. } | Element::BodyCorner { .. } | Element::BodyPoint { .. } | Element::BodyFace { .. } => false,
     };
     let is_point = |e: &Element| matches!(e, Element::Point { .. } | Element::Origin { .. } | Element::Center { .. });
     let (a, b) = match els[..] {
@@ -1726,8 +1726,8 @@ fn draw_held(s: &mut Session, p: &Params, e: SketchEntity) -> Result<Value> {
 }
 
 /// Keeps the ends of the line or arc just drawn on the curves they touch, as Auto-constraining does, else on the body
-/// edge or corner there (the end then moves to the exact place). An end drawn onto another curve's point is joined
-/// there already.
+/// edge or point there (the end then moves to the exact place). An end drawn onto another curve's point is joined
+/// there already. An arc's center is then held on the body's point there.
 fn hold_ends(s: &mut Session, out: Value, far: bool) -> Result<Value> {
     use shapecraft_doc::{Element as El, constraints::points, sketch_ops::lies_on};
     let (Some(id), Some(entity)) = (out["sketch"].as_u64(), out["entity"].as_u64().and_then(|n| u32::try_from(n).ok())) else {
@@ -1746,8 +1746,7 @@ fn hold_ends(s: &mut Session, out: Value, far: bool) -> Result<Value> {
         if touched.is_empty() {
             if !s.replaying
                 && let Some((link, to)) = crate::links::link_at(s, ItemId(id), a, end, far)
-                // The origin is a key point: along an edge the end stays on it.
-                && !(held && matches!(link, Constraint::Coincident { b: El::BodyEdge { .. }, .. }))
+                && !(held && crate::links::yields_to_origin(&link))
             {
                 linked.push((index, link, to));
             }
@@ -1775,6 +1774,9 @@ fn hold_ends(s: &mut Session, out: Value, far: bool) -> Result<Value> {
         sketch.constraints.push(link);
     }
     sketch.entities[entity as usize] = moved;
+    if !s.replaying {
+        crate::links::hold_center(s, ItemId(id), far);
+    }
     Ok(out)
 }
 

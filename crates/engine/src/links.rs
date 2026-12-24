@@ -1,15 +1,15 @@
-//! Where a point drawn on a sketch links to the edges of the bodies around it: an end drawn on an edge slides along it,
-//! on its middle stays there, on a corner is held there. A replay draws the curve again from what was recorded about its
-//! links, at the edges as they are then.
+//! Where a point drawn on a sketch links to the bodies around it: an end drawn on an edge slides along it, on its middle
+//! stays there; on a corner, a round edge's center, a plane crossing or a face's middle it's held there. A replay draws
+//! the curve again from what was recorded about its links, at the edges as they are then.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use shapecraft_doc::constraints::{error, holds_at, placed, points, residuals, solve, with_point};
 use shapecraft_doc::sketch_ops::lies_on;
-use shapecraft_doc::{Body, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
+use shapecraft_doc::{Body, BodySpot, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
 use shapecraft_kernel::EdgeCurve;
 
 use crate::cmd::{body_edge_entities, edge_entity, keep_sizes};
@@ -44,22 +44,13 @@ fn edges_of(s: &Session, b: &Body, plane: &SketchPlane, near: Option<(DVec3, f64
     if b.is_mesh() || !s.doc.item_shown(b.id) {
         return Vec::new();
     }
-    let close = |line: &[[f32; 3]], (p, reach): (DVec3, f64)| {
-        let v = |q: &[f32; 3]| {
-            let q = DVec3::new(q[0].into(), q[1].into(), q[2].into());
-            if far { plane.to_world(plane.to_local(q)) } else { q }
-        };
-        let lo = line.iter().map(v).fold(DVec3::INFINITY, DVec3::min);
-        let hi = line.iter().map(v).fold(DVec3::NEG_INFINITY, DVec3::max);
-        let grow = (hi - lo).length() + reach;
-        p.cmpge(lo - grow).all() && p.cmple(hi + grow).all()
-    };
+    let onto = |q: DVec3| if far { plane.to_world(plane.to_local(q)) } else { q };
     let edges: Vec<u32> = b
         .mesh
         .edges
         .iter()
         .zip(&b.mesh.edge_ids)
-        .filter(|(line, _)| !line.is_empty() && plane.contains_mesh_edge(line) != far && near.is_none_or(|n| close(line, n)))
+        .filter(|(line, _)| !line.is_empty() && plane.contains_mesh_edge(line) != far && near.is_none_or(|n| close(line, onto, n)))
         .map(|(_, e)| *e)
         .collect();
     edges
@@ -72,6 +63,54 @@ fn edges_of(s: &Session, b: &Body, plane: &SketchPlane, near: Option<(DVec3, f64
         .collect()
 }
 
+/// Whether the box of an edge's polyline, its points taken `onto` where they count, holds the point `p` once grown by its
+/// own diagonal and `reach`.
+fn close(line: &[[f32; 3]], onto: impl Fn(DVec3) -> DVec3, (p, reach): (DVec3, f64)) -> bool {
+    let v = |q: &[f32; 3]| onto(DVec3::from(q.map(f64::from)));
+    let lo = line.iter().map(v).fold(DVec3::INFINITY, DVec3::min);
+    let hi = line.iter().map(v).fold(DVec3::NEG_INFINITY, DVec3::max);
+    let grow = (hi - lo).length() + reach;
+    p.cmpge(lo - grow).all() && p.cmple(hi + grow).all()
+}
+
+/// Points of a body in a sketch plane's coordinates, each with the number of its edge or face.
+type Spots = Vec<(u32, DVec2)>;
+
+/// Whether a body's mesh point `p` lies on `plane`, to within what single-precision mesh points carry. Not further: a
+/// board's silkscreen and pads 0.002 mm above its face show no points while the parts standing on the face do.
+pub fn mesh_point_on(plane: &SketchPlane, p: DVec3) -> bool {
+    (p - plane.origin).dot(plane.normal()).abs() < 5e-4 + 1e-6 * p.length()
+}
+
+/// The area-weighted middles of a body's faces that lie flat on `plane`, by face, in its coordinates. Triangles the mesh
+/// gives no face count as one, numbered `u32::MAX`.
+pub fn face_centers_on(b: &Body, plane: &SketchPlane) -> Spots {
+    let on = |p: DVec3| mesh_point_on(plane, p);
+    let m = &b.mesh;
+    let at = |i: u32| m.positions.get(i as usize).map(|p| DVec3::from(p.map(f64::from)));
+    // (Most bodies have nothing on the plane: a look at their vertices settles it.)
+    if !m.positions.iter().any(|p| on(DVec3::from(p.map(f64::from)))) {
+        return Vec::new();
+    }
+    let mut faces: BTreeMap<u32, (f64, DVec3, bool)> = BTreeMap::new();
+    for (t, tri) in m.indices.as_chunks::<3>().0.iter().enumerate() {
+        let (Some(a), Some(b), Some(c)) = (at(tri[0]), at(tri[1]), at(tri[2])) else { continue };
+        let area = (b - a).cross(c - a).length() / 2.0;
+        let face = m.triangle_faces.get(t).copied().unwrap_or(u32::MAX);
+        let (sum, middles, flat) = faces.entry(face).or_insert((0.0, DVec3::ZERO, true));
+        *sum += area;
+        *middles += (a + b + c) / 3.0 * area;
+        *flat &= on(a) && on(b) && on(c);
+    }
+    let flat = faces.into_iter().filter(|(_, (area, _, flat))| *flat && *area > 1e-12);
+    flat.map(|(face, (area, sum, _))| (face, plane.to_local(sum / area))).collect()
+}
+
+/// The area-weighted middle of a body's face, in `plane`'s coordinates; `None` unless the face lies flat on it.
+fn face_center_on(b: &Body, face: u32, plane: &SketchPlane) -> Option<DVec2> {
+    face_centers_on(b, plane).into_iter().find(|(f, _)| *f == face).map(|(_, p)| p)
+}
+
 /// A point where a sketch's plane cuts through a body's edge, in the plane's coordinates.
 pub struct CrossingOn {
     pub body: ItemId,
@@ -82,6 +121,11 @@ pub struct CrossingOn {
 /// Where `plane` cuts through the edges of the shown `bodies`. A body or an edge whose mesh points all lie on one side
 /// of the plane (or on it) is passed over before the kernel is asked for its curve.
 pub fn crossings_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<CrossingOn> {
+    bodies.iter().filter(|b| s.doc.item_shown(b.id)).flat_map(|b| crossings_in(s, b, plane, |_, _| true)).collect()
+}
+
+/// Where `plane` cuts through the edges of body `b`, shown or not, that `wanted` takes by number and mesh points.
+fn crossings_in(s: &Session, b: &Body, plane: &SketchPlane, wanted: impl Fn(u32, &[[f32; 3]]) -> bool) -> Vec<CrossingOn> {
     let n = plane.normal();
     // -1, 0 or 1: below the plane, on it within what single-precision mesh points carry, or above it.
     let side = |p: &[f32; 3]| {
@@ -91,15 +135,14 @@ pub fn crossings_on(s: &Session, bodies: &[Body], plane: &SketchPlane) -> Vec<Cr
     };
     let cut = |points: &[[f32; 3]]| points.iter().any(|p| side(p) < 0) && points.iter().any(|p| side(p) > 0);
     let mut out = Vec::new();
-    for b in bodies.iter().filter(|b| !b.is_mesh() && s.doc.item_shown(b.id)) {
-        if !cut(&b.mesh.positions) {
-            continue;
-        }
-        let edges: Vec<u32> = b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, _)| cut(line)).map(|(_, e)| *e).collect();
-        for (&edge, curve) in edges.iter().zip(s.kernel.edge_curves(&b.shape, &edges, Some((plane.origin, n)))) {
-            let Ok(curve) = curve else { continue };
-            out.extend(crossings_of(&curve, plane).into_iter().map(|at| CrossingOn { body: b.id, edge, at }));
-        }
+    if b.is_mesh() || !cut(&b.mesh.positions) {
+        return out;
+    }
+    let edges = b.mesh.edges.iter().zip(&b.mesh.edge_ids).filter(|(line, edge)| wanted(**edge, line) && cut(line));
+    let edges: Vec<u32> = edges.map(|(_, e)| *e).collect();
+    for (&edge, curve) in edges.iter().zip(s.kernel.edge_curves(&b.shape, &edges, Some((plane.origin, n)))) {
+        let Ok(curve) = curve else { continue };
+        out.extend(crossings_of(&curve, plane).into_iter().map(|at| CrossingOn { body: b.id, edge, at }));
     }
     out
 }
@@ -171,13 +214,39 @@ fn round(curve: &EdgeCurve) -> Option<(DVec3, DVec3, f64)> {
     }
 }
 
+/// The center of a circle or arc that is round as seen on `plane`, in its coordinates, and how far off the plane it is.
+fn center_onto(curve: &EdgeCurve, plane: &SketchPlane) -> Option<(DVec2, f64)> {
+    let (center, normal, _) = round(curve)?;
+    let n = plane.normal();
+    (normal.cross(n).length() < 1e-6).then(|| (plane.to_local(center), (center - plane.origin).dot(n)))
+}
+
+/// The centers within `reach` of `at` of a body's round edges on `plane`, or with `far` of those off it, by edge: of the
+/// ones at different heights, those nearest the plane. A center can lie far from its edge, so the kernel is only asked for
+/// the edges whose mesh points are all as far from `at`.
+fn centers_at(s: &Session, b: &Body, plane: &SketchPlane, at: DVec2, reach: f64, far: bool) -> Spots {
+    let around = |line: &[[f32; 3]]| {
+        let away = line.iter().map(|p| plane.to_local(DVec3::from(p.map(f64::from))).distance(at));
+        let (lo, hi) = away.fold((f64::INFINITY, 0.0f64), |(lo, hi), d| (lo.min(d), hi.max(d)));
+        hi - lo <= 2.0 * reach
+    };
+    let edges = b.mesh.edges.iter().zip(&b.mesh.edge_ids);
+    let edges = edges.filter(|(line, _)| !line.is_empty() && plane.contains_mesh_edge(line) != far && around(line));
+    let edges: Vec<u32> = edges.map(|(_, e)| *e).filter(|e| refs::beside(b, *e).is_some()).collect();
+    let curves = edges.iter().zip(s.kernel.edge_curves(&b.shape, &edges, None));
+    let centers = curves.filter_map(|(&edge, curve)| Some((edge, center_onto(&curve.ok()?, plane)?)));
+    let centers: Vec<(u32, (DVec2, f64))> = centers.filter(|(_, (p, _))| p.distance(at) <= reach).collect();
+    let nearest = centers.iter().map(|(_, (_, depth))| depth.abs()).fold(f64::INFINITY, f64::min);
+    centers.into_iter().filter(|(_, (_, depth))| depth.abs() <= nearest + reach).map(|(edge, (p, _))| (edge, p)).collect()
+}
+
 /// How far from a body's edge a point of the sketch still counts as on it: snapped points come from single-precision
 /// meshes, so they are a little off the exact edge.
 fn reach(world: DVec3) -> f64 {
     1e-3 + 1e-6 * world.length()
 }
 
-/// The point that an [`Element::Origin`] or [`Element::BodyCorner`] keeps in nanometres.
+/// The point that an [`Element::Origin`] or a body's point keeps in nanometres.
 fn spot(u: i64, v: i64) -> DVec2 {
     DVec2::new(u as f64 * 1e-6, v as f64 * 1e-6)
 }
@@ -205,9 +274,10 @@ fn same_place(a: &EdgeShape, b: &EdgeShape) -> bool {
     }
 }
 
-/// What the end `a`, at `at`, links to, and exactly where that puts it. While the sketch is edited in the past, that's an
-/// edge which the body has at the sketch's own step and still has in the same place after every step. With `far`, an
-/// edge off the plane does too when there's none on it.
+/// What the point `a`, at `at`, links to, and exactly where that puts it: a corner of a body, else an edge's middle, a round
+/// edge's center, a crossing, a face's middle, else anywhere along an edge; of the sketch's own body first, then of the
+/// others in turn. While the sketch is edited in the past, that's something which the body has at the sketch's own step and
+/// still has in the same place after every step. With `far`, edges off the plane count too when there's nothing on it.
 pub(crate) fn link_at(s: &Session, sketch: ItemId, a: Element, at: DVec2, far: bool) -> Option<(Constraint, DVec2)> {
     touched_at(s, sketch, a, at, false).or_else(|| touched_at(s, sketch, a, at, true).filter(|_| far))
 }
@@ -251,12 +321,59 @@ fn touched_at(s: &Session, sketch: ItemId, a: Element, at: DVec2, far: bool) -> 
         if far {
             // Edges at different heights meet only on paper: those nearest the plane are the ones meant.
             let depths: Vec<f64> = touching.iter().map(|t| depth_at(b, t.0, &sk.plane, at).unwrap_or(f64::INFINITY)).collect();
-            let nearest = depths.iter().copied().min_by(|a, b| a.abs().total_cmp(&b.abs()))?;
+            let nearest = depths.iter().copied().min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or_default();
             let mut depths = depths.into_iter();
             touching.retain(|_| depths.next().is_some_and(|d| (d - nearest).abs() <= reach));
         }
-        link_on(b.id, &touching, a, at, reach, far)
+        key_point_on(b.id, &touching, a, at, reach, far)
+            .or_else(|| point_on(s, b, &sk.plane, a, at, reach, far))
+            .or_else(|| along(b.id, &touching, a, far))
     })
+}
+
+/// The link of the point `a`, at `at`, to a round edge's center of body `b` there, else to a crossing or a face's middle on
+/// the plane, and exactly where that is.
+fn point_on(s: &Session, b: &Body, plane: &SketchPlane, a: Element, at: DVec2, reach: f64, far: bool) -> Option<(Constraint, DVec2)> {
+    if !s.doc.item_shown(b.id) {
+        return None;
+    }
+    // The nearest of the points that `find` gives for the body, and has in the same place after every step.
+    let nearest = |find: &dyn Fn(&Body, f64) -> Spots| {
+        let find = |b: &Body, reach: f64| if b.is_mesh() { Vec::new() } else { find(b, reach) };
+        let mut found = find(b, reach);
+        if s.editing_past() && !found.is_empty() {
+            let shown = s.doc.body(b.id).map(|b| find(b, reach + 1e-5)).unwrap_or_default();
+            found.retain(|(_, p)| shown.iter().any(|(_, q)| q.distance(*p) < 1e-5));
+        }
+        let (n, p) = found.into_iter().min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at)))?;
+        let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };
+        Some((n, u, v))
+    };
+    let body = b.id;
+    let edge_point = |kind, (edge, u, v)| Element::BodyPoint { body, edge, at: kind, u, v, far };
+    let center = || nearest(&|b, reach| centers_at(s, b, plane, at, reach, far)).map(|p| edge_point(BodySpot::Center, p));
+    let crossing = || {
+        let near = |b: &Body, reach: f64| {
+            let here = (plane.to_world(at), reach);
+            let found = crossings_in(s, b, plane, |edge, line| close(line, |q| q, here) && refs::beside(b, edge).is_some());
+            found.into_iter().map(|c| (c.edge, c.at)).filter(|(_, p)| p.distance(at) <= reach).collect()
+        };
+        nearest(&near).map(|p| edge_point(BodySpot::Crossing, p))
+    };
+    let face = || {
+        let here = |(face, p): &(u32, DVec2), reach: f64| *face != u32::MAX && p.distance(at) <= reach;
+        let near = |b: &Body, reach: f64| face_centers_on(b, plane).into_iter().filter(|f| here(f, reach)).collect();
+        nearest(&near).map(|(face, u, v)| Element::BodyFace { body, face, u, v })
+    };
+    let on = if far { center() } else { center().or_else(crossing).or_else(face) }?;
+    let (Element::BodyPoint { u, v, .. } | Element::BodyFace { u, v, .. }) = on else { return None };
+    Some((Constraint::Coincident { a, b: on }, spot(u, v)))
+}
+
+/// Whether a point that is held on the origin stays there rather than take this link: the origin is a key point, so it
+/// wins over sliding along an edge and over a face's middle.
+pub(crate) fn yields_to_origin(link: &Constraint) -> bool {
+    matches!(link, Constraint::Coincident { b: Element::BodyEdge { .. } | Element::BodyFace { .. }, .. })
 }
 
 /// The straight edge a new dimension can use at this sketch's step.
@@ -293,8 +410,8 @@ pub(crate) fn record_dimension(s: &mut Session, p: &Params, a: Element, b: Eleme
     log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, b]))]));
 }
 
-/// The link among the edges of body `body` that the point touches: a corner, else a middle, else anywhere along.
-fn link_on(
+/// The corner, or else the middle, among the edges of body `body` that the point touches.
+fn key_point_on(
     body: ItemId,
     touching: &[(u32, EdgeShape, DVec2)],
     a: Element,
@@ -310,9 +427,12 @@ fn link_on(
         // `u` and `v` are the corner in nanometres, as `Element::BodyCorner` keeps it.
         return Some((Constraint::Coincident { a, b: Element::BodyCorner { body, edges, u, v, far } }, spot(u, v)));
     }
-    if let Some((edge, shape, _)) = touching.iter().find(|(_, shape, _)| shape.middle().is_some_and(|m| m.distance(at) <= reach)) {
-        return Some((Constraint::Midpoint { a, b: Element::BodyEdge { body, edge: *edge, shape: *shape, far } }, shape.middle()?));
-    }
+    let (edge, shape, _) = touching.iter().find(|(_, shape, _)| shape.middle().is_some_and(|m| m.distance(at) <= reach))?;
+    Some((Constraint::Midpoint { a, b: Element::BodyEdge { body, edge: *edge, shape: *shape, far } }, shape.middle()?))
+}
+
+/// The point held anywhere along the first of the edges of body `body` that it touches.
+fn along(body: ItemId, touching: &[(u32, EdgeShape, DVec2)], a: Element, far: bool) -> Option<(Constraint, DVec2)> {
     let (edge, shape, nearest) = touching.first()?;
     Some((Constraint::Coincident { a, b: Element::BodyEdge { body, edge: *edge, shape: *shape, far } }, *nearest))
 }
@@ -415,8 +535,8 @@ pub(crate) fn recorded(s: &mut Session, p: &Params, sketch: ItemId, drawn: &Sket
     (holds.iter().all(fits) && joins.iter().all(there)).then_some((holds, joins))
 }
 
-/// What the recorded element `el` is now: a body's edge or corner, or the origin, where it lies in the sketch as the
-/// model is at this point of the replay. `None` when the link has to let go.
+/// What the recorded element `el` is now: a body's edge, a point of one or a face's middle, or the origin, where it lies in
+/// the sketch as the model is at this point of the replay. `None` when the link has to let go.
 pub(crate) fn now(s: &Session, sketch: ItemId, el: Element) -> Option<Element> {
     let plane = s.doc.sketch(sketch)?.plane;
     let shape = |body, edge, far: bool| {
@@ -445,6 +565,27 @@ pub(crate) fn now(s: &Session, sketch: ItemId, el: Element) -> Option<Element> {
             };
             let Some(Element::Origin { u, v }) = Element::origin_at(corner) else { return None };
             Some(Element::BodyCorner { body, edges, u, v, far })
+        }
+        Element::BodyPoint { body, edge, at, u, v, far } => {
+            let b = s.doc.body(body).filter(|_| !s.lost_links.contains(&(body, edge)))?;
+            let p = match at {
+                BodySpot::Center => {
+                    let (center, depth) = center_onto(&s.kernel.edge_curve(&b.shape, edge).ok()?, &plane)?;
+                    (far || depth.abs() <= reach(plane.to_world(center))).then_some(center)?
+                }
+                // The one nearest its place: a plane cuts a round edge twice.
+                BodySpot::Crossing => {
+                    let away = |c: &CrossingOn| c.at.distance(spot(u, v));
+                    crossings_in(s, b, &plane, |e, _| e == edge).into_iter().min_by(|c, d| away(c).total_cmp(&away(d)))?.at
+                }
+            };
+            let Some(Element::Origin { u, v }) = Element::origin_at(p) else { return None };
+            Some(Element::BodyPoint { body, edge, at, u, v, far })
+        }
+        Element::BodyFace { body, face, .. } => {
+            let b = s.doc.body(body).filter(|_| !s.lost_faces.contains(&(body, face)))?;
+            let Some(Element::Origin { u, v }) = Element::origin_at(face_center_on(b, face, &plane)?) else { return None };
+            Some(Element::BodyFace { body, face, u, v })
         }
         Element::Point { .. } | Element::Segment { .. } | Element::Curve { .. } | Element::Center { .. } => Some(el),
     }
@@ -477,6 +618,11 @@ fn held_end(c: &Constraint, entity: u32) -> Option<(usize, Element)> {
     }
 }
 
+/// What on a body a constraint holds the center of arc `entity` on.
+fn held_center(c: &Constraint, entity: u32) -> Option<Element> {
+    body_link(c).filter(|(a, _)| *a == [entity, 2]).map(|(_, b)| b)
+}
+
 /// Where a recorded line or arc goes in a replay.
 struct Placed {
     /// As it was drawn.
@@ -498,9 +644,17 @@ fn place(s: &Session, sketch: ItemId, entity: u32, drawn: SketchEntity, holds: &
             was = with_point(&was, end, to).unwrap_or(was);
         }
     }
+    // With both ends free, the center's link takes the whole arc along.
+    let free = |holds: &[Constraint]| joins.is_empty() && !holds.iter().any(|c| held_end(c, entity).is_some());
+    let center = |c: &Constraint, e: &SketchEntity, b: Element| placed(c, *points(e).get(2)?, b);
+    if free(holds)
+        && let Some(to) = holds.iter().find_map(|c| center(c, &was, held_center(c, entity)?))
+    {
+        was = with_point(&was, 2, to).unwrap_or(was);
+    }
     let [a, b, ..] = points(&was)[..] else { return None };
     let (from, mut to) = ([a, b], [a, b]);
-    let mut kept = Vec::new();
+    let (mut kept, mut center_to) = (Vec::new(), None);
     for c in holds {
         let els: Option<Vec<Element>> = c.elements().into_iter().map(|el| now(s, sketch, el)).collect();
         let Some(c_now) = els.and_then(|els| c.with_elements(&els)) else { continue };
@@ -511,8 +665,16 @@ fn place(s: &Session, sketch: ItemId, entity: u32, drawn: SketchEntity, holds: &
             };
             let Some(at) = at else { continue };
             to[end] = at;
+        } else if let Some(b) = held_center(&c_now, entity) {
+            let Some(at) = center(c, &was, b) else { continue };
+            center_to = Some(at);
         }
         kept.push(c_now);
+    }
+    if free(&kept)
+        && let Some((at, was)) = center_to.zip(points(&was).get(2))
+    {
+        to = from.map(|end| end + (at - *was));
     }
     let entities = &s.doc.sketch(sketch)?.entities;
     for &[end, e, index] in joins {
@@ -580,6 +742,48 @@ pub(crate) fn redraw(s: &mut Session, sketch: ItemId, drawn: SketchEntity, holds
     }
     sk.visible = true;
     Ok(json!({ "sketch": sketch.0, "entity": entity }))
+}
+
+/// Links the center of the arc just drawn, the sketch's last curve, to what it's on: the arc moves there as a whole, or
+/// about the ends that are held. A center partway along an edge isn't linked, and neither is one that can't be held
+/// together with the rest.
+pub(crate) fn hold_center(s: &mut Session, sketch: ItemId, far: bool) {
+    let Some((entity, arc, constraints)) = with_center(s, sketch, far) else { return };
+    let Some(sk) = s.doc.sketch_mut(sketch) else { return };
+    if let Some(slot) = sk.entities.get_mut(entity as usize) {
+        *slot = arc;
+        sk.constraints = constraints;
+    }
+}
+
+/// The arc [`hold_center`] is about, by number, with its center linked, and the sketch's constraints then.
+fn with_center(s: &Session, sketch: ItemId, far: bool) -> Option<(u32, SketchEntity, Vec<Constraint>)> {
+    let sk = s.doc.sketch(sketch)?;
+    let (arc @ SketchEntity::Arc { .. }, before) = sk.entities.split_last()? else { return None };
+    let entity = u32::try_from(before.len()).ok()?;
+    let a = Element::Point { entity, index: 2 };
+    let [p, q, at] = points(arc)[..] else { return None };
+    let (link, to) = link_at(s, sketch, a, at, far)?;
+    let on_origin = |c: &Constraint| on_origin(c, &[[entity, 2]]);
+    if matches!(link, Constraint::Coincident { b: Element::BodyEdge { .. }, .. })
+        || (yields_to_origin(&link) && sk.constraints.iter().any(on_origin))
+    {
+        return None;
+    }
+    let mut earlier = sk.clone();
+    earlier.entities.pop();
+    let (mut holds, others) =
+        std::mem::take(&mut earlier.constraints).into_iter().partition::<Vec<_>, _>(|c| c.entities().contains(&entity));
+    earlier.constraints = others;
+    holds.retain(|c| !on_origin(c));
+    let held = holds.iter().any(|c| held_end(c, entity).is_some())
+        || [p, q].iter().any(|end| matches!(lies_on(before, usize::MAX, *end), Some(Element::Point { .. })));
+    holds.push(link);
+    let moved = if held { arc.clone() } else { with_point(arc, 2, to)? };
+    let mut entities = fitted(&earlier, entity, &Placed { was: moved.clone(), moved, holds: holds.clone() })?;
+    let arc = entities.pop().filter(|_| entities == before)?;
+    earlier.constraints.extend(holds);
+    Some((entity, arc, earlier.constraints))
 }
 
 /// A recorded parameter, unless it isn't what it should be.
@@ -674,9 +878,12 @@ fn dropped(
     let (link, to) = link_at(s, sketch, Element::Point { entity, index }, at, far)?;
     let origin = sk.plane.to_local(DVec3::ZERO);
     let held = sk.constraints.iter().any(|c| on_origin(c, joint));
-    // The origin is a key point: along an edge the end stays on it. Held on it, the end can't go anywhere else.
-    let along = matches!(link, Constraint::Coincident { b: Element::BodyEdge { .. }, .. });
-    let stays = if along { held || at.distance(origin) < 1e-9 } else { held && origin.distance(to) > reach(sk.plane.to_world(to)) };
+    // Held on the origin, the end can't go anywhere else.
+    let stays = if yields_to_origin(&link) {
+        held || at.distance(origin) < 1e-9
+    } else {
+        held && origin.distance(to) > reach(sk.plane.to_world(to))
+    };
     (!stays).then_some((link, to))
 }
 
