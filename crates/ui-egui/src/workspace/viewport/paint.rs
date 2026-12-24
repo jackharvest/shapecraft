@@ -756,15 +756,21 @@ pub(super) fn axis_copy_pill(painter: &egui::Painter, center: Pos2, dir: egui::V
 /// How thick a pill along a handle is.
 const PILL_H: f32 = 17.0;
 
-fn axis_pill_drawn(painter: &egui::Painter, center: Pos2, dir: egui::Vec2, text: &str, blue_edge: bool, value: bool, lit: bool) -> Rect {
-    // Keep text upright; near-vertical text reads upwards, as in the reference.
-    let mut angle = dir.y.atan2(dir.x);
+/// The angle text along `dir` is drawn at: never upside down, and upwards when it stands.
+pub(in crate::workspace) fn upright(dir: egui::Vec2) -> f32 {
+    let angle = dir.y.atan2(dir.x);
     let q = std::f32::consts::FRAC_PI_2;
     if angle > q - 0.05 {
-        angle -= std::f32::consts::PI;
+        angle - std::f32::consts::PI
     } else if angle < -q - 0.05 {
-        angle += std::f32::consts::PI;
+        angle + std::f32::consts::PI
+    } else {
+        angle
     }
+}
+
+fn axis_pill_drawn(painter: &egui::Painter, center: Pos2, dir: egui::Vec2, text: &str, blue_edge: bool, value: bool, lit: bool) -> Rect {
+    let angle = upright(dir);
     let ink = if lit { Color32::WHITE } else { PILL_INK };
     let galley = axis_pill_galley(painter, text, ink);
     let (w, h) = (galley.size().x + 12.0, PILL_H);

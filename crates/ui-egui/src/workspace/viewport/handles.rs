@@ -384,7 +384,7 @@ impl Workspace {
             let along = (p - p0).dot(sdir) as f64 / px_per_mm.max(1e-9) * per_mm;
             let onto = self.extrude_onto(p, s0, sdir);
             let onto_offset = match &self.tool {
-                Tool::OffsetFace(t) if t.fillet.is_none() && t.faces.len() == 1 => {
+                Tool::OffsetFace(t) if t.fillet.is_none() && t.step.is_none() && t.faces.len() == 1 => {
                     self.onto_face(p, s0, sdir, t.anchor, t.dir, Some((t.body, t.faces[0]))).map(|(.., d)| d)
                 }
                 _ => None,
@@ -481,7 +481,12 @@ impl Workspace {
                     }
                     Tool::OffsetPlane(mut t) => {
                         t.dragging = None;
+                        let opened = t.step.is_some();
                         self.tool = Tool::OffsetPlane(t);
+                        // A History step changes when it's let go.
+                        if opened {
+                            self.commit_tool();
+                        }
                     }
                     _ => {}
                 }
@@ -836,7 +841,7 @@ impl Workspace {
             Tool::Shell(t) => (t.anchor + t.dir * t.thickness, t.dir, t.thickness, 1.0),
             Tool::OffsetFace(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
             Tool::OffsetEdge(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
-            Tool::OffsetPlane(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
+            Tool::OffsetPlane(t) if t.has_start() => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
             // Around the circle it travels: degrees per mm of that circle.
             Tool::Revolve(t) => {
                 let (at, along) = self.revolve_handle(t)?;

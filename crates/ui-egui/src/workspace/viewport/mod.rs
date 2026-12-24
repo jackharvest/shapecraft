@@ -189,7 +189,9 @@ impl Workspace {
             // Nor what Align fills purple or is dragging a point over.
             // (While an opened turn's picks are edited, what is under the pointer is on the model from before the step:
             // the overlays light it.)
-            let under = self.hover.filter(|p| p.body().is_none() || self.edited_before().is_none());
+            // (An Offset Plane step's shows that model itself.)
+            let shows_it = self.edited_before().is_none() || matches!(self.tool, Tool::OffsetPlane(_));
+            let under = self.hover.filter(|p| p.body().is_none() || shows_it);
             let hover = self.menu_hover.or(under).or(self.items_hover);
             hover.filter(|p| !p.body().is_some_and(super::print::is_plate) && !self.align_shows(p))
         }
@@ -545,7 +547,7 @@ impl Workspace {
             Tool::CircularPattern(t) => t.ready(),
             Tool::RotateAxis(t) => t.angle.abs() > 1e-9,
             Tool::BodyEdgeOffset(t) => t.distance.abs() > 1e-9,
-            Tool::OffsetFace(t) => t.whole,
+            Tool::OffsetFace(t) => t.whole || t.step.is_some(),
             // Ready to make: without Done only Return would (no way on for a mouse or a finger).
             // Pulled back to 0° there's nothing to make, unless an angle is being typed.
             Tool::Revolve(t) => t.params(t.angle).is_some() && (t.angle.abs() > 1e-9 || self.numeric.is_some()),
@@ -555,7 +557,7 @@ impl Workspace {
             Tool::Fill(t) => t.request().is_some() && !self.preview_failed(),
             Tool::BodyMirror(t) => t.request().is_some() && !self.preview_failed(),
             Tool::Shell(t) => t.thickness.abs() > 1e-9,
-            Tool::OffsetPlane(t) => t.distance.abs() > 1e-9,
+            Tool::OffsetPlane(t) => t.step.is_some() || t.distance.abs() > 1e-9,
             // A History step opened on the canvas: Done from the start (as observed).
             Tool::Extrude(t) => t.step.is_some(),
             Tool::Fillet(t) => t.step.is_some(),
@@ -573,7 +575,7 @@ impl Workspace {
         let live = self.is_live() && !matches!(self.tool, Tool::Idle);
         let boolean = self.done_ready();
         // Nothing pulled yet: Done just ends it.
-        if !live && matches!(self.tool, Tool::OffsetFace(_)) {
+        if !live && matches!(&self.tool, Tool::OffsetFace(t) if t.step.is_none()) {
             self.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
         } else if self.tool.opened_step().is_some() {
             if self.numeric.is_some() && self.typed_ok() {

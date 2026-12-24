@@ -94,6 +94,11 @@ impl Workspace {
         if self.importing.is_some() || self.working.is_some() {
             return None;
         }
+        // While an opened step's picks are edited on the canvas, the view shows the model from before the step: Select All
+        // would pick bodies of the one there is now.
+        if id == "select_all" && self.edited_before().is_some() {
+            return None;
+        }
         // A History edit rebuilds from its step on: off the window's thread when it takes a while.
         if super::working::HISTORY_EDITS.contains(&id) {
             return self.run_off_thread(id, params);
@@ -237,6 +242,9 @@ impl Workspace {
             Tool::Extrude(t) => t.dragging.is_some() || t.drafting.is_some(),
             Tool::Fillet(t) => t.dragging.is_some() || t.two.as_ref().is_some_and(|w| w.dragging.is_some()),
             Tool::Shell(t) => t.dragging.is_some(),
+            Tool::OffsetFace(t) => t.dragging.is_some(),
+            // (While its Plane is edited nothing after the step shows: its plane follows the arrow alone.)
+            Tool::OffsetPlane(t) => t.dragging.is_some() && !t.editing,
             Tool::Pattern(t) => t.dragging.is_some(),
             Tool::CircularPattern(t) => t.dragging.is_some(),
             Tool::RotateAxis(t) => t.dragging.is_some(),
@@ -271,7 +279,8 @@ impl Workspace {
             // (Pulled back to nothing added, Align's own step may still show the last pull.)
             Tool::Move(t) => (t.align.is_some() || t.moves(t.value)).then(|| t.request(t.value)),
             Tool::Primitive(t) => t.request(),
-            Tool::OffsetFace(t) => (t.distance.abs() > 1e-9).then(|| t.request(t.distance)),
+            // (A step pulled back to 0 shows the model with nothing moved.)
+            Tool::OffsetFace(t) => (t.step.is_some() || t.distance.abs() > 1e-9).then(|| t.request(t.distance)),
             Tool::Scale(t) => {
                 let f = t.factor;
                 t.changed(f).then(|| t.request(f))
@@ -409,10 +418,45 @@ impl Workspace {
         self.doc_as_shown(false)
     }
 
-    /// The model from before the opened Rotate Around Axis step, while one of the step's fields is edited: what clicks
-    /// pick from.
+    /// The model from before the opened Rotate Around Axis or Offset Plane step, while one of the step's fields is edited:
+    /// what clicks pick from.
     pub(crate) fn edited_before(&self) -> Option<&shapecraft_engine::Session> {
-        self.card.rotate_before.as_ref().filter(|_| matches!(&self.tool, Tool::RotateAxis(t) if t.editing.is_some()))
+        match &self.tool {
+            Tool::RotateAxis(t) if t.editing.is_some() => self.card.rotate_before.as_ref(),
+            Tool::OffsetPlane(t) if t.editing => self.card.plane_before.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The opened Offset Plane step's plane where its arrow stands, while what it is measured from is edited: it shows
+    /// over the model from before the step. None while it's hidden.
+    pub(crate) fn edited_plane(&self) -> Option<shapecraft_doc::ConstructionPlane> {
+        let Tool::OffsetPlane(t) = &self.tool else { return None };
+        let now = &self.session.doc;
+        t.plane_now().filter(|p| t.editing && (now.plane(p.id).is_none() || now.item_shown(p.id)))
+    }
+
+    /// The plane of the hovered or open Offset Plane step as that step made it, and the id it is drawn with: its own
+    /// when the model still has it like that, else one apart. None while it's hidden.
+    pub(crate) fn step_plane(&self) -> Option<(shapecraft_doc::ItemId, &shapecraft_doc::ConstructionPlane)> {
+        if matches!(&self.tool, Tool::OffsetPlane(t) if t.editing) {
+            return None;
+        }
+        let made = self.shown_look()?.1.plane.as_ref()?;
+        let now = &self.session.doc;
+        if now.plane(made.id).is_some() && !now.item_shown(made.id) {
+            return None;
+        }
+        let shown = self.preview.as_ref().and_then(|p| p.doc.as_ref()).unwrap_or(now);
+        let (a, near) = (&made.plane, 1e-9);
+        let same = shown.plane(made.id).is_some_and(|p| {
+            let b = &p.plane;
+            a.origin.abs_diff_eq(b.origin, near)
+                && a.x.abs_diff_eq(b.x, near)
+                && a.y.abs_diff_eq(b.y, near)
+                && (p.size - made.size).abs() < near
+        });
+        Some((if same { made.id } else { Self::before_id(made.id) }, made))
     }
 
     fn doc_as_shown(&self, show_uncut: bool) -> std::borrow::Cow<'_, shapecraft_doc::Document> {
@@ -438,7 +482,8 @@ impl Workspace {
         // Translate's points snap to the model as it is, never to the items following the pointer; Mirror picks from the
         // originals, never from the copy.
         let preview = preview.filter(|_| show_uncut || !matches!(self.tool, Tool::Translate { .. } | Tool::BodyMirror(_)));
-        let before = self.edited_before().filter(|_| !show_uncut).map(|s| &s.doc);
+        let plane_edited = matches!(&self.tool, Tool::OffsetPlane(t) if t.editing);
+        let before = self.edited_before().filter(|_| !show_uncut || plane_edited).map(|s| &s.doc);
         let base = before.or(preview).unwrap_or(&self.session.doc);
         // A cut shows the part still whole, the red volume it takes drawn over it (26.202, s36-disc-pull).
         let base: std::borrow::Cow<'_, shapecraft_doc::Document> = match &self.cut_base {
@@ -547,6 +592,18 @@ impl Workspace {
                 std::borrow::Cow::Owned(d)
             }
             _ => base,
+        };
+        // A hovered or open Offset Plane step's plane that later steps moved, scaled or deleted shows as the step made it.
+        // So does the one whose start is edited, over the model from before its step.
+        let apart = self.step_plane().filter(|(id, p)| *id != p.id);
+        let apart = apart.map(|(id, p)| shapecraft_doc::ConstructionPlane { id, ..p.clone() }).or_else(|| self.edited_plane());
+        let base = match apart.filter(|_| show_uncut) {
+            Some(plane) => {
+                let mut d = base.into_owned();
+                d.planes.push(plane);
+                std::borrow::Cow::Owned(d)
+            }
+            None => base,
         };
         if !self.view_opts.decals && base.images.iter().any(|i| i.visible) {
             let mut d = base.into_owned();

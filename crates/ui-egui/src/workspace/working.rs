@@ -73,8 +73,17 @@ fn working_value(s: &mut Session, id: &str, params: &Value, amend: bool) -> Opti
         "shell" => "thickness",
         "fillet" if params.get("radius2").is_none_or(Value::is_null) => "radius",
         "chamfer" if params.get("distance2").is_none_or(Value::is_null) => "distance",
-        "offset_face" if params.get("distance_type").and_then(Value::as_str).is_none_or(|t| t == "offset") => "distance",
+        "offset_face" if params.get("distance_type").and_then(Value::as_str).is_none_or(|t| matches!(t, "offset" | "total")) => "distance",
         _ => return None,
+    };
+    // What changes nothing: 0, or for a total how far apart its faces are now.
+    let start = if params.get("distance_type").and_then(Value::as_str) == Some("total") {
+        let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+        let body = s.doc.body(shapecraft_doc::ItemId(params.get("body")?.as_u64()?))?;
+        let (face, opposite) = (number(params.get("faces")?.get(0)?)?, number(params.get("opposite")?.get("face")?)?);
+        shapecraft_engine::cmd::face_gap(s.kernel.as_ref(), body, face, opposite).ok()?
+    } else {
+        0.0
     };
     let asked = params.get(key)?.as_f64().filter(|v| v.is_finite() && v.abs() > 1e-6)?;
     let units = s.doc.units;
@@ -91,7 +100,7 @@ fn working_value(s: &mut Session, id: &str, params: &Value, amend: bool) -> Opti
         s.kernel.time_limit(None);
         Some(ok)
     };
-    let (mut good, mut bad) = (0.0, asked);
+    let (mut good, mut bad) = (start, asked);
     for _ in 0..ADVICE_TRIES {
         let mid = (good + bad) / 2.0;
         match works(mid) {
@@ -100,13 +109,13 @@ fn working_value(s: &mut Session, id: &str, params: &Value, amend: bool) -> Opti
             None => break,
         }
     }
-    // Two figures in the project's unit, toward zero.
+    // Two figures in the project's unit, away from what didn't work.
     let shown = good / units.scale();
     if shown == 0.0 {
         return None;
     }
     let step = 10f64.powf(shown.abs().log10().floor() - 1.0);
-    let rounded = (shown / step).trunc() * step * units.scale();
+    let rounded = if asked < start { (shown / step).ceil() } else { (shown / step).floor() } * step * units.scale();
     works(rounded)?.then(|| shapecraft_doc::format_length(rounded, units))
 }
 
@@ -349,6 +358,31 @@ mod tests {
             params[key] = json!(v);
             assert!(ws.run_live(id, params, false), "{id}: {v} works");
         }
+    }
+
+    /// A total that doesn't work says one that does, not one below what the faces are apart.
+    #[test]
+    fn a_failed_total_says_one_that_works() {
+        let (mut ws, body, _) = block();
+        ws.heavy_wait = Duration::from_secs(20);
+        // A hole through the block's side: its top can't come down past it.
+        ws.run("sketch", json!({"plane": "xz"})).unwrap();
+        ws.run("circle", json!({"center": [10, 10], "radius": 4})).unwrap();
+        let sketch = ws.session.active_sketch.unwrap().0;
+        ws.run("extrude", json!({"sketch": sketch, "region": 0, "distance": 60, "sides": "symmetric", "result": "subtract"})).unwrap();
+        let shape = ws.session.doc.bodies[0].shape.clone();
+        let face = |up: f64| {
+            (0..ws.session.kernel.face_count(&shape).unwrap())
+                .find(|f| ws.session.kernel.face_plane(&shape, *f).unwrap().is_some_and(|p| p.normal.z * up > 0.9))
+                .unwrap()
+        };
+        let mut p = json!({"body": body, "faces": [face(1.0)], "distance": 8, "distance_type": "total", "opposite": {"body": body, "face": face(-1.0)}});
+        assert!(!ws.run_live("offset_face", p.clone(), false), "inside the hole");
+        let said = ws.toasts.last().map(|t| t.text.clone()).unwrap_or_default();
+        let v: f64 = said.rsplit_once("Try ").and_then(|(_, t)| t.split(' ').next()?.parse().ok()).unwrap_or_else(|| panic!("{said}"));
+        assert!(v > 8.0 && v < 20.0, "{said}");
+        p["distance"] = json!(v);
+        assert!(ws.run_live("offset_face", p, false), "{v} works");
     }
 
     /// A step that works says nothing.

@@ -3,7 +3,7 @@
 use serde_json::json;
 use shapecraft_doc::Pick;
 
-use super::{edges_where, holed_block, session, top_face, volume};
+use super::{edges_where, face_facing, holed_block, session, top_face, volume};
 use crate::Session;
 use shapecraft_kernel::EdgeCurve;
 
@@ -1489,4 +1489,121 @@ fn shell_of_a_loft_it_cant_follow_says_so() {
     let id = made.value["body"].as_u64().unwrap_or(s.doc.bodies[1].id.0);
     let e = s.execute("shell", &json!({"body": id, "faces": [], "thickness": 12})).unwrap_err().to_string();
     assert!(!e.contains("can't follow"), "{e}");
+}
+
+/// A 20 × 20 box `depth` high (its extrude is step 1), its body, top and bottom.
+fn boxed(depth: f64) -> (Session, shapecraft_doc::ItemId, u32, u32) {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 20]})).unwrap();
+    s.execute("extrude", &json!({"sketch": 1, "region": 0, "distance": depth})).unwrap();
+    s.selection.clear();
+    let (body, top, bottom) = (s.doc.bodies[0].id, face_facing(&s, glam::DVec3::Z), face_facing(&s, glam::DVec3::NEG_Z));
+    (s, body, top, bottom)
+}
+
+fn height(s: &Session) -> f64 {
+    crate::cmd::body_box(s, &s.doc.bodies[0]).unwrap().max.z
+}
+
+#[test]
+fn a_total_keeps_its_total_when_the_box_changes() {
+    for (total, distance, after) in [(true, 62.0, 62.0), (false, 10.0, 50.0)] {
+        let (mut s, body, top, bottom) = boxed(52.0);
+        let mut p = json!({"body": body.0, "faces": [top], "distance": distance});
+        if total {
+            p["distance_type"] = json!("total");
+            p["opposite"] = json!({"body": body.0, "face": bottom});
+        }
+        s.execute("offset_face", &p).unwrap();
+        assert!((height(&s) - 62.0).abs() < 1e-5, "{}", height(&s));
+        s.execute("edit_step", &json!({"step": 1, "params": {"distance": 40}})).unwrap();
+        assert!((height(&s) - after).abs() < 1e-5, "total {total}: {}", height(&s));
+    }
+}
+
+#[test]
+fn a_total_steps_distance_can_be_the_gap_or_an_expression() {
+    let (mut s, body, top, bottom) = boxed(52.0);
+    let opposite = json!({"body": body.0, "face": bottom});
+    s.execute("offset_face", &json!({"body": body.0, "faces": [top], "distance": 60, "distance_type": "total", "opposite": opposite}))
+        .unwrap();
+    for (distance, after) in [(json!("60 + 2"), 62.0), (json!(52), 52.0)] {
+        s.execute("edit_step", &json!({"step": 2, "params": {"distance": distance}})).unwrap();
+        assert!((height(&s) - after).abs() < 1e-5, "{}", height(&s));
+        assert_eq!(s.doc.history.last().unwrap().kind, "offset_face");
+    }
+}
+
+#[test]
+fn a_total_is_refused_with_a_reason() {
+    // The box with a lower shelf at 30 beside it, and a cylinder of its own.
+    let (mut s, body, ..) = boxed(52.0);
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [20, 0], "opposite": [30, 20]})).unwrap();
+    let sketch = s.active_sketch.unwrap().0;
+    s.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 30, "result": "union"})).unwrap();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [100, 0, 0], "diameter": 20, "height": 60})).unwrap();
+    s.selection.clear();
+    let b = s.doc.body(body).unwrap().shape.clone();
+    let face = |z: f64, up: f64| {
+        (0..s.kernel.face_count(&b).unwrap())
+            .find(|&f| s.kernel.face_plane(&b, f).unwrap().is_some_and(|p| p.normal.z * up > 0.9 && (p.origin.z - z).abs() < 1e-6))
+            .unwrap()
+    };
+    let (top, shelf, bottom, side) = (face(52.0, 1.0), face(30.0, 1.0), face(0.0, -1.0), face_facing(&s, glam::DVec3::NEG_X));
+    let rod = s.doc.bodies.iter().find(|b| b.id != body).unwrap();
+    let (rod_id, rod_shape) = (rod.id, rod.shape.clone());
+    let wall = (0..3).find(|&f| s.kernel.face_plane(&rod_shape, f).unwrap().is_none()).unwrap();
+    let to = |body: shapecraft_doc::ItemId, face: u32| json!({"body": body.0, "face": face});
+    let cases = [
+        ("nothing left", json!({"body": body.0, "faces": [top], "distance": 0, "opposite": to(body, bottom)})),
+        ("below nothing", json!({"body": body.0, "faces": [top], "distance": -5, "opposite": to(body, bottom)})),
+        ("two faces", json!({"body": body.0, "faces": [top, shelf], "distance": 60, "opposite": to(body, bottom)})),
+        ("no opposite", json!({"body": body.0, "faces": [top], "distance": 60})),
+        ("itself", json!({"body": body.0, "faces": [top], "distance": 60, "opposite": to(body, top)})),
+        ("a side", json!({"body": body.0, "faces": [top], "distance": 60, "opposite": to(body, side)})),
+        ("in front", json!({"body": body.0, "faces": [shelf], "distance": 60, "opposite": to(body, top)})),
+        ("another body", json!({"body": body.0, "faces": [top], "distance": 60, "opposite": to(rod_id, 0)})),
+        ("no such face", json!({"body": body.0, "faces": [top], "distance": 60, "opposite": to(body, 999)})),
+        ("round", json!({"body": rod_id.0, "faces": [wall], "distance": 60, "opposite": to(rod_id, (wall + 1) % 3)})),
+    ];
+    let steps = s.doc.history.len();
+    for (why, mut p) in cases {
+        p["distance_type"] = json!("total");
+        let e = s.execute("offset_face", &p);
+        assert!(e.is_err(), "{why}");
+        assert!((height(&s) - 52.0).abs() < 1e-5, "{why}");
+        assert_eq!(s.doc.history.len(), steps, "{why}");
+    }
+    // A parallel face that looks the same way is fine as long as it lies behind.
+    let p = json!({"body": body.0, "faces": [top], "distance": 32, "distance_type": "total", "opposite": to(body, shelf)});
+    s.execute("offset_face", &p).unwrap();
+    assert!((height(&s) - 62.0).abs() < 1e-5, "{}", height(&s));
+}
+
+#[test]
+fn setting_the_type_to_offset_drops_the_opposite_face() {
+    let (mut s, body, top, bottom) = boxed(52.0);
+    let opposite = json!({"body": body.0, "face": bottom});
+    s.execute("offset_face", &json!({"body": body.0, "faces": [top], "distance": 62, "distance_type": "total", "opposite": opposite}))
+        .unwrap();
+    s.execute("edit_step", &json!({"step": 2, "params": {"distance_type": "offset", "distance": 10}})).unwrap();
+    assert!(s.doc.history[2].entries[0].params.get("opposite").is_none());
+    assert!((height(&s) - 62.0).abs() < 1e-5);
+}
+
+#[test]
+fn a_total_survives_saving_and_opening() {
+    let (mut s, body, top, bottom) = boxed(52.0);
+    let opposite = json!({"body": body.0, "face": bottom});
+    s.execute("offset_face", &json!({"body": body.0, "faces": [top], "distance": 62, "distance_type": "total", "opposite": opposite}))
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("shapecraft-offset-total-{}", std::process::id()));
+    s.execute("save", &json!({"path": dir.to_string_lossy()})).unwrap();
+    let doc = shapecraft_doc::project::load(s.kernel.as_ref(), &dir).unwrap();
+    let mut t = Session::with_document(s.kernel.clone(), doc, None);
+    t.execute("edit_step", &json!({"step": 1, "params": {"distance": 40}})).unwrap();
+    assert!((height(&t) - 62.0).abs() < 1e-5, "{}", height(&t));
+    let _ = std::fs::remove_dir_all(&dir);
 }

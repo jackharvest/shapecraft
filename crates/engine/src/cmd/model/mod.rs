@@ -13,8 +13,8 @@ use crate::{EngineError, Params, Result, Session};
 use boolean::{boolean_spec, split_body};
 use extrude::extrude;
 pub use extrude::{extrude_auto_body, to_object_level};
-pub use faces::closest_on_triangle;
 use faces::{chamfer, fillet, move_edge, move_faces, offset_face, project_edge, replace_face, shell};
+pub use faces::{closest_on_triangle, face_gap};
 use fill::fill;
 pub use fill::{Side as FillSide, fill_sides};
 pub use sweep::revolve_auto;
@@ -238,7 +238,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Tools/Offset Face",
             shortcut: None,
             help: "Move the selected faces along their normals; neighbours stretch to follow",
-            params: r#"{"distance": mm, "distance_type": "offset"|"radius"? ("radius": round faces get that radius), "body": id?, "faces": [n]?}  (default: the selected faces; negative moves inwards)"#,
+            params: r#"{"distance": mm, "distance_type": "offset"|"total"|"radius"? ("total": the distance is from "opposite" to where the one flat face ends up; "radius": round faces get that radius), "opposite": {"body": id, "face": n}? (for "total": a flat face behind and parallel to it), "body": id?, "faces": [n]?}  (default: the selected faces; negative moves inwards)"#,
             modifies: true,
             enabled: has_bodies,
             run: |s, p| exact_only(s, p, "Offset Face", offset_face),

@@ -64,7 +64,7 @@ impl Workspace {
                 // Unless the step itself went.
                 if self.edited_before().is_some()
                     && let Some((i, _)) = self.tool.opened_step()
-                    && self.session.all_steps().get(i).is_none_or(|h| h.kind != "rotate")
+                    && self.session.all_steps().get(i).is_none_or(|h| !matches!(h.kind.as_str(), "rotate" | "offset_plane"))
                 {
                     self.tool = Tool::Idle;
                 }
@@ -590,9 +590,21 @@ impl Workspace {
             t.picking_center = false;
             return;
         }
+        // The same for Offset Face's Opposite Face.
+        if let Tool::OffsetFace(t) = &mut self.tool
+            && t.picking_opposite
+        {
+            t.picking_opposite = false;
+            return;
+        }
         // The same for the field of an opened Rotate Around Axis step being edited: the step stays open.
         if self.numeric.is_none() && matches!(&self.tool, Tool::RotateAxis(t) if t.editing.is_some()) {
             super::step_card::rotate_edit_end(self);
+            return;
+        }
+        // And for what an opened Offset Plane step's plane is measured from.
+        if self.numeric.is_none() && matches!(&self.tool, Tool::OffsetPlane(t) if t.editing) {
+            super::step_card::plane_edit(self, false);
             return;
         }
         // A History step opened on the canvas: Escape is its Cancel (the button says so).

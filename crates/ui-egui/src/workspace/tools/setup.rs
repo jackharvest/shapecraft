@@ -1079,7 +1079,10 @@ impl OffsetFaceTool {
             Some((r, foot)) => (anchor - foot).try_normalize().map_or(anchor, |u| foot + u * r),
             None => anchor,
         };
-        let thickness = if flat { opposite_face_distance(&b.mesh, anchor, dir, first) } else { None };
+        // Only a face the command takes as a total's opposite face.
+        let behind = if flat { face_behind(&b.mesh, anchor, dir, first) } else { None };
+        let behind = behind.and_then(|f| Some((f, shapecraft_engine::cmd::face_gap(s.kernel.as_ref(), b, first, f).ok()?)));
+        let (opposite, thickness) = behind.unzip();
         let fillet = match faces.as_slice() {
             [f] if more.is_empty() => shapecraft_engine::history::fillet_step_for(s, body, *f).and_then(|(step, radius, convex)| {
                 Some(FilletFace { step, label: s.doc.history.get(step)?.label.clone(), radius, convex })
@@ -1089,7 +1092,24 @@ impl OffsetFaceTool {
         // Several faces just offset: a plain "0 mm" pill, no Total / Radius choice. Nor is there a Total where no
         // parallel face lies opposite (a panel's end whose other end is mitred, #162).
         let kinds = (thickness.is_some() || radius.is_some()) && faces.len() == 1 && more.is_empty();
-        Some(Self { body, faces, more, distance: 0.0, anchor, dir, dragging: None, thickness, radius, fillet, kinds, whole: false })
+        Some(Self {
+            body,
+            faces,
+            more,
+            distance: 0.0,
+            anchor,
+            dir,
+            dragging: None,
+            thickness,
+            opposite,
+            total: true,
+            radius,
+            fillet,
+            kinds,
+            whole: false,
+            step: None,
+            picking_opposite: false,
+        })
     }
 
     /// +1 when pulling out of the part grows the radius (a shaft), -1 when it shrinks it (a hole).
@@ -1136,6 +1156,16 @@ impl OffsetFaceTool {
         };
     }
 
+    /// Under Total, the opposite face and how far it is from where the face was.
+    pub fn total_from(&self) -> Option<(u32, f64)> {
+        self.opposite.zip(self.thickness).filter(|_| self.kinds && self.total && self.radius.is_none())
+    }
+
+    /// The distance an Offset Face step keeps for an offset of `distance`: the total under Total, else the offset.
+    pub fn measured(&self, distance: f64) -> f64 {
+        distance + self.total_from().map_or(0.0, |(_, thickness)| thickness)
+    }
+
     pub fn request(&self, distance: f64) -> (&'static str, serde_json::Value) {
         match &self.fillet {
             Some(f) if f.radius_after(distance) <= 1e-6 => ("delete_step", json!({ "step": f.step })),
@@ -1144,6 +1174,11 @@ impl OffsetFaceTool {
                 let mut v = json!({ "body": self.body.0, "faces": self.faces, "distance": distance });
                 if !self.more.is_empty() {
                     v["more"] = more_json(&self.more);
+                }
+                if let Some((opposite, _)) = self.total_from() {
+                    v["distance_type"] = json!("total");
+                    v["distance"] = json!(self.measured(distance));
+                    v["opposite"] = json!({ "body": self.body.0, "face": opposite });
                 }
                 ("offset_face", v)
             }
@@ -1959,10 +1994,14 @@ mod tests {
             dir,
             dragging: None,
             thickness: None,
+            opposite: None,
+            total: true,
             radius: Some((5.0, DVec3::ZERO)),
             fillet: None,
             kinds: true,
             whole: false,
+            step: None,
+            picking_opposite: false,
         }
     }
 

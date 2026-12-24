@@ -84,6 +84,8 @@ pub(crate) struct StepLook {
     pub was: Vec<[glam::DVec3; 3]>,
     /// The edges of the solid a step made, drawn over everything like its faces.
     pub outline: Vec<[glam::DVec3; 2]>,
+    /// The plane an Offset Plane step made, as it made it.
+    pub plane: Option<shapecraft_doc::ConstructionPlane>,
 }
 
 pub(in crate::workspace) fn triangles(m: &shapecraft_kernel::Mesh) -> impl Iterator<Item = (usize, [glam::DVec3; 3])> + '_ {
@@ -181,9 +183,24 @@ fn pattern_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook>
     Some(look)
 }
 
+/// The plane the Offset Plane step at `step` made, as it was right after it. `None` when the models around the step
+/// aren't kept, or it made none.
+pub(super) fn plane_made(s: &shapecraft_engine::Session, step: usize) -> Option<shapecraft_doc::ConstructionPlane> {
+    let steps = &s.doc.history;
+    if steps.get(step)?.kind != "offset_plane" {
+        return None;
+    }
+    let before = if step == 0 { None } else { Some(s.model_before(step)?) };
+    let after = if step + 1 == steps.len() { s.doc.clone() } else { s.model_before(step + 1)? };
+    after.planes.into_iter().find(|p| before.as_ref().is_none_or(|b| b.plane(p.id).is_none()))
+}
+
 /// What a step took away, and the faces of its result that lie on that (the ones it made). `None` when it took
 /// nothing away, so the step's whole result is shown.
 pub(crate) fn step_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> {
+    if let Some(plane) = plane_made(s, step) {
+        return Some(StepLook { plane: Some(plane), ..Default::default() });
+    }
     if let Some(look) = pattern_look(s, step).or_else(|| rotate_look(s, step)).or_else(|| mirror_look(s, step)) {
         return Some(look);
     }
@@ -323,6 +340,24 @@ pub(crate) fn on_step(ws: &mut Workspace, step: usize, at: glam::DVec3) -> bool 
         tris.iter().flatten().fold((glam::DVec3::splat(f64::MAX), glam::DVec3::splat(f64::MIN)), |(l, h), p| (l.min(*p), h.max(*p)));
     let tol = (hi - lo).length() * 1e-3 + 1e-5;
     tris.iter().any(|t| to_triangle(at, t) < tol)
+}
+
+/// Whether a tool holds a result not yet applied (Cancel / Done showing).
+fn holds_result(ws: &Workspace) -> bool {
+    ws.is_live() && !matches!(ws.tool, super::tools::Tool::Idle)
+}
+
+/// Whether the filter and the steps are dimmed: while a tool holds a result, and from the moment a modeling tool is
+/// started, before any pull; not for a tool merely predicted for the selection.
+pub(super) fn rows_busy(ws: &Workspace) -> bool {
+    // (A step opened on the canvas from History leaves it as it is, its row lit, until what an Offset Plane
+    // step is measured from is edited.)
+    let step_open = ws.tool.opened_step().is_some() && !matches!(&ws.tool, super::tools::Tool::OffsetPlane(t) if t.editing);
+    let started = !matches!(ws.tool, super::tools::Tool::Idle | super::tools::Tool::PickPlane { .. })
+        && !step_open
+        && !ws.tool.is_sketch_tool()
+        && !ws.predicted;
+    holds_result(ws) || started
 }
 
 impl HistoryUi {
@@ -773,17 +808,8 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
     // while a tool such as Trim or Mirror runs, not while drawing.
     let sketching = ws.session.active_sketch;
     let empty_sketch = sketching.filter(|&k| ws.session.doc.sketch(k).is_some_and(|sk| sk.entities.is_empty()));
-    // A tool holding a result not yet applied (Cancel / Done showing) dims the filter and its steps,
-    // and so does a modeling tool the moment it's started, before any pull; a
-    // tool merely predicted for the selection doesn't.
-    let held = ws.is_live() && !matches!(ws.tool, super::tools::Tool::Idle);
-    // (A step opened on the canvas from History leaves it as it is, its row lit, as observed.)
-    let step_open = ws.tool.opened_step().is_some();
-    let started = !matches!(ws.tool, super::tools::Tool::Idle | super::tools::Tool::PickPlane { .. })
-        && !step_open
-        && !ws.tool.is_sketch_tool()
-        && !ws.predicted;
-    let busy = held || started;
+    let held = holds_result(ws);
+    let busy = rows_busy(ws);
     let live = held && past > 0;
     let steps: Vec<(usize, HistoryStep)> = ws
         .session
@@ -1054,7 +1080,8 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
         // The sketch being edited, or the Mirror step a field of is.
         let lit = (sketching.is_some() && step.kind == "sketch" && step.sketch == sketching)
             || (ws.history.open == Some(i) && ws.edits_mirror_step());
-        let dim = future || step.suppressed || busy || ws.history.step_drag == Some(i);
+        // (The open row is blue: dim text couldn't be read on it.)
+        let dim = future || step.suppressed || (busy && !open) || ws.history.step_drag == Some(i);
         let text_color = if dim { Tokens::text_faint() } else { Tokens::text_strong() };
         let err_h = if open && step.error.is_some() { ERROR_H + 8.0 } else { 0.0 };
         let feature = history::feature(&step.kind);

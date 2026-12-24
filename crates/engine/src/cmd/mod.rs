@@ -12,11 +12,12 @@ mod print;
 mod sketch;
 mod visual;
 
+pub(crate) use construct::NO_START;
 pub use sketch::{body_edge_entities, face_offset, offset_body_edges, offset_entities};
 pub(crate) use sketch::{edge_entity, follow_projected, keep_sizes};
 
 pub use model::{
-    FillSide, ThreadFace, ThreadSpec, align_target, body_box, closest_on_triangle, extrude_auto_body, fill_sides, revolve_auto,
+    FillSide, ThreadFace, ThreadSpec, align_target, body_box, closest_on_triangle, extrude_auto_body, face_gap, fill_sides, revolve_auto,
     set_body_shape, thread_face, to_object_level,
 };
 

@@ -765,6 +765,12 @@ pub struct OffsetPlaneTool {
     /// How big the new plane is drawn, when started from an origin square; else the engine sizes it.
     pub size: Option<f64>,
     pub dragging: Option<(egui::Pos2, f64)>,
+    /// The History step it has open, and the undo depth when it opened.
+    pub step: Option<(usize, usize)>,
+    /// The plane that step made, as it made it.
+    pub made: Option<shapecraft_doc::ConstructionPlane>,
+    /// What that step's plane is measured from is being picked again.
+    pub editing: bool,
 }
 
 /// The origin planes' squares, as the commands name them.
@@ -788,7 +794,7 @@ impl OffsetPlaneTool {
                 }
                 _ => return None,
             };
-            Some(Self { from, anchor, dir, distance: 0.0, size: None, dragging: None })
+            Some(Self { from, anchor, dir, distance: 0.0, size: None, dragging: None, step: None, made: None, editing: false })
         })
     }
 
@@ -800,7 +806,29 @@ impl OffsetPlaneTool {
     /// Started from an origin square (0 XY, 1 XZ, 2 YZ), its new plane drawn `size` mm big.
     pub fn from_square(square: usize, size: f64) -> Option<Self> {
         let (name, plane) = SQUARES.get(square)?;
-        Some(Self { from: json!(name), anchor: plane.origin, dir: plane.normal(), distance: 0.0, size: Some(size), dragging: None })
+        Some(Self {
+            from: json!(name),
+            anchor: plane.origin,
+            dir: plane.normal(),
+            distance: 0.0,
+            size: Some(size),
+            dragging: None,
+            step: None,
+            made: None,
+            editing: false,
+        })
+    }
+
+    /// Whether there is something to measure from: an opened step's can be let go.
+    pub fn has_start(&self) -> bool {
+        !self.from.as_object().is_some_and(serde_json::Map::is_empty)
+    }
+
+    /// The opened step's plane where the arrow stands now.
+    pub fn plane_now(&self) -> Option<shapecraft_doc::ConstructionPlane> {
+        let mut p = self.made.clone()?;
+        p.plane.origin = self.anchor + self.dir * self.distance;
+        Some(p)
     }
 
     pub fn request(&self, distance: f64) -> (&'static str, serde_json::Value) {
@@ -924,6 +952,10 @@ pub struct OffsetFaceTool {
     pub dragging: Option<(egui::Pos2, f64)>,
     /// How far the part reaches behind the face to an opposite parallel face (the "Total" distance type).
     pub thickness: Option<f64>,
+    /// That opposite face, of `body`.
+    pub opposite: Option<u32>,
+    /// Whether the distance shown is the total from the opposite face, where there is one, not the offset.
+    pub total: bool,
     /// A face turned about an axis (cylinder, cone): the radius at the anchor and the axis point level with it.
     /// Its distance type is Radius (dashed line to the axis) or Diameter (dashed line across to the far wall).
     pub radius: Option<(f64, DVec3)>,
@@ -935,6 +967,10 @@ pub struct OffsetFaceTool {
     pub kinds: bool,
     /// Started on a whole body (its faces all picked): Done shows from the start.
     pub whole: bool,
+    /// An Offset Face step opened from History: its place there and the undo depth when it was opened.
+    pub step: Option<(usize, usize)>,
+    /// The next click on the model takes the opposite face (the card's Opposite Face ▸ Edit...).
+    pub picking_opposite: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -2251,6 +2287,8 @@ impl Tool {
             Tool::Extrude(t) => t.step,
             Tool::Fillet(t) => t.step,
             Tool::Shell(t) => t.step,
+            Tool::OffsetFace(t) => t.step,
+            Tool::OffsetPlane(t) => t.step,
             Tool::CircularPattern(t) => t.step,
             Tool::Pattern(t) => t.step,
             Tool::RotateAxis(t) => t.step,
@@ -2266,6 +2304,8 @@ impl Tool {
             Tool::Extrude(t) => t.step_params(),
             Tool::Fillet(t) => fillet_request(t, t.radius).1,
             Tool::Shell(t) => t.request(t.thickness).1,
+            Tool::OffsetFace(t) => json!({ "distance": t.measured(t.distance) }),
+            Tool::OffsetPlane(t) => json!({ "distance": t.distance }),
             Tool::CircularPattern(t) => t.request(t.angle)?.1,
             Tool::Pattern(t) => t.request(t.active_dir().distance).1,
             Tool::RotateAxis(t) => t.request(t.angle)?.1,
@@ -2343,7 +2383,8 @@ impl Tool {
             Tool::BodyEdgeOffset(_) => true,
             Tool::Midplane | Tool::MidplanePick => false,
             Tool::Boolean(_) => false,
-            Tool::OffsetFace(_) | Tool::Scale(_) | Tool::OffsetEdge(_) | Tool::OffsetPlane(_) => true,
+            Tool::OffsetPlane(t) => t.has_start(),
+            Tool::OffsetFace(_) | Tool::Scale(_) | Tool::OffsetEdge(_) => true,
             Tool::Thread(_) => true,
             // A typed radius, once there's a corner to round (#125).
             Tool::SketchFillet { corners, .. } => !corners.is_empty(),
@@ -2623,11 +2664,11 @@ pub fn fillet_request(t: &FilletTool, size: f64) -> (&'static str, serde_json::V
     (if t.chamfer { "chamfer" } else { "fillet" }, serde_json::Value::Object(p))
 }
 
-/// Casts a ray from a point on `face` into the part (against `out`) and returns how far it is to the first face it
-/// meets, if that face is parallel to the start (an opposite wall). Uses the display mesh.
-fn opposite_face_distance(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, face: u32) -> Option<f64> {
+/// Casts a ray from a point on `face` into the part (against `out`) and returns the first face it
+/// meets. Uses the display mesh.
+fn face_behind(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, face: u32) -> Option<u32> {
     let d = -out;
-    let mut best: Option<(f64, DVec3)> = None;
+    let mut best: Option<(f64, u32)> = None;
     for (t, f) in m.triangle_faces.iter().enumerate() {
         if *f == face {
             continue;
@@ -2650,11 +2691,10 @@ fn opposite_face_distance(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, 
             continue;
         }
         if best.is_none_or(|(bd, _)| dist < bd) {
-            best = Some((dist, e1.cross(e2).normalize_or_zero()));
+            best = Some((dist, *f));
         }
     }
-    let (dist, n) = best?;
-    (n.dot(out).abs() > 0.999).then_some(dist)
+    best.map(|(_, f)| f)
 }
 
 /// The point halfway along a polyline (by length).

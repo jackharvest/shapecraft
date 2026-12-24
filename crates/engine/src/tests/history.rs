@@ -1556,6 +1556,39 @@ fn a_fillet_after_an_emptied_extrude_comes_back_with_its_profile() {
 }
 
 #[test]
+fn an_offset_plane_step_can_lose_its_start_and_get_one_back() {
+    let mut s = session();
+    s.execute("offset_plane", &json!({"from": "xy", "distance": 5})).unwrap();
+    let first = s.doc.planes[0].id.0;
+    s.execute("offset_plane", &json!({"from": {"plane": first}, "distance": 5})).unwrap();
+    // What happens to be selected never stands in for the start.
+    s.selection = vec![Pick::Plane { plane: s.doc.planes[1].id }];
+    s.execute("edit_step", &json!({"step": 0, "params": {"from": {}}})).unwrap();
+    assert!(s.doc.planes.is_empty());
+    assert!(s.all_steps().iter().all(|h| h.error.is_some()));
+    let why = s.all_steps()[0].error.clone().unwrap();
+    assert!(why.contains("Pick a face or a plane to measure from"), "{why}");
+    s.execute("edit_step", &json!({"step": 0, "params": {"from": "yz"}})).unwrap();
+    assert!(s.all_steps().iter().all(|h| h.error.is_none()));
+    assert_eq!((s.doc.planes.len(), s.doc.planes[0].id.0), (2, first));
+}
+
+#[test]
+fn an_offset_plane_without_a_start_is_refused_elsewhere() {
+    let mut s = session();
+    assert!(s.execute("offset_plane", &json!({"from": {}, "distance": 5})).is_err());
+    assert!(s.all_steps().is_empty());
+    s.execute("offset_plane", &json!({"from": "xy", "distance": 5})).unwrap();
+    s.execute("edit_step", &json!({"step": 0, "params": {"from": {}}})).unwrap();
+    assert!(s.execute("edit_step", &json!({"step": 0, "params": {"distance": 9}})).is_err());
+    assert_eq!(s.all_steps()[0].entries[0].params["distance"], json!(5));
+    // A start that doesn't work is still refused.
+    s.execute("edit_step", &json!({"step": 0, "params": {"from": "xy"}})).unwrap();
+    assert!(s.execute("edit_step", &json!({"step": 0, "params": {"from": {"plane": 99}}})).is_err());
+    assert!(s.all_steps()[0].error.is_none());
+}
+
+#[test]
 fn other_failing_step_edits_are_still_refused() {
     let (mut s, step) = cube_beside_a_square();
     assert!(s.execute("edit_step", &json!({"step": step, "params": {"regions": [99]}})).is_err());

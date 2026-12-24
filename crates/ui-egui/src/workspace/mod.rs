@@ -24,6 +24,7 @@ mod importing;
 mod keys;
 mod measure;
 mod numpad;
+mod offset_face;
 mod panels;
 mod popover;
 pub(crate) mod prefs;
@@ -392,8 +393,6 @@ pub struct Workspace {
     pub wants_capture: bool,
     /// Insert ▸ Image was asked for (the app shows the open dialog).
     pub wants_image: bool,
-    /// Offset Face shows the part's whole thickness ("Total", the reference's default) rather than the offset.
-    pub(crate) offset_total: bool,
     /// A round face's Distance Type (Offset / Radius / Diameter); Diameter until another is picked.
     pub(crate) offset_round: tools::OffsetKind,
     /// Linear Pattern's Distance Type: Total (true) or Spacing; kept between uses.
@@ -945,7 +944,7 @@ impl Workspace {
         if !t.kinds {
             return tools::OffsetKind::Offset;
         }
-        match (t.radius.is_some(), self.offset_total) {
+        match (t.radius.is_some(), t.total_from().is_some()) {
             (true, _) => self.offset_round,
             (false, true) => tools::OffsetKind::Total,
             (false, false) => tools::OffsetKind::Offset,
@@ -1083,7 +1082,6 @@ impl Workspace {
             construction_mode: false,
             wants_capture: false,
             wants_image: false,
-            offset_total: true,
             offset_round: tools::OffsetKind::Diameter,
             pattern_total: false,
             last_hit: None,
