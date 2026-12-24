@@ -6023,6 +6023,26 @@ mod open_step_click_tests {
     }
 
     #[test]
+    fn the_open_rows_name_stays_readable_while_the_plane_is_edited() {
+        let (mut ws, _) = plane_over_a(|_| ());
+        ws.show_history = true;
+        plane_edit(&mut ws, true);
+        let ctx = egui::Context::default();
+        let screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0)));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| ws.ui(ui, None));
+        out.textures_delta.clear();
+        // In History, at the right: the step's card has the same name.
+        let ink = |name: &str| {
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.pos.x > 1100.0 && t.galley.text() == name => Some(t.galley.job.sections[0].format.color),
+                _ => None,
+            })
+        };
+        assert_eq!(ink("Plane - Offset 02"), Some(crate::theme::Tokens::text_strong()));
+        assert_eq!(ink("Plane - Offset 01"), Some(crate::theme::Tokens::text_faint()));
+    }
+
+    #[test]
     fn the_first_steps_plane_can_be_edited() {
         let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "First plane");
         s.execute("offset_plane", &json!({"from": "xy", "distance": 5})).unwrap();
