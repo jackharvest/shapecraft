@@ -2404,3 +2404,452 @@ fn a_placed_distance_lets_go_with_its_side() {
     turn_step_1(&mut s, false);
     assert_same(&s, &was);
 }
+
+/// The board longer and wider: its front edge has other ends, and on the board's top it lies further to the front.
+fn reshape(s: &mut Session) {
+    edit_first_step(s, json!({"length": 500, "width": 300}));
+}
+
+/// The board with a sketch open on the plane y = 0, which cuts it in half: (u, v) is world (x, z).
+fn sketch_across(s: &mut Session) {
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20})).unwrap();
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+}
+
+/// Types an angle between line `entity` and an edge of the first body.
+fn side_angle(s: &mut Session, entity: u32, edge: u32, value: f64) -> crate::Result<crate::Outcome> {
+    let side = Element::BodyEdge { body: s.doc.bodies[0].id, edge, shape: EdgeShape::Line([0, 0, 1, 1]), far: false };
+    s.execute("constrain", &json!({"kind": "angle", "elements": [Element::Segment { entity, index: 0 }, side], "value": value}))
+}
+
+/// The open sketch's angles.
+fn kept_angles(s: &Session) -> Vec<Constraint> {
+    s.active_sketch().unwrap().constraints.iter().filter(|c| matches!(c, Constraint::Angle { .. })).cloned().collect()
+}
+
+/// The values of the open sketch's angles.
+fn angles(s: &Session) -> Vec<f64> {
+    kept_angles(s).iter().filter_map(|c| if let Constraint::Angle { value, .. } = c { Some(*value) } else { None }).collect()
+}
+
+/// The direction of line `k` from its first end to its second, in degrees and in the sketch.
+fn heading(s: &Session, k: usize) -> f64 {
+    (end_uv(s, k, 1) - end_uv(s, k, 0)).to_angle().to_degrees()
+}
+
+fn assert_heading(s: &Session, k: usize, degrees: f64) {
+    assert!((heading(s, k) - degrees).abs() < 1e-5, "line {k} runs at {}, not {degrees}", heading(s, k));
+}
+
+fn middle_uv(s: &Session, k: usize) -> DVec2 {
+    end_uv(s, k, 0).midpoint(end_uv(s, k, 1))
+}
+
+fn pick_edge_and(s: &mut Session, edge: u32, entity: u32) {
+    let (body, sketch) = (s.doc.bodies[0].id, s.active_sketch.unwrap());
+    let picks = [shapecraft_doc::Pick::Edge { body, edge }, shapecraft_doc::Pick::SketchEntity { sketch, entity }];
+    s.execute("select", &json!({ "picks": picks })).unwrap();
+}
+
+/// A line at 20 degrees to the board's front edge, on its top or across it, and that edge.
+fn line_and_side(across: bool) -> (Session, u32) {
+    let mut s = session();
+    // (Away from the edge: across the board it's above the line.)
+    let (from, angle) = if across {
+        sketch_across(&mut s);
+        (DVec2::new(-100.0, 15.0), -20f64)
+    } else {
+        board(&mut s);
+        (uv(&s, -100.0, -60.0), 20f64)
+    };
+    let to = from + DVec2::from_angle(angle.to_radians()) * 30.0;
+    s.execute("line", &json!({"a": from.to_array(), "b": to.to_array()})).unwrap();
+    let edge = front_edge(&s, 20.0);
+    (s, edge)
+}
+
+#[test]
+fn a_line_turns_about_its_middle_to_an_angle_with_a_side() {
+    let mut s = session();
+    board(&mut s);
+    // 20 degrees from the front side, and clear of it.
+    let from = DVec2::new(-100.0, -90.0);
+    let far = from + DVec2::from_angle(20f64.to_radians()) * 80.0;
+    draw(&mut s, from.to_array(), far.to_array());
+    let (body, sketch, edge) = (s.doc.bodies[0].id, s.active_sketch.unwrap(), front_edge(&s, 20.0));
+    let picks = [shapecraft_doc::Pick::SketchEntity { sketch, entity: 0 }, shapecraft_doc::Pick::Edge { body, edge }];
+    s.execute("select", &json!({ "picks": picks })).unwrap();
+    s.execute("constrain", &json!({"kind": "angle", "value": 30})).unwrap();
+    let (middle, half) = (from.midpoint(far), DVec2::from_angle(30f64.to_radians()) * 40.0);
+    assert_end(&s, 0, 0, middle.x - half.x, middle.y - half.y);
+    assert_end(&s, 0, 1, middle.x + half.x, middle.y + half.y);
+    assert_eq!(links(&s), 1);
+}
+
+#[test]
+fn a_line_from_a_corner_turns_about_it() {
+    let mut s = session();
+    board(&mut s);
+    let (a, b) = (uv(&s, -200.0, -100.0), uv(&s, -120.0, -60.0));
+    s.execute("line", &json!({"a": a.to_array(), "b": b.to_array()})).unwrap();
+    let edge = front_edge(&s, 20.0);
+    side_angle(&mut s, 0, edge, 40.0).unwrap();
+    let to = DVec2::from_angle(40f64.to_radians()) * 80f64.hypot(40.0);
+    assert_end(&s, 0, 0, -200.0, -100.0);
+    assert_end(&s, 0, 1, -200.0 + to.x, -100.0 + to.y);
+}
+
+#[test]
+fn a_line_linked_at_one_end_turns_about_that_end() {
+    // (Drawn from the corner, and to it.)
+    for held in [0, 1] {
+        let mut s = session();
+        board(&mut s);
+        let mut ends = [[-200.0, 100.0], [-120.0, 40.0]];
+        ends.rotate_left(held);
+        draw(&mut s, ends[0], ends[1]);
+        assert_eq!(links(&s), 1);
+        let edge = front_edge(&s, 20.0);
+        side_angle(&mut s, 0, edge, 50.0).unwrap();
+        let to = DVec2::from_angle(-50f64.to_radians()) * 100.0;
+        assert_end(&s, 0, held, -200.0, 100.0);
+        assert_end(&s, 0, 1 - held, -200.0 + to.x, 100.0 + to.y);
+        s.execute("constrain", &json!({"kind": "distance", "entities": [0], "value": 100})).unwrap();
+        let sk = s.active_sketch().unwrap();
+        assert_eq!(fully_defined(&sk.entities, &sk.constraints), [true]);
+        let was = sk.clone();
+        rebuild_unchanged(&mut s);
+        assert_same(&s, &was);
+        grow(&mut s);
+        assert_end(&s, 0, held, -250.0, 100.0);
+        assert_end(&s, 0, 1 - held, -250.0 + to.x, 100.0 + to.y);
+    }
+}
+
+#[test]
+fn an_angle_off_the_plane_is_held_on_the_edge() {
+    for across in [false, true] {
+        let (mut s, edge) = line_and_side(across);
+        let middle = middle_uv(&s, 0);
+        pick_edge_and(&mut s, edge, 0);
+        s.execute("constrain", &json!({"kind": "angle", "value": 30})).unwrap();
+        assert_eq!((s.active_sketch().unwrap().entities.len(), links(&s), angles(&s)), (1, 1, vec![30.0]));
+        assert!(
+            matches!(
+                kept_angles(&s)[..],
+                [Constraint::Angle { a: Element::BodyEdge { edge: e, far, .. }, b: Element::Segment { entity: 0, .. }, .. }]
+                    if e == edge && far == across
+            ),
+            "{:?}",
+            kept_angles(&s)
+        );
+        assert_heading(&s, 0, if across { -30.0 } else { 30.0 });
+        assert!(middle.distance(middle_uv(&s, 0)) < 1e-6);
+        delete(&mut s, |c| matches!(c, Constraint::Angle { .. }));
+        rebuild_unchanged(&mut s);
+        assert!(angles(&s).is_empty());
+    }
+}
+
+#[test]
+fn changing_the_line_takes_the_new_angle() {
+    for across in [false, true] {
+        let (mut s, edge) = line_and_side(across);
+        side_angle(&mut s, 0, edge, 30.0).unwrap();
+        let a = end_uv(&s, 0, 0);
+        let b = a + DVec2::from_angle(45f64.to_radians()) * 20.0;
+        let line = json!({"type": "line", "a": a.to_array(), "b": b.to_array()});
+        s.execute("set_entity", &json!({"sketch": s.active_sketch.unwrap().0, "entity": 0, "value": line})).unwrap();
+        let took = |s: &Session| {
+            assert!(matches!(angles(s)[..], [v] if (v - 45.0).abs() < 1e-6), "{across}: {:?}", angles(s));
+            assert_heading(s, 0, 45.0);
+        };
+        took(&s);
+        // Also once the side's shape is another.
+        reshape(&mut s);
+        took(&s);
+        assert_eq!(links(&s), 1);
+    }
+}
+
+/// The board turned by `angle` degrees, in the plane of a sketch on its top or across it, with a line there at `line`
+/// degrees, and the board's front top edge.
+fn turned_board(across: bool, angle: f64, line: f64) -> (Session, u32) {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20})).unwrap();
+    let axis = if across { [0, -1, 0] } else { [0, 0, 1] };
+    let turn = json!({"items": [s.doc.bodies[0].id.0], "origin": [0, 0, 0], "axis": axis, "angle": angle});
+    s.execute("rotate", &turn).unwrap();
+    if across {
+        s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    } else {
+        s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
+    }
+    let along = DVec2::from_angle(line.to_radians()) * 30.0;
+    s.execute("line", &json!({"a": [-20, 5], "b": (DVec2::new(-20.0, 5.0) + along).to_array()})).unwrap();
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let edge = edges_where(&s, 0, |p| {
+        let (x, y, z) = (f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+        let (front, up) = if across { (y, z * cos - x * sin) } else { (y * cos - x * sin, z) };
+        (front + 100.0).abs() < 1e-3 && (up - 20.0).abs() < 1e-3
+    })[0];
+    (s, edge)
+}
+
+fn turn_to(s: &mut Session, angle: f64) {
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("edit_step", &json!({"step": 1, "params": {"angle": angle}})).unwrap();
+}
+
+#[test]
+fn an_angle_with_a_side_follows_it() {
+    for across in [false, true] {
+        for value in [30.0, 150.0] {
+            let (mut s, edge) = turned_board(across, 10.0, 25.0);
+            side_angle(&mut s, 0, edge, value).unwrap();
+            let (from, middle) = (heading(&s, 0), middle_uv(&s, 0));
+            for angle in [20.0, 50.0, 5.0] {
+                turn_to(&mut s, angle);
+                no_errors(&s);
+                reopen(&mut s);
+                assert_eq!((links(&s), angles(&s)), (1, vec![value]), "{across} {angle}");
+                let to = (heading(&s, 0) - from - (angle - 10.0)).rem_euclid(360.0);
+                assert!(to.min(360.0 - to) < 1e-5, "{across} {value} {angle}: from {from} to {}", heading(&s, 0));
+                assert!(middle.distance(middle_uv(&s, 0)) < 1e-5, "{across} {value} {angle}");
+            }
+        }
+    }
+}
+
+#[test]
+fn typing_an_angle_with_a_side_again_replaces_it() {
+    for across in [false, true] {
+        let (mut s, edge) = line_and_side(across);
+        side_angle(&mut s, 0, edge, 30.0).unwrap();
+        pick_edge_and(&mut s, edge, 0);
+        s.execute("constrain", &json!({"kind": "angle", "value": 40})).unwrap();
+        assert_eq!((angles(&s), links(&s)), (vec![40.0], 1), "{across}");
+        for value in [150.0, 35.0, 120.0] {
+            let kept = kept_angles(&s)[0].elements();
+            s.execute("constrain", &json!({"kind": "angle", "elements": kept, "value": value})).unwrap();
+            assert_eq!((angles(&s), links(&s)), (vec![value], 1), "{across}");
+            // A rebuild leaves the line where it is.
+            let was = s.active_sketch().unwrap().clone();
+            rebuild_unchanged(&mut s);
+            assert_same(&s, &was);
+        }
+        reshape(&mut s);
+        assert_eq!((angles(&s), links(&s)), (vec![120.0], 1), "{across}");
+        let kept = kept_angles(&s)[0].elements();
+        s.execute("constrain", &json!({"kind": "angle", "elements": kept, "value": 60})).unwrap();
+        assert_eq!((angles(&s), links(&s)), (vec![60.0], 1), "{across}");
+    }
+}
+
+#[test]
+fn an_angle_with_a_side_replaces_a_right_angle() {
+    let (mut s, edge) = line_and_side(false);
+    pick_edge_and(&mut s, edge, 0);
+    s.execute("constrain", &json!({"kind": "perpendicular"})).unwrap();
+    side_angle(&mut s, 0, edge, 30.0).unwrap();
+    assert_eq!((angles(&s), links(&s)), (vec![30.0], 1));
+}
+
+#[test]
+fn an_angle_with_a_removed_side_lets_go() {
+    let lets_go = |mut s: Session, edge: u32| {
+        side_angle(&mut s, 0, edge, 35.0).unwrap();
+        let was = s.active_sketch().unwrap().clone();
+        turn_step_1(&mut s, true);
+        assert_eq!((links(&s), angles(&s)), (0, vec![]));
+        assert_same_curves(&s, &was);
+        turn_step_1(&mut s, false);
+        assert_same(&s, &was);
+    };
+    let mut s = suppressed(round_right_edge);
+    draw(&mut s, [100.0, -40.0], [130.0, 40.0]);
+    let edge = right_edge(&s)[0];
+    lets_go(s, edge);
+
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20})).unwrap();
+    let edge = front_edge(&s, 20.0);
+    s.execute("fillet", &json!({"body": s.doc.bodies[0].id.0, "edges": [edge], "radius": 5})).unwrap();
+    s.execute("suppress_step", &json!({"step": 1, "suppressed": true})).unwrap();
+    s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
+    s.execute("line", &json!({"a": [-50, 5], "b": [-10, 11]})).unwrap();
+    let edge = front_edge(&s, 20.0);
+    lets_go(s, edge);
+}
+
+#[test]
+fn a_removed_angle_with_a_side_stays_removed() {
+    for (across, by_index) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut s, edge) = line_and_side(across);
+        side_angle(&mut s, 0, edge, 30.0).unwrap();
+        grow(&mut s);
+        let cs = &s.active_sketch().unwrap().constraints;
+        let index = cs.iter().position(|c| matches!(c, Constraint::Angle { .. })).unwrap();
+        let elements = cs[index].elements();
+        let params = if by_index { json!({"index": index}) } else { json!({"kind": "angle", "elements": elements}) };
+        s.execute("delete_constraint", &params).unwrap();
+        assert!(angles(&s).is_empty());
+        reshape(&mut s);
+        assert!(angles(&s).is_empty(), "{across} {by_index}");
+        edit_first_step(&mut s, json!({"length": 440}));
+        assert!(angles(&s).is_empty(), "{across} {by_index}");
+    }
+}
+
+#[test]
+fn a_moved_angle_with_a_side_keeps_its_place() {
+    for across in [false, true] {
+        let (mut s, edge) = line_and_side(across);
+        side_angle(&mut s, 0, edge, 30.0).unwrap();
+        let kept = kept_angles(&s)[0].elements();
+        s.execute("place_dimension", &json!({"kind": "angle", "elements": kept, "out": 12.0, "along": 0.3})).unwrap();
+        side_angle(&mut s, 0, edge, 40.0).unwrap();
+        reshape(&mut s);
+        let Some(Constraint::Angle { value: 40.0, spot: Some(spot), .. }) = kept_angles(&s).pop() else { panic!("{:?}", kept_angles(&s)) };
+        assert_eq!((spot.out, spot.along), (12.0, 0.3), "{across}");
+    }
+}
+
+#[test]
+fn an_angle_with_a_side_survives_undo_and_saving() {
+    for across in [false, true] {
+        let (mut s, edge) = line_and_side(across);
+        let drawn = s.active_sketch().unwrap().clone();
+        side_angle(&mut s, 0, edge, 30.0).unwrap();
+        let typed = s.active_sketch().unwrap().clone();
+        s.execute("undo", &json!({})).unwrap();
+        assert_same(&s, &drawn);
+        s.execute("redo", &json!({})).unwrap();
+        assert_same(&s, &typed);
+        let mut s = saved_and_loaded(&mut s, if across { "angle-across" } else { "angle-on" });
+        reopen(&mut s);
+        assert_same(&s, &typed);
+        reshape(&mut s);
+        assert_eq!((links(&s), angles(&s)), (1, vec![30.0]));
+    }
+}
+
+#[test]
+fn an_angle_that_cannot_be_added_changes_nothing() {
+    let refused = |s: &mut Session, edge: u32| {
+        let was = s.active_sketch().unwrap().clone();
+        let err = side_angle(s, 0, edge, 70.0).unwrap_err().to_string();
+        assert!(err.contains("conflicts"), "{err}");
+        assert_same(s, &was);
+    };
+    let mut s = session();
+    board(&mut s);
+    draw(&mut s, [-200.0, 100.0], [200.0, -100.0]);
+    assert_eq!(links(&s), 2);
+    let edge = front_edge(&s, 20.0);
+    refused(&mut s, edge);
+    // Both ends locked, and the whole line.
+    let ends = [0, 1].map(|index| Element::Point { entity: 0, index });
+    for across in [false, true] {
+        for lock in [json!({"kind": "lock", "entities": [], "elements": ends}), json!({"kind": "lock", "entities": [0]})] {
+            let (mut s, edge) = line_and_side(across);
+            s.execute("constrain", &lock).unwrap();
+            refused(&mut s, edge);
+        }
+    }
+}
+
+#[test]
+fn a_round_or_end_on_edge_takes_no_angle() {
+    let mut s = session();
+    circle_beside_hole(&mut s);
+    s.execute("line", &json!({"a": [-20, 5], "b": [-50, 12]})).unwrap();
+    let rim = hole_rim(&s);
+    let err = side_angle(&mut s, 1, rim, 30.0).unwrap_err().to_string();
+    assert!(err.contains("pick a straight body edge"), "{err}");
+    let (mut s, _) = line_and_side(true);
+    // (Across the board, the top's left edge is only a point.)
+    let edge = edges_where(&s, 0, |p| (p[0] + 200.0).abs() < 1e-3 && (p[2] - 20.0).abs() < 1e-3)[0];
+    let err = side_angle(&mut s, 0, edge, 30.0).unwrap_err().to_string();
+    assert!(err.contains("pick a straight body edge"), "{err}");
+}
+
+/// As a distance to a side does.
+#[test]
+fn an_angle_that_no_longer_fits_lets_go_until_it_does() {
+    // A level line at 10 degrees to the top of a board turned by 10, which is then turned by 20.
+    let (mut s, edge) = turned_board(true, 10.0, 0.0);
+    s.execute("constrain", &json!({"kind": "horizontal_vertical", "entities": [0]})).unwrap();
+    side_angle(&mut s, 0, edge, 10.0).unwrap();
+    turn_to(&mut s, 20.0);
+    no_errors(&s);
+    reopen(&mut s);
+    assert!(angles(&s).is_empty());
+    assert_heading(&s, 0, 0.0);
+    turn_to(&mut s, 10.0);
+    no_errors(&s);
+    reopen(&mut s);
+    assert_eq!(angles(&s), [10.0]);
+}
+
+#[test]
+fn a_joined_line_comes_along() {
+    let (mut s, edge) = line_and_side(false);
+    let (from, to) = (end_uv(&s, 0, 1), end_uv(&s, 0, 1) + DVec2::new(5.0, 30.0));
+    s.execute("line", &json!({"a": from.to_array(), "b": to.to_array()})).unwrap();
+    side_angle(&mut s, 0, edge, 30.0).unwrap();
+    assert_eq!(angles(&s), [30.0]);
+    assert_heading(&s, 0, 30.0);
+    assert!(end_uv(&s, 0, 1).distance(end_uv(&s, 1, 0)) < 1e-9);
+}
+
+/// Later steps can number the edges afresh: the angle runs to the edge as it is at the sketch's own step.
+#[test]
+fn an_angle_typed_in_a_reopened_sketch_follows_its_edge() {
+    let (mut s, was) = line_and_side(false);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    let upright = edges_where(&s, 0, |p| (p[0] - 200.0).abs() < 1e-3 && (p[1] - 100.0).abs() < 1e-3);
+    s.execute("fillet", &json!({"body": s.doc.bodies[0].id.0, "edges": upright, "radius": 5})).unwrap();
+    reopen(&mut s);
+    let edge = front_edge(&s, 20.0);
+    assert_ne!(edge, was, "the fillet numbers it afresh");
+    side_angle(&mut s, 0, edge, 30.0).unwrap();
+    assert!(matches!(kept_angles(&s)[..], [Constraint::Angle { a: Element::BodyEdge { edge, .. }, .. }] if edge == was));
+    reshape(&mut s);
+    assert_eq!((links(&s), angles(&s)), (1, vec![30.0]));
+    assert_heading(&s, 0, 30.0);
+}
+
+#[test]
+fn an_angle_takes_one_line_and_one_edge() {
+    use shapecraft_doc::Pick;
+    let (mut s, edge) = line_and_side(false);
+    s.execute("circle", &json!({"center": [0, 0], "radius": 5})).unwrap();
+    let (body, sketch, other) = (s.doc.bodies[0].id, s.active_sketch.unwrap(), right_edge(&s)[0]);
+    let [line, circle] = [0, 1].map(|entity| Pick::SketchEntity { sketch, entity });
+    let [front, right] = [edge, other].map(|edge| Pick::Edge { body, edge });
+    let was = s.active_sketch().unwrap().clone();
+    for picks in [vec![line, front, right], vec![circle, front], vec![front, right], vec![line, circle, front]] {
+        s.execute("select", &json!({ "picks": picks })).unwrap();
+        let err = s.execute("constrain", &json!({"kind": "angle", "value": 30})).unwrap_err().to_string();
+        assert!(err.contains("pick one line and one body edge"), "{picks:?}: {err}");
+        assert_same(&s, &was);
+    }
+}
+
+#[test]
+fn an_angle_with_a_side_is_left_out_of_a_shapr_file() {
+    let (mut s, edge) = line_and_side(false);
+    side_angle(&mut s, 0, edge, 30.0).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    let dir = std::env::temp_dir().join(format!("shapecraft-angle-shapr-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("angle.shapr");
+    s.execute("export_shapr", &json!({"path": path})).unwrap();
+    let mut back = session();
+    back.execute("import_file", &json!({"path": path})).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    let sketch = &back.doc.sketches[0];
+    assert_eq!(sketch.entities.len(), 1);
+    assert!(!sketch.constraints.iter().any(|c| matches!(c, Constraint::Angle { .. })));
+}

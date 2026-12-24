@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use shapecraft_doc::constraints::{error, holds_at, placed, points, residuals, solve, with_point};
+use shapecraft_doc::constraints::{error, holds_at, placed, points, residuals, segment_of, solve, with_point};
 use shapecraft_doc::sketch_ops::lies_on;
 use shapecraft_doc::{Body, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
 
@@ -185,6 +185,20 @@ pub(crate) fn picked_edge(s: &Session, sketch: ItemId, body: ItemId, edge: u32) 
 /// Records which body edge a new dimension depends on.
 pub(crate) fn record_dimension(s: &mut Session, p: &Params, a: Element, b: Element) {
     log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, b]))]));
+}
+
+/// The side and the line of a recorded angle, as they were once it was typed.
+pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, line: Element) -> Option<[(DVec2, DVec2); 2]> {
+    let holds: Vec<Element> = parsed(p.raw("holds").filter(|_| s.replaying))?;
+    let side = holds.into_iter().find(|e| e.on_body())?;
+    let to: Vec<(u32, SketchEntity)> = parsed(p.raw("to")).unwrap_or_default();
+    let entities = &s.doc.sketch(sketch)?.entities;
+    // (A line that didn't move isn't in there.)
+    let line = match to.into_iter().find(|(k, _)| *k == line.entity()) {
+        Some((_, SketchEntity::Line { a, b })) => (a, b),
+        _ => segment_of(entities, line)?,
+    };
+    Some([segment_of(entities, side)?, line])
 }
 
 /// The elements that a command on a kept dimension names, `None` when a replay finds one of them gone. The History keeps
@@ -777,8 +791,9 @@ fn edited_again(
     match sizes {
         Some(sizes) => {
             for c in &mut constraints {
-                if let Some(size) = sizes.iter().find(|z| alike(z, c)) {
-                    c.clone_from(size);
+                // (A body's edge keeps the shape it has now.)
+                if let Some(size) = sizes.iter().find(|z| alike(z, c) || same_link(z, c)) {
+                    *c = size.with_elements(&c.elements()).unwrap_or_else(|| size.clone());
                 }
             }
         }
@@ -891,12 +906,17 @@ fn alike(a: &Constraint, b: &Constraint) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b) && a.elements().iter().zip(&b.elements()).all(same)
 }
 
-/// The same constraint as `was` on the same body edges, whatever shape they have now.
-fn same_link(c: &Constraint, was: &Constraint) -> bool {
-    let same = |(x, y): (&Element, &Element)| match (x, y) {
+/// Whether two elements are the same, a body's edge whatever shape it has now.
+pub(crate) fn same_element(x: Element, y: Element) -> bool {
+    match (x, y) {
         (Element::BodyEdge { body, edge, .. }, Element::BodyEdge { body: b, edge: e, .. }) => (body, edge) == (b, e),
         _ => x == y,
-    };
+    }
+}
+
+/// The same constraint as `was` on the same body edges, whatever shape they have now.
+fn same_link(c: &Constraint, was: &Constraint) -> bool {
+    let same = |(x, y): (&Element, &Element)| same_element(*x, *y);
     let (ours, theirs) = (c.elements(), was.elements());
     std::mem::discriminant(c) == std::mem::discriminant(was) && ours.len() == theirs.len() && ours.iter().zip(&theirs).all(same)
 }
