@@ -207,33 +207,52 @@ pub(super) fn is_part_of_ring(s: &Session, body: &Body, edge: u32) -> Result<boo
     Ok(false)
 }
 
-/// Moves the closed edge `edge` (x' = linear·x + offset) of a body with fillets beside the faces that change: a fillet
-/// that runs along the edge comes off, the sharp corner under it makes the whole move, and the fillet goes back at its
-/// radius. So do the fillets at the far side of those faces when the move would break them. The new shape and the
-/// edges to check around, the picked one first; `None` when there is no such fillet.
-pub(super) fn move_under_round(
-    s: &Session,
-    body: &Body,
-    edge: u32,
-    linear: glam::DMat3,
-    offset: DVec3,
-) -> Result<Option<(Shape, Vec<u32>)>> {
+/// A moved shape, each picked edge's number afterwards (in order), and every edge to check around.
+pub(super) type Moved = (Shape, Vec<u32>, Vec<u32>);
+
+/// Moves the closed edges `edges` together (x' = linear·x + offset) on a body with fillets beside the faces that
+/// change: a fillet that runs along one of them comes off, the sharp corner under it makes the whole move, and the
+/// fillet goes back at its radius. So do the fillets at the far side of those faces when the move would break them.
+/// `None` when there is no such fillet.
+pub(super) fn move_under_rounds(s: &Session, body: &Body, edges: &[u32], linear: glam::DMat3, offset: DVec3) -> Result<Option<Moved>> {
     let (k, shape) = (&s.kernel, &body.shape);
     let around = edge_faces(s, shape)?;
-    let own = around.get(edge as usize).map_or(&[][..], Vec::as_slice);
-    let mut rounds = Vec::new();
-    if let Some(f) = round_of(s, shape, edge, own)? {
-        match ring_of(s, shape, f, &around)? {
-            Some(ring) => rounds.push(ring),
-            None => return Ok(None),
+    let mut rounds: Vec<Ring> = Vec::new();
+    // Each picked edge's fillet (its place in `rounds`), and the faces that change.
+    let mut own = Vec::with_capacity(edges.len());
+    let mut changing: Vec<u32> = Vec::new();
+    let mut changes = |faces: &[u32]| {
+        for f in faces {
+            if !changing.contains(f) {
+                changing.push(*f);
+            }
         }
+    };
+    for &edge in edges {
+        let faces = around.get(edge as usize).map_or(&[][..], Vec::as_slice);
+        let Some(f) = round_of(s, shape, edge, faces)? else {
+            own.push(None);
+            changes(faces);
+            continue;
+        };
+        let at = match rounds.iter().position(|r| r.face == f) {
+            Some(at) => at,
+            None => match ring_of(s, shape, f, &around)? {
+                Some(ring) => {
+                    changes(&ring.beside);
+                    rounds.push(ring);
+                    rounds.len() - 1
+                }
+                None => return Ok(None),
+            },
+        };
+        own.push(Some(at));
     }
     let along = rounds.len();
-    let changing: Vec<u32> = rounds.first().map_or(own.to_vec(), |r| r.beside.to_vec());
     for f in &changing {
         for e in k.face_edges(shape, *f)? {
             for g in around.get(e as usize).into_iter().flatten() {
-                if e != edge
+                if !edges.contains(&e)
                     && !changing.contains(g)
                     && !rounds.iter().any(|r: &Ring| r.face == *g)
                     && let Some(ring) = ring_of(s, shape, *g, &around)?
@@ -247,16 +266,16 @@ pub(super) fn move_under_round(
         return Ok(None);
     }
     // First with the far fillets left alone (a boss grows on its foot's fillet), then with all of them off.
-    let first = under(s, shape, edge, &rounds[..along], linear, offset);
+    let first = under(s, shape, edges, &own, &rounds[..along], linear, offset);
     if rounds.len() == along {
         return first.map(Some);
     }
-    if let Ok((done, sides)) = first
-        && keeps(s, &done, &rounds)?
+    if let Ok(done) = first
+        && keeps(s, &done.0, &rounds)?
     {
-        return Ok(Some((done, sides)));
+        return Ok(Some(done));
     }
-    under(s, shape, edge, &rounds, linear, offset).map(Some)
+    under(s, shape, edges, &own, &rounds, linear, offset).map(Some)
 }
 
 /// Whether `shape` still has fillets of all these radii.
@@ -271,13 +290,24 @@ fn keeps(s: &Session, shape: &Shape, rounds: &[Ring]) -> Result<bool> {
         .all(|r| radii.iter().filter(|x| same(**x, r.radius)).count() >= rounds.iter().filter(|o| same(o.radius, r.radius)).count()))
 }
 
-/// [`move_under_round`] with these fillets taken off and put back, the one along the edge first if there is one.
-fn under(s: &Session, shape: &Shape, edge: u32, rounds: &[Ring], linear: glam::DMat3, offset: DVec3) -> Result<(Shape, Vec<u32>)> {
+/// [`move_under_rounds`] with these fillets taken off and put back, the ones along the edges (`own`: each edge's place
+/// in `rounds`) first.
+fn under(
+    s: &Session,
+    shape: &Shape,
+    edges: &[u32],
+    own: &[Option<usize>],
+    rounds: &[Ring],
+    linear: glam::DMat3,
+    offset: DVec3,
+) -> Result<Moved> {
     let k = &s.kernel;
     let no_fit = || EngineError::NotAvailable("the fillet beside this edge doesn't fit after that move".into());
-    let around = edge_faces(s, shape)?;
-    let picked = length_and_center(s, shape, edge)?;
-    let along = rounds.first().filter(|r| around.get(edge as usize).is_some_and(|fs| fs.contains(&r.face)));
+    let mut picked = Vec::with_capacity(edges.len());
+    for &edge in edges {
+        picked.push(length_and_center(s, shape, edge)?);
+    }
+    let along = |r: usize| own.contains(&Some(r));
 
     // The sharp corner under each fillet.
     let faces: Vec<u32> = rounds.iter().map(|r| r.face).collect();
@@ -300,46 +330,72 @@ fn under(s: &Session, shape: &Shape, edge: u32, rounds: &[Ring], linear: glam::D
     }
 
     let to = |(length, center): (f64, DVec3)| (length, linear * center + offset);
-    let start = if along.is_some() { corners[0] } else { picked };
-    let corner = edge_like(s, &sharp, start.0, start.1)?.ok_or_else(no_fit)?;
-    let mut done = k.move_rim(&sharp, corner, linear, offset)?;
-    if along.is_some() {
-        corners[0] = to(corners[0]);
-    }
-    // The fillet along the edge goes back last, so its face is the one that's new.
-    let mut before = done.clone();
-    for (r, at) in rounds.iter().zip(&corners).rev() {
-        let corner = edge_like(s, &done, at.0, at.1)?.ok_or_else(no_fit)?;
-        before = done;
-        done = k.fillet_edges(&before, &[corner], r.radius).map_err(|_| no_fit())?;
-    }
-    let Some(along) = along else {
-        let (length, center) = to(picked);
-        let now = edge_like(s, &done, length, center)?.ok_or_else(no_fit)?;
-        return Ok((done, vec![now]));
-    };
-
-    let images = k.match_faces(&before, &done)?;
-    let mut sides = Vec::new();
-    for (e, fs) in (0u32..).zip(edge_faces(s, &done)?) {
-        if fs.len() == 2 && fs.iter().any(|f| images.get(*f as usize) == Some(&None)) {
-            sides.push((e, length_and_center(s, &done, e)?));
+    // What moves for each picked edge: the corner under its fillet, or the edge itself. Both sides of a fillet are one.
+    let mut moving = Vec::with_capacity(edges.len());
+    for (at, r) in picked.iter().zip(own) {
+        let start = r.and_then(|r| corners.get(r)).unwrap_or(at);
+        let corner = edge_like(s, &sharp, start.0, start.1)?.ok_or_else(no_fit)?;
+        if !moving.contains(&corner) {
+            moving.push(corner);
         }
     }
-    // The picked edge is the side that, with the other one on the other side, moved least from where the move takes it.
-    let old = along.sides.map(to);
-    let mine = usize::from(apart(along.sides[1], picked) < apart(along.sides[0], picked));
-    if let [a, b] = sides[..]
-        && apart(b.1, old[mine]) + apart(a.1, old[1 - mine]) < apart(a.1, old[mine]) + apart(b.1, old[1 - mine])
-    {
-        sides.swap(0, 1);
-    } else if sides.len() != 2 {
-        sides.sort_by(|a, b| apart(a.1, old[mine]).total_cmp(&apart(b.1, old[mine])));
+    let mut done = match moving[..] {
+        [corner] => k.move_rim(&sharp, corner, linear, offset)?,
+        _ => k.move_rims(&sharp, &moving, linear, offset)?,
+    };
+    for (r, corner) in corners.iter_mut().enumerate() {
+        if along(r) {
+            *corner = to(*corner);
+        }
     }
-    if sides.is_empty() {
-        return Err(no_fit());
+    // The fillets along the edges go back last, so that their faces are the ones that are new: each one's sides, as
+    // they were numbered just then.
+    let mut sides: Vec<Vec<(u32, (f64, DVec3))>> = vec![Vec::new(); rounds.len()];
+    for (i, (r, at)) in rounds.iter().zip(&corners).enumerate().rev() {
+        let corner = edge_like(s, &done, at.0, at.1)?.ok_or_else(no_fit)?;
+        let before = done;
+        done = k.fillet_edges(&before, &[corner], r.radius).map_err(|_| no_fit())?;
+        if along(i) {
+            let images = k.match_faces(&before, &done)?;
+            for (e, fs) in (0u32..).zip(edge_faces(s, &done)?) {
+                if fs.len() == 2 && fs.iter().any(|f| images.get(*f as usize) == Some(&None)) {
+                    sides[i].push((e, length_and_center(s, &done, e)?));
+                }
+            }
+        }
     }
-    Ok((done, sides.into_iter().map(|(e, _)| e).collect()))
+    // A fillet put back after this one has numbered the edges anew.
+    for list in sides.iter_mut().skip(1) {
+        let mut found = Vec::with_capacity(list.len());
+        for (_, at) in list.iter() {
+            found.extend(edge_like(s, &done, at.0, at.1)?.map(|e| (e, *at)));
+        }
+        *list = found;
+    }
+
+    let (mut now, mut check) = (Vec::with_capacity(edges.len()), Vec::new());
+    for (at, r) in picked.iter().zip(own) {
+        let Some((ring, sides)) = r.and_then(|r| rounds.get(r).zip(sides.get(r))) else {
+            let (length, center) = to(*at);
+            now.push(edge_like(s, &done, length, center)?.ok_or_else(no_fit)?);
+            check.extend(now.last());
+            continue;
+        };
+        // The picked edge is the side that, with the other one on the other side, moved least from where the move takes it.
+        let mut sides = sides.clone();
+        let old = ring.sides.map(to);
+        let mine = usize::from(apart(ring.sides[1], *at) < apart(ring.sides[0], *at));
+        if let [a, b] = sides[..]
+            && apart(b.1, old[mine]) + apart(a.1, old[1 - mine]) < apart(a.1, old[mine]) + apart(b.1, old[1 - mine])
+        {
+            sides.swap(0, 1);
+        } else if sides.len() != 2 {
+            sides.sort_by(|a, b| apart(a.1, old[mine]).total_cmp(&apart(b.1, old[mine])));
+        }
+        now.push(sides.first().ok_or_else(no_fit)?.0);
+        check.extend(sides.into_iter().map(|(e, _)| e));
+    }
+    Ok((done, now, check))
 }
 
 /// The round a picked edge runs along: of its faces that read as rounds, the narrowest. A wall between two rounds meets

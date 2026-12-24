@@ -763,34 +763,43 @@ const CROSSES: &str = "the edge can't move that far: the body would cross itself
 fn move_one_edge(s: &mut Session, body: ItemId, edge: u32, linear: glam::DMat3, offset: DVec3) -> Result<Option<u32>> {
     let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
     let round = is_closed(&b.mesh, edge);
-    let under = if round { super::unround::move_under_round(s, b, edge, linear, offset)? } else { None };
-    let (moved, now) = match under {
-        Some(done) => done,
+    let under = if round { super::unround::move_under_rounds(s, b, &[edge], linear, offset)? } else { None };
+    let (moved, now, check) = match under {
+        Some((moved, now, check)) => (moved, now.first().copied(), check),
         None => {
             let (length, center) = length_and_center(s, &b.shape, edge)?;
             let moved = s.kernel.move_rim(&b.shape, edge, linear, offset)?;
             let now = edge_like(s, &moved, length, linear * center + offset)?;
-            (moved, now.into_iter().collect())
+            (moved, now, now.into_iter().collect())
         }
     };
     set_body_shape(s, body, moved)?;
-    if round && s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &now)) {
+    if round && s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &check)) {
         return Err(EngineError::NotAvailable(CROSSES.into()));
     }
-    Ok(now.first().copied())
+    Ok(now)
 }
 
-/// Moves or turns several closed edges of a body together (x' = linear·x + offset). Gives each edge's number
-/// afterwards, in the order given, `None` for one that can't be found. The selection is left alone.
+/// Moves or turns several closed edges of a body together (x' = linear·x + offset), the fillets beside them kept.
+/// Gives each edge's number afterwards, in the order given, `None` for one that can't be found. The selection is left
+/// alone.
 pub(super) fn move_edges(s: &mut Session, body: ItemId, edges: &[u32], linear: glam::DMat3, offset: DVec3) -> Result<Vec<Option<u32>>> {
     let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
-    let was: Vec<(f64, DVec3)> = edges.iter().map(|e| length_and_center(s, &b.shape, *e)).collect::<Result<_>>()?;
-    let moved = s.kernel.move_rims(&b.shape, edges, linear, offset)?;
-    let now: Vec<Option<u32>> =
-        was.iter().map(|(length, center)| edge_like(s, &moved, *length, linear * *center + offset)).collect::<Result<_>>()?;
+    let round = edges.iter().any(|e| is_closed(&b.mesh, *e));
+    let under = if round { super::unround::move_under_rounds(s, b, edges, linear, offset)? } else { None };
+    let (moved, now, check) = match under {
+        Some((moved, now, check)) => (moved, now.into_iter().map(Some).collect(), check),
+        None => {
+            let was: Vec<(f64, DVec3)> = edges.iter().map(|e| length_and_center(s, &b.shape, *e)).collect::<Result<_>>()?;
+            let moved = s.kernel.move_rims(&b.shape, edges, linear, offset)?;
+            let now: Vec<Option<u32>> =
+                was.iter().map(|(length, center)| edge_like(s, &moved, *length, linear * *center + offset)).collect::<Result<_>>()?;
+            let found = now.iter().flatten().copied().collect();
+            (moved, now, found)
+        }
+    };
     set_body_shape(s, body, moved)?;
-    let found: Vec<u32> = now.iter().flatten().copied().collect();
-    if s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &found)) {
+    if s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &check)) {
         return Err(EngineError::NotAvailable(CROSSES.into()));
     }
     Ok(now)

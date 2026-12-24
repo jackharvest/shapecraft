@@ -1908,6 +1908,81 @@ fn a_filleted_tube_edge_moves_again_from_anywhere() {
     }
 }
 
+/// The filleted tube with these edges moved one after the other.
+fn filleted_tube_moved_in_turn(rims: &[(f64, f64)], by: [i32; 3]) -> Session {
+    let mut s = filleted_tube();
+    for (z, radius) in rims {
+        pick_rim(&mut s, *z, *radius);
+        s.execute("move_edge", &json!({"by": by})).unwrap_or_else(|e| panic!("{z} {radius}: {e}"));
+    }
+    s
+}
+
+#[test]
+fn filleted_tube_edges_move_together_and_keep_the_fillet() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let rims = [(50.0, 40.0), (0.0, 40.0)];
+    let mut s = filleted_tube();
+    pick_rims(&mut s, &rims);
+    s.execute("move_edge", &json!({"by": [0, 0, 2]})).unwrap();
+    assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-4), "{:?}", blends(&s));
+    let picked = picked_rims(&s);
+    let [(top, r), (bottom, q)] = picked[..] else { panic!("two edges stay picked: {picked:?}") };
+    assert!(top.distance(glam::DVec3::Z * 52.0) < 1e-3 && bottom.distance(glam::DVec3::Z * 2.0) < 1e-3, "{picked:?}");
+    assert!((r - 40.0).abs() < 1e-3 && (q - 40.0).abs() < 1e-3, "{picked:?}");
+    let mut want = filleted_tube_moved_in_turn(&rims, [0, 0, 2]);
+    assert!(near(volume(&mut s), volume(&mut want)), "{} {}", volume(&mut s), volume(&mut want));
+}
+
+#[test]
+fn a_fillets_edge_and_another_move_together() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let rims = [(45.0, 50.0), (0.0, 50.0)];
+    let mut s = filleted_tube();
+    pick_rims(&mut s, &rims);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-4), "{:?}", blends(&s));
+    let picked = picked_rims(&s);
+    let [(side, r), (bottom, q)] = picked[..] else { panic!("two edges stay picked: {picked:?}") };
+    assert!(side.distance(glam::DVec3::Z * 43.901) < 1e-3 && bottom.distance(glam::DVec3::Z * -2.0) < 1e-3, "{picked:?}");
+    assert!((r - 50.0).abs() < 1e-3 && (q - 50.0).abs() < 1e-3, "{picked:?}");
+    let mut want = filleted_tube_moved_in_turn(&rims, [0, 0, -2]);
+    assert!(near(volume(&mut s), volume(&mut want)), "{} {}", volume(&mut s), volume(&mut want));
+}
+
+#[test]
+fn both_sides_of_one_fillet_move_as_its_corner() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rims(&mut s, &[(50.0, 45.0), (45.0, 50.0)]);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    let mut want = filleted_tube_moved_in_turn(&[(45.0, 50.0)], [0, 0, -2]);
+    assert!((volume(&mut s) / volume(&mut want) - 1.0).abs() < 1e-6, "{} {}", volume(&mut s), volume(&mut want));
+    let picked = picked_rims(&s);
+    let [(upper, r), (lower, q)] = picked[..] else { panic!("two edges stay picked: {picked:?}") };
+    assert!(upper.distance(glam::DVec3::Z * 48.804) < 1e-3 && (r * 2.0 - 91.96).abs() < 1e-2, "{picked:?}");
+    assert!(lower.distance(glam::DVec3::Z * 43.901) < 1e-3 && (q - 50.0).abs() < 1e-3, "{picked:?}");
+}
+
+#[test]
+fn a_fillet_that_doesnt_fit_after_several_edges_move_is_refused() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rims(&mut s, &[(50.0, 40.0), (0.0, 40.0)]);
+    let picked = s.selection.clone();
+    s.execute("move_edge", &json!({"by": [0, 0, -49.9]})).unwrap_err();
+    assert!(near(volume(&mut s), 139723.84), "{}", volume(&mut s));
+    assert_eq!(s.selection, picked);
+}
+
 #[test]
 fn an_edited_edge_move_keeps_each_later_one_on_its_edge() {
     // The inner edge, then the outer one: the inner edge now ends above it.
