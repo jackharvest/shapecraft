@@ -939,6 +939,8 @@ pub struct OffsetFaceTool {
     pub kinds: bool,
     /// Started on a whole body (its faces all picked): Done shows from the start.
     pub whole: bool,
+    /// An Offset Face step opened from History: its place there and the undo depth when it was opened.
+    pub step: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -2255,6 +2257,7 @@ impl Tool {
             Tool::Extrude(t) => t.step,
             Tool::Fillet(t) => t.step,
             Tool::Shell(t) => t.step,
+            Tool::OffsetFace(t) => t.step,
             Tool::CircularPattern(t) => t.step,
             Tool::Pattern(t) => t.step,
             Tool::RotateAxis(t) => t.step,
@@ -2270,6 +2273,7 @@ impl Tool {
             Tool::Extrude(t) => t.step_params(),
             Tool::Fillet(t) => fillet_request(t, t.radius).1,
             Tool::Shell(t) => t.request(t.thickness).1,
+            Tool::OffsetFace(t) => json!({ "distance": t.measured(t.distance) }),
             Tool::CircularPattern(t) => t.request(t.angle)?.1,
             Tool::Pattern(t) => t.request(t.active_dir().distance).1,
             Tool::RotateAxis(t) => t.request(t.angle)?.1,

@@ -1107,6 +1107,7 @@ impl OffsetFaceTool {
             fillet,
             kinds,
             whole: false,
+            step: None,
         })
     }
 
@@ -1154,6 +1155,16 @@ impl OffsetFaceTool {
         };
     }
 
+    /// Under Total, the opposite face and how far it is from where the face was.
+    pub fn total_from(&self) -> Option<(u32, f64)> {
+        self.opposite.zip(self.thickness).filter(|_| self.kinds && self.total && self.radius.is_none())
+    }
+
+    /// The distance an Offset Face step keeps for an offset of `distance`: the total under Total, else the offset.
+    pub fn measured(&self, distance: f64) -> f64 {
+        distance + self.total_from().map_or(0.0, |(_, thickness)| thickness)
+    }
+
     pub fn request(&self, distance: f64) -> (&'static str, serde_json::Value) {
         match &self.fillet {
             Some(f) if f.radius_after(distance) <= 1e-6 => ("delete_step", json!({ "step": f.step })),
@@ -1163,9 +1174,9 @@ impl OffsetFaceTool {
                 if !self.more.is_empty() {
                     v["more"] = more_json(&self.more);
                 }
-                if let (true, true, Some(opposite), Some(thickness)) = (self.kinds, self.total, self.opposite, self.thickness) {
+                if let Some((opposite, _)) = self.total_from() {
                     v["distance_type"] = json!("total");
-                    v["distance"] = json!(thickness + distance);
+                    v["distance"] = json!(self.measured(distance));
                     v["opposite"] = json!({ "body": self.body.0, "face": opposite });
                 }
                 ("offset_face", v)
@@ -1988,6 +1999,7 @@ mod tests {
             fillet: None,
             kinds: true,
             whole: false,
+            step: None,
         }
     }
 

@@ -2,8 +2,13 @@
 
 use egui::{Pos2, Vec2};
 
+use serde_json::{Value, json};
+use shapecraft_doc::{HistoryStep, Pick};
+use shapecraft_engine::history;
+
 use super::Workspace;
-use super::tools::Tool;
+use super::step_picks;
+use super::tools::{OffsetFaceTool, Tool};
 
 /// How far the nearer pill's edge stays from the arrow when the pills sit past it, and the gap between the two.
 const PAST_ARROW: f32 = 28.0;
@@ -30,6 +35,20 @@ pub(super) fn pills(s0: Pos2, away: Vec2, end: Option<Pos2>, value_half: f32, ki
 pub(super) fn set_total(ws: &mut Workspace, total: bool) {
     let live = ws.is_live();
     let Tool::OffsetFace(t) = &mut ws.tool else { return };
+    if let Some((step, _)) = t.step {
+        if t.total == total || !t.kinds {
+            return;
+        }
+        let mut now = t.clone();
+        now.total = total;
+        let mut params = json!({ "distance": now.measured(now.distance), "distance_type": if total { "total" } else { "offset" } });
+        if let Some((opposite, _)) = now.total_from() {
+            params["opposite"] = json!({ "body": now.body.0, "face": opposite });
+        }
+        ws.numeric = None;
+        let _ = ws.run("edit_step", json!({ "step": step, "params": params }));
+        return;
+    }
     t.total = total;
     if let Some((_, from)) = t.dragging.take() {
         t.distance = from;
@@ -42,15 +61,66 @@ pub(super) fn set_total(ws: &mut Workspace, total: bool) {
     }
 }
 
+/// The faces an Offset Face step moves, on every body.
+fn step_faces(h: &HistoryStep) -> Vec<Pick> {
+    let slot = &step_picks::slots("offset_face")[0];
+    let more = h.entries.first().and_then(|e| e.params.get("more")).and_then(Value::as_array);
+    step_picks::picks(h, slot).into_iter().chain(more.into_iter().flatten().flat_map(step_picks::entry)).collect()
+}
+
+/// The number an Offset Face step has for its distance, whatever it measures.
+fn step_distance(ws: &Workspace, h: &HistoryStep) -> Option<f64> {
+    let field = history::feature("offset_face")?.fields.first()?;
+    Some(history::value(h, field, &ws.session.doc.variables))
+}
+
+/// How far the opened step moves the face its tool `t` stands on.
+pub(super) fn step_offset(ws: &Workspace, t: &OffsetFaceTool) -> Option<f64> {
+    let (step, _) = t.step?;
+    Some(step_distance(ws, ws.session.all_steps().get(step)?)? - t.measured(0.0))
+}
+
+/// The tool for an Offset Face step opened from History: its arrow on the face as the model was before the step, its
+/// distance, Distance Type and opposite face. None for a step given as a radius.
+pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> {
+    let doc = ws.session.model_before_rebuilt(i)?;
+    let all = ws.session.all_steps();
+    let h = all.get(i)?;
+    let params = &h.entries.first()?.params;
+    let total = match params.get("distance_type").and_then(Value::as_str) {
+        None | Some("offset") => false,
+        Some("total") => true,
+        Some(_) => return None,
+    };
+    let mut base = ws.session.fork();
+    base.doc = doc;
+    base.selection = step_faces(h);
+    let mut t = OffsetFaceTool::from_selection(&base, None)?;
+    // The step is an offset of its faces, also of a fillet's or a round one.
+    (t.fillet, t.radius) = (None, None);
+    t.total = total;
+    if total {
+        let opposite = params.get("opposite").and_then(|o| step_picks::entry(o).first().copied());
+        let Some(Pick::Face { face, .. }) = opposite else { return None };
+        let body = base.doc.body(t.body)?;
+        t.thickness = Some(shapecraft_engine::cmd::face_gap(base.kernel.as_ref(), body, *t.faces.last()?, face).ok()?);
+        t.opposite = Some(face);
+    }
+    t.kinds = t.thickness.is_some() && t.faces.len() == 1 && t.more.is_empty();
+    t.distance = step_distance(ws, h)? - t.measured(0.0);
+    // Cancel goes back to when the step was opened, also when the tool is put up again.
+    let opened = ws.history.open_depth.filter(|(step, _)| *step == i).map(|(_, depth)| depth);
+    t.step = Some((i, opened.unwrap_or_else(|| ws.session.undo_depth())));
+    Some(t)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::super::toolbar::{ToolKind, UiAction};
-    use super::super::tools::{OffsetFaceTool, OffsetKind};
+    use super::super::tools::OffsetKind;
     use super::*;
     use egui::{pos2, vec2};
-    use serde_json::json;
-    use shapecraft_doc::Pick;
     use std::sync::Arc;
 
     /// A 20 mm box and its face looking along `dir`.

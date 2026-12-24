@@ -11,7 +11,8 @@ use shapecraft_engine::history::{self, BREAKPOINT, FieldKind};
 use super::Workspace;
 use super::step_picks::{self, Slot};
 use super::tools::{
-    BodyMirrorTool, DRAFT_MAX, ExtrudeTool, FilletTool, LinearDir, MirrorField, MirrorPlane, Target, ThreadTool, Tool, TurnField,
+    BodyMirrorTool, DRAFT_MAX, ExtrudeTool, FilletTool, LinearDir, MirrorField, MirrorPlane, OffsetKind, Target, ThreadTool, Tool,
+    TurnField,
 };
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
@@ -39,6 +40,8 @@ pub struct CardUi {
     seen_tool: Option<&'static str>,
     /// The opened step (and model) the canvas tool was last set up for, so letting it go doesn't bring it back.
     step_tool_for: Option<(usize, u64)>,
+    /// The opened Offset Face step whose face has a parallel one opposite, so its card offers Total.
+    total_offered: Option<usize>,
     /// An opened circular pattern step: its parameters when its canvas tool was last built from them, and what the
     /// tool asked for then (only what the tool changes since goes into the step).
     circular_base: Option<(usize, Value, Value)>,
@@ -603,6 +606,53 @@ fn shell_rows(faces: usize, thickness: f64, expr: Option<String>, round: bool) -
         Row::Choice("Corner Type", "corners", if round { "Round" } else { "Sharp" }, SHELL_CORNERS),
     ]
 }
+const OFFSET_TYPES: &[(&str, &str, bool)] = &[("Offset", "offset", true), ("Total", "total", true)];
+
+/// Offset Face's card: the faces moved, Distance Type (one of `types`, when there's a choice), the distance it measures
+/// and under Total the opposite face.
+fn offset_rows(
+    faces: usize,
+    kind: OffsetKind,
+    types: &'static [(&'static str, &'static str, bool)],
+    value: f64,
+    expr: Option<String>,
+) -> Vec<Row> {
+    let mut rows = vec![Row::Picks("Face", "face", faces)];
+    if !types.is_empty() {
+        rows.push(Row::Choice("Distance Type", "distance_type", kind.label(), types));
+    }
+    let label = match kind {
+        OffsetKind::Offset => "Offset Distance",
+        OffsetKind::Total => "Total Distance",
+        OffsetKind::Radius | OffsetKind::Diameter => kind.label(),
+    };
+    rows.push(Row::Number(label, "distance", FieldKind::Length, value, expr));
+    if kind == OffsetKind::Total {
+        rows.push(Row::Picks("Opposite Face", "face", 1));
+    }
+    rows
+}
+
+/// The rows of an Offset Face step; None for one given as a radius.
+fn step_offset_rows(ws: &Workspace, i: usize, step: &shapecraft_doc::HistoryStep) -> Option<Vec<Row>> {
+    let kind = match step.entries.first()?.params.get("distance_type").and_then(Value::as_str) {
+        None | Some("offset") => OffsetKind::Offset,
+        Some("total") => OffsetKind::Total,
+        Some(_) => return None,
+    };
+    let field = history::feature("offset_face")?.fields.first()?;
+    let (value, expr) = match &ws.tool {
+        // Its arrow held on the canvas: the card shows the pull.
+        Tool::OffsetFace(t) if t.step.is_some_and(|(s, _)| s == i) && t.dragging.is_some() => (t.measured(t.distance), None),
+        _ => (history::value(step, field, &ws.session.doc.variables), history::expression(step, field).map(str::to_string)),
+    };
+    // While its picks are edited the step is a place further down.
+    let place = ws.pick_edit.as_ref().filter(|e| e.step == i).map_or(i, |e| e.orig);
+    let offered = kind == OffsetKind::Total || ws.card.total_offered == Some(place);
+    let faces = step_picks::picks(step, &step_picks::slots("offset_face")[0]).len();
+    Some(offset_rows(faces, kind, if offered { OFFSET_TYPES } else { &[] }, value, expr))
+}
+
 const SIZE_TYPES: &[&str] = &["radius", "chordal"];
 const CORNER_TYPES: &[&str] = &["rolling_ball", "setback"];
 const CONTINUITIES: &[(&str, &str, bool)] = &[("G1 - Tangent", "g1", true), ("G2 - Curvature", "g2", true)];
@@ -1235,6 +1285,11 @@ fn step_rows(ws: &Workspace, i: usize) -> Option<(String, Vec<Row>, String)> {
             p.result,
             targets,
         );
+        return Some((step.label.clone(), rows, String::new()));
+    }
+    if step.kind == "offset_face"
+        && let Some(rows) = step_offset_rows(ws, i, step)
+    {
         return Some((step.label.clone(), rows, String::new()));
     }
     if step.kind == "shell" {
@@ -3200,6 +3255,12 @@ fn apply(ws: &mut Workspace, source: Source, key: &'static str, value: Value) {
                 circular_refresh(ws, i);
             }
         }
+        // An Offset Face step's Distance Type, as the pill on its line; its tool is up unless its picks are edited.
+        Source::Step(i) if key == "distance_type" && ws.session.all_steps().get(i).is_some_and(|s| s.kind == "offset_face") => {
+            step_picks::end(ws, true);
+            step_tool(ws);
+            super::offset_face::set_total(ws, value.as_str() == Some("total"));
+        }
         // A chamfer step's Type: Two-Distance starts its second distance at the first; Equal Distance drops it.
         Source::Step(i) if key == "type" => {
             let all = ws.session.all_steps();
@@ -3486,6 +3547,18 @@ fn step_tool(ws: &mut Workspace) {
     {
         t.thickness = th;
     }
+    // An opened Offset Face is put up again from its step once the model or the step's distance isn't the one its arrow
+    // was made for: after the card's edit, an undo, a change of the step's faces or of a step before it.
+    if ws.working.is_none()
+        && let Tool::OffsetFace(t) = &ws.tool
+        && let Some((i, _)) = t.step
+        && t.dragging.is_none()
+        && (ws.card.step_tool_for != Some((i, ws.session.revision))
+            || super::offset_face::step_offset(ws, t).is_none_or(|d| (d - t.distance).abs() > 1e-9))
+    {
+        ws.tool = Tool::Idle;
+        ws.card.step_tool_for = None;
+    }
     // An opened Extrude whose first profile is another one now, or that has none, is put up again from the step.
     if ws.working.is_none()
         && let Tool::Extrude(ExtrudeTool { step: Some((i, _)), target: Target::Region { region, .. }, .. }) = ws.tool
@@ -3530,6 +3603,15 @@ fn step_tool(ws: &mut Workspace) {
     }
     if h.kind == "rotate" && history::by_axis_tool(&e.params) {
         rotate_step_tool(ws, i, &e.params);
+        return;
+    }
+    if h.kind == "offset_face" {
+        let made = super::offset_face::step_tool(ws, i);
+        ws.card.total_offered = made.as_ref().filter(|t| t.kinds).map(|_| i);
+        if let Some(t) = made {
+            ws.predicted = false;
+            ws.tool = Tool::OffsetFace(t);
+        }
         return;
     }
     if h.kind == "shell" {
@@ -5192,6 +5274,13 @@ mod cut_tests {
         ws.open_history_step(steps - 1);
         step_tool(&mut ws);
         assert!(matches!(&ws.tool, Tool::Shell(_)), "the shell opens: {:?}", ws.tool);
+        let s = opened_offset(true).0.session;
+        let step = s.all_steps().iter().position(|h| h.kind == "offset_face").unwrap();
+        let opened = shapecraft_engine::Session::with_document(s.kernel.clone(), s.doc.clone(), None);
+        let mut ws = Workspace::new(opened, crate::settings::Settings::default());
+        ws.open_history_step(step);
+        step_tool(&mut ws);
+        assert_eq!(offset_shown(&ws), 22.0);
     }
 
     /// A Fillet step opened from History comes up on the canvas too: its edges from the model before it, its radius;
@@ -9420,5 +9509,316 @@ mod cut_tests {
         step_picks::take_world_axis(&mut ws, 0);
         let ed = ws.pick_edit.as_ref().unwrap();
         assert_eq!((ed.line, ed.count()), (None, 0));
+    }
+
+    /// A 20 mm box whose top Offset Face pushed out 2 (or to a total of 22), an edge filleted after it, and the offset
+    /// step opened. The box's height is the variable `h`.
+    fn opened_offset(total: bool) -> (Workspace, usize) {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset step");
+        s.execute("set_variable", &json!({"name": "h", "value": "20"})).unwrap();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 20]})).unwrap();
+        s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": "h", "result": "new"})).unwrap();
+        let body = s.doc.bodies[0].id;
+        let (top, bottom) = (flat(&s, glam::DVec3::Z), flat(&s, glam::DVec3::NEG_Z));
+        let mut p = json!({"body": body.0, "faces": [top], "distance": 2});
+        if total {
+            p = json!({"body": body.0, "faces": [top], "distance": 22, "distance_type": "total", "opposite": {"body": body.0, "face": bottom}});
+        }
+        s.execute("offset_face", &p).unwrap();
+        let step = s.all_steps().len() - 1;
+        let m = &s.doc.bodies[0].mesh;
+        let edge = m.edges.iter().zip(&m.edge_ids).find(|(l, _)| l.iter().all(|p| p[0].abs() < 1e-4 && p[1].abs() < 1e-4)).unwrap().1;
+        s.execute("fillet", &json!({"body": body.0, "edges": [edge], "radius": 1})).unwrap();
+        s.selection.clear();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.open_history_step(step);
+        step_tool(&mut ws);
+        (ws, step)
+    }
+
+    /// The first body's flat face looking along `dir`.
+    fn flat(s: &shapecraft_engine::Session, dir: glam::DVec3) -> u32 {
+        let b = &s.doc.bodies[0].shape;
+        (0..s.kernel.face_count(b).unwrap())
+            .find(|&f| s.kernel.face_plane(b, f).unwrap().is_some_and(|p| p.normal.dot(dir) > 0.99))
+            .unwrap()
+    }
+
+    fn offset_tool(ws: &Workspace) -> super::super::tools::OffsetFaceTool {
+        let Tool::OffsetFace(t) = &ws.tool else { panic!("no offset tool: {:?}", ws.tool) };
+        t.clone()
+    }
+
+    /// What the arrow's value reads: the total or the offset.
+    fn offset_shown(ws: &Workspace) -> f64 {
+        let t = offset_tool(ws);
+        t.shown(ws.offset_kind(&t))
+    }
+
+    /// The offset arrow pulled to `d` and let go.
+    fn pull_offset(ws: &mut Workspace, d: f64) {
+        ws.tool = Tool::OffsetFace(super::super::tools::OffsetFaceTool { distance: d, dragging: None, ..offset_tool(ws) });
+        ws.commit_tool();
+        step_tool(ws);
+    }
+
+    fn labels(ws: &Workspace, step: usize) -> (String, Vec<&'static str>) {
+        let (title, rows, _) = step_rows(ws, step).unwrap();
+        let label = |r: &Row| match r {
+            Row::Picks(l, ..) | Row::Choice(l, ..) | Row::Number(l, ..) => *l,
+            _ => "other",
+        };
+        (title, rows.iter().map(label).collect())
+    }
+
+    #[test]
+    fn an_opened_offset_face_step_has_its_arrow() {
+        for (total, shown) in [(false, 2.0), (true, 22.0)] {
+            let (ws, step) = opened_offset(total);
+            let t = offset_tool(&ws);
+            assert_eq!((ws.offset_kind(&t) == super::super::tools::OffsetKind::Total, t.step.map(|(i, _)| i)), (total, Some(step)));
+            assert!((t.distance - 2.0).abs() < 1e-9 && (offset_shown(&ws) - shown).abs() < 1e-9);
+            assert!((t.anchor.z - 20.0).abs() < 1e-6, "on the face before the step: {}", t.anchor);
+        }
+    }
+
+    #[test]
+    fn a_pulled_offset_step_previews_and_changes_on_release() {
+        for total in [false, true] {
+            let (mut ws, step) = opened_offset(total);
+            let steps = ws.session.all_steps().len();
+            let reads = |d: f64| if total { 20.0 + d } else { d };
+            for d in [5.0, 0.0, 4.0] {
+                let t = offset_tool(&ws);
+                ws.tool =
+                    Tool::OffsetFace(super::super::tools::OffsetFaceTool { distance: d, dragging: Some((egui::pos2(0.0, 0.0), 2.0)), ..t });
+                step_tool(&mut ws);
+                settle(&mut ws);
+                assert!((f64::from(top(&ws.shown_doc())) - 20.0 - d).abs() < 1e-4, "held at {d}: {}", top(&ws.shown_doc()));
+                assert_eq!(card_value(&ws, step, "distance"), Some(reads(d)));
+                assert_eq!(step_param(&ws, step, "distance"), Some(reads(2.0)), "nothing changes while held");
+            }
+            pull_offset(&mut ws, 4.0);
+            assert_eq!((step_param(&ws, step, "distance"), ws.session.all_steps().len()), (Some(reads(4.0)), steps));
+            assert!(ws.tool.opened_step().is_some(), "the arrow stays");
+            pull_offset(&mut ws, 0.0);
+            assert_eq!((step_param(&ws, step, "distance"), ws.session.all_steps().len()), (Some(reads(0.0)), steps), "0 keeps the step");
+        }
+    }
+
+    #[test]
+    fn done_keeps_a_pulled_offset_and_cancel_takes_it_back() {
+        for (how, kept) in [("done", 5.0), ("return", 5.0), ("cancel", 2.0), ("escape", 2.0)] {
+            for total in [false, true] {
+                let (mut ws, step) = opened_offset(total);
+                assert!(ws.done_ready());
+                pull_offset(&mut ws, 5.0);
+                match how {
+                    "done" => ws.press_done(),
+                    "return" => ws.key(egui::Key::Enter, egui::Modifiers::NONE),
+                    "cancel" => ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel),
+                    _ => ws.escape(),
+                }
+                let reads = if total { 20.0 + kept } else { kept };
+                assert_eq!((step_param(&ws, step, "distance"), ws.history.open), (Some(reads), None), "{how}");
+            }
+        }
+    }
+
+    #[test]
+    fn switching_an_offset_steps_type_keeps_the_shape() {
+        for by_card in [false, true] {
+            let (mut ws, step) = opened_offset(true);
+            let steps = ws.session.all_steps().len();
+            for (total, reads) in [(false, 2.0), (true, 22.0), (true, 22.0)] {
+                let (depth, same) = (ws.session.undo_depth(), offset_tool(&ws).total == total);
+                if by_card {
+                    apply(&mut ws, Source::Step(step), "distance_type", json!(if total { "total" } else { "offset" }));
+                } else {
+                    super::super::offset_face::set_total(&mut ws, total);
+                }
+                step_tool(&mut ws);
+                assert_eq!((step_param(&ws, step, "distance"), offset_shown(&ws)), (Some(reads), reads));
+                assert_eq!(step_params(&ws, step).get("opposite").is_some(), total);
+                assert!((top(&ws.session.doc) - 22.0).abs() < 1e-4);
+                assert_eq!((ws.session.all_steps().len(), ws.session.undo_depth()), (steps, depth + usize::from(!same)));
+            }
+        }
+    }
+
+    #[test]
+    fn the_cards_distance_moves_the_offset_arrow() {
+        for total in [false, true] {
+            let (mut ws, step) = opened_offset(total);
+            let base = if total { 20.0 } else { 0.0 };
+            for (typed, kept) in [(3.0, 3.0), (-500.0, 3.0)] {
+                apply(&mut ws, Source::Step(step), "distance", json!(base + typed));
+                step_tool(&mut ws);
+                assert_eq!((offset_tool(&ws).distance, step_param(&ws, step, "distance")), (kept, Some(base + kept)), "{typed}");
+            }
+            let was = step_param(&ws, step, "distance");
+            pull_offset(&mut ws, -500.0);
+            assert_eq!((offset_tool(&ws).distance, step_param(&ws, step, "distance")), (3.0, was), "a pull it can't take goes back");
+        }
+    }
+
+    #[test]
+    fn a_number_typed_on_an_offset_step_sets_what_is_shown() {
+        for (total, offset) in [(true, 5.0), (false, 25.0)] {
+            let (mut ws, step) = opened_offset(total);
+            let steps = ws.session.all_steps().len();
+            ws.numeric = Some("25".into());
+            ws.commit_tool();
+            step_tool(&mut ws);
+            assert_eq!((step_param(&ws, step, "distance"), offset_tool(&ws).distance), (Some(25.0), offset));
+            assert_eq!(ws.session.all_steps().len(), steps);
+        }
+    }
+
+    #[test]
+    fn an_offset_steps_expression_stays_until_a_pull() {
+        for (total, text) in [(false, "1 + 1"), (true, "h + 2")] {
+            let (mut ws, step) = opened_offset(total);
+            apply(&mut ws, Source::Step(step), "distance", json!(text));
+            step_tool(&mut ws);
+            assert_eq!(offset_tool(&ws).distance, 2.0);
+            let depth = ws.session.undo_depth();
+            ws.commit_tool();
+            assert_eq!((step_params(&ws, step)["distance"].as_str(), ws.session.undo_depth()), (Some(text), depth));
+            pull_offset(&mut ws, 5.0);
+            assert_eq!(step_param(&ws, step, "distance"), Some(if total { 25.0 } else { 5.0 }));
+        }
+    }
+
+    #[test]
+    fn an_offset_arrow_follows_an_earlier_step() {
+        for (total, distance) in [(true, 7.0), (false, 2.0)] {
+            let (mut ws, _) = opened_offset(total);
+            ws.run("set_variable", json!({"name": "h", "value": "15"})).unwrap();
+            step_tool(&mut ws);
+            let t = offset_tool(&ws);
+            assert!((t.thickness.unwrap() - 15.0).abs() < 1e-6 && (t.distance - distance).abs() < 1e-6, "{t:?}");
+            assert!((t.anchor.z - 15.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn cancel_on_an_offset_step_goes_back_past_an_undo() {
+        let (mut ws, step) = opened_offset(false);
+        for d in [5.0, 6.0] {
+            pull_offset(&mut ws, d);
+        }
+        ws.run("undo", json!({})).unwrap();
+        step_tool(&mut ws);
+        assert_eq!(offset_tool(&ws).distance, 5.0, "undo takes the arrow back");
+        ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
+        assert_eq!(step_param(&ws, step, "distance"), Some(2.0));
+    }
+
+    #[test]
+    fn an_offset_arrow_follows_the_steps_faces() {
+        let (mut ws, step) = opened_offset(false);
+        let mut base = ws.session.fork();
+        base.doc = ws.session.model_before_rebuilt(step).unwrap();
+        let side = flat(&base, glam::DVec3::X);
+        ws.run("edit_step", json!({"step": step, "params": {"faces": [side]}})).unwrap();
+        step_tool(&mut ws);
+        assert_eq!((offset_tool(&ws).faces, offset_tool(&ws).dir.x.round()), (vec![side], 1.0));
+        ws.run("undo", json!({})).unwrap();
+        step_tool(&mut ws);
+        assert_eq!(offset_tool(&ws).dir.z.round(), 1.0);
+    }
+
+    /// A box and a cylinder beside it, Offset Face run with `params(box, cylinder)` and its step opened.
+    fn opened_offset_of(params: impl Fn(&shapecraft_engine::Session) -> Value) -> (Workspace, usize) {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset step");
+        s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [60, 0, 0], "diameter": 20, "height": 20})).unwrap();
+        let p = params(&s);
+        s.execute("offset_face", &p).unwrap();
+        s.selection.clear();
+        let step = s.all_steps().len() - 1;
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.open_history_step(step);
+        step_tool(&mut ws);
+        (ws, step)
+    }
+
+    fn wall(s: &shapecraft_engine::Session) -> u32 {
+        (0..3).find(|&f| s.kernel.face_plane(&s.doc.bodies[1].shape, f).unwrap().is_none()).unwrap()
+    }
+
+    #[test]
+    fn offset_steps_with_one_way_to_measure_show_no_type() {
+        let ids = |s: &shapecraft_engine::Session| (s.doc.bodies[0].id.0, s.doc.bodies[1].id.0);
+        let two =
+            opened_offset_of(|s| json!({"body": ids(s).0, "faces": [flat(s, glam::DVec3::Z), flat(s, glam::DVec3::X)], "distance": 2}));
+        let round = opened_offset_of(|s| json!({"body": ids(s).1, "faces": [wall(s)], "distance": 2}));
+        let bodies = opened_offset_of(
+            |s| json!({"body": ids(s).0, "faces": [flat(s, glam::DVec3::X)], "more": [{"body": ids(s).1, "faces": [wall(s)]}], "distance": 2}),
+        );
+        for (mut ws, step) in [two, round, bodies] {
+            assert_eq!(labels(&ws, step).1, ["Face", "Offset Distance"]);
+            let volumes = |ws: &Workspace| -> Vec<f64> {
+                ws.session.doc.bodies.iter().map(|b| ws.session.kernel.mass_props(&b.shape).unwrap().volume).collect()
+            };
+            let several = !offset_tool(&ws).more.is_empty();
+            let was = volumes(&ws);
+            pull_offset(&mut ws, 4.0);
+            assert_eq!(step_param(&ws, step, "distance"), Some(4.0));
+            let grown = was.iter().zip(volumes(&ws)).filter(|(a, b)| *b > **a + 1.0).count();
+            assert_eq!(grown, if several { 2 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn an_offset_step_given_as_a_radius_opens_only_its_card() {
+        let (ws, step) =
+            opened_offset_of(|s| json!({"body": s.doc.bodies[1].id.0, "faces": [wall(s)], "distance": 12, "distance_type": "radius"}));
+        assert!(matches!(ws.tool, Tool::Idle), "{:?}", ws.tool);
+        assert_eq!((ws.history.open, labels(&ws, step).1), (Some(step), vec!["Face", "Distance"]));
+    }
+
+    #[test]
+    fn an_offset_step_on_a_fillets_face_changes_itself() {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset step");
+        s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+        let body = s.doc.bodies[0].id.0;
+        s.execute("fillet", &json!({"body": body, "edges": [0], "radius": 4})).unwrap();
+        let b = &s.doc.bodies[0].shape;
+        let round = (0..s.kernel.face_count(b).unwrap()).find(|&f| s.kernel.face_plane(b, f).unwrap().is_none()).unwrap();
+        s.execute("offset_face", &json!({"body": body, "faces": [round], "distance": 0.5})).unwrap();
+        s.selection.clear();
+        let step = s.all_steps().len() - 1;
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.open_history_step(step);
+        step_tool(&mut ws);
+        assert!(offset_tool(&ws).fillet.is_none());
+        pull_offset(&mut ws, 1.0);
+        assert_eq!((step_param(&ws, step, "distance"), step_param(&ws, step - 1, "radius")), (Some(1.0), Some(4.0)));
+    }
+
+    #[test]
+    fn an_offset_steps_card_reads_in_order() {
+        let (ws, step) = opened_offset(true);
+        let rows = vec!["Face", "Distance Type", "Total Distance", "Opposite Face"];
+        assert_eq!(labels(&ws, step), ("Offset Face 01".to_string(), rows));
+        let (ws, step) = opened_offset(false);
+        assert_eq!(labels(&ws, step).1, ["Face", "Distance Type", "Offset Distance"]);
+    }
+
+    #[test]
+    fn a_type_picked_while_the_face_is_picked_again_ends_that_first() {
+        let (mut ws, step) = opened_offset(false);
+        let slot = step_picks::step_slots(&ws.session.all_steps()[step])[0];
+        step_picks::begin(&mut ws, step, slot, serde_json::Map::new());
+        let rolled = ws.pick_edit.as_ref().unwrap().step;
+        step_tool(&mut ws);
+        assert_eq!(labels(&ws, rolled).1, ["Face", "Distance Type", "Offset Distance"]);
+        apply(&mut ws, Source::Step(rolled), "distance_type", json!("total"));
+        step_tool(&mut ws);
+        assert!(ws.pick_edit.is_none());
+        assert_eq!((step_param(&ws, step, "distance"), offset_shown(&ws)), (Some(22.0), 22.0));
     }
 }
