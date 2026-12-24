@@ -419,22 +419,16 @@ impl Workspace {
         let (driving, driven) = self.driving_dims();
         if !matches!(self.tool, Tool::Text { .. }) {
             if let Some(d) = driving.into_iter().find(|d| self.hit_entity_dim(&painter, d, cursor)) {
-                return Some(DimEdit { sketch: d.sketch, entity: d.entity, kind: d.kind, other: None, pair: None });
+                return Some(DimEdit { sketch: d.sketch, entity: d.entity, kind: d.kind, pair: None });
             }
             if let Some(d) = self.point_dims().into_iter().find(|d| hit_linear(self, &painter, d.linear, &text(d.value), cursor)) {
-                return Some(DimEdit {
-                    sketch: d.sketch,
-                    entity: u32::MAX,
-                    kind: DimKind::PointDistance,
-                    other: None,
-                    pair: Some((d.a, d.b)),
-                });
+                return Some(DimEdit { sketch: d.sketch, entity: u32::MAX, kind: DimKind::PointDistance, pair: Some((d.a, d.b)) });
             }
             if let Some(d) = self.offset_dims().into_iter().find(|d| hit_span(self, &painter, d.span, &text(d.value), cursor, false)) {
-                return Some(DimEdit { sketch: d.sketch, entity: u32::MAX, kind: DimKind::Offset, other: None, pair: Some(d.pair) });
+                return Some(DimEdit { sketch: d.sketch, entity: u32::MAX, kind: DimKind::Offset, pair: Some(d.pair) });
             }
             if let Some(a) = self.angle_dims().into_iter().find(|a| hit_angle(self, &painter, a, cursor)) {
-                return Some(DimEdit { sketch: a.sketch, entity: a.first, kind: DimKind::Angle, other: Some(a.second), pair: None });
+                return Some(a.edit());
             }
         }
         if self.picked_corner().is_some() {
@@ -444,7 +438,7 @@ impl Workspace {
             .entity_dims()
             .into_iter()
             .find(|d| (d.kind == DimKind::Sides || !driven.contains(&(d.sketch, d.entity))) && self.hit_entity_dim(&painter, d, cursor))?;
-        Some(DimEdit { sketch: d.sketch, entity: d.entity, kind: d.kind, other: None, pair: None })
+        Some(DimEdit { sketch: d.sketch, entity: d.entity, kind: d.kind, pair: None })
     }
 
     /// The ↕ on a selected sketch line, as observed (430–432): at the line's middle, pointing out of its rectangle.
@@ -4788,7 +4782,7 @@ mod offset_edge_tests {
         ws.session.selection = vec![Pick::SketchEntity { sketch, entity: 0 }, Pick::SketchEntity { sketch, entity: 1 }];
         let angle = ws.angle_dims()[0].label;
         tap(&mut ws, angle);
-        assert!(ws.dim_edit.is_some_and(|e| e.kind == DimKind::Angle && e.entity == 0 && e.other == Some(1)));
+        assert!(ws.dim_edit.is_some_and(|e| e == ws.angle_dims()[0].edit()));
     }
 
     #[test]

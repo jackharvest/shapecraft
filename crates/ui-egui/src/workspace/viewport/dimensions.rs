@@ -52,13 +52,12 @@ pub struct DimEdit {
     pub sketch: shapecraft_doc::ItemId,
     pub entity: u32,
     pub kind: DimKind,
-    pub other: Option<u32>,
-    /// A point distance's two elements (the one that stays first), or an offset's curve and copy.
+    /// A point distance's or an angle's two elements (the one that stays first), or an offset's curve and copy.
     pub pair: Option<(Element, Element)>,
 }
 
-/// Whether the value being typed shows in `d`'s field. An angle's edit names its first line, and a polygon's sides
-/// edit the polygon, but their fields are drawn on the angle and on the sides label.
+/// Whether the value being typed shows in `d`'s field. An angle's field is drawn on the angle, and that of a polygon's
+/// sides on the sides label.
 fn takes_typed_value(edit: &DimEdit, d: &Dim) -> bool {
     !matches!(edit.kind, DimKind::Angle | DimKind::Sides) && edit.sketch == d.sketch && edit.entity == d.entity
 }
@@ -137,8 +136,8 @@ pub(super) const ANGLE_RADIUS: f32 = 50.0;
 /// where its value sits.
 pub(in crate::workspace) struct AngleDim {
     pub sketch: ItemId,
-    pub first: u32,
-    pub second: u32,
+    pub first: Element,
+    pub second: Element,
     pub degrees: f64,
     pub(super) plane: SketchPlane,
     pub(super) arc: PlaneArc,
@@ -151,6 +150,13 @@ pub(in crate::workspace) struct AngleDim {
     pub(super) sides: [f64; 2],
     /// In the angle opposite: between the sides' continuations past the corner.
     pub opposite: bool,
+}
+
+impl AngleDim {
+    /// What a click on its value opens.
+    pub fn edit(&self) -> DimEdit {
+        DimEdit { sketch: self.sketch, entity: u32::MAX, kind: DimKind::Angle, pair: Some((self.first, self.second)) }
+    }
 }
 
 fn model_arc(a: DVec2, mid: DVec2, b: DVec2) -> Option<PlaneArc> {
@@ -497,7 +503,8 @@ impl Workspace {
             || self.selected_constraint.is_some_and(|(s, i)| s == sketch && sk.constraints.get(i) == Some(dimension))
             || self.dim_edit.is_some_and(|e| {
                 e.sketch == sketch
-                    && (elements.iter().any(|el| el.entity() == e.entity)
+                    // (An edit of two elements names no curve, and a body's edge has none.)
+                    && (elements.iter().any(|el| e.entity != u32::MAX && el.entity() == e.entity)
                         || e.pair.is_some_and(|(x, y)| elements.contains(&x) && elements.contains(&y)))
             })
             || self.label_drag.as_ref().is_some_and(|d| d.sketch == sketch && d.dimension.same_dimension(dimension))
@@ -680,10 +687,7 @@ impl Workspace {
             }
         }
         for a in self.angle_dims() {
-            let typed = self
-                .dim_edit
-                .filter(|e| e.kind == DimKind::Angle && e.sketch == a.sketch && e.entity == a.first && e.other == Some(a.second))
-                .map(|_| self.numeric.as_deref().unwrap_or(""));
+            let typed = self.dim_edit.filter(|e| *e == a.edit()).map(|_| self.numeric.as_deref().unwrap_or(""));
             angle_dim(self, painter, a, typed);
         }
         has
@@ -706,14 +710,14 @@ impl Workspace {
                 && self.session.doc.item_shown(s.id)
                 && (self.session.active_sketch.is_none() || self.session.active_sketch == Some(s.id))
         }) {
-            let mut pairs: Vec<(u32, u32, Option<f64>)> = sk
+            let mut pairs: Vec<(Element, Element, Option<f64>)> = sk
                 .constraints
                 .iter()
                 .filter_map(|c| {
                     if let shapecraft_doc::Constraint::Angle { a, b, value, .. } = c
                         && self.shows_locked(sk.id, c)
                     {
-                        Some((a.entity(), b.entity(), Some(*value)))
+                        Some((*a, *b, Some(*value)))
                     } else {
                         None
                     }
@@ -726,12 +730,8 @@ impl Workspace {
                 pairs.push((a, b, None));
             }
             for (a, b, kept) in pairs {
-                let (Some(SketchEntity::Line { a: p, b: q }), Some(SketchEntity::Line { a: r, b: t })) =
-                    (sk.entities.get(a as usize), sk.entities.get(b as usize))
-                else {
-                    continue;
-                };
-                let (c, d1, d2) = shapecraft_doc::constraints::angle_rays((*p, *q), (*r, *t), kept);
+                let (Some((p, q)), Some((r, t))) = (segment_of(&sk.entities, a), segment_of(&sk.entities, b)) else { continue };
+                let (c, d1, d2) = shapecraft_doc::constraints::angle_rays((p, q), (r, t), kept);
                 let Some(projection) = PlaneProjection::new(self, sk.plane, c) else { continue };
                 let (Some(u1), Some(u2)) = (d1.try_normalize(), d2.try_normalize()) else { continue };
                 let sweep = u1.perp_dot(u2).atan2(u1.dot(u2));
@@ -743,8 +743,7 @@ impl Workspace {
                     PlaneArc { center: c, start: u1.to_angle(), sweep, radius: f64::from(ANGLE_RADIUS) * projection.mm_per_point };
                 let mut text = arc.label(14.0 * projection.mm_per_point);
                 let (mut sides, mut opposite) = ([arc.start, arc.start + arc.sweep], false);
-                let side = |entity| Element::Segment { entity, index: 0 };
-                let bare = Constraint::Angle { a: side(a), b: side(b), value: degrees, spot: None };
+                let bare = Constraint::Angle { a, b, value: degrees, spot: None };
                 let kept_angle = sk.constraints.iter().find(|c| c.same_dimension(&bare)).unwrap_or(&bare);
                 if let Some(at) = self.moved_arc(sk, kept_angle) {
                     // The value sits just outside its arc, as it does unmoved.
@@ -761,7 +760,7 @@ impl Workspace {
                         let short = (near - c).dot(d) > 1e-6 * (1.0 + d.length_squared());
                         short.then(|| Some([projection.project(near)?, projection.project(c)?])).flatten()
                     };
-                    let leads = [lead(*p, *q, d1), lead(*r, *t, d2)];
+                    let leads = [lead(p, q, d1), lead(r, t, d2)];
                     out.push(AngleDim {
                         sketch: sk.id,
                         first: a,
@@ -1245,11 +1244,14 @@ impl Workspace {
         }
         // An angle: the second line turns about the corner and the angle is kept (s15-009).
         if edit.kind == DimKind::Angle {
-            if let Some(other) = edit.other {
-                let _ = self.run(
-                    "constrain",
-                    json!({ "kind": "angle", "value": value.abs(), "entities": [edit.entity, other], "sketch": edit.sketch.0 }),
-                );
+            if let Some((a, b)) = edit.pair {
+                let mut params = json!({ "kind": "angle", "value": value.abs(), "sketch": edit.sketch.0 });
+                if a.on_body() || b.on_body() {
+                    params["elements"] = json!([a, b]);
+                } else {
+                    params["entities"] = json!([a.entity(), b.entity()]);
+                }
+                let _ = self.run("constrain", params);
             }
             return;
         }
@@ -1454,7 +1456,7 @@ mod tangent_tests {
         }
         let sketch = s.active_sketch.unwrap();
         let mut ws = crate::workspace::Workspace::new(s, crate::settings::Settings::default());
-        let edit = |entity, kind| DimEdit { sketch, entity, kind, other: None, pair: None };
+        let edit = |entity, kind| DimEdit { sketch, entity, kind, pair: None };
         let curve = |ws: &crate::workspace::Workspace, e: usize| {
             shapecraft_doc::constraints::curve(&ws.session.active_sketch().unwrap().entities[e]).unwrap()
         };
@@ -1494,7 +1496,7 @@ mod typed_length_tests {
     }
 
     fn length(sketch: ItemId, entity: u32) -> DimEdit {
-        DimEdit { sketch, entity, kind: DimKind::Length, other: None, pair: None }
+        DimEdit { sketch, entity, kind: DimKind::Length, pair: None }
     }
 
     #[test]
@@ -1680,7 +1682,7 @@ mod typed_circle_tests {
     #[test]
     fn a_typed_diameter_stays_as_a_dimension() {
         let (mut ws, sketch) = circle();
-        ws.apply_dim(DimEdit { sketch, entity: 0, kind: DimKind::Diameter, other: None, pair: None }, 12.0);
+        ws.apply_dim(DimEdit { sketch, entity: 0, kind: DimKind::Diameter, pair: None }, 12.0);
         assert_eq!(radius_and_kept(&ws), (6.0, vec![6.0]));
         ws.run("undo", json!({})).unwrap();
         assert_eq!(radius_and_kept(&ws), (4.0, vec![]));
@@ -1690,7 +1692,7 @@ mod typed_circle_tests {
     #[test]
     fn typing_a_kept_diameter_again_changes_the_one_dimension() {
         let (mut ws, sketch) = circle();
-        let edit = DimEdit { sketch, entity: 0, kind: DimKind::Diameter, other: None, pair: None };
+        let edit = DimEdit { sketch, entity: 0, kind: DimKind::Diameter, pair: None };
         ws.apply_dim(edit, 12.0);
         ws.apply_dim(edit, 20.0);
         let (radius, kept) = radius_and_kept(&ws);
@@ -1722,7 +1724,7 @@ mod typed_side_tests {
     }
 
     fn size(sketch: ItemId, entity: u32, kind: DimKind) -> DimEdit {
-        DimEdit { sketch, entity, kind, other: None, pair: None }
+        DimEdit { sketch, entity, kind, pair: None }
     }
 
     fn sketch(ws: &Workspace) -> &Sketch {
@@ -1770,7 +1772,7 @@ mod typed_side_tests {
         ws.session.execute("constrain", &json!({"kind": "parallel", "entities": [3, 4]})).unwrap();
         let pair = Some((Element::Point { entity: 4, index: 1 }, Element::Point { entity: 3, index: 0 }));
         for (gap, left) in [(10.0, 5.0), (5.0, 0.0), (6.0, 1.0)] {
-            ws.apply_dim(DimEdit { sketch: id, entity: u32::MAX, kind: DimKind::PointDistance, other: None, pair }, gap);
+            ws.apply_dim(DimEdit { sketch: id, entity: u32::MAX, kind: DimKind::PointDistance, pair }, gap);
             // ponytail: 1e-3, the solver leaves the free height a hair off with right angles in the sketch; back to
             // assert_corners once it lands on the nearest solution.
             let want = [(left, 5.0), (left + 8.0, 5.0), (left + 8.0, 15.0), (left, 15.0)];
@@ -2360,10 +2362,10 @@ mod moved_tests {
         ws.session.selection = vec![Pick::SketchEntity { sketch, entity: 0 }];
         let d = radius(&ws).unwrap();
         assert!((d.value - 10.0 / 2f64.sqrt()).abs() < 1e-9 && d.prefix == "r ", "{}", d.value);
-        ws.apply_dim(DimEdit { sketch, entity: 0, kind: DimKind::Radius, other: None, pair: None }, 5.0);
+        ws.apply_dim(DimEdit { sketch, entity: 0, kind: DimKind::Radius, pair: None }, 5.0);
         ws.session.selection.clear();
         for sides in [4, 8] {
-            ws.apply_dim(DimEdit { sketch, entity: 0, kind: DimKind::Sides, other: None, pair: None }, f64::from(sides));
+            ws.apply_dim(DimEdit { sketch, entity: 0, kind: DimKind::Sides, pair: None }, f64::from(sides));
             let d = radius(&ws).unwrap();
             assert!((d.value - 5.0).abs() < 1e-9 && d.dimension.is_some(), "{sides}: {}", d.value);
         }
@@ -2396,7 +2398,7 @@ mod moved_tests {
         let want = |sides| SketchEntity::Polygon { center: DVec2::ZERO, radius: 10.0, sides, angle: 0.0, inner: false };
         assert_eq!(polygon(&ws), want(12));
         for (typed, sides) in [(2.0, 3), (7.4, 7), (1e9, SketchEntity::MAX_SIDES)] {
-            ws.apply_dim(DimEdit { sketch, entity: 0, kind: DimKind::Sides, other: None, pair: None }, typed);
+            ws.apply_dim(DimEdit { sketch, entity: 0, kind: DimKind::Sides, pair: None }, typed);
             assert_eq!(polygon(&ws), want(sides));
         }
         ws.run("undo", json!({})).unwrap();
@@ -2413,8 +2415,9 @@ mod moved_tests {
         let sketch = ws.session.active_sketch.unwrap();
         let (dims, _) = ws.driving_dims();
         let length = dims.iter().find(|d| d.entity == 0 && d.kind == DimKind::Length).expect("the kept length");
-        let angle = DimEdit { sketch, entity: 0, kind: DimKind::Angle, other: Some(1), pair: None };
-        let own = DimEdit { sketch, entity: 0, kind: DimKind::Length, other: None, pair: None };
+        let side = |entity| Element::Segment { entity, index: 0 };
+        let angle = DimEdit { sketch, entity: u32::MAX, kind: DimKind::Angle, pair: Some((side(0), side(1))) };
+        let own = DimEdit { sketch, entity: 0, kind: DimKind::Length, pair: None };
         assert!(!takes_typed_value(&angle, length), "an angle edit opens no field on the length");
         assert!(takes_typed_value(&own, length), "a length edit still opens its own field");
     }
@@ -2428,8 +2431,8 @@ mod moved_tests {
         let sketch = ws.session.active_sketch.unwrap();
         let (dims, _) = ws.driving_dims();
         let radius = dims.iter().find(|d| d.entity == 0).expect("the kept radius");
-        let sides = DimEdit { sketch, entity: 0, kind: DimKind::Sides, other: None, pair: None };
-        let own = DimEdit { sketch, entity: 0, kind: radius.kind, other: None, pair: None };
+        let sides = DimEdit { sketch, entity: 0, kind: DimKind::Sides, pair: None };
+        let own = DimEdit { sketch, entity: 0, kind: radius.kind, pair: None };
         assert!(!takes_typed_value(&sides, radius), "a sides edit opens no field on the radius");
         assert!(takes_typed_value(&own, radius), "a radius edit still opens its own field");
     }
@@ -2690,7 +2693,7 @@ mod always_show_tests {
     #[test]
     fn edited_dimension_stays_with_the_switch_off() {
         let (mut ws, sketch) = kept_line(false, &[]);
-        ws.dim_edit = Some(DimEdit { sketch, entity: 0, kind: DimKind::Length, other: None, pair: None });
+        ws.dim_edit = Some(DimEdit { sketch, entity: 0, kind: DimKind::Length, pair: None });
         assert_eq!(ws.driving_dims().0.len(), 1);
     }
 
