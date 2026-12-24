@@ -661,7 +661,9 @@ fn step_offset_rows(ws: &Workspace, i: usize, step: &shapecraft_doc::HistoryStep
     };
     // While its picks are edited the step is a place further down.
     let place = ws.pick_edit.as_ref().filter(|e| e.step == i).map_or(i, |e| e.orig);
-    let offered = kind == OffsetKind::Total || ws.card.total_offered == Some(place);
+    // A failed or suppressed step has no tool to change its type with.
+    let works = !step.suppressed && step.error.is_none();
+    let offered = works && (kind == OffsetKind::Total || ws.card.total_offered == Some(place));
     let faces = step_picks::picks(step, &step_picks::slots("offset_face")[0]).len();
     Some(offset_rows(faces, kind, if offered { OFFSET_TYPES } else { &[] }, value, expr))
 }
@@ -2971,13 +2973,22 @@ fn apply(ws: &mut Workspace, source: Source, key: &'static str, value: Value) {
                 }
             } else if let Tool::OffsetFace(t) = &ws.tool {
                 match (key, value.as_str(), value.as_f64()) {
-                    // As a distance typed on the canvas.
+                    // As a distance typed on the canvas: a refused one leaves the old one.
                     ("distance", _, Some(v)) if v.is_finite() => {
+                        let (was, live, revision) = (t.distance, ws.is_live(), ws.session.revision);
                         let mut t = t.clone();
                         t.set_shown(ws.offset_kind(&t), v);
+                        let asked = live || t.distance.abs() > 1e-9;
                         ws.tool = Tool::OffsetFace(t);
                         ws.numeric = None;
                         ws.commit_tool();
+                        if asked
+                            && ws.working.is_none()
+                            && ws.session.revision == revision
+                            && let Tool::OffsetFace(t) = &mut ws.tool
+                        {
+                            t.distance = was;
+                        }
                     }
                     // As the type pill.
                     ("distance_type", Some(v), _) if t.radius.is_some() => {
@@ -10260,5 +10271,65 @@ mod cut_tests {
         let mut ws = running_offset(notched_box, |s| vec![flat(s, glam::DVec3::Z), flat(s, glam::DVec3::NEG_X)]);
         super::super::offset_face::let_go(&mut ws, 0);
         assert_eq!((offset_tool(&ws).faces.len(), offset_tool(&ws).dir.x.round()), (1, -1.0));
+    }
+
+    /// A shown sketch covering the lower face of [`notched_box`].
+    fn sketched_below(s: &mut shapecraft_engine::Session) {
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [-10, -10], "opposite": [5, 10]})).unwrap();
+        s.execute("exit_sketching", &json!({})).unwrap();
+        s.selection.clear();
+    }
+
+    #[test]
+    fn a_sketch_on_the_opposite_face_doesnt_hide_it() {
+        let mut ws = running_offset(
+            |s| {
+                notched_box(s);
+                sketched_below(s);
+            },
+            |s| vec![flat_at(s, glam::DVec3::Z, 20.0)],
+        );
+        let low = flat_at(&ws.session, glam::DVec3::NEG_Z, 0.0);
+        let high = flat_at(&ws.session, glam::DVec3::NEG_Z, -5.0);
+        pick_opposite(&mut ws, true);
+        click_from_below(&mut ws, glam::DVec3::NEG_Z, -5.0);
+        assert_eq!(offset_tool(&ws).opposite, Some(high));
+        pick_opposite(&mut ws, true);
+        click_from_below(&mut ws, glam::DVec3::NEG_Z, 0.0);
+        assert_eq!((offset_tool(&ws).opposite, offset_tool(&ws).picking_opposite), (Some(low), false));
+
+        // The same on a step.
+        let (mut ws, step) = offset_on(|s| {
+            notched_box(s);
+            sketched_below(s);
+            total_params(s, flat_at(s, glam::DVec3::Z, 20.0), flat_at(s, glam::DVec3::NEG_Z, -5.0), json!(17))
+        });
+        let slot = step_picks::step_slots(&ws.session.all_steps()[step])[1];
+        ws.tool = Tool::Idle;
+        step_picks::begin(&mut ws, step, slot, serde_json::Map::new());
+        click_from_below(&mut ws, glam::DVec3::NEG_Z, 0.0);
+        let body = ws.session.doc.bodies[0].id;
+        assert_eq!(ws.pick_edit.as_ref().unwrap().picks, [shapecraft_doc::Pick::Face { body, face: low }]);
+    }
+
+    #[test]
+    fn a_refused_number_leaves_the_running_card_as_it_was() {
+        let mut ws = running_notched();
+        apply(&mut ws, Source::Options, "distance", json!(25.0));
+        apply(&mut ws, Source::Options, "distance", json!(0.0));
+        assert_eq!((ws.toasts.len(), ws.is_live(), running_reads(&ws).1), (1, true, 25.0));
+        assert!((top(&ws.session.doc) - 25.0).abs() < 1e-4);
+        // Back to the face's own place there is no step left.
+        apply(&mut ws, Source::Options, "distance", json!(20.0));
+        assert_eq!((ws.is_live(), running_reads(&ws).1), (false, 20.0));
+    }
+
+    #[test]
+    fn a_failed_total_step_offers_no_distance_type() {
+        let (mut ws, step) = opened_offset(true);
+        assert_eq!(labels(&ws, step).1, ["Face", "Distance Type", "Total Distance", "Opposite Face"]);
+        ws.session.doc.history[step].error = Some("the opposite face is gone".into());
+        assert_eq!(labels(&ws, step).1, ["Face", "Total Distance", "Opposite Face"]);
     }
 }
