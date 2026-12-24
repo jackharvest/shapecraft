@@ -181,6 +181,18 @@ fn pattern_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook>
     Some(look)
 }
 
+/// The plane the Offset Plane step at `step` made, as it was right after it. `None` when the models around the step
+/// aren't kept, or it made none.
+pub(super) fn plane_made(s: &shapecraft_engine::Session, step: usize) -> Option<shapecraft_doc::ConstructionPlane> {
+    let steps = &s.doc.history;
+    if steps.get(step)?.kind != "offset_plane" {
+        return None;
+    }
+    let before = if step == 0 { None } else { Some(s.model_before(step)?) };
+    let after = if step + 1 == steps.len() { s.doc.clone() } else { s.model_before(step + 1)? };
+    after.planes.into_iter().find(|p| before.as_ref().is_none_or(|b| b.plane(p.id).is_none()))
+}
+
 /// What a step took away, and the faces of its result that lie on that (the ones it made). `None` when it took
 /// nothing away, so the step's whole result is shown.
 pub(crate) fn step_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> {

@@ -238,6 +238,7 @@ impl Workspace {
             Tool::Fillet(t) => t.dragging.is_some() || t.two.as_ref().is_some_and(|w| w.dragging.is_some()),
             Tool::Shell(t) => t.dragging.is_some(),
             Tool::OffsetFace(t) => t.dragging.is_some(),
+            Tool::OffsetPlane(t) => t.dragging.is_some(),
             Tool::Pattern(t) => t.dragging.is_some(),
             Tool::CircularPattern(t) => t.dragging.is_some(),
             Tool::RotateAxis(t) => t.dragging.is_some(),

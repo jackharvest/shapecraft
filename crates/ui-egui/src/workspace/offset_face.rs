@@ -130,9 +130,9 @@ fn step_faces(h: &HistoryStep) -> Vec<Pick> {
     step_picks::picks(h, slot).into_iter().chain(more.into_iter().flatten().flat_map(step_picks::entry)).collect()
 }
 
-/// The number an Offset Face step has for its distance, whatever it measures.
-fn step_distance(ws: &Workspace, h: &HistoryStep) -> Option<f64> {
-    let field = history::feature("offset_face")?.fields.first()?;
+/// The number an Offset Face or Offset Plane step has for its distance, whatever it measures.
+pub(super) fn step_distance(ws: &Workspace, h: &HistoryStep) -> Option<f64> {
+    let field = history::feature(&h.kind)?.fields.first()?;
     Some(history::value(h, field, &ws.session.doc.variables))
 }
 
@@ -215,10 +215,14 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
     }
     t.kinds = t.thickness.is_some() && t.faces.len() == 1 && t.more.is_empty();
     t.distance = step_distance(ws, h)? - t.measured(0.0);
-    // Cancel goes back to when the step was opened, also when the tool is put up again.
-    let opened = ws.history.open_depth.filter(|(step, _)| *step == i).map(|(_, depth)| depth);
-    t.step = Some((i, opened.unwrap_or_else(|| ws.session.undo_depth())));
+    t.step = Some(opened_at(ws, i));
     Some(t)
+}
+
+/// Step `i` and the undo depth when it was opened, which Cancel goes back to, also when its tool is put up again.
+pub(super) fn opened_at(ws: &Workspace, i: usize) -> (usize, usize) {
+    let opened = ws.history.open_depth.filter(|(step, _)| *step == i).map(|(_, depth)| depth);
+    (i, opened.unwrap_or_else(|| ws.session.undo_depth()))
 }
 
 #[cfg(test)]

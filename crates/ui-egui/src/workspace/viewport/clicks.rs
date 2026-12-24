@@ -846,8 +846,8 @@ impl Workspace {
         if !self.typed_ok() {
             return true;
         }
-        // A turn applies at once and stays up for more.
-        if matches!(self.tool, Tool::RotateAxis(_)) {
+        // A turn applies at once and stays up for more; so does a step opened from History.
+        if matches!(self.tool, Tool::RotateAxis(_)) || self.tool.opened_step().is_some() {
             self.commit_tool();
             return true;
         }
@@ -5542,6 +5542,40 @@ mod open_step_click_tests {
         click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
         assert_eq!(ws.history.open, Some(step));
         assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step), "its tool stays: {:?}", ws.tool);
+    }
+
+    /// The boxes of [`opened`] and two planes over them, the second 5 mm from the first, which is 30 over the ground;
+    /// the first plane's step opened.
+    fn plane_opened() -> (Workspace, usize) {
+        let mut s = opened().0.session;
+        s.execute("offset_plane", &json!({"from": "xy", "distance": 30, "size": 40})).unwrap();
+        let step = s.all_steps().len() - 1;
+        s.execute("offset_plane", &json!({"from": {"plane": s.doc.planes[0].id.0}, "distance": 5})).unwrap();
+        s.selection.clear();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut ws, Vec::new());
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
+        assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step), "{:?}", ws.tool);
+        (ws, step)
+    }
+
+    #[test]
+    fn an_opened_offset_plane_step_shows_no_origin_squares() {
+        let (ws, _) = plane_opened();
+        assert_eq!(ws.offset_plane_squares(), None);
+    }
+
+    #[test]
+    fn a_typed_distance_reaches_the_step_with_history_hidden() {
+        let (mut ws, step) = plane_opened();
+        ws.show_history = false;
+        ws.numeric = Some("25".into());
+        let empty = egui::pos2(ws.view_rect.left() + 4.0, ws.view_rect.center().y);
+        assert!(ws.empty_canvas_at(empty));
+        ws.click_at(empty, false);
+        assert_eq!(distance(&ws, step), 25.0);
     }
 
     /// Two 10 mm blocks at x = 0 and 30; the second turned whole and the first's top tilted, 20° about the line along

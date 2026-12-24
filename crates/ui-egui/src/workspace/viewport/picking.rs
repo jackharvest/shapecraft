@@ -358,14 +358,14 @@ impl Workspace {
     }
 
     /// Offset Plane shows the squares from its start until it ends, unless it runs from a face, a plane or a sketch
-    /// region, or a sketch is open. `Some(the one picked)` while they show.
+    /// region, a sketch is open, or it is a step opened from History. `Some(the one picked)` while they show.
     pub(super) fn offset_plane_squares(&self) -> Option<Option<usize>> {
         if self.session.active_sketch.is_some() || self.section_pick.is_some() {
             return None;
         }
         match &self.tool {
             Tool::Await { kind: ToolKind::OffsetPlane, .. } => Some(None),
-            Tool::OffsetPlane(t) => t.square().map(Some),
+            Tool::OffsetPlane(t) if t.step.is_none() => t.square().map(Some),
             _ => None,
         }
     }

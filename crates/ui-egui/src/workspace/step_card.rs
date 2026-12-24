@@ -3634,6 +3634,22 @@ fn step_tool(ws: &mut Workspace) {
         ws.tool = Tool::Idle;
         ws.card.step_tool_for = None;
     }
+    // The same for an opened Offset Plane.
+    if ws.working.is_none()
+        && let Tool::OffsetPlane(t) = &ws.tool
+        && let Some((i, _)) = t.step
+        && t.dragging.is_none()
+        && (ws.card.step_tool_for != Some((i, ws.session.revision))
+            || ws
+                .session
+                .all_steps()
+                .get(i)
+                .and_then(|h| super::offset_face::step_distance(ws, h))
+                .is_none_or(|d| (d - t.distance).abs() > 1e-9))
+    {
+        ws.tool = Tool::Idle;
+        ws.card.step_tool_for = None;
+    }
     // An opened Extrude whose first profile is another one now, or that has none, is put up again from the step.
     if ws.working.is_none()
         && let Tool::Extrude(ExtrudeTool { step: Some((i, _)), target: Target::Region { region, .. }, .. }) = ws.tool
@@ -3686,6 +3702,13 @@ fn step_tool(ws: &mut Workspace) {
         if let Some(t) = made {
             ws.predicted = false;
             ws.tool = Tool::OffsetFace(t);
+        }
+        return;
+    }
+    if h.kind == "offset_plane" {
+        if let Some(t) = plane_step_tool(ws, i) {
+            ws.predicted = false;
+            ws.tool = Tool::OffsetPlane(t);
         }
         return;
     }
@@ -4055,6 +4078,29 @@ pub(super) fn sync_circular_step(ws: &mut Workspace) {
     }
     let _ = ws.run("edit_step", json!({ "step": i, "params": params }));
     circular_refresh(ws, i);
+}
+
+/// The tool for an Offset Plane step opened from History, from the plane the step made: its arrow there, and its line
+/// back to where the plane is measured from, whatever that is.
+fn plane_step_tool(ws: &mut Workspace, i: usize) -> Option<super::tools::OffsetPlaneTool> {
+    // A project just opened keeps no models: they're made up to the step's own, which for the last one is the project.
+    let last = ws.session.doc.history.len().checked_sub(1)?;
+    ws.session.model_before_rebuilt((i + 1).min(last));
+    let made = super::history::plane_made(&ws.session, i)?;
+    let all = ws.session.all_steps();
+    let h = all.get(i)?;
+    let distance = super::offset_face::step_distance(ws, h)?;
+    let dir = made.plane.normal();
+    Some(super::tools::OffsetPlaneTool {
+        from: h.entries.first()?.params.get("from").cloned().unwrap_or_default(),
+        anchor: made.plane.origin - dir * distance,
+        dir,
+        distance,
+        size: None,
+        dragging: None,
+        step: Some(super::offset_face::opened_at(ws, i)),
+        made: Some(made),
+    })
 }
 
 /// A turn made with Rotate Around Axis, opened from History: its tool on the model as it was before the step, with the
@@ -9803,6 +9849,194 @@ mod cut_tests {
         ws.run("undo", json!({})).unwrap();
         step_tool(&mut ws);
         assert_eq!(offset_tool(&ws).dir.z.round(), 1.0);
+    }
+
+    /// A 20 mm box (its height the variable `h`), a plane made with these parameters and a later one 5 mm from it; the
+    /// first plane's step opened.
+    fn opened_plane(from: impl Fn(&shapecraft_engine::Session) -> Value, distance: Value) -> (Workspace, usize) {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset plane step");
+        s.execute("set_variable", &json!({"name": "h", "value": "20"})).unwrap();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 20]})).unwrap();
+        s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": "h", "result": "new"})).unwrap();
+        s.active_sketch = None;
+        let from = from(&s);
+        s.execute("offset_plane", &json!({"from": from, "distance": distance})).unwrap();
+        let step = s.all_steps().len() - 1;
+        s.execute("offset_plane", &json!({"from": {"plane": s.doc.planes[0].id.0}, "distance": 5})).unwrap();
+        s.selection.clear();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.open_history_step(step);
+        step_tool(&mut ws);
+        (ws, step)
+    }
+
+    fn on_top(s: &shapecraft_engine::Session) -> Value {
+        json!({"body": s.doc.bodies[0].id.0, "face": flat(s, glam::DVec3::Z)})
+    }
+
+    fn plane_tool(ws: &Workspace) -> super::super::tools::OffsetPlaneTool {
+        let Tool::OffsetPlane(t) = &ws.tool else { panic!("no offset plane tool: {:?}", ws.tool) };
+        t.clone()
+    }
+
+    /// The plane's arrow pulled to `d` and let go.
+    fn pull_plane(ws: &mut Workspace, d: f64) {
+        ws.tool = Tool::OffsetPlane(super::super::tools::OffsetPlaneTool { distance: d, dragging: None, ..plane_tool(ws) });
+        ws.commit_tool();
+        step_tool(ws);
+    }
+
+    fn plane_z(d: &shapecraft_doc::Document, k: usize) -> f64 {
+        d.planes[k].plane.origin.z
+    }
+
+    #[test]
+    fn an_opened_offset_plane_step_has_its_arrow() {
+        let sketch = |s: &shapecraft_engine::Session| json!({"sketch": s.doc.sketches[0].id.0});
+        for ((ws, step), start) in [
+            (opened_plane(on_top, json!(10)), 20.0),
+            (opened_plane(|_| json!("xy"), json!(10)), 0.0),
+            (opened_plane(sketch, json!(10)), 0.0),
+        ] {
+            let t = plane_tool(&ws);
+            assert_eq!((t.step.map(|(i, _)| i), t.distance), (Some(step), 10.0));
+            assert!((t.anchor.z - start).abs() < 1e-6 && t.dir.z > 0.999, "{t:?}");
+            assert_eq!(t.made.map(|p| p.id), Some(ws.session.doc.planes[0].id));
+        }
+    }
+
+    #[test]
+    fn an_offset_plane_step_opens_from_another_plane() {
+        let (mut ws, step) = opened_plane(on_top, json!(10));
+        ws.open_history_step(step + 1);
+        step_tool(&mut ws);
+        step_tool(&mut ws);
+        let t = plane_tool(&ws);
+        assert!((t.anchor.z - 30.0).abs() < 1e-6 && t.distance == 5.0, "{t:?}");
+        assert_eq!(t.made.map(|p| p.id), Some(ws.session.doc.planes[1].id));
+    }
+
+    #[test]
+    fn an_offset_plane_that_is_the_first_step_opens() {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset plane step");
+        s.execute("offset_plane", &json!({"from": "xz", "distance": -4})).unwrap();
+        s.selection.clear();
+        let mut ws = Workspace::new(s, crate::settings::Settings::default());
+        ws.open_history_step(0);
+        step_tool(&mut ws);
+        let t = plane_tool(&ws);
+        assert_eq!((t.distance, t.made.as_ref().map(|p| p.id)), (-4.0, Some(ws.session.doc.planes[0].id)));
+        assert!(t.anchor.length() < 1e-6, "{t:?}");
+    }
+
+    #[test]
+    fn an_offset_plane_step_opens_in_a_project_just_opened() {
+        let (ws, step) = opened_plane(on_top, json!(10));
+        for i in [step, step + 1] {
+            let opened = shapecraft_engine::Session::with_document(ws.session.kernel.clone(), ws.session.doc.clone(), None);
+            let mut again = Workspace::new(opened, crate::settings::Settings::default());
+            again.open_history_step(i);
+            step_tool(&mut again);
+            assert_eq!(plane_tool(&again).made.map(|p| p.id), Some(ws.session.doc.planes[i - step].id));
+        }
+    }
+
+    #[test]
+    fn a_pulled_offset_plane_step_previews_and_changes_on_release() {
+        let (mut ws, step) = opened_plane(on_top, json!(10));
+        let counts = |ws: &Workspace| (ws.session.all_steps().len(), ws.session.doc.planes.len());
+        let was = counts(&ws);
+        for d in [15.0, 0.0, -5.0] {
+            ws.tool = Tool::OffsetPlane(super::super::tools::OffsetPlaneTool {
+                distance: d,
+                dragging: Some((egui::pos2(0.0, 0.0), 10.0)),
+                ..plane_tool(&ws)
+            });
+            step_tool(&mut ws);
+            settle(&mut ws);
+            let shown = ws.shown_doc();
+            assert!((plane_z(&shown, 0) - 20.0 - d).abs() < 1e-6 && (plane_z(&shown, 1) - 25.0 - d).abs() < 1e-6, "held at {d}");
+            assert_eq!(step_param(&ws, step, "distance"), Some(10.0), "nothing changes while held");
+        }
+        pull_plane(&mut ws, 15.0);
+        assert_eq!((step_param(&ws, step, "distance"), counts(&ws)), (Some(15.0), was));
+        assert!((plane_z(&ws.session.doc, 1) - 40.0).abs() < 1e-6);
+        assert!(ws.tool.opened_step().is_some(), "the arrow stays");
+    }
+
+    #[test]
+    fn done_keeps_a_pulled_offset_plane_and_cancel_takes_it_back() {
+        for (how, kept) in [("done", 15.0), ("return", 15.0), ("cancel", 10.0), ("escape", 10.0)] {
+            let (mut ws, step) = opened_plane(on_top, json!(10));
+            assert!(ws.done_ready());
+            pull_plane(&mut ws, 15.0);
+            match how {
+                "done" => ws.press_done(),
+                "return" => ws.key(egui::Key::Enter, egui::Modifiers::NONE),
+                "cancel" => ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel),
+                _ => ws.escape(),
+            }
+            assert_eq!((step_param(&ws, step, "distance"), ws.history.open), (Some(kept), None), "{how}");
+            assert!(matches!(ws.tool, Tool::Idle));
+            // Opened again: Cancel leaves what was kept before.
+            step_tool(&mut ws);
+            ws.open_history_step(step);
+            step_tool(&mut ws);
+            pull_plane(&mut ws, 18.0);
+            ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
+            assert_eq!(step_param(&ws, step, "distance"), Some(kept), "{how}");
+        }
+        assert!(opened_plane(on_top, json!(0)).0.done_ready(), "also at 0");
+    }
+
+    #[test]
+    fn the_cards_distance_moves_the_offset_plane_arrow() {
+        let (mut ws, step) = opened_plane(on_top, json!(10));
+        for asked in [json!(12), json!(2e6)] {
+            apply(&mut ws, Source::Step(step), "distance", asked);
+            step_tool(&mut ws);
+            assert_eq!((plane_tool(&ws).distance, step_param(&ws, step, "distance")), (12.0, Some(12.0)));
+        }
+        pull_plane(&mut ws, 2e6);
+        assert_eq!((plane_tool(&ws).distance, step_param(&ws, step, "distance")), (12.0, Some(12.0)), "a pull it can't take goes back");
+    }
+
+    #[test]
+    fn a_number_typed_on_an_offset_plane_step_changes_it() {
+        let (mut ws, step) = opened_plane(on_top, json!(10));
+        let steps = ws.session.all_steps().len();
+        ws.numeric = Some("25".into());
+        ws.commit_tool();
+        step_tool(&mut ws);
+        assert_eq!((step_param(&ws, step, "distance"), plane_tool(&ws).distance), (Some(25.0), 25.0));
+        assert_eq!(ws.session.all_steps().len(), steps);
+    }
+
+    #[test]
+    fn an_offset_plane_steps_expression_stays_until_a_pull() {
+        let (mut ws, step) = opened_plane(on_top, json!("h / 2"));
+        assert_eq!(plane_tool(&ws).distance, 10.0);
+        let depth = ws.session.undo_depth();
+        ws.commit_tool();
+        assert_eq!((step_params(&ws, step)["distance"].as_str(), ws.session.undo_depth()), (Some("h / 2"), depth));
+        pull_plane(&mut ws, 5.0);
+        assert_eq!(step_param(&ws, step, "distance"), Some(5.0));
+    }
+
+    #[test]
+    fn an_offset_plane_arrow_follows_an_earlier_step() {
+        let (mut ws, step) = opened_plane(on_top, json!(10));
+        ws.run("set_variable", json!({"name": "h", "value": "15"})).unwrap();
+        step_tool(&mut ws);
+        assert!((plane_tool(&ws).anchor.z - 15.0).abs() < 1e-6 && plane_tool(&ws).distance == 10.0);
+        pull_plane(&mut ws, 12.0);
+        ws.run("undo", json!({})).unwrap();
+        step_tool(&mut ws);
+        assert_eq!(plane_tool(&ws).distance, 10.0, "undo takes the arrow back");
+        ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
+        assert_eq!(step_param(&ws, step, "distance"), Some(10.0));
+        assert!((plane_z(&ws.session.doc, 0) - 30.0).abs() < 1e-6, "h is 20 again");
     }
 
     /// A box and a cylinder beside it, Offset Face run with these parameters and its step opened.

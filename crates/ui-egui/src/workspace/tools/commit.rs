@@ -249,6 +249,19 @@ impl Workspace {
                     }
                 }
             }
+            Tool::OffsetPlane(mut t) if t.step.is_some() => {
+                if let Some(v) = typed {
+                    t.distance = v;
+                }
+                t.dragging = None;
+                let all = self.session.all_steps();
+                let now = t.step.and_then(|(i, _)| crate::workspace::offset_face::step_distance(self, all.get(i)?));
+                let moved = now.is_some_and(|d| (d - t.distance).abs() > 1e-9);
+                self.tool = Tool::OffsetPlane(t);
+                if let Some((step, params)) = self.tool.step_edit().filter(|_| moved) {
+                    let _ = self.run("edit_step", json!({ "step": step, "params": params }));
+                }
+            }
             Tool::OffsetPlane(t) => {
                 let (id, params) = t.request(typed.unwrap_or(t.distance));
                 if self.run(id, params).is_some() {
