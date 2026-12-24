@@ -951,8 +951,14 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
             let first_near = was_line.0.distance(corner) <= was_line.1.distance(corner);
             let (near, far) = if first_near { (q0, q1) } else { (q1, q0) };
             // It turns about the corner; when the two don't touch, about its own middle, or with a body's side about its
-            // one end that is held.
-            let held = |index| to_side.is_some() && !holds_at(&sketch.entities, &sketch.constraints, eb, index).is_empty();
+            // one end that is held: by a link, the origin or a lock.
+            let held = |index| {
+                let (es, cs, end) = (&sketch.entities, &sketch.constraints, Element::Point { entity: eb, index });
+                to_side.is_some()
+                    && (!holds_at(es, cs, eb, index).is_empty()
+                        || shapecraft_doc::constraints::locked_at(es, cs, end).is_some()
+                        || crate::links::at_origin(es, cs, [eb, index]))
+            };
             let (near_held, far_held) = if first_near { (held(0), held(1)) } else { (held(1), held(0)) };
             let start = if share_corner((p0, p1), (q0, q1)) || (near_held && !far_held) {
                 near

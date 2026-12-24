@@ -2527,6 +2527,73 @@ fn a_line_linked_at_one_end_turns_about_that_end() {
 }
 
 #[test]
+fn a_line_held_at_the_origin_or_by_a_lock_turns_about_that_end() {
+    for held in [0, 1] {
+        for locked in [false, true] {
+            let mut s = session();
+            board(&mut s);
+            let from = if locked { [10.0, 10.0] } else { [0.0, 0.0] };
+            let mut ends = [from, [from[0] + 60.0, from[1] + 20.0]];
+            ends.rotate_left(held);
+            draw(&mut s, ends[0], ends[1]);
+            if locked {
+                let end = Element::Point { entity: 0, index: held as u32 };
+                s.execute("constrain", &json!({"kind": "lock", "entities": [], "elements": [end]})).unwrap();
+            }
+            assert_eq!(s.active_sketch().unwrap().constraints.len(), 1, "{held} {locked}");
+            let edge = front_edge(&s, 20.0);
+            side_angle(&mut s, 0, edge, 70.0).unwrap();
+            let to = DVec2::from_angle(70f64.to_radians()) * 60f64.hypot(20.0);
+            assert_end(&s, 0, held, from[0], from[1]);
+            assert_end(&s, 0, 1 - held, from[0] + to.x, from[1] + to.y);
+        }
+    }
+}
+
+/// A line at 30 degrees to the board's front edge, which has another number once step 1 is back, and that edge.
+fn side_angle_before_renumbering() -> (Session, u32) {
+    let mut s = suppressed(|s, body| {
+        let upright = edges_where(s, 0, |p| (p[0] - 200.0).abs() < 1e-3 && (p[1] - 100.0).abs() < 1e-3);
+        s.execute("fillet", &json!({"body": body.0, "edges": upright, "radius": 5})).unwrap();
+    });
+    draw(&mut s, [-100.0, -60.0], [-60.0, -50.0]);
+    let edge = front_edge(&s, 20.0);
+    side_angle(&mut s, 0, edge, 30.0).unwrap();
+    (s, edge)
+}
+
+#[test]
+fn a_changed_line_keeps_its_new_angle_when_the_edges_are_numbered_afresh() {
+    let (mut s, was) = side_angle_before_renumbering();
+    let a = end_uv(&s, 0, 0);
+    let b = a + DVec2::from_angle(45f64.to_radians()) * 40.0;
+    let line = json!({"type": "line", "a": a.to_array(), "b": b.to_array()});
+    s.execute("set_entity", &json!({"sketch": s.active_sketch.unwrap().0, "entity": 0, "value": line})).unwrap();
+    for on in [true, false] {
+        turn_step_1(&mut s, on);
+        assert_eq!(front_edge(&s, 20.0) != was, on);
+        assert!(matches!(angles(&s)[..], [v] if (v - 45.0).abs() < 1e-6), "{on}: {:?}", angles(&s));
+        assert!(end_uv(&s, 0, 0).distance(a) < 1e-4 && end_uv(&s, 0, 1).distance(b) < 1e-4, "{on}");
+    }
+}
+
+#[test]
+fn a_removed_angle_stays_removed_when_the_edges_are_numbered_afresh() {
+    for by_index in [false, true] {
+        let (mut s, was) = side_angle_before_renumbering();
+        let cs = &s.active_sketch().unwrap().constraints;
+        let index = cs.iter().position(|c| matches!(c, Constraint::Angle { .. })).unwrap();
+        let params = if by_index { json!({"index": index}) } else { json!({"kind": "angle", "elements": cs[index].elements()}) };
+        s.execute("delete_constraint", &params).unwrap();
+        for on in [true, false] {
+            turn_step_1(&mut s, on);
+            assert_eq!(front_edge(&s, 20.0) != was, on);
+            assert!(angles(&s).is_empty(), "{by_index} {on}");
+        }
+    }
+}
+
+#[test]
 fn an_angle_off_the_plane_is_held_on_the_edge() {
     for across in [false, true] {
         let (mut s, edge) = line_and_side(across);
