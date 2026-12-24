@@ -35,7 +35,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::Input::Pointer::{
-    POINTER_FLAG_DOWN, POINTER_FLAG_UP, POINTER_FLAG_UPDATE,
+    POINTER_FLAG_CANCELED, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT, POINTER_FLAG_UP,
+    POINTER_FLAG_UPDATE, POINTER_INFO,
 };
 use windows_sys::Win32::UI::Input::Touch::{
     CloseTouchInputHandle, GetTouchInputInfo, TOUCHEVENTF_DOWN, TOUCHEVENTF_MOVE, TOUCHEVENTF_UP,
@@ -47,8 +48,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetMenu, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
     RegisterClassExW, RegisterWindowMessageA, SetCursor, SetWindowPos, TranslateMessage,
     CREATESTRUCTW, GIDC_ARRIVAL, GIDC_REMOVAL, GWL_STYLE, GWL_USERDATA, HTCAPTION, HTCLIENT,
-    MINMAXINFO, MNC_CLOSE, MSG, MWMO_INPUTAVAILABLE, NCCALCSIZE_PARAMS, PM_REMOVE, PT_PEN,
-    PT_TOUCH, QS_ALLINPUT, RI_MOUSE_HWHEEL, RI_MOUSE_WHEEL, SC_MINIMIZE, SC_RESTORE,
+    MINMAXINFO, MNC_CLOSE, MSG, MWMO_INPUTAVAILABLE, NCCALCSIZE_PARAMS, PEN_FLAG_BARREL,
+    PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PM_REMOVE, PT_PEN, PT_TOUCH, QS_ALLINPUT, RI_MOUSE_HWHEEL, RI_MOUSE_WHEEL, SC_MINIMIZE, SC_RESTORE,
     SIZE_MAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WHEEL_DELTA, WINDOWPOS,
     WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT,
     WMSZ_TOPRIGHT, WM_CAPTURECHANGED, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED,
@@ -56,8 +57,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_KEYDOWN,
     WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
     WM_MENUCHAR, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WM_POINTERDOWN, WM_POINTERUP,
-    WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE,
+    WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WM_POINTERCAPTURECHANGED,
+    WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE,
     WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TOUCH, WM_WINDOWPOSCHANGED,
     WM_WINDOWPOSCHANGING, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP, WS_VISIBLE,
@@ -989,6 +990,43 @@ unsafe fn release_mouse(mut window_state: MutexGuard<'_, WindowState>) {
         drop(window_state);
         unsafe { ReleaseCapture() };
     }
+}
+
+/// ShapeCraft patch: a pen or finger as a record the app takes, once it asked for them (see PATCH.md).
+fn record_pointer(info: &POINTER_INFO, pen_flags: u32, at: PhysicalPosition<f64>) {
+    use crate::platform::windows::pointers::{self, Phase, Record, Tool, STYLUS_PRIMARY};
+    if !pointers::touches_recorded() {
+        return;
+    }
+    let tool = match info.pointerType {
+        PT_TOUCH => Tool::Finger,
+        PT_PEN if pen_flags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER) != 0 => Tool::Eraser,
+        PT_PEN => Tool::Stylus,
+        _ => return,
+    };
+    let has = |flag| util::has_flag(info.pointerFlags, flag);
+    let phase = if has(POINTER_FLAG_CANCELED) {
+        Phase::Cancel
+    } else if has(POINTER_FLAG_DOWN) {
+        Phase::Down
+    } else if has(POINTER_FLAG_UP) {
+        Phase::Up
+    } else if has(POINTER_FLAG_INCONTACT) {
+        Phase::Move
+    } else {
+        Phase::Hover
+    };
+    pointers::push(Record {
+        tool,
+        id: info.pointerId as u64,
+        phase,
+        x: at.x as f32,
+        y: at.y as f32,
+        pressure: 0.0,
+        buttons: if pen_flags & PEN_FLAG_BARREL != 0 { STYLUS_PRIMARY } else { 0 },
+        button: 0,
+        scroll: (0.0, 0.0),
+    });
 }
 
 fn normalize_pointer_pressure(pressure: u32) -> Option<Force> {
@@ -2067,6 +2105,7 @@ unsafe fn public_window_callback_inner(
                         continue;
                     }
 
+                    let mut pen_flags = 0; // ShapeCraft patch
                     let force = match pointer_info.pointerType {
                         PT_TOUCH => {
                             let mut touch_info = mem::MaybeUninit::uninit();
@@ -2091,9 +2130,11 @@ unsafe fn public_window_callback_inner(
                                     GetPointerPenInfo(pointer_info.pointerId, pen_info.as_mut_ptr())
                                 } {
                                     0 => None,
-                                    _ => normalize_pointer_pressure(unsafe {
-                                        pen_info.assume_init().pressure
-                                    }),
+                                    _ => {
+                                        let info = unsafe { pen_info.assume_init() };
+                                        pen_flags = info.penFlags;
+                                        normalize_pointer_pressure(info.pressure)
+                                    },
                                 }
                             })
                         },
@@ -2103,6 +2144,7 @@ unsafe fn public_window_callback_inner(
                     let x = location.x as f64 + x.fract();
                     let y = location.y as f64 + y.fract();
                     let location = PhysicalPosition::new(x, y);
+                    record_pointer(pointer_info, pen_flags, location); // ShapeCraft patch
                     userdata.send_event(Event::WindowEvent {
                         window_id: RootWindowId(WindowId(window)),
                         event: WindowEvent::Touch(Touch {
@@ -2126,6 +2168,37 @@ unsafe fn public_window_callback_inner(
 
                 unsafe { SkipPointerFrameMessages(pointer_id) };
             }
+            result = ProcResult::Value(0);
+        },
+
+        // ShapeCraft patch: the pen went out of range, or its stroke was taken away.
+        WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED
+            if crate::platform::windows::pointers::touches_recorded() =>
+        {
+            use crate::platform::windows::pointers::{self, Phase, Record, Tool};
+            let id = super::loword(wparam as u32) as u64;
+            pointers::push(Record {
+                tool: Tool::Unknown,
+                id,
+                phase: Phase::HoverExit,
+                x: 0.0,
+                y: 0.0,
+                pressure: 0.0,
+                buttons: 0,
+                button: 0,
+                scroll: (0.0, 0.0),
+            });
+            // Wakes the app, which takes the records as it draws.
+            userdata.send_event(Event::WindowEvent {
+                window_id: RootWindowId(WindowId(window)),
+                event: WindowEvent::Touch(Touch {
+                    phase: TouchPhase::Cancelled,
+                    location: PhysicalPosition::new(0.0, 0.0),
+                    force: None,
+                    id,
+                    device_id: DEVICE_ID,
+                }),
+            });
             result = ProcResult::Value(0);
         },
 

@@ -748,6 +748,10 @@ msgstr ""
 msgid "Back Up:"
 msgstr ""
 
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Back of the Pen:"
+msgstr ""
+
 #: crates/ui-egui/src/app.rs
 msgid "Back to Projects"
 msgstr ""
@@ -1759,6 +1763,14 @@ msgid "Device"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
+msgid "Draw"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Erase"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/prefs.rs
 msgid "Hide edges where faces join smoothly"
 msgstr ""
 
@@ -1804,6 +1816,10 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/area.rs
 msgid "No whole item in the box. To take faces, press F while dragging it"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Nothing"
 msgstr ""
 
 #: crates/ui-egui/src/onboarding.rs
@@ -7256,6 +7272,10 @@ msgstr ""
 #: crates/ui-egui/src/menubar.rs
 #: crates/ui-egui/src/workspace/panels/context_menu.rs
 msgid "Show/Hide"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Side Button:"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/badges.rs

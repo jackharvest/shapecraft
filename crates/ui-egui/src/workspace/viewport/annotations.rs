@@ -76,6 +76,7 @@ impl Workspace {
             // As observed: a circle being drawn is measured across, "Ø 20 mm" on a line through the center, and a
             // typed value is that diameter (unless Preferences ask for radius everywhere).
             (Tool::Circle { center: Some(ctr) }, Some(pl), Some(c)) if self.settings.circular_annotations != "Always Radius" => {
+                let c = self.circle_rim(*ctr, c);
                 let opposite = *ctr * 2.0 - c;
                 let text = format!("Ø {}", format_length(ctr.distance(c) * 2.0, units));
                 measure(pl, [opposite, c], SpanStyle::Diameter, text, typed, true);
@@ -116,6 +117,7 @@ impl Workspace {
                 measure(pl, [*ctr, c], SpanStyle::Polygon, text, typed, true);
             }
             (Tool::Circle { center: Some(ctr) }, Some(pl), Some(c)) => {
+                let c = self.circle_rim(*ctr, c);
                 let text = format!("R {}", format_length(ctr.distance(c), units));
                 measure(pl, [*ctr, c], SpanStyle::Radius, text, typed, true);
             }

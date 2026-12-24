@@ -173,14 +173,18 @@ pub struct Settings {
     pub backup_after_change: bool,
     /// The first-run setup (look, Work Folder, backups) was answered.
     pub setup_done: bool,
-    /// Preferences ▸ Tablet: a quick round pen stroke with Line draws a circle.
+    /// Preferences ▸ Tablet: a pen stroke with Line that goes round and closes is a circle.
     pub pen_circles: bool,
-    /// A quick back and forth of the pen while drawing with Line switches to an arc, and back.
+    /// One that bends is an arc, and a quick back and forth of the pen switches between a line and an arc.
     pub pen_arcs: bool,
     /// Holding the pen still and letting go opens the right-click menu (for a pen without a button). Saved under a new
     /// name when it became the default, so the old "off" that nobody chose doesn't stick.
     #[serde(rename = "pen_hold_opens_menu")]
     pub pen_hold_menu: bool,
+    /// Preferences ▸ Tablet, on Windows: what the pen's side button does ("Undo", "Right-click", "Erase" while it's held,
+    /// or "Nothing"), and what its other end does ("Erase", "Undo", "Draw" as the tip does, or "Nothing").
+    pub pen_side_button: String,
+    pub pen_back: String,
     /// Preferences ▸ General: in a sketch with no tool on and nothing picked, a click on nothing leaves the sketch.
     pub sketch_tap_leaves: bool,
     /// Preferences ▸ General: a sketch stays shown until every one of its regions has been used, not just every curve.
@@ -295,6 +299,8 @@ impl Default for Settings {
             pen_circles: true,
             pen_arcs: true,
             pen_hold_menu: true,
+            pen_side_button: "Undo".into(),
+            pen_back: "Erase".into(),
             sketch_tap_leaves: false,
             keep_sketches: false,
             hide_smooth_edges: false,

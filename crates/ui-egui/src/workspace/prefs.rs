@@ -442,7 +442,7 @@ const PAGE_WORDS: &[(usize, &str)] = &[
     (3, "rendering quality tessellation coarser moving level of detail"),
     (4, "import advanced"),
     (5, "graphics gpu metal vulkan opengl kernel"),
-    (6, "tablet ipad iphone pen pencil browser touch"),
+    (6, "tablet ipad iphone pen pencil browser touch side button eraser back undo"),
     (7, "plugins generative render"),
     (8, "sync cloud icloud dropbox drive onedrive work folder backup"),
     (9, "advanced kernel arris occt report problem log"),
@@ -1317,6 +1317,16 @@ fn tablet_tab(ui: &mut Ui, r: Rect, s: &mut Settings) {
     y += 22.0;
     check(ui, pos2(col, y), "pref-plane-squares", &mut s.touch_plane_squares, "Show the plane squares when starting a sketch");
     y += 22.0;
+    // A pen on this computer's own screen (Surface Pen).
+    if cfg!(windows) && !crate::tablet::on_tablet() {
+        y += 4.0;
+        row_label(&p, col, y, "Side Button:");
+        popup(ui, pos2(col, y), 130.0, "pref-pen-side", &mut s.pen_side_button, &["Undo", "Right-click", "Erase", "Nothing"]);
+        y += 28.0;
+        row_label(&p, col, y, "Back of the Pen:");
+        popup(ui, pos2(col, y), 130.0, "pref-pen-back", &mut s.pen_back, &["Erase", "Undo", "Draw", "Nothing"]);
+        y += 24.0;
+    }
     sep(y);
     y += 24.0;
     if crate::tablet::on_tablet() {

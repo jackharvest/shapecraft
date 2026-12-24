@@ -46,6 +46,7 @@ mod navigate;
 pub(in crate::workspace) mod paint;
 mod pattern_copies;
 mod pen_arc;
+mod pen_fit;
 mod picking;
 mod presses;
 mod scene;

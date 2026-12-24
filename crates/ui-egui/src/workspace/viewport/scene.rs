@@ -418,7 +418,7 @@ impl Workspace {
                 }
             }
             (Tool::Circle { center: Some(ctr) }, Some(pl), Some((c, _))) => {
-                let r = ctr.distance(c);
+                let r = ctr.distance(self.circle_rim(*ctr, c));
                 if r > 0.0 {
                     let e = SketchEntity::Circle { center: *ctr, radius: r };
                     for w in e.outline().windows(2) {

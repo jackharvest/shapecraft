@@ -10,6 +10,7 @@ use shapecraft_engine::Session;
 use super::align_drag::align_to;
 use super::dimensions::{DimEdit, DimKind};
 use super::handles::SECTION_FLIP;
+use super::pen_fit::Shape;
 use super::snap::{ellipse_minor, slot_end, slot_radius};
 use crate::workspace::ToolKind;
 use crate::workspace::Workspace;
@@ -544,30 +545,33 @@ impl Workspace {
                 return true;
             }
             self.sketch_drag = Some(origin);
-            self.pen_stroke = PenStroke::start(origin, self.now);
+            self.pen_stroke = PenStroke::start(self.now);
             return true;
         }
         let Some(origin) = self.sketch_drag else { return false };
-        // A quick back and forth of the pen switches between a line and an arc.
-        if self.pen_input
-            && self.settings.pen_arcs
-            && let Some(at) = ui.input(|i| i.pointer.interact_pos())
-            && self.pen_stroke.wiggled(at, self.now)
-        {
-            self.switch_line_and_arc(origin, at);
-        }
-        // The pencil's Line on a touch screen: a quick stroke that bends round becomes a circle about where it
-        // started, growing with the pen. Preferences ▸ Tablet turns it off.
-        if self.pen_input
-            && let Some(at) = ui.input(|i| i.pointer.interact_pos())
-            && self.pen_stroke.push(at, self.now)
-            && self.settings.pen_circles
-            && let Tool::Line { first: Some(center), last: Some(l) } = self.tool
-            && center.distance(l) < 1e-9
-        {
-            self.tool = Tool::Circle { center: Some(center) };
+        // The pen's Line becomes the arc or circle it draws while it draws it; a quick back and forth switches between
+        // a line and an arc by hand. Preferences ▸ Tablet turns either off.
+        if self.pen_input {
+            // Everywhere the pen has been since the last frame: a quick stroke is over in a few.
+            let path: Vec<Pos2> = ui.input(|i| {
+                let moved = i.events.iter().filter_map(|e| if let egui::Event::PointerMoved(p) = e { Some(*p) } else { None });
+                moved.chain(i.pointer.interact_pos()).collect()
+            });
+            for at in path {
+                if self.pen_stroke.wiggled(at, self.now) && self.settings.pen_arcs {
+                    self.pen_stroke.switched = true;
+                    self.switch_line_and_arc(origin, at);
+                } else {
+                    self.shape_pen_stroke(origin, at);
+                }
+            }
         }
         if resp.drag_stopped() {
+            if self.finish_pen_circle() {
+                self.pen_stroke.clear();
+                self.sketch_drag = None;
+                return true;
+            }
             if self.pen_stroke.arc.is_some() {
                 let now = self.cursor;
                 self.cursor = ui.input(|i| i.pointer.interact_pos());
@@ -586,10 +590,8 @@ impl Workspace {
                 self.cursor = Some(end);
                 self.click_at(end, false);
                 self.cursor = now;
-                // A dragged line is one segment, not the start of a chain; after a pen circle Line is armed again.
+                // A dragged line is one segment, not the start of a chain.
                 if let Tool::Line { .. } = self.tool {
-                    self.tool = Tool::Line { first: None, last: None };
-                } else if self.pen_input && matches!(self.tool, Tool::Circle { center: None }) {
                     self.tool = Tool::Line { first: None, last: None };
                 }
             }
@@ -2242,28 +2244,34 @@ pub(super) fn moved_side(base: &[SketchEntity], line: u32, by: DVec2) -> Vec<ser
         .collect()
 }
 
-/// A pencil stroke being drawn with Line, watched for the round-stroke circle. Only a quick gesture counts: once
-/// the pen rests or the stroke runs long it stays a line, so swinging a line round to fix its angle or pulling it
-/// back to fix its length never turns it into a circle (#14).
+/// A pen stroke being drawn with Line: where it has been, and what that makes it. Once the pen rests on a line, or
+/// turns sharply back, it stays a line, so swinging one round to fix its angle or pulling it back to fix its length
+/// never bends it (#14).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PenStroke {
-    pts: Vec<Pos2>,
-    started: f64,
+    /// Where the pen was last taken down (on screen), and all those places in the sketch, about 3 pt apart.
+    at: Option<Pos2>,
+    pts: Vec<DVec2>,
     moved: f64,
     line: bool,
     wiggle: super::pen_arc::Wiggle,
-    /// The stroke is an arc now (the pen wiggled): the way it sets off, in the sketch.
+    /// The pen wiggled: line or arc is by hand from here on.
+    pub(super) switched: bool,
+    /// Where the stroke starts in the sketch, snapped.
+    pub(super) from: Option<DVec2>,
+    pub(super) shape: Shape,
+    /// The stroke is an arc now: the way it sets off, in the sketch.
     pub(super) arc: Option<DVec2>,
 }
 
 impl PenStroke {
-    /// A round stroke has to be drawn within this long (seconds)…
-    const QUICK: f64 = 1.2;
-    /// …without resting this long on the way.
-    const REST: f64 = 0.3;
+    /// Resting this long (seconds) on a line keeps it one…
+    const REST: f64 = 0.4;
+    /// …once it is this many points long (the pen may sit still where it went down).
+    const UNDER_WAY: usize = 12;
 
-    pub(crate) fn start(at: Pos2, now: f64) -> Self {
-        Self { pts: vec![at], started: now, moved: now, ..Self::default() }
+    pub(crate) fn start(now: f64) -> Self {
+        Self { moved: now, ..Self::default() }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -2273,124 +2281,84 @@ impl PenStroke {
     /// Adds where the pen is now to the watch for a wiggle; true when it just made one.
     pub(super) fn wiggled(&mut self, at: Pos2, now: f64) -> bool {
         let done = self.wiggle.push(at, now);
-        self.line |= self.wiggle.sharp;
+        self.line |= self.wiggle.sharp && self.shape == Shape::Line;
         done
     }
 
-    /// Adds where the pen is now; true while the stroke reads as a circle.
-    pub(crate) fn push(&mut self, at: Pos2, now: f64) -> bool {
-        let Some(last) = self.pts.last() else { return false };
-        let moved = last.distance(at) >= 4.0;
-        // A rest counts once the stroke is under way (the pen may sit still where it went down).
-        let resting = !moved && self.pts.len() >= 3 && now - self.moved >= Self::REST;
-        if resting || now - self.started > Self::QUICK {
+    /// Adds where the pen is now, on screen and in the sketch (`px`: a screen point's length there); what the stroke is.
+    pub(super) fn push(&mut self, at: Pos2, flat: DVec2, px: f64, now: f64, arcs: bool, circles: bool) -> Shape {
+        if self.at.is_none_or(|last| last.distance(at) >= 3.0) {
+            self.at = Some(at);
+            self.moved = now;
+            self.pts.push(flat);
+            if !self.line {
+                self.shape = super::pen_fit::fit(&self.pts, px, self.shape, arcs, circles);
+            }
+        } else if self.pts.len() >= Self::UNDER_WAY && now - self.moved >= Self::REST && self.shape == Shape::Line {
             self.line = true;
         }
-        if moved {
-            self.pts.push(at);
-            self.moved = now;
-        }
-        !self.line && stroke_is_round(&self.pts)
+        self.shape
     }
-}
-
-/// Whether a pencil stroke (screen points, about 4 pt apart) bends round enough to be a circle, not a line: it turns
-/// through at least 80° in all, and strays from its chord by more than a fifth of the chord's length.
-pub(crate) fn stroke_is_round(pts: &[Pos2]) -> bool {
-    if pts.len() < 4 {
-        return false;
-    }
-    let (Some(&a), Some(&b)) = (pts.first(), pts.last()) else { return false };
-    let chord = b - a;
-    let len = chord.length();
-    let far = pts
-        .iter()
-        .map(|p| if len > 1e-3 { ((*p - a).x * chord.y - (*p - a).y * chord.x).abs() / len } else { (*p - a).length() })
-        .fold(0.0, f32::max);
-    if far < 12.0 || len > 1e-3 && far < 0.2 * len {
-        return false;
-    }
-    let mut turned = 0.0;
-    for w in pts.windows(3) {
-        let (u, v) = (w[1] - w[0], w[2] - w[1]);
-        if u.length() < 1e-3 || v.length() < 1e-3 {
-            continue;
-        }
-        turned += (u.x * v.y - u.y * v.x).atan2(u.dot(v)).abs();
-    }
-    turned >= 80f32.to_radians()
 }
 
 #[cfg(test)]
 mod stroke_tests {
-    use super::{PenStroke, stroke_is_round};
-    use egui::{Pos2, pos2};
+    use super::{PenStroke, Shape};
+    use egui::{Pos2, pos2, vec2};
+    use glam::dvec2;
 
     fn arc(deg: f32, r: f32) -> Vec<Pos2> {
-        (0..=24).map(|k| (k as f32 / 24.0 * deg).to_radians()).map(|a| pos2(100.0 + r * a.cos(), 100.0 + r * a.sin())).collect()
+        (0..=60).map(|k| (k as f32 / 60.0 * deg).to_radians()).map(|a| pos2(100.0 + r * a.cos(), 100.0 + r * a.sin())).collect()
     }
 
-    #[test]
-    fn straight_and_wobbly_strokes_stay_lines_and_round_ones_become_circles() {
-        let straight: Vec<Pos2> = (0..20).map(|k| pos2(10.0 + 8.0 * k as f32, 50.0 + if k % 2 == 0 { 1.5 } else { -1.5 })).collect();
-        assert!(!stroke_is_round(&straight));
-        assert!(stroke_is_round(&arc(300.0, 60.0)), "most of a circle");
-        assert!(stroke_is_round(&arc(120.0, 60.0)), "a third of one");
-        assert!(!stroke_is_round(&arc(30.0, 60.0)), "a slight bow is still a line");
-        let corner =
-            [pos2(0.0, 0.0), pos2(20.0, 0.0), pos2(40.0, 0.0), pos2(60.0, 0.0), pos2(60.0, 20.0), pos2(60.0, 40.0), pos2(60.0, 60.0)];
-        assert!(stroke_is_round(&corner), "a quick right-angle stroke, as the owner saw");
-        assert!(!stroke_is_round(&[pos2(0.0, 0.0), pos2(5.0, 5.0)]));
-    }
-
-    /// Feeds a stroke at one point per `dt` seconds; whether it ever read as a circle.
-    fn feed(pts: &[Pos2], dt: f64, rest_after: Option<(usize, f64)>) -> bool {
-        let mut s = PenStroke::start(pts[0], 0.0);
+    /// Feeds a stroke at one point per `dt` seconds, resting `rest.1` seconds before point `rest.0`; every shape it was.
+    fn feed(pts: &[Pos2], dt: f64, rest: Option<(usize, f64)>) -> Vec<Shape> {
+        let mut s = PenStroke::start(0.0);
         let mut t = 0.0;
-        let mut round = false;
-        for (k, p) in pts.iter().enumerate().skip(1) {
+        let mut out = Vec::new();
+        let mut push = |s: &mut PenStroke, p: Pos2, t: f64| out.push(s.push(p, dvec2(p.x.into(), p.y.into()), 1.0, t, true, true));
+        for (k, p) in pts.iter().enumerate() {
             t += dt;
-            if let Some((at, len)) = rest_after
+            if let Some((at, len)) = rest
                 && k == at
             {
-                // The pen sits still a while: a few frames at the same spot.
                 for _ in 0..10 {
                     t += len / 10.0;
-                    round |= s.push(pts[k - 1], t);
+                    push(&mut s, pts[k.saturating_sub(1)], t);
                 }
             }
-            round |= s.push(*p, t);
+            push(&mut s, *p, t);
         }
-        round
+        out
+    }
+
+    fn is_circle(s: &Shape) -> bool {
+        matches!(s, Shape::Circle { .. })
     }
 
     #[test]
-    fn only_a_quick_round_stroke_turns_into_a_circle() {
-        // A quick round stroke (a fifth of a second for 300°) is a circle.
-        assert!(feed(&arc(300.0, 60.0), 0.008, None));
-        // Bending only after the stroke has run long is someone steering the line: it stays a line.
+    fn a_round_stroke_is_a_circle_at_any_speed() {
+        for dt in [0.004, 0.05] {
+            assert!(feed(&arc(355.0, 60.0), dt, None).last().is_some_and(is_circle));
+        }
+        // Resting where the pen went down doesn't count against a circle drawn after.
+        assert!(feed(&arc(355.0, 60.0), 0.008, Some((1, 0.6))).last().is_some_and(is_circle));
+    }
+
+    #[test]
+    fn steering_a_line_never_bends_it() {
+        // Drawn out, a loop at its end: never a circle.
         let mut late: Vec<Pos2> = (0..=40).map(|k| pos2(100.0 + 4.0 * k as f32, 100.0)).collect();
-        late.extend(arc(300.0, 60.0).into_iter().map(|p| p + egui::vec2(100.0, 0.0)));
-        assert!(!feed(&late, 0.04, None));
+        late.extend(arc(300.0, 60.0).into_iter().map(|p| p + vec2(100.0, 0.0)));
+        assert!(!feed(&late, 0.04, None).iter().any(is_circle));
         // A line drawn out, a pause, then swung round to fix its angle (#14): still a line.
         let mut steer: Vec<Pos2> = (0..=20).map(|k| pos2(100.0 + 8.0 * k as f32, 100.0)).collect();
-        steer.extend((1..=12).map(|k| {
-            let a = (k as f32 * 8.0).to_radians();
-            pos2(100.0 + 160.0 * a.cos(), 100.0 + 160.0 * a.sin())
-        }));
-        assert!(!feed(&steer, 0.01, Some((21, 0.5))));
+        steer.extend((1..=24).map(|k| (k as f32 * 8.0).to_radians()).map(|a| pos2(100.0 + 160.0 * a.cos(), 100.0 + 160.0 * a.sin())));
+        assert!(feed(&steer, 0.01, Some((21, 0.5))).iter().all(|s| *s == Shape::Line));
         // Pulled back to make it shorter, after a pause: still a line.
         let mut back: Vec<Pos2> = (0..=20).map(|k| pos2(100.0 + 8.0 * k as f32, 100.0)).collect();
         back.extend((1..=10).map(|k| pos2(260.0 - 8.0 * k as f32, 100.0 + 2.5 * k as f32)));
-        assert!(!feed(&back, 0.01, Some((21, 0.4))));
-        // Resting where the pen went down doesn't count against a circle drawn after.
-        let mut s = PenStroke::start(pos2(160.0, 100.0), 0.0);
-        assert!(!s.push(pos2(160.0, 100.0), 0.5));
-        let mut round = false;
-        for (k, p) in arc(300.0, 60.0).into_iter().enumerate() {
-            round |= s.push(p, 0.5 + 0.008 * k as f64);
-        }
-        assert!(round);
+        assert!(feed(&back, 0.01, Some((21, 0.5))).iter().all(|s| *s == Shape::Line));
     }
 }
 
