@@ -2342,3 +2342,65 @@ fn a_point_keeps_its_distance_to_a_body_edge() {
         assert!((end(&s, 0, 0).x - 220.0).abs() < 1e-5, "{on}: {:?}", end(&s, 0, 0));
     }
 }
+
+/// The board's front edge at this height.
+fn front_edge(s: &Session, z: f32) -> u32 {
+    edges_where(s, 0, |p| (p[1] + 100.0).abs() < 1e-3 && (p[2] - z).abs() < 1e-3)[0]
+}
+
+/// The board 300 wide instead of 200: its front edge goes 50 further to the front.
+fn widen(s: &mut Session) {
+    edit_first_step(s, json!({"width": 300}));
+}
+
+/// Types a distance from `a` to an edge of the first body.
+fn side_distance(s: &mut Session, a: Element, edge: u32, value: f64) -> crate::Result<crate::Outcome> {
+    let side = Element::BodyEdge { body: s.doc.bodies[0].id, edge, shape: EdgeShape::Line([0, 0, 1, 1]), far: false };
+    s.execute("constrain", &json!({"kind": "point_distance", "elements": [a, side], "value": value}))
+}
+
+/// A line on the board's top whose first end is kept 30 from the front edge, and that distance's elements.
+fn an_end_kept_from_the_front() -> (Session, Vec<Element>) {
+    let mut s = session();
+    board(&mut s);
+    draw(&mut s, [-100.0, -60.0], [-60.0, -40.0]);
+    let edge = front_edge(&s, 20.0);
+    side_distance(&mut s, Element::Point { entity: 0, index: 0 }, edge, 30.0).unwrap();
+    let kept = s.active_sketch().unwrap().constraints.last().unwrap().elements();
+    (s, kept)
+}
+
+#[test]
+fn a_removed_distance_to_a_side_stays_removed() {
+    let (mut s, kept) = an_end_kept_from_the_front();
+    s.execute("delete_constraint", &json!({"kind": "point_distance", "elements": kept})).unwrap();
+    assert_eq!(links(&s), 0);
+    widen(&mut s);
+    assert_eq!(links(&s), 0);
+}
+
+#[test]
+fn a_moved_distance_to_a_side_keeps_its_place() {
+    let (mut s, kept) = an_end_kept_from_the_front();
+    s.execute("place_dimension", &json!({"kind": "point_distance", "elements": kept, "along": 0.3, "out": 12.0})).unwrap();
+    widen(&mut s);
+    let constraints = &s.active_sketch().unwrap().constraints;
+    let Some(Constraint::PointDistance { value: 30.0, spot: Some(spot), .. }) = constraints.last() else { panic!("{constraints:?}") };
+    assert_eq!((spot.along, spot.out), (0.3, 12.0));
+}
+
+#[test]
+fn a_placed_distance_lets_go_with_its_side() {
+    let mut s = suppressed(round_right_edge);
+    draw(&mut s, [130.0, -40.0], [120.0, 40.0]);
+    let edge = right_edge(&s)[0];
+    side_distance(&mut s, Element::Point { entity: 0, index: 0 }, edge, 60.0).unwrap();
+    let kept = s.active_sketch().unwrap().constraints.last().unwrap().elements();
+    s.execute("place_dimension", &json!({"kind": "point_distance", "elements": kept, "along": 0.3, "out": 12.0})).unwrap();
+    let was = s.active_sketch().unwrap().clone();
+    turn_step_1(&mut s, true);
+    assert_eq!(links(&s), 0);
+    assert_same_curves(&s, &was);
+    turn_step_1(&mut s, false);
+    assert_same(&s, &was);
+}

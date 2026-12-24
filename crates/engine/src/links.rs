@@ -187,6 +187,22 @@ pub(crate) fn record_dimension(s: &mut Session, p: &Params, a: Element, b: Eleme
     log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, b]))]));
 }
 
+/// The elements that a command on a kept dimension names, `None` when a replay finds one of them gone. The History keeps
+/// which body edges they are, so that the dimension is found again wherever the body puts them.
+pub(crate) fn dimension_elements(s: &mut Session, p: &Params, sketch: ItemId) -> Result<Option<Vec<Element>>> {
+    let key = if s.replaying && p.has("holds") { "holds" } else { "elements" };
+    let elements: Vec<Element> = p.parse(key)?;
+    let on_body = elements.iter().any(|e| e.on_body());
+    if s.replaying {
+        if on_body && s.links_off {
+            return Ok(None);
+        }
+        return Ok(elements.into_iter().map(|el| now(s, sketch, el)).collect());
+    }
+    log(s, p, &["holds"], if on_body { Map::from_iter([("holds".into(), json!(elements))]) } else { Map::new() });
+    Ok(Some(elements))
+}
+
 /// The link among the edges of body `body` that the point touches: a corner, else a middle, else anywhere along.
 fn link_on(
     body: ItemId,
