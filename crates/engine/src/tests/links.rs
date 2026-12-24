@@ -2853,3 +2853,29 @@ fn an_angle_with_a_side_is_left_out_of_a_shapr_file() {
     assert_eq!(sketch.entities.len(), 1);
     assert!(!sketch.constraints.iter().any(|c| matches!(c, Constraint::Angle { .. })));
 }
+
+/// The file version a project gets, from its saved file.
+fn file_version(s: &mut Session, name: &str) -> u64 {
+    let dir = std::env::temp_dir().join(format!("shapecraft-links-version-{name}-{}", std::process::id()));
+    s.execute("save", &json!({"path": dir.to_string_lossy()})).unwrap();
+    let file = std::fs::read_to_string(dir.join("project.json")).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    serde_json::from_str::<serde_json::Value>(&file).unwrap()["version"].as_u64().unwrap()
+}
+
+/// The steps say so too, when the sketch holds nothing of it any more.
+#[test]
+fn a_step_with_an_angle_to_a_side_needs_file_version_9() {
+    for across in [false, true] {
+        let (mut s, edge) = line_and_side(across);
+        assert!(file_version(&mut s, "no-angle") < 9);
+        side_angle(&mut s, 0, edge, 30.0).unwrap();
+        let logged = last_logged(&s);
+        assert_eq!((&logged["holds"][0]["kind"], &logged["holds"][1]["edge"]), (&json!("segment"), &json!(edge)));
+        assert_eq!(file_version(&mut s, "angle"), 9);
+        s.selection = vec![shapecraft_doc::Pick::SketchEntity { sketch: s.active_sketch.unwrap(), entity: 0 }];
+        s.execute("delete", &json!({})).unwrap();
+        assert!(s.active_sketch().unwrap().constraints.is_empty());
+        assert_eq!(file_version(&mut s, "angle-step"), 9);
+    }
+}
