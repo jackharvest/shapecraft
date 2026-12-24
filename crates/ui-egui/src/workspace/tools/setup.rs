@@ -570,7 +570,7 @@ impl MoveTool {
                 items: Vec::new(),
                 faces: None,
                 more: Vec::new(),
-                edge: Some((*body, *edge)),
+                edge: Some((*body, vec![*edge])),
                 frame: GizmoFrame::WORLD,
                 pivot: (a + z) / 2.0,
                 dragging: None,
@@ -588,14 +588,37 @@ impl MoveTool {
             });
         }
         // One rim (a closed edge): it moves or turns with its flat face, the gizmo at its middle.
-        if let Some((edge, pivot, _)) = picked_rim(s) {
+        if let Some(((body, edge), pivot, _)) = picked_rim(s) {
             return Some(Self {
                 items: Vec::new(),
                 faces: None,
                 more: Vec::new(),
-                edge: Some(edge),
+                edge: Some((body, vec![edge])),
                 frame: GizmoFrame::WORLD,
                 pivot,
+                dragging: None,
+                value: 0.0,
+                handle: Handle::Arrow(2),
+                planar: DVec3::ZERO,
+                planar_start: DVec3::ZERO,
+                relocating: false,
+                snapped: false,
+                copy: false,
+                unlinked: false,
+                kept: false,
+                align: None,
+                point: None,
+            });
+        }
+        // Several rims of one body (nothing else picked): they move or turn together, the gizmo at their middle.
+        if let Some((edges, min, max)) = picked_rims(s) {
+            return Some(Self {
+                items: Vec::new(),
+                faces: None,
+                more: Vec::new(),
+                edge: Some(edges),
+                frame: GizmoFrame::WORLD,
+                pivot: (min + max) / 2.0,
                 dragging: None,
                 value: 0.0,
                 handle: Handle::Arrow(2),
@@ -742,9 +765,12 @@ impl MoveTool {
                 json!({ "origin": [self.pivot.x, self.pivot.y, self.pivot.z], "axis": [ax.x, ax.y, ax.z], "angle": value })
             }
         };
-        if let Some((body, edge)) = self.edge {
+        if let Some((body, edges)) = &self.edge {
             v["body"] = json!(body.0);
-            v["edge"] = json!(edge);
+            match edges.as_slice() {
+                [edge] => v["edge"] = json!(edge),
+                _ => v["edges"] = json!(edges),
+            }
             return ("move_edge", v);
         }
         if let Some(pm) = &self.point {
@@ -940,19 +966,47 @@ fn picked_edge(s: &Session) -> Option<((ItemId, u32), DVec3, [f64; 3])> {
     })
 }
 
-/// One picked closed edge (a rim): it, the middle of its drawn points and their half size per axis.
-fn picked_rim(s: &Session) -> Option<((ItemId, u32), DVec3, [f64; 3])> {
-    let [Pick::Edge { body, edge }] = s.selection.as_slice() else { return None };
-    let b = s.doc.body(*body)?;
-    let k = b.mesh.edge_ids.iter().position(|e| e == edge)?;
+/// The box around an edge's drawn points when the edge is closed (it ends where it starts).
+fn closed_edge_box(b: &shapecraft_doc::Body, edge: u32) -> Option<(DVec3, DVec3)> {
+    let k = b.mesh.edge_ids.iter().position(|e| *e == edge)?;
     let pts: Vec<DVec3> = b.mesh.edges.get(k)?.iter().map(|q| DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64)).collect();
     let (first, last) = (*pts.first()?, *pts.last()?);
     let min = pts.iter().fold(DVec3::splat(f64::INFINITY), |m, q| m.min(*q));
     let max = pts.iter().fold(DVec3::splat(f64::NEG_INFINITY), |m, q| m.max(*q));
     let size = (max - min).length();
-    if pts.len() < 3 || size <= 1e-9 || first.distance(last) > size * 1e-4 {
-        return None;
+    (pts.len() >= 3 && size > 1e-9 && first.distance(last) <= size * 1e-4).then_some((min, max))
+}
+
+/// Two or more picked circles (rims) of one body, nothing else picked: them and the box around them.
+fn picked_rims(s: &Session) -> Option<((ItemId, Vec<u32>), DVec3, DVec3)> {
+    let [Pick::Edge { body, .. }, _, ..] = s.selection.as_slice() else { return None };
+    let b = s.doc.body(*body)?;
+    let mut edges = Vec::with_capacity(s.selection.len());
+    let mut min = DVec3::splat(f64::INFINITY);
+    let mut max = DVec3::splat(f64::NEG_INFINITY);
+    for p in &s.selection {
+        let Pick::Edge { body: of, edge } = *p else { return None };
+        if of != *body {
+            return None;
+        }
+        let drawn = closed_edge_box(b, edge)?;
+        if !matches!(s.kernel.edge_curve(&b.shape, edge), Ok(shapecraft_kernel::EdgeCurve::Circle { .. })) {
+            return None;
+        }
+        // The edge's own box where the kernel gives it: the drawn points are only close to it.
+        let (lo, hi) = s.kernel.edge(&b.shape, edge).and_then(|e| s.kernel.bounds(&e)).map_or(drawn, |bb| (bb.min, bb.max));
+        edges.push(edge);
+        min = min.min(lo);
+        max = max.max(hi);
     }
+    Some(((*body, edges), min, max))
+}
+
+/// One picked closed edge (a rim): it, the middle of its drawn points and their half size per axis.
+fn picked_rim(s: &Session) -> Option<((ItemId, u32), DVec3, [f64; 3])> {
+    let [Pick::Edge { body, edge }] = s.selection.as_slice() else { return None };
+    let b = s.doc.body(*body)?;
+    let (min, max) = closed_edge_box(b, *edge)?;
     let center = s.kernel.measure(&b.shape, shapecraft_kernel::SubShape::Edge(*edge)).ok().map(|m| m.1).unwrap_or((min + max) / 2.0);
     Some(((*body, *edge), center, ((max - min) / 2.0).max(DVec3::splat(1e-3)).to_array()))
 }

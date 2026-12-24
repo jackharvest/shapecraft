@@ -1,9 +1,9 @@
 //! Edge and face features: fillet, chamfer, shell, offset and replace face, and project as edge.
 
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 use serde_json::{Value, json};
 use shapecraft_doc::{ItemId, Pick};
-use shapecraft_kernel::{BoolOp, Shape};
+use shapecraft_kernel::{BoolOp, EdgeCurve, Mesh, Shape, SubShape};
 
 use super::sweep::{Profile, profile_face};
 use super::unround::rework;
@@ -746,41 +746,288 @@ pub(super) fn project_edge(s: &mut Session, p: &Params) -> Result<Value> {
 }
 
 /// Turns a straight or round edge of a body about an axis by `degrees`: the faces round it follow. A zero angle
-/// changes nothing. The selection is left alone.
-pub(super) fn turn_edge(s: &mut Session, body: ItemId, edge: u32, axis: shapecraft_kernel::Axis, degrees: f64) -> Result<()> {
-    let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
+/// changes nothing. Gives the edge's number afterwards when it can be found; the selection is left alone.
+pub(super) fn turn_edge(s: &mut Session, body: ItemId, edge: u32, axis: shapecraft_kernel::Axis, degrees: f64) -> Result<Option<u32>> {
     if degrees.abs() < 1e-9 {
-        return Ok(());
+        return Ok(Some(edge));
     }
     let rot = glam::DMat3::from_axis_angle(axis.dir.normalize(), degrees.to_radians());
-    let turned = s.kernel.map_edge(&b.shape, edge, rot, axis.origin - rot * axis.origin)?;
-    set_body_shape(s, body, turned)?;
+    move_one_edge(s, body, edge, rot, axis.origin - rot * axis.origin)
+}
+
+const CROSSES: &str = "the edge can't move that far: the body would cross itself";
+
+/// Moves or turns one edge of a body by x' = linear·x + offset, the faces beside it following and every other edge
+/// staying ([`shapecraft_kernel::Kernel::move_rim`]). A round edge is refused where the body would cross itself. Gives
+/// the edge's number afterwards when it can be found.
+fn move_one_edge(s: &mut Session, body: ItemId, edge: u32, linear: glam::DMat3, offset: DVec3) -> Result<Option<u32>> {
+    let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
+    let round = is_closed(&b.mesh, edge);
+    let under = if round { super::unround::move_under_rounds(s, b, &[edge], linear, offset)? } else { None };
+    let (moved, now, check) = match under {
+        Some((moved, now, check)) => (moved, now.first().copied(), check),
+        None => {
+            let (length, center) = length_and_center(s, &b.shape, edge)?;
+            let moved = s.kernel.move_rim(&b.shape, edge, linear, offset)?;
+            let now = edge_like(s, &moved, length, linear * center + offset)?;
+            (moved, now, now.into_iter().collect())
+        }
+    };
+    set_body_shape(s, body, moved)?;
+    if round && s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &check)) {
+        return Err(EngineError::NotAvailable(CROSSES.into()));
+    }
+    Ok(now)
+}
+
+/// Moves or turns several closed edges of a body together (x' = linear·x + offset), the fillets beside them kept.
+/// Gives each edge's number afterwards, in the order given, `None` for one that can't be found. The selection is left
+/// alone.
+pub(super) fn move_edges(s: &mut Session, body: ItemId, edges: &[u32], linear: glam::DMat3, offset: DVec3) -> Result<Vec<Option<u32>>> {
+    let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
+    let round = edges.iter().any(|e| is_closed(&b.mesh, *e));
+    let under = if round { super::unround::move_under_rounds(s, b, edges, linear, offset)? } else { None };
+    let (moved, now, check) = match under {
+        Some((moved, now, check)) => (moved, now.into_iter().map(Some).collect(), check),
+        None => {
+            let was: Vec<(f64, DVec3)> = edges.iter().map(|e| length_and_center(s, &b.shape, *e)).collect::<Result<_>>()?;
+            let moved = s.kernel.move_rims(&b.shape, edges, linear, offset)?;
+            let now: Vec<Option<u32>> =
+                was.iter().map(|(length, center)| edge_like(s, &moved, *length, linear * *center + offset)).collect::<Result<_>>()?;
+            let found = now.iter().flatten().copied().collect();
+            (moved, now, found)
+        }
+    };
+    set_body_shape(s, body, moved)?;
+    if s.doc.body(body).is_some_and(|b| crosses_itself(&b.mesh, &check)) {
+        return Err(EngineError::NotAvailable(CROSSES.into()));
+    }
+    Ok(now)
+}
+
+/// Whether `e` is the kernel saying the edges aren't of the kind that moves together.
+pub(super) fn not_rims(e: &EngineError) -> bool {
+    matches!(e, EngineError::Kernel(e) if shapecraft_kernel::is_not_rims(e))
+}
+
+/// The edge with this length and center: a move or a turn keeps the one and carries the other along, and two circles
+/// about one center differ in length.
+pub(super) fn edge_like(s: &Session, shape: &Shape, length: f64, center: DVec3) -> Result<Option<u32>> {
+    let near = 1e-4 * (1.0 + length);
+    for e in 0..s.kernel.edge_count(shape)? {
+        let (l, c) = length_and_center(s, shape, e)?;
+        if (l - length).abs() < near && c.distance(center) < near {
+            return Ok(Some(e));
+        }
+    }
+    Ok(None)
+}
+
+/// An edge's length and its center (a circle's own, whatever point the kernel measures it at).
+pub(super) fn length_and_center(s: &Session, shape: &Shape, edge: u32) -> Result<(f64, DVec3)> {
+    let (length, middle) = s.kernel.measure(shape, SubShape::Edge(edge))?;
+    Ok(match s.kernel.edge_curve(shape, edge)? {
+        EdgeCurve::Circle { center, .. } => (length, center),
+        _ => (length, middle),
+    })
+}
+
+/// Whether an edge runs back to where it starts.
+fn is_closed(mesh: &Mesh, edge: u32) -> bool {
+    mesh.edge_ids.iter().zip(&mesh.edges).filter(|(id, _)| **id == edge).any(|(_, line)| {
+        let at = |p: Option<&[f32; 3]>| p.map(|p| Vec3::from(*p));
+        line.len() > 2 && at(line.first()).zip(at(line.last())).is_some_and(|(a, z)| a.distance(z) < 1e-5 * (1.0 + a.length()))
+    })
+}
+
+/// Whether a face beside one of `edges` passes through another face of the body.
+fn crosses_itself(mesh: &Mesh, edges: &[u32]) -> bool {
+    let beside: Vec<u32> =
+        mesh.edge_ids.iter().zip(&mesh.edge_faces).filter(|(id, _)| edges.contains(id)).flat_map(|(_, faces)| *faces).collect();
+    let size = mesh.bounds().map_or(1.0, |(lo, hi)| Vec3::from(lo).distance(Vec3::from(hi))) as f64;
+    let at = |i: u32| mesh.positions.get(i as usize).map(|p| Vec3::from(*p).as_dvec3());
+    let all: Vec<(u32, Triangle)> = mesh
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(&mesh.triangle_faces)
+        .filter_map(|(t, f)| Some((*f, [at(t[0])?, at(t[1])?, at(t[2])?])))
+        .collect();
+    let mut own: Vec<Triangle> = all.iter().filter(|(f, _)| beside.contains(f)).map(|(_, t)| *t).collect();
+    let mut all: Vec<Triangle> = all.into_iter().map(|(_, t)| t).collect();
+    any_crossing(&mut own, &mut all, 1e-5 * size)
+}
+
+type Triangle = [DVec3; 3];
+
+/// The box round some triangles.
+fn box_of(list: &[Triangle]) -> (DVec3, DVec3) {
+    list.iter().flatten().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
+}
+
+/// Whether a triangle of `a` passes through one of `b`: the longer list is halved along its box until the boxes are
+/// apart or few are left. Triangles that meet at a corner don't count.
+fn any_crossing(a: &mut [Triangle], b: &mut [Triangle], near: f64) -> bool {
+    let ((alo, ahi), (blo, bhi)) = (box_of(a), box_of(b));
+    if alo.cmpgt(bhi).any() || blo.cmpgt(ahi).any() {
+        return false;
+    }
+    if a.len().max(b.len()) <= 8 {
+        return a.iter().any(|t| {
+            b.iter().any(|u| {
+                let ((tlo, thi), (ulo, uhi)) = (box_of(&[*t]), box_of(&[*u]));
+                !(tlo.cmpgt(uhi).any() || ulo.cmpgt(thi).any())
+                    && !t.iter().any(|p| u.iter().any(|q| p.distance(*q) < near))
+                    && (side_through(t, u, near) || side_through(u, t, near))
+            })
+        });
+    }
+    let split_a = a.len() >= b.len();
+    let (long, other, size) = if split_a { (a, b, ahi - alo) } else { (b, a, bhi - blo) };
+    let axis = size.max_position();
+    let middle = long.len() / 2;
+    long.select_nth_unstable_by(middle, |t, u| (t[0] + t[1] + t[2])[axis].total_cmp(&(u[0] + u[1] + u[2])[axis]));
+    let (low, high) = long.split_at_mut(middle);
+    any_crossing(low, other, near) || any_crossing(high, other, near)
+}
+
+/// Whether a side of triangle `a` passes through triangle `b` (its own sides count), both ends `near` or more from its
+/// plane.
+fn side_through(a: &Triangle, b: &Triangle, near: f64) -> bool {
+    let normal = (b[1] - b[0]).cross(b[2] - b[0]).normalize_or_zero();
+    [(a[0], a[1]), (a[1], a[2]), (a[2], a[0])].into_iter().any(|(p, q)| {
+        let (dp, dq) = ((p - b[0]).dot(normal), (q - b[0]).dot(normal));
+        if dp.abs() < near || dq.abs() < near || (dp > 0.0) == (dq > 0.0) {
+            return false;
+        }
+        let hit = p + (q - p) * (dp / (dp - dq));
+        [(b[0], b[1]), (b[1], b[2]), (b[2], b[0])].into_iter().all(|(u, v)| normal.cross((v - u).normalize_or_zero()).dot(hit - u) > -near)
+    })
+}
+
+/// Leaves the moved edges picked (those that were found), and known to the next step as the ones this step moved: the
+/// step keeps a `mark` of its own, which the next one remembers.
+fn pick_moved(s: &mut Session, p: &Params, body: ItemId, now: &[Option<u32>]) -> Result<()> {
+    const MARK: &str = "mark";
+    let mark = if p.has(MARK) {
+        p.f64(MARK)? as u64
+    } else {
+        let steps = s.doc.history.iter().chain(&s.doc.future);
+        let marks = steps.flat_map(|h| &h.entries).filter_map(|e| e.params.get(MARK)?.as_u64());
+        marks.max().unwrap_or(0).saturating_add(1)
+    };
+    let mut logged = p.all().clone();
+    if let Some(params) = logged.as_object_mut() {
+        params.insert(MARK.into(), json!(mark));
+    }
+    s.log_params = Some(logged);
+    let found: Vec<u32> = now.iter().flatten().copied().collect();
+    s.selection = found.iter().map(|edge| Pick::Edge { body, edge: *edge }).collect();
+    s.moved_edges = s.doc.body(body).filter(|_| !found.is_empty()).map(|b| (body, now.to_vec(), mark, b.mesh.clone()));
     Ok(())
 }
 
-/// Moves a straight edge of a body: each flat face beside it turns about its far side to meet the moved edge (a face
-/// the move stays within just stretches). Refused for round edges or faces that aren't flat.
+const SEVERAL_ROUND: &str = "several edges move together only when all of them are round";
+const ONE_BODY: &str = "pick edges of one body to move them together";
+const NOT_BETWEEN: &str = "these edges move together only between round walls and flat ends";
+const ONLY_PART: &str = "this is only part of the fillet's edge, which a turn can split: undo the turn to move the edge further";
+
+/// The turn a command asks for ("origin", "axis", "angle" in degrees).
+fn turn_asked(p: &Params) -> Result<(shapecraft_kernel::Axis, f64)> {
+    let (origin, axis, angle) = (p.vec3("origin")?, p.vec3("axis")?, p.f64("angle")?);
+    if !origin.is_finite() || !axis.is_finite() || axis.length() < 1e-12 || !angle.is_finite() {
+        return Err(EngineError::BadParams("a turn needs a finite origin, axis and angle".into()));
+    }
+    Ok((shapecraft_kernel::Axis::new(origin, axis.normalize()), angle))
+}
+
+/// [`move_edges`], saying why when the edges aren't of the kind that moves together.
+fn move_together(s: &mut Session, body: ItemId, edges: &[u32], linear: glam::DMat3, offset: DVec3) -> Result<Vec<Option<u32>>> {
+    move_edges(s, body, edges, linear, offset).map_err(|e| if not_rims(&e) { EngineError::NotAvailable(NOT_BETWEEN.into()) } else { e })
+}
+
+/// [`move_edge`] with several edges of one body: all round ones, moved or turned together. They stay picked.
+fn move_several(s: &mut Session, p: &Params, body: ItemId, edges: &[u32]) -> Result<Value> {
+    if edges.len() > shapecraft_kernel::MAX_RIMS {
+        return Err(EngineError::BadParams(format!("at most {} edges move together", shapecraft_kernel::MAX_RIMS)));
+    }
+    if edges.iter().enumerate().any(|(k, e)| edges.iter().skip(k + 1).any(|f| f == e)) {
+        return Err(EngineError::BadParams("an edge is named twice".into()));
+    }
+    let b = s.doc.body(body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
+    for &edge in edges {
+        if !b.mesh.edge_ids.contains(&edge) {
+            return Err(EngineError::BadParams(format!("body {} has no edge {edge}", body.0)));
+        }
+        if !is_closed(&b.mesh, edge) {
+            let part = super::unround::is_part_of_ring(s, b, edge)?;
+            return Err(EngineError::NotAvailable(if part { ONLY_PART } else { SEVERAL_ROUND }.into()));
+        }
+    }
+    let now = if p.has("angle") {
+        let (axis, angle) = turn_asked(p)?;
+        if angle.abs() < 1e-9 {
+            edges.iter().copied().map(Some).collect()
+        } else {
+            let rot = glam::DMat3::from_axis_angle(axis.dir.normalize(), angle.to_radians());
+            move_together(s, body, edges, rot, axis.origin - rot * axis.origin)?
+        }
+    } else {
+        let by = p.vec3("by")?;
+        if !by.is_finite() {
+            return Err(EngineError::BadParams("by must be finite".into()));
+        }
+        if by.length() < 1e-12 {
+            return Ok(json!({ "body": body.0 }));
+        }
+        move_together(s, body, edges, glam::DMat3::IDENTITY, by)?
+    };
+    pick_moved(s, p, body, &now)?;
+    Ok(json!({ "body": body.0 }))
+}
+
+/// Moves an edge of a body. A round one moves alone, the faces beside it running straight to it. A straight one: each
+/// flat face beside it turns about its far side to meet the moved edge (a face the move stays within just stretches);
+/// refused beside faces that aren't flat. The edge stays picked. Several round edges of one body (`"edges"`, or all
+/// picked) move together.
 pub(super) fn move_edge(s: &mut Session, p: &Params) -> Result<Value> {
     const CANT: &str = "this edge can't be moved";
-    let (body, edge) = if p.has("edge") {
-        (p.id("body")?, p.f64("edge")? as u32)
+    const SELECT: &str = "select one edge to move";
+    let (body, edges) = if p.has("edge") {
+        (p.id("body")?, vec![p.f64("edge")? as u32])
+    } else if p.has("edges") {
+        (p.id("body")?, p.u32s("edges")?)
     } else {
-        match s.selection.as_slice() {
-            [Pick::Edge { body, edge }] => (*body, *edge),
-            _ => return Err(EngineError::NotAvailable("select one edge to move".into())),
+        let picked = |pick: &Pick| match pick {
+            Pick::Edge { body, edge } => Some((*body, *edge)),
+            _ => None,
+        };
+        let picked: Vec<(ItemId, u32)> =
+            s.selection.iter().map(picked).collect::<Option<_>>().ok_or_else(|| EngineError::NotAvailable(SELECT.into()))?;
+        let &(body, _) = picked.first().ok_or_else(|| EngineError::NotAvailable(SELECT.into()))?;
+        if picked.iter().any(|(other, _)| *other != body) {
+            return Err(EngineError::NotAvailable(ONE_BODY.into()));
         }
+        (body, picked.into_iter().map(|(_, edge)| edge).collect())
     };
+    let edge = match edges[..] {
+        [edge] => edge,
+        [] => return Err(EngineError::BadParams("'edges' must name an edge".into())),
+        _ => return move_several(s, p, body, &edges),
+    };
+    if let Some(b) = s.doc.body(body)
+        && !is_closed(&b.mesh, edge)
+        && super::unround::is_part_of_ring(s, b, edge)?
+    {
+        return Err(EngineError::NotAvailable(ONLY_PART.into()));
+    }
     // A turn ("origin", "axis", "angle" in degrees): the edge's ends (or the whole rim) go round the axis and the
     // faces round them follow.
     if p.has("angle") {
-        let (origin, axis, angle) = (p.vec3("origin")?, p.vec3("axis")?, p.f64("angle")?);
-        if !origin.is_finite() || !axis.is_finite() || axis.length() < 1e-12 || !angle.is_finite() {
-            return Err(EngineError::BadParams("a turn needs a finite origin, axis and angle".into()));
-        }
-        turn_edge(s, body, edge, shapecraft_kernel::Axis::new(origin, axis.normalize()), angle)?;
-        if angle.abs() >= 1e-9 {
-            s.selection.clear();
-        }
+        let (axis, angle) = turn_asked(p)?;
+        let now = turn_edge(s, body, edge, axis, angle)?;
+        pick_moved(s, p, body, &[now])?;
         return Ok(json!({ "body": body.0 }));
     }
     let by = p.vec3("by")?;
@@ -797,11 +1044,9 @@ pub(super) fn move_edge(s: &mut Session, p: &Params) -> Result<Value> {
     let pts: Vec<DVec3> =
         m.edges.get(k).map(|l| l.iter().map(|q| DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64)).collect()).unwrap_or_default();
     let (Some(&a), Some(&e)) = (pts.first(), pts.last()) else { return Err(EngineError::NotAvailable(CANT.into())) };
-    // A closed edge (a rim): it moves with the flat face it bounds, and the face beside it follows.
-    if pts.len() > 2 && a.distance(e) < 1e-6 * (1.0 + pts.iter().map(|q| q.distance(a)).fold(0.0, f64::max)) {
-        let moved = s.kernel.map_edge(&b.shape, edge, glam::DMat3::IDENTITY, by)?;
-        set_body_shape(s, body, moved)?;
-        s.selection.clear();
+    if is_closed(&m, edge) {
+        let now = move_one_edge(s, body, edge, glam::DMat3::IDENTITY, by)?;
+        pick_moved(s, p, body, &[now])?;
         return Ok(json!({ "body": body.0 }));
     }
     let dir = (e - a).normalize_or_zero();
@@ -925,6 +1170,25 @@ pub(super) fn shift_faces(
             None => (p + by, n),
         })
         .collect();
+    // Round walls (each face a band between closed edges): their edges move, the faces at their ends following.
+    if !copy && let Some(edges) = wall_edges(s, b, faces)? {
+        let (linear, offset) = match turn {
+            Some((axis, angle)) => {
+                let rot = glam::DMat3::from_axis_angle(axis.dir.normalize(), angle);
+                (rot, axis.origin - rot * axis.origin + by)
+            }
+            None => (glam::DMat3::IDENTITY, by),
+        };
+        match move_edges(s, body, &edges, linear, offset) {
+            Ok(_) => {
+                repick_faces(s, body, &marks);
+                return Ok(json!({ "body": body.0 }));
+            }
+            // Not edges that move together (a hole through a plate): the body is as it was, for the ways below.
+            Err(e) if not_rims(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
     // Flat faces on one plane turned about an axis lying in that plane (a face about one of its own edges): the
     // faces tilt onto the turned plane, neighbours following.
     if let Some((axis, angle)) = turn
@@ -1001,6 +1265,33 @@ pub(super) fn shift_faces(
         return Err(EngineError::NotAvailable("moving these faces leaves nothing of the body".into()));
     }
     moved_faces(s, body, &marks, out)
+}
+
+/// The edges of `faces` when each is a round wall: not flat, with edges that all run back to where they start.
+/// `None` when any face is something else, or there are more edges than move together.
+fn wall_edges(s: &Session, b: &shapecraft_doc::Body, faces: &[u32]) -> Result<Option<Vec<u32>>> {
+    let mut edges = Vec::new();
+    for &f in faces {
+        if s.kernel.face_plane(&b.shape, f)?.is_some() {
+            return Ok(None);
+        }
+        let mut any = false;
+        // The line where a wall closes on itself has the wall on both sides: it is no edge of the wall's.
+        let ends = |beside: &[u32; 2]| beside.contains(&f) && beside[0] != beside[1];
+        for (e, _) in b.mesh.edge_ids.iter().zip(&b.mesh.edge_faces).filter(|(_, beside)| ends(beside)) {
+            if !is_closed(&b.mesh, *e) {
+                return Ok(None);
+            }
+            any = true;
+            if !edges.contains(e) {
+                edges.push(*e);
+            }
+        }
+        if !any {
+            return Ok(None);
+        }
+    }
+    Ok((!edges.is_empty() && edges.len() <= shapecraft_kernel::MAX_RIMS).then_some(edges))
 }
 
 /// Picked faces seen as a feature: the body without them, what they add to the body and what they cut from it.

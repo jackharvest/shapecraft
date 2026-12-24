@@ -748,6 +748,10 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+fn is_first(n: &u32) -> bool {
+    *n == 0
+}
+
 /// One command as it ran: its parameters and the selection and active sketch it saw.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LogEntry {
@@ -782,6 +786,13 @@ pub struct TopoRef {
     /// For an edge a sketch is linked to: the faces beside it, which tell it from an edge that only looks like it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sides: Option<Box<EdgeSides>>,
+    /// The `mark` of the Move Edge step just before, when that step left this edge picked: the edge is followed there,
+    /// wherever that step now puts it. 0: none did.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub moved: u64,
+    /// Which of that step's edges this one is: its place in the step's list.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub moved_at: u32,
 }
 
 /// The faces beside an edge, and how many edges could be taken for it.

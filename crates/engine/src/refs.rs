@@ -183,6 +183,25 @@ fn direction(line: &[[f32; 3]]) -> Option<DVec3> {
     line.iter().map(mesh_point).all(on).then_some(dir)
 }
 
+/// The edges of `body` that the last Move Edge moved (`None` for one it lost) and that step's mark, as long as nothing
+/// has changed the body since.
+fn moved_edges<'a>(s: &'a Session, body: &Body) -> Option<(&'a [Option<u32>], u64)> {
+    let (id, edges, mark, mesh) = s.moved_edges.as_ref()?;
+    (*id == body.id && std::sync::Arc::ptr_eq(mesh, &body.mesh)).then_some((edges.as_slice(), *mark))
+}
+
+/// Whether two circles are the same size about the same axis.
+fn same_ring(a: &TopoRef, b: &TopoRef) -> bool {
+    let (Some(axis), Some(other)) = (a.dir.map(DVec3::from), b.dir.map(DVec3::from)) else { return false };
+    let near = 1e-5 * (1.0 + a.size);
+    let apart = DVec3::from(b.center) - DVec3::from(a.center);
+    a.kind == "circle"
+        && b.kind == "circle"
+        && axis.cross(other).length() < 1e-6
+        && (a.size - b.size).abs() < near
+        && apart.cross(axis).length() < near
+}
+
 /// What face or edge `index` of `body` looks like.
 fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
     let shape = &body.shape;
@@ -207,6 +226,11 @@ fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
             },
         }
     };
+    // Its place among the edges the last Move Edge moved, with that step's mark.
+    let moved = moved_edges(s, body).filter(|_| edge).and_then(|(edges, mark)| {
+        let at = edges.iter().position(|e| *e == Some(index))?;
+        Some((mark, u32::try_from(at).ok()?))
+    });
     Some(TopoRef {
         body: body.id,
         edge,
@@ -217,6 +241,8 @@ fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
         dir: dir.map(|d| d.to_array()),
         size,
         sides: None,
+        moved: moved.map_or(0, |(mark, _)| mark),
+        moved_at: moved.map_or(0, |(_, at)| at),
     })
 }
 
@@ -248,20 +274,31 @@ fn unlike(a: &TopoRef, b: &TopoRef) -> f64 {
 /// The face or edge of the body as it is now that looks most like `r`.
 fn find(s: &Session, r: &TopoRef) -> Option<TopoRef> {
     let body = s.doc.body(r.body)?;
+    if r.moved != 0
+        && let Some((edges, mark)) = moved_edges(s, body)
+        && mark == r.moved
+        && let Some(Some(edge)) = edges.get(r.moved_at as usize)
+    {
+        return look(s, body, true, *edge);
+    }
     let shape = &body.shape;
     let count = if r.edge { s.kernel.edge_count(shape).ok()? } else { s.kernel.face_count(shape).ok()? };
     if r.index < count
         && let Some(same) = look(s, body, r.edge, r.index)
         && unlike(r, &same) < 1e-3
     {
-        return Some(same);
+        return Some(TopoRef { moved: r.moved, moved_at: r.moved_at, ..same });
     }
-    (0..count.min(5000))
-        .filter_map(|i| look(s, body, r.edge, i))
+    let mut now: Vec<TopoRef> = (0..count.min(5000)).filter_map(|i| look(s, body, r.edge, i)).collect();
+    // Another circle about the axis may have come to where this one was: one still its size goes first.
+    if now.iter().any(|c| same_ring(r, c)) {
+        now.retain(|c| same_ring(r, c));
+    }
+    now.into_iter()
         .map(|c| (unlike(r, &c) + if c.index == r.index { 0.0 } else { 1e-6 }, c))
         .filter(|(d, _)| *d < 10.0)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, c)| c)
+        .map(|(_, c)| TopoRef { moved: r.moved, moved_at: r.moved_at, ..c })
 }
 
 /// Whether two faces look the same way: the same kind with the same normal or axis.
@@ -424,5 +461,35 @@ fn remap_picks(s: &Session, e: &mut LogEntry) {
             Pick::Edge { body, edge } => *edge = moved.get(&(*body, true, *edge)).copied().unwrap_or(*edge),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_edge_the_last_move_lost_is_not_taken_for_the_next_one() {
+        let mut s = Session::new(crate::tests::kernel(), "Test");
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+        let body = &s.doc.bodies[0];
+        let circles: Vec<u32> = (0..s.kernel.edge_count(&body.shape).unwrap())
+            .filter(|e| matches!(s.kernel.edge_curve(&body.shape, *e).unwrap(), EdgeCurve::Circle { .. }))
+            .collect();
+        assert_eq!(circles.len(), 2, "a cylinder has two circles");
+        let (lost, kept) = (circles[0], circles[1]);
+        let plain = look(&s, body, true, lost).unwrap();
+        // A step that moved both, the first of which it couldn't find afterwards.
+        s.moved_edges = Some((body.id, vec![None, Some(kept)], 7, body.mesh.clone()));
+        let body = &s.doc.bodies[0];
+        let second = look(&s, body, true, kept).unwrap();
+        assert_eq!((second.moved, second.moved_at), (7, 1));
+        assert_eq!(find(&s, &second).unwrap().index, kept);
+        let first = TopoRef { moved: 7, moved_at: 0, ..plain };
+        assert_eq!(find(&s, &first).unwrap().index, lost, "found by its looks, not as the step's other edge");
     }
 }

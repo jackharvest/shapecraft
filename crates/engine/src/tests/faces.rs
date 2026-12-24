@@ -1490,3 +1490,824 @@ fn shell_of_a_loft_it_cant_follow_says_so() {
     let e = s.execute("shell", &json!({"body": id, "faces": [], "thickness": 12})).unwrap_err().to_string();
     assert!(!e.contains("can't follow"), "{e}");
 }
+
+/// A tube 100 across with an 80 hole, 50 tall, standing on z = 0.
+fn wide_tube() -> Session {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 80, "height": 50, "result": "subtract", "from": [1]}))
+        .unwrap();
+    s
+}
+
+/// The circle of this radius at this height on the first body.
+fn rim_at(s: &Session, z: f64, radius: f64) -> u32 {
+    let shape = &s.doc.bodies[0].shape;
+    (0..s.kernel.edge_count(shape).unwrap())
+        .find(|e| {
+            matches!(s.kernel.edge_curve(shape, *e).unwrap(), shapecraft_kernel::EdgeCurve::Circle { center, radius: r, .. }
+                if (center.z - z).abs() < 1e-3 && (r - radius).abs() < 1e-3)
+        })
+        .unwrap_or_else(|| panic!("no circle of radius {radius} at z {z}"))
+}
+
+fn pick_rim(s: &mut Session, z: f64, radius: f64) {
+    s.selection = vec![shapecraft_doc::Pick::Edge { body: s.doc.bodies[0].id, edge: rim_at(s, z, radius) }];
+}
+
+/// The one edge picked, a circle: its center and radius.
+fn picked_rim(s: &Session) -> (glam::DVec3, f64) {
+    let [shapecraft_doc::Pick::Edge { body, edge }] = s.selection[..] else { panic!("one edge stays picked: {:?}", s.selection) };
+    match s.kernel.edge_curve(&s.doc.body(body).unwrap().shape, edge).unwrap() {
+        EdgeCurve::Circle { center, radius, .. } => (center, radius),
+        other => panic!("a circle stays picked: {other:?}"),
+    }
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a / b - 1.0).abs() < 1e-3
+}
+
+const TUBE: f64 = 45000.0 * std::f64::consts::PI;
+
+#[test]
+fn a_moved_tube_edge_stays_picked_and_moves_again() {
+    use std::f64::consts::PI;
+    let mut s = wide_tube();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    assert!(near(volume(&mut s), 122000.0 / 3.0 * PI), "{}", volume(&mut s));
+    let (center, radius) = picked_rim(&s);
+    assert!(center.distance(glam::DVec3::Z * 40.0) < 1e-3 && (radius - 40.0).abs() < 1e-3, "{center} {radius}");
+    s.execute("move_edge", &json!({"by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    pick_rim(&mut s, 50.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    assert!(near(volume(&mut s), 121000.0 / 3.0 * PI), "{}", volume(&mut s));
+    assert!((picked_rim(&s).1 - 50.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_turned_tube_edge_stays_picked() {
+    let mut s = wide_tube();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"origin": [0, 0, 50], "axis": [1, 0, 0], "angle": 10})).unwrap();
+    let (center, radius) = picked_rim(&s);
+    assert!(center.distance(glam::DVec3::Z * 50.0) < 1e-3 && (radius - 40.0).abs() < 1e-3, "{center} {radius}");
+    assert!(s.kernel.bounds(&s.doc.bodies[0].shape).unwrap().max.z > 56.9);
+}
+
+fn pick_rims(s: &mut Session, rims: &[(f64, f64)]) {
+    let body = s.doc.bodies[0].id;
+    s.selection = rims.iter().map(|(z, radius)| shapecraft_doc::Pick::Edge { body, edge: rim_at(s, *z, *radius) }).collect();
+}
+
+/// The edges picked, all circles: each one's center and radius.
+fn picked_rims(s: &Session) -> Vec<(glam::DVec3, f64)> {
+    let rim = |p: &shapecraft_doc::Pick| {
+        let shapecraft_doc::Pick::Edge { body, edge } = *p else { panic!("only edges stay picked: {:?}", s.selection) };
+        match s.kernel.edge_curve(&s.doc.body(body).unwrap().shape, edge).unwrap() {
+            EdgeCurve::Circle { center, radius, .. } => (center, radius),
+            other => panic!("a circle stays picked: {other:?}"),
+        }
+    };
+    s.selection.iter().map(rim).collect()
+}
+
+/// The lowest and highest z of the first body.
+fn z_bounds(s: &Session) -> (f64, f64) {
+    let b = s.kernel.bounds(&s.doc.bodies[0].shape).unwrap();
+    (b.min.z, b.max.z)
+}
+
+#[test]
+fn tube_edges_picked_together_move_as_one_step() {
+    let mut s = wide_tube();
+    pick_rims(&mut s, &[(50.0, 40.0), (0.0, 40.0)]);
+    let depth = s.undo_depth();
+    s.execute("move_edge", &json!({"by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    assert!((z_bounds(&s).1 - 60.0).abs() < 1e-3, "{:?}", z_bounds(&s));
+    assert_eq!(s.undo_depth(), depth + 1);
+    let picked = picked_rims(&s);
+    let [(top, r), (bottom, q)] = picked[..] else { panic!("two edges stay picked: {picked:?}") };
+    assert!(top.distance(glam::DVec3::Z * 60.0) < 1e-3 && bottom.distance(glam::DVec3::Z * 10.0) < 1e-3, "{picked:?}");
+    assert!((r - 40.0).abs() < 1e-3 && (q - 40.0).abs() < 1e-3, "{picked:?}");
+    s.execute("undo", &json!({})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    assert!((z_bounds(&s).1 - 50.0).abs() < 1e-3, "{:?}", z_bounds(&s));
+    s.execute("redo", &json!({})).unwrap();
+    assert!((z_bounds(&s).1 - 60.0).abs() < 1e-3, "{:?}", z_bounds(&s));
+    assert_eq!(picked_rims(&s).len(), 2);
+}
+
+#[test]
+fn tube_edges_named_in_the_command_move_together() {
+    let mut s = wide_tube();
+    let edges = [rim_at(&s, 50.0, 40.0), rim_at(&s, 0.0, 50.0)];
+    s.execute("move_edge", &json!({"body": 1, "edges": edges, "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), 134000.0 / 3.0 * std::f64::consts::PI), "{}", volume(&mut s));
+    assert_eq!(picked_rims(&s).len(), 2);
+}
+
+#[test]
+fn tube_edges_move_through_where_one_alone_cant() {
+    let mut s = wide_tube();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -60]})).unwrap_err();
+    pick_rims(&mut s, &[(50.0, 40.0), (0.0, 40.0)]);
+    s.execute("move_edge", &json!({"by": [0, 0, -60]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    assert!((z_bounds(&s).0 + 60.0).abs() < 1e-3, "{:?}", z_bounds(&s));
+}
+
+#[test]
+fn tube_edges_turn_together() {
+    for turn in [json!({"origin": [0, 0, 25], "axis": [1, 0, 0], "angle": 5}), json!({"origin": [0, 0, 25], "axis": [1, 1, 0], "angle": 5})]
+    {
+        let mut s = wide_tube();
+        pick_rims(&mut s, &[(50.0, 40.0), (0.0, 40.0)]);
+        s.execute("move_edge", &turn).unwrap_or_else(|e| panic!("{turn}: {e}"));
+        let picked = picked_rims(&s);
+        assert!(matches!(picked[..], [(_, r), (_, q)] if (r - 40.0).abs() < 1e-3 && (q - 40.0).abs() < 1e-3), "{turn}: {picked:?}");
+        let axis = glam::DVec3::from_array(serde_json::from_value(turn["axis"].clone()).unwrap()).normalize();
+        let about =
+            |p: glam::DVec3| glam::DVec3::Z * 25.0 + glam::DQuat::from_axis_angle(axis, 5f64.to_radians()) * (p - glam::DVec3::Z * 25.0);
+        assert!(
+            picked[0].0.distance(about(glam::DVec3::Z * 50.0)) < 1e-3 && picked[1].0.distance(about(glam::DVec3::ZERO)) < 1e-3,
+            "{turn}: {picked:?}"
+        );
+        assert!((volume(&mut s) / TUBE - 1.0).abs() < 0.02, "{turn}: {}", volume(&mut s));
+    }
+}
+
+#[test]
+fn several_edges_with_a_straight_one_are_refused() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 10, "width": 10, "height": 10})).unwrap();
+    let body = s.doc.bodies[0].id;
+    s.selection = vec![shapecraft_doc::Pick::Edge { body, edge: 0 }, shapecraft_doc::Pick::Edge { body, edge: 1 }];
+    let (before, picked) = (volume(&mut s), s.selection.clone());
+    let e = s.execute("move_edge", &json!({"by": [0, 0, 1]})).unwrap_err().to_string();
+    assert!(e.contains("round"), "{e}");
+    assert!((volume(&mut s) - before).abs() < 1e-9);
+    assert_eq!(s.selection, picked);
+}
+
+#[test]
+fn edges_of_two_bodies_are_refused() {
+    let mut s = wide_tube();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [200, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    let other = &s.doc.bodies[1];
+    let round = |e: &u32| matches!(s.kernel.edge_curve(&other.shape, *e).unwrap(), EdgeCurve::Circle { .. });
+    let edge = (0..s.kernel.edge_count(&other.shape).unwrap()).find(round).unwrap();
+    let picks = vec![
+        shapecraft_doc::Pick::Edge { body: s.doc.bodies[0].id, edge: rim_at(&s, 50.0, 40.0) },
+        shapecraft_doc::Pick::Edge { body: other.id, edge },
+    ];
+    s.selection = picks.clone();
+    let before = volume(&mut s);
+    let e = s.execute("move_edge", &json!({"by": [0, 0, 5]})).unwrap_err().to_string();
+    assert!(e.contains("one body"), "{e}");
+    assert!((volume(&mut s) - before).abs() < 1e-9);
+    assert_eq!(s.selection, picks);
+}
+
+#[test]
+fn bad_edge_lists_are_refused_and_change_nothing() {
+    let mut s = wide_tube();
+    let (e, f) = (rim_at(&s, 50.0, 40.0), rim_at(&s, 0.0, 40.0));
+    let many: Vec<u32> = (0..65).collect();
+    for bad in [
+        json!({"body": 1, "edges": [e, e], "by": [0, 0, 5]}),
+        json!({"body": 1, "edges": many, "by": [0, 0, 5]}),
+        json!({"body": 1, "edges": [], "by": [0, 0, 5]}),
+        json!({"body": 1, "edges": [e, 4000], "by": [0, 0, 5]}),
+        json!({"body": 1, "edges": [e, f], "by": [0, 0, f64::NAN]}),
+        json!({"body": 1, "edges": [e, f], "by": [0, 0, "1e400"]}),
+        json!({"body": 1, "edges": [e, f], "origin": [0, 0, 25], "axis": [0, 0, 0], "angle": 5}),
+        json!({"body": 1, "edges": [e, f], "origin": [0, 0, 25], "axis": [1, 0, 0], "angle": f64::INFINITY}),
+        json!({"edges": [e, f], "by": [0, 0, 5]}),
+    ] {
+        assert!(s.execute("move_edge", &bad).is_err(), "{bad}");
+        assert!(near(volume(&mut s), TUBE), "{bad}: {}", volume(&mut s));
+    }
+}
+
+#[test]
+fn a_zero_move_of_several_edges_changes_nothing() {
+    for still in [json!({"by": [0, 0, 0]}), json!({"origin": [0, 0, 25], "axis": [1, 0, 0], "angle": 0})] {
+        let mut s = wide_tube();
+        pick_rims(&mut s, &[(50.0, 40.0), (0.0, 40.0)]);
+        let picked = s.selection.clone();
+        s.execute("move_edge", &still).unwrap_or_else(|e| panic!("{still}: {e}"));
+        assert!(near(volume(&mut s), TUBE), "{still}: {}", volume(&mut s));
+        assert_eq!(s.selection, picked, "{still}");
+    }
+}
+
+#[test]
+fn tube_edges_moved_through_the_body_are_refused() {
+    let mut s = wide_tube();
+    pick_rims(&mut s, &[(50.0, 40.0), (0.0, 50.0)]);
+    let picked = s.selection.clone();
+    s.execute("move_edge", &json!({"by": [0, 0, -60]})).unwrap_err();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    assert_eq!(s.selection, picked);
+}
+
+#[test]
+fn an_edited_move_of_several_edges_keeps_the_next_one_on_its_edges() {
+    let mut s = wide_tube();
+    let first = s.doc.history.len();
+    pick_rims(&mut s, &[(50.0, 40.0), (0.0, 40.0)]);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    s.execute("move_edge", &json!({"by": [3, 0, -5]})).unwrap();
+    s.execute("edit_step", &json!({"step": first, "params": {"by": [0, 0, 5]}})).unwrap();
+    let mut direct = wide_tube();
+    pick_rims(&mut direct, &[(50.0, 40.0), (0.0, 40.0)]);
+    direct.execute("move_edge", &json!({"by": [0, 0, 5]})).unwrap();
+    direct.execute("move_edge", &json!({"by": [3, 0, -5]})).unwrap();
+    assert!((volume(&mut s) - volume(&mut direct)).abs() < 0.1, "{} {}", volume(&mut s), volume(&mut direct));
+    let (now, want) = (z_bounds(&s), z_bounds(&direct));
+    assert!((now.0 - want.0).abs() < 1e-3 && (now.1 - want.1).abs() < 1e-3, "{now:?} {want:?}");
+    for z in [50.0, 0.0] {
+        let shape = &s.doc.bodies[0].shape;
+        let there = |e: &u32| {
+            matches!(s.kernel.edge_curve(shape, *e).unwrap(), EdgeCurve::Circle { center, radius, .. }
+                if center.distance(glam::DVec3::new(3.0, 0.0, z)) < 1e-3 && (radius - 40.0).abs() < 1e-3)
+        };
+        assert!((0..s.kernel.edge_count(shape).unwrap()).any(|e| there(&e)), "no inner edge at z {z}");
+    }
+}
+
+#[test]
+fn a_step_with_one_edge_from_an_older_file_replays() {
+    let old = json!({"body": 1, "edge": true, "index": 3, "kind": "circle", "center": [0, 0, 50], "rel": [0.5, 0.5, 1], "size": 251.3, "moved": 2});
+    let r: shapecraft_doc::TopoRef = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!((r.moved, r.moved_at), (2, 0));
+    assert!(serde_json::to_value(&r).unwrap().get("moved_at").is_none(), "an edge that is the step's first is written as before");
+}
+
+#[test]
+fn a_tube_edge_moved_through_the_body_is_refused() {
+    for by in [[0, 0, -60], [15, 0, 0]] {
+        let mut s = wide_tube();
+        let steps = s.doc.history.len();
+        pick_rim(&mut s, 50.0, 40.0);
+        let e = s.execute("move_edge", &json!({"by": by})).unwrap_err().to_string();
+        // Sideways out of its flat ring, the kernel refuses it first, in its own words.
+        assert!(by[0] != 0 || e.contains("cross itself"), "{by:?}: {e}");
+        assert!(near(volume(&mut s), TUBE), "{by:?}");
+        assert_eq!(s.doc.history.len(), steps);
+    }
+}
+
+#[test]
+fn an_edited_edge_move_keeps_the_next_one_on_its_edge() {
+    let mut s = wide_tube();
+    let first = s.doc.history.len();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    pick_rim(&mut s, 50.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -5]})).unwrap();
+    s.execute("edit_step", &json!({"step": first, "params": {"by": [0, 0, -20]}})).unwrap();
+    rim_at(&s, 30.0, 40.0);
+    rim_at(&s, 45.0, 50.0);
+}
+
+#[test]
+fn a_sloped_ring_offsets() {
+    let mut s = wide_tube();
+    pick_rim(&mut s, 50.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    let before = volume(&mut s);
+    let b = &s.doc.bodies[0];
+    let ring = (0..s.kernel.face_count(&b.shape).unwrap())
+        .find(|f| {
+            let edges = s.kernel.face_edges(&b.shape, *f).unwrap();
+            [rim_at(&s, 50.0, 40.0), rim_at(&s, 40.0, 50.0)].iter().all(|e| edges.contains(e))
+        })
+        .unwrap();
+    let body = b.id.0;
+    s.execute("offset_face", &json!({"body": body, "faces": [ring], "distance": 2})).unwrap();
+    // The slope rises by 2 square to itself: 2·√2 up, over the whole ring.
+    let want = before + 900.0 * std::f64::consts::PI * 2.0 * std::f64::consts::SQRT_2;
+    assert!(near(volume(&mut s), want), "{} vs {want}", volume(&mut s));
+}
+
+/// The wide tube with its outer top edge rounded by 5.
+fn filleted_tube() -> Session {
+    let mut s = wide_tube();
+    let edge = rim_at(&s, 50.0, 50.0);
+    s.execute("fillet", &json!({"body": 1, "edges": [edge], "radius": 5})).unwrap();
+    assert!(near(volume(&mut s), 139723.84), "{}", volume(&mut s));
+    s
+}
+
+/// The radii of the first body's fillets.
+fn blends(s: &Session) -> Vec<f64> {
+    let shape = &s.doc.bodies[0].shape;
+    (0..s.kernel.face_count(shape).unwrap()).filter_map(|f| s.kernel.blend_of(shape, f).unwrap()).map(|(r, _)| r).collect()
+}
+
+/// Asserts the picked edge is a circle about the z axis at this height, this far across.
+fn assert_picked(s: &Session, z: f64, across: f64) {
+    let (center, radius) = picked_rim(s);
+    assert!(center.distance(glam::DVec3::Z * z) < 1e-3 && (radius * 2.0 - across).abs() < 1e-2, "{center} {radius}");
+}
+
+#[test]
+fn a_filleted_tube_edge_keeps_its_fillet() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    for (by, left, across, z) in [(-2, 137412.4, 91.96, 48.804), (2, 141739.86, 88.04, 50.804)] {
+        let mut s = filleted_tube();
+        pick_rim(&mut s, 50.0, 45.0);
+        s.execute("move_edge", &json!({"by": [0, 0, by]})).unwrap();
+        assert!(near(volume(&mut s), left), "{by}: {}", volume(&mut s));
+        assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 5);
+        assert_picked(&s, z, across);
+        assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-6), "{:?}", blends(&s));
+        if by == -2 {
+            rim_at(&s, 43.901, 50.0);
+        }
+    }
+}
+
+#[test]
+fn a_filleted_tube_edge_moves_again() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rim(&mut s, 50.0, 45.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    s.execute("move_edge", &json!({"by": [0, 0, 2]})).unwrap();
+    assert!(near(volume(&mut s), 139723.84), "{}", volume(&mut s));
+    assert_picked(&s, 50.0, 90.0);
+}
+
+#[test]
+fn a_fillets_lower_edge_moves_the_same_corner() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rim(&mut s, 45.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    assert!(near(volume(&mut s), 137412.4), "{}", volume(&mut s));
+    assert_picked(&s, 43.901, 100.0);
+}
+
+#[test]
+fn a_filleted_solid_cylinder_grows_with_its_fillet() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    let edge = rim_at(&s, 50.0, 50.0);
+    s.execute("fillet", &json!({"body": 1, "edges": [edge], "radius": 5})).unwrap();
+    let before = volume(&mut s);
+    pick_rim(&mut s, 50.0, 45.0);
+    s.execute("move_edge", &json!({"by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), before + 25000.0 * std::f64::consts::PI), "{}", volume(&mut s));
+    assert_picked(&s, 60.0, 90.0);
+    assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-6), "{:?}", blends(&s));
+}
+
+#[test]
+fn a_fillet_that_no_longer_fits_is_refused() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    // 0.1 of the wall is left, and the fillet needs 0.5 of it.
+    let mut s = filleted_tube();
+    pick_rim(&mut s, 50.0, 45.0);
+    let e = s.execute("move_edge", &json!({"by": [0, 0, -49.9]})).unwrap_err().to_string();
+    assert!(e.contains("fillet beside this edge"), "{e}");
+    assert!(near(volume(&mut s), 139723.84), "{}", volume(&mut s));
+}
+
+#[test]
+fn a_filleted_tube_edge_moves_again_from_anywhere() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    for by in [[0, 0, 15], [0, 0, -20], [3, 0, 0], [3, 0, -3]] {
+        let mut s = filleted_tube();
+        pick_rim(&mut s, 50.0, 45.0);
+        s.execute("move_edge", &json!({"by": by})).unwrap();
+        let back = by.map(|v| -v);
+        s.execute("move_edge", &json!({"by": back})).unwrap_or_else(|e| panic!("{by:?}: {e}"));
+        assert!(near(volume(&mut s), 139723.84), "{by:?}: {}", volume(&mut s));
+        assert_picked(&s, 50.0, 90.0);
+        assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-6), "{by:?}: {:?}", blends(&s));
+    }
+}
+
+/// The filleted tube with these edges moved one after the other.
+fn filleted_tube_moved_in_turn(rims: &[(f64, f64)], by: [i32; 3]) -> Session {
+    let mut s = filleted_tube();
+    for (z, radius) in rims {
+        pick_rim(&mut s, *z, *radius);
+        s.execute("move_edge", &json!({"by": by})).unwrap_or_else(|e| panic!("{z} {radius}: {e}"));
+    }
+    s
+}
+
+#[test]
+fn filleted_tube_edges_move_together_and_keep_the_fillet() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let rims = [(50.0, 40.0), (0.0, 40.0)];
+    let mut s = filleted_tube();
+    pick_rims(&mut s, &rims);
+    s.execute("move_edge", &json!({"by": [0, 0, 2]})).unwrap();
+    assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-4), "{:?}", blends(&s));
+    let picked = picked_rims(&s);
+    let [(top, r), (bottom, q)] = picked[..] else { panic!("two edges stay picked: {picked:?}") };
+    assert!(top.distance(glam::DVec3::Z * 52.0) < 1e-3 && bottom.distance(glam::DVec3::Z * 2.0) < 1e-3, "{picked:?}");
+    assert!((r - 40.0).abs() < 1e-3 && (q - 40.0).abs() < 1e-3, "{picked:?}");
+    let mut want = filleted_tube_moved_in_turn(&rims, [0, 0, 2]);
+    assert!(near(volume(&mut s), volume(&mut want)), "{} {}", volume(&mut s), volume(&mut want));
+}
+
+#[test]
+fn a_fillets_edge_and_another_move_together() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let rims = [(45.0, 50.0), (0.0, 50.0)];
+    let mut s = filleted_tube();
+    pick_rims(&mut s, &rims);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-4), "{:?}", blends(&s));
+    let picked = picked_rims(&s);
+    let [(side, r), (bottom, q)] = picked[..] else { panic!("two edges stay picked: {picked:?}") };
+    assert!(side.distance(glam::DVec3::Z * 43.901) < 1e-3 && bottom.distance(glam::DVec3::Z * -2.0) < 1e-3, "{picked:?}");
+    assert!((r - 50.0).abs() < 1e-3 && (q - 50.0).abs() < 1e-3, "{picked:?}");
+    let mut want = filleted_tube_moved_in_turn(&rims, [0, 0, -2]);
+    assert!(near(volume(&mut s), volume(&mut want)), "{} {}", volume(&mut s), volume(&mut want));
+}
+
+#[test]
+fn both_sides_of_one_fillet_move_as_its_corner() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rims(&mut s, &[(50.0, 45.0), (45.0, 50.0)]);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    let mut want = filleted_tube_moved_in_turn(&[(45.0, 50.0)], [0, 0, -2]);
+    assert!((volume(&mut s) / volume(&mut want) - 1.0).abs() < 1e-6, "{} {}", volume(&mut s), volume(&mut want));
+    let picked = picked_rims(&s);
+    let [(upper, r), (lower, q)] = picked[..] else { panic!("two edges stay picked: {picked:?}") };
+    assert!(upper.distance(glam::DVec3::Z * 48.804) < 1e-3 && (r * 2.0 - 91.96).abs() < 1e-2, "{picked:?}");
+    assert!(lower.distance(glam::DVec3::Z * 43.901) < 1e-3 && (q - 50.0).abs() < 1e-3, "{picked:?}");
+}
+
+#[test]
+fn a_fillet_that_doesnt_fit_after_several_edges_move_is_refused() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rims(&mut s, &[(50.0, 40.0), (0.0, 40.0)]);
+    let picked = s.selection.clone();
+    s.execute("move_edge", &json!({"by": [0, 0, -49.9]})).unwrap_err();
+    assert!(near(volume(&mut s), 139723.84), "{}", volume(&mut s));
+    assert_eq!(s.selection, picked);
+}
+
+#[test]
+fn an_edited_edge_move_keeps_each_later_one_on_its_edge() {
+    // The inner edge, then the outer one: the inner edge now ends above it.
+    let mut s = wide_tube();
+    let first = s.doc.history.len();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    pick_rim(&mut s, 50.0, 50.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -5]})).unwrap();
+    s.execute("edit_step", &json!({"step": first, "params": {"by": [0, 0, 5]}})).unwrap();
+    rim_at(&s, 55.0, 40.0);
+    rim_at(&s, 45.0, 50.0);
+    // The inner edge twice.
+    let mut s = wide_tube();
+    pick_rim(&mut s, 50.0, 40.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -10]})).unwrap();
+    s.execute("move_edge", &json!({"by": [0, 0, -5]})).unwrap();
+    s.execute("edit_step", &json!({"step": first, "params": {"by": [0, 0, 5]}})).unwrap();
+    rim_at(&s, 50.0, 40.0);
+    rim_at(&s, 50.0, 50.0);
+}
+
+#[test]
+fn an_edge_move_whose_last_one_is_gone_keeps_its_edge() {
+    for gone in ["delete_step", "suppress_step"] {
+        let mut s = wide_tube();
+        pick_rim(&mut s, 50.0, 50.0);
+        s.execute("move_edge", &json!({"by": [0, 0, -5]})).unwrap();
+        let second = s.doc.history.len();
+        pick_rim(&mut s, 50.0, 40.0);
+        s.execute("move_edge", &json!({"by": [0, 0, 6]})).unwrap();
+        s.execute("move_edge", &json!({"by": [0, 0, 4]})).unwrap();
+        s.replayed = Default::default(); // as in a project just opened: every step runs again
+        s.execute(gone, &json!({"step": second})).unwrap();
+        rim_at(&s, 45.0, 50.0);
+        rim_at(&s, 54.0, 40.0);
+        s.execute("edit_step", &json!({"step": second - 1, "params": {"by": [0, 0, 3]}})).unwrap();
+        rim_at(&s, 53.0, 50.0);
+        rim_at(&s, 54.0, 40.0);
+    }
+}
+
+#[test]
+fn an_edited_fillet_edge_move_keeps_the_next_one_on_its_edge() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    let first = s.doc.history.len();
+    pick_rim(&mut s, 50.0, 45.0);
+    s.execute("move_edge", &json!({"by": [0, 0, -2]})).unwrap();
+    s.execute("move_edge", &json!({"by": [0, 0, -3]})).unwrap();
+    s.execute("edit_step", &json!({"step": first, "params": {"by": [0, 0, 4]}})).unwrap();
+    let mut once = filleted_tube();
+    pick_rim(&mut once, 50.0, 45.0);
+    once.execute("move_edge", &json!({"by": [0, 0, 1]})).unwrap();
+    assert!((volume(&mut s) - volume(&mut once)).abs() < 0.1, "{} {}", volume(&mut s), volume(&mut once));
+    rim_at(&s, 50.0, 40.0);
+    assert_eq!(blends(&s).len(), 1);
+}
+
+#[test]
+fn an_edge_moved_across_from_a_fillet_keeps_it() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    // (radius of the fillet on the outer top edge, of the one on the inner, the edge picked, its corner, the move)
+    for (outer, inner, picked, corner, by) in [
+        (5.0, 0.0, (50.0, 40.0), 40.0, [0, 0, -5]),
+        (5.0, 0.0, (50.0, 40.0), 40.0, [0, 0, 3]),
+        (5.0, 0.0, (50.0, 40.0), 40.0, [2, 0, -3]),
+        (3.0, 3.0, (50.0, 43.0), 40.0, [0, 0, -4]),
+        (3.0, 3.0, (50.0, 47.0), 50.0, [0, 0, 4]),
+    ] {
+        let lift = |r: f64| if corner == r { f64::from(by[2]) } else { 0.0 };
+        let round = |s: &mut Session, moved: f64| {
+            for (r, size) in [(50.0, outer), (40.0, inner)].into_iter().filter(|(_, size)| *size > 0.0) {
+                let edge = rim_at(s, 50.0 + moved * lift(r), r);
+                s.execute("fillet", &json!({"body": 1, "edges": [edge], "radius": size})).unwrap();
+            }
+        };
+        // Rounded, then moved: the same body as moved, then rounded.
+        let mut s = wide_tube();
+        round(&mut s, 0.0);
+        pick_rim(&mut s, picked.0, picked.1);
+        s.execute("move_edge", &json!({"by": by})).unwrap_or_else(|e| panic!("{outer} {inner} {by:?}: {e}"));
+        assert_eq!(s.selection.len(), 1);
+        let mut want = wide_tube();
+        pick_rim(&mut want, 50.0, corner);
+        want.execute("move_edge", &json!({"by": by})).unwrap();
+        round(&mut want, 1.0);
+        assert!((volume(&mut s) - volume(&mut want)).abs() < 0.5, "{by:?}: {} {}", volume(&mut s), volume(&mut want));
+        assert_eq!(blends(&s).len(), blends(&want).len(), "{by:?}");
+    }
+}
+
+#[test]
+fn a_solid_cylinders_edge_moved_through_its_far_end_is_refused() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    for by in [-50, -60] {
+        pick_rim(&mut s, 50.0, 50.0);
+        s.execute("move_edge", &json!({"by": [0, 0, by]})).unwrap_err();
+        assert!(near(volume(&mut s), 125000.0 * std::f64::consts::PI), "{by}");
+    }
+}
+
+#[test]
+fn a_turned_fillet_edge_says_why_it_stays() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = filleted_tube();
+    pick_rim(&mut s, 50.0, 45.0);
+    let turn = json!({"origin": [0, 0, 50], "axis": [1, 0, 0], "angle": 5});
+    s.execute("move_edge", &turn).unwrap();
+    for again in [turn, json!({"by": [0, 0, 1]})] {
+        let e = s.execute("move_edge", &again).unwrap_err().to_string();
+        assert!(e.contains("part of the fillet"), "{e}");
+    }
+}
+
+/// The round wall of the first body whose round edges are circles of this radius.
+fn wall(s: &Session, radius: f64) -> u32 {
+    let shape = &s.doc.bodies[0].shape;
+    (0..s.kernel.face_count(shape).unwrap())
+        .find(|f| {
+            s.kernel.face_plane(shape, *f).unwrap().is_none()
+                && s.kernel.axis_of(shape, shapecraft_kernel::SubShape::Face(*f)).unwrap().is_some()
+                && s.kernel.face_edges(shape, *f).unwrap().iter().all(|e| match s.kernel.edge_curve(shape, *e).unwrap() {
+                    EdgeCurve::Circle { radius: r, .. } => (r - radius).abs() < 1e-3,
+                    curve => matches!(curve, EdgeCurve::Line { .. }), // where the wall closes on itself
+                })
+        })
+        .unwrap_or_else(|| panic!("no round wall of radius {radius}"))
+}
+
+#[test]
+fn a_tubes_inner_wall_moves_as_its_edges() {
+    let mut s = wide_tube();
+    let inner = wall(&s, 40.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [inner], "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    assert!((z_bounds(&s).1 - 60.0).abs() < 1e-3, "{:?}", z_bounds(&s));
+    let [Pick::Face { body, face }] = s.selection[..] else { panic!("one face stays picked: {:?}", s.selection) };
+    assert!(s.kernel.face_plane(&s.doc.body(body).unwrap().shape, face).unwrap().is_none(), "the wall stays picked");
+}
+
+#[test]
+fn a_tubes_outer_wall_moves_as_its_edges() {
+    let mut s = wide_tube();
+    let outer = wall(&s, 50.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [outer], "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    let (low, high) = z_bounds(&s);
+    assert!(low.abs() < 1e-3 && (high - 60.0).abs() < 1e-3, "{low} {high}");
+}
+
+#[test]
+fn both_walls_of_a_tube_move_it() {
+    let mut s = wide_tube();
+    let walls = [wall(&s, 40.0), wall(&s, 50.0)];
+    s.execute("move_faces", &json!({"body": 1, "faces": walls, "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), TUBE), "{}", volume(&mut s));
+    let (low, high) = z_bounds(&s);
+    assert!((low - 10.0).abs() < 1e-3 && (high - 60.0).abs() < 1e-3, "{low} {high}");
+}
+
+#[test]
+fn a_tubes_wall_turns_as_its_edges() {
+    for axis in [[1, 0, 0], [1, 1, 0]] {
+        let turn = json!({"origin": [0, 0, 25], "axis": axis, "angle": 5});
+        let mut s = wide_tube();
+        let mut faces = turn.clone();
+        faces["body"] = json!(1);
+        faces["faces"] = json!([wall(&s, 40.0)]);
+        s.execute("move_faces", &faces).unwrap_or_else(|e| panic!("{axis:?}: {e}"));
+        let mut twin = wide_tube();
+        pick_rims(&mut twin, &[(50.0, 40.0), (0.0, 40.0)]);
+        twin.execute("move_edge", &turn).unwrap_or_else(|e| panic!("{axis:?}: {e}"));
+        assert!((volume(&mut s) - volume(&mut twin)).abs() < 1e-6, "{axis:?}: {} {}", volume(&mut s), volume(&mut twin));
+    }
+}
+
+#[test]
+fn a_solid_cylinders_wall_moves_it() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    let side = wall(&s, 50.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [side], "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), 125000.0 * std::f64::consts::PI), "{}", volume(&mut s));
+    let (low, high) = z_bounds(&s);
+    assert!((low - 10.0).abs() < 1e-3 && (high - 60.0).abs() < 1e-3, "{low} {high}");
+}
+
+#[test]
+fn a_stepped_shafts_wall_slopes_the_shoulder() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 50], "diameter": 60, "height": 30, "result": "union"})).unwrap();
+    assert_eq!(s.doc.bodies.len(), 1);
+    let neck = wall(&s, 30.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [neck], "by": [0, 0, 10]})).unwrap();
+    assert!(near(volume(&mut s), 505000.0 / 3.0 * std::f64::consts::PI), "{}", volume(&mut s));
+    assert!((z_bounds(&s).1 - 90.0).abs() < 1e-3, "{:?}", z_bounds(&s));
+}
+
+/// A plate 120 by 120, 10 thick, with a hole 40 across through its middle.
+fn holed_plate() -> Session {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 120, "width": 120, "height": 10})).unwrap();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 40, "height": 10, "result": "subtract", "from": [1]}))
+        .unwrap();
+    s
+}
+
+#[test]
+fn a_hole_through_a_plate_moves_as_before() {
+    let mut s = holed_plate();
+    let before = volume(&mut s);
+    let hole = wall(&s, 20.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [hole], "by": [10, 0, 0]})).unwrap();
+    assert!((volume(&mut s) / before - 1.0).abs() < 1e-6, "{} {before}", volume(&mut s));
+    let shape = &s.doc.bodies[0].shape;
+    let moved = (0..s.kernel.edge_count(shape).unwrap()).any(|e| {
+        matches!(s.kernel.edge_curve(shape, e).unwrap(), EdgeCurve::Circle { center, radius, .. }
+            if (radius - 20.0).abs() < 1e-3 && (center.x - 10.0).abs() < 1e-3 && center.y.abs() < 1e-3)
+    });
+    assert!(moved, "the hole is 10 along x");
+}
+
+#[test]
+fn rims_of_a_hole_through_a_plate_say_why_they_dont_move_together() {
+    let mut s = holed_plate();
+    let before = volume(&mut s);
+    pick_rims(&mut s, &[(10.0, 20.0), (0.0, 20.0)]);
+    let picked = s.selection.clone();
+    let e = s.execute("move_edge", &json!({"by": [0, 0, 2]})).unwrap_err().to_string();
+    assert!(e.contains("only between round walls and flat ends"), "{e}");
+    assert!((volume(&mut s) - before).abs() < 1e-9, "{} {before}", volume(&mut s));
+    assert_eq!(s.selection, picked);
+}
+
+#[test]
+fn a_copied_wall_goes_the_old_way() {
+    let mut s = wide_tube();
+    let inner = wall(&s, 40.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [inner], "by": [0, 0, 10], "copy": true})).unwrap();
+    assert!((volume(&mut s) / 141371.66941154076 - 1.0).abs() < 1e-6, "{}", volume(&mut s));
+    assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 4);
+}
+
+#[test]
+fn a_wall_with_a_fillet_across_a_face_beside_it_goes_the_old_way() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    // A second, smaller hole with its top edge rounded: a fillet at the far side of the plate's top.
+    let mut s = holed_plate();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [40, 0, 0], "diameter": 10, "height": 10, "result": "subtract", "from": [1]}))
+        .unwrap();
+    let small = edges_where(&s, 0, |p| (p[2] - 10.0).abs() < 1e-3 && ((p[0] - 40.0).hypot(p[1]) - 5.0).abs() < 1e-2);
+    s.execute("fillet", &json!({"body": 1, "edges": small, "radius": 1})).unwrap();
+    assert_eq!(blends(&s).len(), 1);
+    let hole = wall(&s, 20.0);
+    s.execute("move_faces", &json!({"body": 1, "faces": [hole], "by": [-10, 0, 0]})).unwrap();
+    assert!((volume(&mut s) / 130641.18812115476 - 1.0).abs() < 1e-6, "{}", volume(&mut s));
+    assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 9);
+    assert_eq!(blends(&s).len(), 1);
+}
+
+#[test]
+fn more_walls_than_edges_move_together_go_the_old_way() {
+    // 33 holes through a strip: 66 edges.
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 340, "width": 20, "height": 5})).unwrap();
+    for i in 0..33 {
+        let hole = json!({"kind": "cylinder", "at": [10 * i - 160, 0, 0], "diameter": 4, "height": 5, "result": "subtract", "from": [1]});
+        s.execute("primitive", &hole).unwrap();
+    }
+    let before = volume(&mut s);
+    let shape = &s.doc.bodies[0].shape;
+    let walls: Vec<u32> = (0..s.kernel.face_count(shape).unwrap()).filter(|f| s.kernel.face_plane(shape, *f).unwrap().is_none()).collect();
+    assert_eq!(walls.len(), 33);
+    s.execute("move_faces", &json!({"body": 1, "faces": walls, "by": [0, 3, 0]})).unwrap();
+    assert!((volume(&mut s) / before - 1.0).abs() < 1e-6, "{} {before}", volume(&mut s));
+    assert_eq!(s.selection.len(), 33);
+}
+
+/// The first body's one fillet face.
+fn fillet_face(s: &Session) -> u32 {
+    let shape = &s.doc.bodies[0].shape;
+    let found: Vec<u32> = (0..s.kernel.face_count(shape).unwrap()).filter(|f| s.kernel.blend_of(shape, *f).unwrap().is_some()).collect();
+    let [face] = found[..] else { panic!("one fillet: {found:?}") };
+    face
+}
+
+#[test]
+fn a_tubes_fillet_moves_as_its_corner() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    for by in [-2, 2] {
+        let mut s = filleted_tube();
+        let face = fillet_face(&s);
+        s.execute("move_faces", &json!({"body": 1, "faces": [face], "by": [0, 0, by]})).unwrap();
+        let mut twin = filleted_tube();
+        pick_rim(&mut twin, 50.0, 45.0);
+        twin.execute("move_edge", &json!({"by": [0, 0, by]})).unwrap();
+        assert!((volume(&mut s) - volume(&mut twin)).abs() < 1e-6, "{by}: {} {}", volume(&mut s), volume(&mut twin));
+        assert!((volume(&mut s) - 139723.84).abs() > 1000.0, "{by}: the body changed");
+        assert!(matches!(blends(&s)[..], [r] if (r - 5.0).abs() < 1e-6), "{by}: {:?}", blends(&s));
+    }
+}
+
+#[test]
+fn a_fillet_round_a_plates_hole_moves_the_old_way() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return; // it can't take a fillet off yet
+    }
+    let mut s = holed_plate();
+    let rim = edges_where(&s, 0, |p| (p[2] - 10.0).abs() < 1e-3 && (p[0].hypot(p[1]) - 20.0).abs() < 1e-2);
+    s.execute("fillet", &json!({"body": 1, "edges": rim, "radius": 2})).unwrap();
+    let face = fillet_face(&s);
+    s.execute("move_faces", &json!({"body": 1, "faces": [face], "by": [0, 0, 1]})).unwrap();
+    assert!((volume(&mut s) / 131422.68138559823 - 1.0).abs() < 1e-6, "{}", volume(&mut s));
+    assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 8);
+}

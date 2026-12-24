@@ -44,6 +44,10 @@
 #include <Standard_Version.hxx>
 #include <cstring>
 #include <memory>
+#include <BRepBuilderAPI_FindPlane.hxx>
+#include <BRepFill.hxx>
+#include <Geom_ConicalSurface.hxx>
+#include <Geom_CylindricalSurface.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
@@ -96,6 +100,7 @@
 #include <BRepTools_Modification.hxx>
 #include <BRepTools_Modifier.hxx>
 #include <GeomConvert.hxx>
+#include <GeomConvert_CurveToAnaCurve.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_BezierSurface.hxx>
 #include <Geom_BSplineCurve.hxx>
@@ -3631,6 +3636,217 @@ TopoDS_Shape move_vertices(const TopoDS_Shape& shape, const std::vector<std::pai
   return TopoDS_Shape();
 }
 
+// The loop of a face at the far side from `rim`: its edges other than the rim and its seams (edges it holds twice).
+// None for a cone up to a point: nothing to run the side from.
+// (Not "near": MSVC's headers define it away.)
+TopoDS_Wire far_loop(const TopoDS_Face& sd, const TopoDS_Edge& rim) {
+  TopTools_MapOfShape taken;
+  TopTools_ListOfShape edges;
+  for (TopExp_Explorer x(sd, TopAbs_EDGE); x.More(); x.Next()) {
+    const TopoDS_Edge d = TopoDS::Edge(x.Current());
+    if (d.IsSame(rim) || BRep_Tool::IsClosed(d, sd) || BRep_Tool::Degenerated(d) || !taken.Add(d)) continue;
+    edges.Append(d);
+  }
+  if (edges.IsEmpty()) return TopoDS_Wire();
+  BRepBuilderAPI_MakeWire w;
+  w.Add(edges);
+  if (!w.IsDone() || !BRep_Tool::IsClosed(w.Wire())) return TopoDS_Wire();
+  return w.Wire();
+}
+
+// The first sound solid the sewn faces make; null when they make none.
+TopoDS_Shape sewn_solid(BRepBuilderAPI_Sewing& sew) {
+  sew.Perform();
+  TopoDS_Shape sewn = sew.SewedShape();
+  for (TopExp_Explorer x(sewn, TopAbs_SHELL); x.More(); x.Next()) {
+    TopoDS_Shell shell = TopoDS::Shell(x.Current());
+    if (!BRep_Tool::IsClosed(shell)) continue;
+    BRepBuilderAPI_MakeSolid mk(shell);
+    if (!mk.IsDone()) continue;
+    ShapeFix_Solid fix;
+    fix.Init(mk.Solid());
+    fix.Perform();
+    TopoDS_Shape solid = fix.Solid();
+    if (solid.IsNull() || !BRepCheck_Analyzer(solid).IsValid()) continue;
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(solid, props);
+    if (props.Mass() > 1e-9) return solid;
+  }
+  return TopoDS_Shape();
+}
+
+// Whether a closed curve is a circle whatever it is stored as (a fillet beside a cone has free-form edges).
+bool closed_circle(const BRepAdaptor_Curve& c, gp_Circ& circle) {
+  double t0 = c.FirstParameter(), t1 = c.LastParameter();
+  auto at = [&](double k) { return c.Value(t0 + (t1 - t0) * k); };
+  if (at(0).Distance(at(1)) > 1e-7 || !GeomConvert_CurveToAnaCurve::GetCircle(circle, at(0), at(1.0 / 3.0), at(2.0 / 3.0))) return false;
+  for (int i = 1; i < 24; ++i)
+    if (circle.Distance(at(i / 24.0)) > 1e-6 * (1.0 + circle.Radius())) return false;
+  return true;
+}
+
+// Whether a free-form face runs straight one way, whatever degree it is stored at.
+bool runs_straight(const BRepAdaptor_Surface& sf) {
+  double u0 = sf.FirstUParameter(), u1 = sf.LastUParameter(), v0 = sf.FirstVParameter(), v1 = sf.LastVParameter();
+  for (bool along_u : {true, false}) {
+    auto at = [&](double section, double k) {
+      double a = along_u ? k : section, b = along_u ? section : k;
+      return sf.Value(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b);
+    };
+    bool straight = true;
+    for (int i = 0; i < 8 && straight; ++i) {
+      gp_Pnt a = at(i / 8.0, 0), b = at(i / 8.0, 1);
+      double len = a.Distance(b);
+      straight = len > 1e-9;
+      for (int j = 1; j < 8 && straight; ++j) straight = gp_Lin(a, gp_Dir(gp_Vec(a, b))).Distance(at(i / 8.0, j / 8.0)) < 1e-6 * (1.0 + len);
+    }
+    if (straight) return true;
+  }
+  return false;
+}
+
+// What a face beside a moved rim is to it: a disc (flat, the rim its only edge), a band (running straight between the
+// rim and one other loop, `far`), flat with other edges as well, or any other face.
+enum class Beside { Disc, Band, Flat, Curved };
+
+Beside beside_rim(const TopoDS_Face& f, const TopoDS_Edge& rim, TopoDS_Wire& far_w) {
+  BRepAdaptor_Surface a(f, Standard_False);
+  const GeomAbs_SurfaceType kind = a.GetType();
+  const bool flat = kind == GeomAbs_Plane;
+  const bool straight = flat || kind == GeomAbs_Cylinder || kind == GeomAbs_Cone ||
+                        (kind == GeomAbs_BSplineSurface && runs_straight(BRepAdaptor_Surface(f)));
+  if (flat) {
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(f, TopAbs_EDGE, edges);
+    if (edges.Extent() == 1) return Beside::Disc;
+  }
+  if (straight) far_w = far_loop(f, rim);
+  bool round = !far_w.IsNull();
+  // A flat face runs to a round edge only: a hole in a box's top isn't a ring.
+  for (TopExp_Explorer x(far_w, TopAbs_EDGE); flat && round && x.More(); x.Next())
+    round = BRepAdaptor_Curve(TopoDS::Edge(x.Current())).GetType() == GeomAbs_Circle;
+  if (round) return Beside::Band;
+  return flat ? Beside::Flat : Beside::Curved;
+}
+
+// Whether two circles lie about one axis and apart along it, so a cylinder or a cone runs between them.
+bool one_axis(const gp_Ax2& a, const gp_Ax2& b, double tol) {
+  const gp_Vec axis(a.Location(), b.Location()), along(a.Direction());
+  return a.Direction().IsParallel(b.Direction(), 1e-9) && axis.Crossed(along).Magnitude() < tol && std::abs(axis.Dot(along)) > tol;
+}
+
+// The one face between two circles that start at the same angle: a cylinder or cone where they share an axis, ruled
+// from the one to the other elsewhere. Null when the loops aren't such circles.
+TopoDS_Face round_band(const TopoDS_Wire& far_w, const TopoDS_Wire& rim_w, double tol) {
+  gp_Circ circles[2];
+  int n = 0;
+  for (const TopoDS_Wire& w : {far_w, rim_w}) {
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(w, TopAbs_EDGE, edges);
+    if (edges.Extent() != 1) return TopoDS_Face();
+    BRepAdaptor_Curve c(TopoDS::Edge(edges(1)));
+    gp_Circ was;
+    if (c.GetType() == GeomAbs_Circle) was = c.Circle();
+    else if (!closed_circle(c, was)) return TopoDS_Face();
+    // Written from its start, both running the same way round.
+    gp_Dir z = was.Axis().Direction();
+    if (n == 1 && z.Dot(circles[0].Axis().Direction()) < 0) z.Reverse();
+    circles[n++] = gp_Circ(gp_Ax2(was.Location(), z, gp_Dir(gp_Vec(was.Location(), c.Value(c.FirstParameter())))), was.Radius());
+  }
+  const gp_Ax2 a = circles[0].Position(), b = circles[1].Position();
+  const gp_Vec x = gp_Vec(a.XDirection()) - gp_Vec(b.Direction()) * gp_Vec(a.XDirection()).Dot(gp_Vec(b.Direction()));
+  if (x.Magnitude() < 1e-6 || !gp_Dir(x).IsEqual(b.XDirection(), 1e-6)) return TopoDS_Face();
+  const gp_Vec axis(a.Location(), b.Location());
+  const double rise = axis.Dot(gp_Vec(a.Direction()));
+  const double r1 = circles[0].Radius(), r2 = circles[1].Radius();
+  if (one_axis(a, b, tol)) {
+    const gp_Ax3 frame(a.Location(), rise > 0 ? a.Direction() : a.Direction().Reversed(), a.XDirection());
+    const double h = std::abs(rise);
+    if (std::abs(r2 - r1) < tol)
+      return BRepBuilderAPI_MakeFace(new Geom_CylindricalSurface(frame, r1), 0.0, 2.0 * M_PI, 0.0, h, 1e-7).Face();
+    return BRepBuilderAPI_MakeFace(new Geom_ConicalSurface(frame, std::atan2(r2 - r1, h), r1), 0.0, 2.0 * M_PI, 0.0,
+                                   std::hypot(h, r2 - r1), 1e-7).Face();
+  }
+  return BRepFill::Face(BRepBuilderAPI_MakeEdge(circles[0]).Edge(), BRepBuilderAPI_MakeEdge(circles[1]).Edge());
+}
+
+// The faces running straight between two closed loops: one flat ring when both lie in one plane. Empty, with `err`
+// set, when there is nothing between them.
+std::vector<TopoDS_Face> band_between(const TopoDS_Wire& far_w, const TopoDS_Wire& rim_w, double tol, const char*& err) {
+  std::vector<TopoDS_Face> faces;
+  BRepBuilderAPI_FindPlane rim_plane(rim_w, tol);
+  if (!rim_plane.Found()) { err = "the edge isn't flat"; return faces; }
+  const gp_Pln pln = rim_plane.Plane()->Pln();
+  bool level = true, same = true;
+  for (TopExp_Explorer x(far_w, TopAbs_EDGE); x.More(); x.Next()) {
+    BRepAdaptor_Curve c(TopoDS::Edge(x.Current()));
+    for (int k = 0; k <= 8; ++k) {
+      const gp_Pnt p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k / 8.0);
+      level = level && pln.Distance(p) < tol;
+      BRepExtrema_DistShapeShape gap(BRepBuilderAPI_MakeVertex(p).Vertex(), rim_w);
+      same = same && gap.IsDone() && gap.Value() < tol;
+    }
+  }
+  if (same) { err = "that would leave a wall with no height"; return faces; }
+  if (level) {
+    auto length = [](const TopoDS_Wire& w) {
+      GProp_GProps g;
+      BRepGProp::LinearProperties(w, g);
+      return g.Mass();
+    };
+    const bool far_outside = length(far_w) > length(rim_w);
+    BRepBuilderAPI_MakeFace mf(pln, far_outside ? far_w : rim_w, Standard_True);
+    if (!mf.IsDone()) { err = "the ring couldn't be made flat"; return faces; }
+    mf.Add(far_outside ? rim_w : far_w);
+    ShapeFix_Face ff(mf.Face());
+    ff.FixOrientation();
+    ff.Perform();
+    faces.push_back(ff.Face());
+    return faces;
+  }
+  const TopoDS_Face round = round_band(far_w, rim_w, tol);
+  if (!round.IsNull()) { faces.push_back(round); return faces; }
+  BRepOffsetAPI_ThruSections ts(Standard_False, Standard_True, 1e-6);
+  ts.AddWire(far_w);
+  ts.AddWire(rim_w);
+  ts.CheckCompatibility(Standard_True);
+  ts.Build();
+  if (!ts.IsDone()) { err = "the side couldn't follow the edge"; return faces; }
+  for (TopExp_Explorer x(ts.Shape(), TopAbs_FACE); x.More(); x.Next()) faces.push_back(TopoDS::Face(x.Current()));
+  return faces;
+}
+
+// Adds the face beside a rim to `sew`: flat in the rim when it has no other loop (`far_w` null), running straight
+// between the two otherwise. `err` is set when it can't be made.
+void add_beside(BRepBuilderAPI_Sewing& sew, const TopoDS_Wire& far_w, const TopoDS_Wire& rim_w, double tol, const char*& err) {
+  if (far_w.IsNull()) {
+    BRepBuilderAPI_MakeFace mf(rim_w, Standard_True);
+    if (mf.IsDone()) sew.Add(mf.Face()); else err = "the edge isn't flat";
+    return;
+  }
+  for (const TopoDS_Face& f : band_between(far_w, rim_w, tol, err)) sew.Add(f);
+}
+
+// From a circle's center to where its edge starts.
+gp_Vec start_of(const TopoDS_Edge& c) {
+  BRepAdaptor_Curve a(c);
+  return gp_Vec(a.Circle().Location(), a.Value(a.FirstParameter()));
+}
+
+// The circle's edge started where `like` points; as it was when that gives no direction in its plane.
+TopoDS_Edge started(const TopoDS_Edge& c, const gp_Vec& like) {
+  const gp_Circ round = BRepAdaptor_Curve(c).Circle();
+  const gp_Vec n(round.Axis().Direction());
+  const gp_Vec x = like - n * like.Dot(n);
+  if (x.Magnitude() < 1e-6 * round.Radius()) return c;
+  const gp_Circ turned(gp_Ax2(round.Location(), gp_Dir(n), gp_Dir(x)), round.Radius());
+  return TopoDS::Edge(BRepBuilderAPI_MakeEdge(turned).Edge().Oriented(c.Orientation()));
+}
+
+// What sk_move_rims says when the edges aren't closed circles between discs and bands: the text of
+// shapecraft_kernel::NOT_RIMS, which callers look for.
+const char* const kNotRims = "these edges don't move together";
+
 }  // namespace
 
 // Moves, turns or scales one closed edge (a rim): the flat face it bounds goes with it and the face on its other side
@@ -3701,23 +3917,6 @@ int sk_map_edge(const SkShape* s, uint32_t edge, const double* m, SkShape** out)
     const bool hole = !hole_w.IsNull();
     const TopoDS_Face cap = TopoDS::Face(around(cap_i));
     const TopoDS_Face side = TopoDS::Face(around(3 - cap_i));
-    // A side's far loop: its edges other than the rim and its seams (edges it holds twice). None for a cone up to a
-    // point: nothing to run the side from.
-    // (Not "near": MSVC's headers define it away.)
-    auto far_loop = [](const TopoDS_Face& sd, const TopoDS_Edge& rim) -> TopoDS_Wire {
-      TopTools_MapOfShape taken;
-      TopTools_ListOfShape edges;
-      for (TopExp_Explorer x(sd, TopAbs_EDGE); x.More(); x.Next()) {
-        const TopoDS_Edge d = TopoDS::Edge(x.Current());
-        if (d.IsSame(rim) || BRep_Tool::IsClosed(d, sd) || BRep_Tool::Degenerated(d) || !taken.Add(d)) continue;
-        edges.Append(d);
-      }
-      if (edges.IsEmpty()) return TopoDS_Wire();
-      BRepBuilderAPI_MakeWire w;
-      w.Add(edges);
-      if (!w.IsDone() || !BRep_Tool::IsClosed(w.Wire())) return TopoDS_Wire();
-      return w.Wire();
-    };
     const TopoDS_Wire far_w = far_loop(side, e);
     if (far_w.IsNull()) return fail(cant);
     // Walls that follow: (the wall, its far loop, the loop it now runs to).
@@ -3820,24 +4019,234 @@ int sk_map_edge(const SkShape* s, uint32_t edge, const double* m, SkShape** out)
     sew.Add(cap2);
     for (const TopoDS_Shape& r : ruled)
       for (TopExp_Explorer x(r, TopAbs_FACE); x.More(); x.Next()) sew.Add(x.Current());
-    sew.Perform();
-    TopoDS_Shape sewn = sew.SewedShape();
-    for (TopExp_Explorer x(sewn, TopAbs_SHELL); x.More(); x.Next()) {
-      TopoDS_Shell shell = TopoDS::Shell(x.Current());
-      if (!BRep_Tool::IsClosed(shell)) continue;
-      BRepBuilderAPI_MakeSolid mk(shell);
-      if (!mk.IsDone()) continue;
-      ShapeFix_Solid fix;
-      fix.Init(mk.Solid());
-      fix.Perform();
-      TopoDS_Shape solid = fix.Solid();
-      if (solid.IsNull() || !BRepCheck_Analyzer(solid).IsValid()) continue;
-      GProp_GProps props;
-      BRepGProp::VolumeProperties(solid, props);
-      if (!(props.Mass() > 1e-9)) continue;
-      return put(out, solid);
-    }
+    const TopoDS_Shape solid = sewn_solid(sew);
+    if (!solid.IsNull()) return put(out, solid);
     return fail("the rim couldn't be joined back to the body");
+  });
+}
+
+// Moves or turns one closed edge and nothing else (`m` as in sk_map_edge, a move or a turn). The faces beside it, each a
+// disc or a band (`Beside`), follow; every other edge stays. Edges beside other flat faces go to sk_map_edge.
+int sk_move_rim(const SkShape* s, uint32_t edge, const double* m, SkShape** out) {
+  bool alone = false;
+  const int sorted = guard([&] {
+    TopoDS_Shape sub;
+    if (!sub_shape(s->shape, 2, edge, sub) || sub.ShapeType() != TopAbs_EDGE) return fail("no such edge");
+    const TopoDS_Edge e = TopoDS::Edge(sub);
+    if (!BRep_Tool::IsClosed(e) || BRep_Tool::Degenerated(e)) return 0;
+    TopTools_IndexedDataMapOfShapeListOfShape ef;
+    TopExp::MapShapesAndAncestors(s->shape, TopAbs_EDGE, TopAbs_FACE, ef);
+    if (!ef.Contains(e)) return 0;
+    TopTools_IndexedMapOfShape around;
+    for (const TopoDS_Shape& f : ef.FindFromKey(e)) around.Add(f);
+    if (around.Extent() != 2) return 0;
+    std::vector<TopoDS_Wire> far_ws(2);
+    const Beside a = beside_rim(TopoDS::Face(around(1)), e, far_ws[0]);
+    const Beside b = beside_rim(TopoDS::Face(around(2)), e, far_ws[1]);
+    if ((a == Beside::Band && b == Beside::Curved) || (a == Beside::Curved && b == Beside::Band))
+      return fail("this edge can't move on its own: the face beside it is curved");
+    auto follows = [](Beside x) { return x == Beside::Disc || x == Beside::Band; };
+    if (!follows(a) || !follows(b)) return 0;
+    alone = true;
+    Bnd_Box box;
+    BRepBndLib::Add(s->shape, box);
+    const double tol = 1e-7 * (1.0 + std::sqrt(box.SquareExtent()));
+    gp_Trsf tr;
+    tr.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+    TopoDS_Edge rim = TopoDS::Edge(BRepBuilderAPI_Transform(e, tr, Standard_True).Shape());
+    // Circles joined by a face start at the same angle, or its seam would cut one of them in two. This one starts as
+    // near as it can to where it did, or to where a circle that can't change starts; one beside a flat face (which has
+    // no seam to keep) starts anew to match.
+    Handle(BRepTools_ReShape) anew = new BRepTools_ReShape;
+    BRepAdaptor_Curve now(rim);
+    if (now.GetType() == GeomAbs_Circle) {
+      gp_Vec start = start_of(e);
+      std::vector<std::pair<size_t, TopoDS_Edge>> loose;
+      for (size_t k = 0; k < far_ws.size(); ++k) {
+        TopTools_IndexedMapOfShape edges;
+        if (!far_ws[k].IsNull()) TopExp::MapShapes(far_ws[k], TopAbs_EDGE, edges);
+        if (edges.Extent() != 1 || BRepAdaptor_Curve(TopoDS::Edge(edges(1))).GetType() != GeomAbs_Circle) continue;
+        const TopoDS_Edge far_e = TopoDS::Edge(edges(1));
+        bool flat = true;
+        for (const TopoDS_Shape& f : ef.FindFromKey(far_e))
+          flat = flat && (f.IsSame(around(int(k) + 1)) ||
+                          (!around.Contains(f) && BRepAdaptor_Surface(TopoDS::Face(f), Standard_False).GetType() == GeomAbs_Plane));
+        if (flat) loose.emplace_back(k, far_e); else start = start_of(far_e);
+      }
+      rim = started(rim, start);
+      for (const auto& [k, far_e] : loose) {
+        const TopoDS_Edge to = started(far_e, start_of(rim));
+        if (start_of(to).Subtracted(start_of(far_e)).Magnitude() < tol) continue;
+        anew->Replace(far_e, to);
+        far_ws[k] = BRepBuilderAPI_MakeWire(to).Wire();
+      }
+    }
+    // A flat end that lands past the wall's other end, or faces it the other way, would turn the body inside out.
+    if ((a == Beside::Disc) != (b == Beside::Disc)) {
+      TopTools_IndexedMapOfShape edges;
+      TopExp::MapShapes(far_ws[a == Beside::Disc ? 1 : 0], TopAbs_EDGE, edges);
+      gp_Circ was, is, far_c;
+      if (edges.Extent() == 1 && closed_circle(BRepAdaptor_Curve(e), was) && closed_circle(BRepAdaptor_Curve(rim), is) &&
+          closed_circle(BRepAdaptor_Curve(TopoDS::Edge(edges(1))), far_c)) {
+        const gp_Vec before(was.Axis().Direction());
+        const gp_Vec after = before.Transformed(tr);
+        if (gp_Vec(far_c.Location(), was.Location()).Dot(before) * gp_Vec(far_c.Location(), is.Location()).Dot(after) <= 0.0)
+          return fail("the edge can't move that far: the body would cross itself");
+      }
+    }
+    const TopoDS_Wire rim_w = BRepBuilderAPI_MakeWire(rim).Wire();
+    BRepBuilderAPI_Sewing sew(1e-4);
+    for (TopExp_Explorer x(s->shape, TopAbs_FACE); x.More(); x.Next())
+      if (!around.Contains(x.Current())) sew.Add(anew->Apply(x.Current()));
+    for (const TopoDS_Wire& far_w : far_ws) {
+      const char* err = nullptr;
+      add_beside(sew, far_w, rim_w, tol, err);
+      if (err) return fail(err);
+    }
+    const TopoDS_Shape solid = sewn_solid(sew);
+    if (solid.IsNull()) return fail("the edge couldn't be joined back to the body");
+    return put(out, solid);
+  });
+  return sorted != 0 || alone ? sorted : sk_map_edge(s, edge, m, out);
+}
+
+// Moves or turns several closed circles together and nothing else (`edges` holds `n` of them, each once; `m` as in
+// sk_move_rim). Each has two faces, a disc or a band to one other circle (`Beside`); anything else is refused with
+// `kNotRims`. All the circles get their new place first, then each face beside any of them is made once from where its
+// circles end up.
+int sk_move_rims(const SkShape* s, const uint32_t* edges, size_t n, const double* m, SkShape** out) {
+  return guard([&] {
+    TopTools_IndexedMapOfShape all;
+    TopExp::MapShapes(s->shape, TopAbs_EDGE, all);
+    TopTools_IndexedDataMapOfShapeListOfShape ef;
+    TopExp::MapShapesAndAncestors(s->shape, TopAbs_EDGE, TopAbs_FACE, ef);
+    gp_Trsf tr;
+    tr.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+    auto circle = [](const TopoDS_Edge& e) {
+      return BRep_Tool::IsClosed(e) && !BRep_Tool::Degenerated(e) && BRepAdaptor_Curve(e).GetType() == GeomAbs_Circle;
+    };
+    // Every circle on a face that changes, the picked ones first: as it is (`was`, numbered from 1) and as it ends up.
+    TopTools_IndexedMapOfShape was;
+    std::vector<TopoDS_Edge> now;
+    for (size_t i = 0; i < n; ++i) {
+      if (edges[i] >= uint32_t(all.Extent())) return fail("no such edge");
+      const TopoDS_Edge e = TopoDS::Edge(all(int(edges[i]) + 1));
+      if (!circle(e)) return fail(kNotRims);
+      if (was.Add(e) != int(i) + 1) return fail("move edge takes each edge once");
+      now.push_back(TopoDS::Edge(BRepBuilderAPI_Transform(e, tr, Standard_True).Shape()));
+    }
+    const int picked = was.Extent();
+    // Each face that changes, once: a picked circle on it and its other circle (0 for a disc). And the picked circles
+    // that close a wall with a flat end, each with the wall's other circle.
+    struct Made { int rim, other; };
+    TopTools_MapOfShape changed;
+    std::vector<Made> made;
+    std::vector<Made> ends;
+    for (int e = 1; e <= picked; ++e) {
+      const TopoDS_Edge rim = TopoDS::Edge(was(e));
+      TopTools_IndexedMapOfShape around;
+      if (ef.Contains(rim))
+        for (const TopoDS_Shape& f : ef.FindFromKey(rim)) around.Add(f);
+      if (around.Extent() != 2) return fail(kNotRims);
+      std::vector<int> fars;
+      for (int k = 1; k <= 2; ++k) {
+        TopoDS_Wire far_w;
+        const Beside side = beside_rim(TopoDS::Face(around(k)), rim, far_w);
+        if (side != Beside::Disc && side != Beside::Band) return fail(kNotRims);
+        int other = 0;
+        if (side == Beside::Band) {
+          TopTools_IndexedMapOfShape loop;
+          TopExp::MapShapes(far_w, TopAbs_EDGE, loop);
+          if (loop.Extent() != 1 || !circle(TopoDS::Edge(loop(1)))) return fail(kNotRims);
+          other = was.Add(loop(1));
+          if (other > int(now.size())) now.push_back(TopoDS::Edge(loop(1)));
+          fars.push_back(other);
+        }
+        if (changed.Add(around(k))) made.push_back({e, other});
+      }
+      if (fars.size() == 1) ends.push_back({e, fars[0]});
+    }
+    Bnd_Box box;
+    BRepBndLib::Add(s->shape, box);
+    const double tol = 1e-7 * (1.0 + std::sqrt(box.SquareExtent()));
+    auto ring = [](const TopoDS_Shape& c) { return BRepAdaptor_Curve(TopoDS::Edge(c)).Circle(); };
+    // Whether the face running straight between two circles, as they end up, comes out flat.
+    auto level = [&](const Made& f) {
+      const gp_Circ a = ring(now[f.other - 1]), b = ring(now[f.rim - 1]);
+      const gp_Vec n(a.Axis().Direction());
+      return a.Axis().Direction().IsParallel(b.Axis().Direction(), 1e-9) && std::abs(gp_Vec(a.Location(), b.Location()).Dot(n)) < tol;
+    };
+    // Circles joined by a face that isn't flat start at the same angle, or its seam would cut one of them in two. A
+    // circle that keeps a face of another kind stays as it is and the ones joined to it follow; where none does, the
+    // first picked one starts as near as it can to where it did.
+    std::vector<int> settled;
+    for (int c = picked + 1; c <= was.Extent(); ++c) {
+      bool kept = false;
+      for (const TopoDS_Shape& f : ef.FindFromKey(was(c)))
+        kept = kept || (!changed.Contains(f) && BRepAdaptor_Surface(TopoDS::Face(f), Standard_False).GetType() != GeomAbs_Plane);
+      if (kept) settled.push_back(c);
+    }
+    auto is_settled = [&](int c) { return std::find(settled.begin(), settled.end(), c) != settled.end(); };
+    for (size_t next = 0;;) {
+      for (; next < settled.size(); ++next) {
+        const int from = settled[next];
+        for (const Made& f : made) {
+          if (f.other == 0 || (f.rim != from && f.other != from)) continue;
+          const int to = f.rim == from ? f.other : f.rim;
+          if (is_settled(to) || level(f)) continue;
+          // The face is made from its far circle's start laid onto its rim's plane (`round_band`): a rim follows
+          // that way, and a far circle starts where that lands on the rim's start.
+          gp_Vec like = start_of(now[from - 1]);
+          if (to == f.other) {
+            const gp_Vec n_rim(ring(now[from - 1]).Axis().Direction()), n_far(ring(now[to - 1]).Axis().Direction());
+            const double lean = n_rim.Dot(n_far);
+            like = std::abs(lean) > 1e-9 ? like - n_rim * (like.Dot(n_far) / lean) : gp_Vec();
+          }
+          now[to - 1] = started(now[to - 1], like);
+          settled.push_back(to);
+        }
+      }
+      int e = 1;
+      while (e <= picked && is_settled(e)) ++e;
+      if (e > picked) break;
+      now[e - 1] = started(now[e - 1], start_of(TopoDS::Edge(was(e))));
+      settled.push_back(e);
+    }
+    // A circle that isn't picked but starts anew takes its new edge into the faces that stay.
+    Handle(BRepTools_ReShape) anew = new BRepTools_ReShape;
+    for (int c = picked + 1; c <= was.Extent(); ++c) {
+      const TopoDS_Edge far_e = TopoDS::Edge(was(c));
+      if (start_of(now[c - 1]).Subtracted(start_of(far_e)).Magnitude() < tol) now[c - 1] = far_e;
+      else anew->Replace(far_e, now[c - 1]);
+    }
+    // A flat end that lands past the wall's other end, or faces it the other way, would turn the body inside out.
+    for (const Made& end : ends) {
+      const gp_Circ old = ring(was(end.rim)), is = ring(now[end.rim - 1]);
+      const gp_Vec before(old.Axis().Direction());
+      const gp_Vec after = before.Transformed(tr);
+      if (gp_Vec(ring(was(end.other)).Location(), old.Location()).Dot(before) *
+              gp_Vec(ring(now[end.other - 1]).Location(), is.Location()).Dot(after) <= 0.0)
+        return fail("the edge can't move that far: the body would cross itself");
+    }
+    std::vector<TopoDS_Wire> wires;
+    for (const TopoDS_Edge& c : now) wires.push_back(BRepBuilderAPI_MakeWire(c).Wire());
+    BRepBuilderAPI_Sewing sew(1e-4);
+    for (TopExp_Explorer x(s->shape, TopAbs_FACE); x.More(); x.Next())
+      if (!changed.Contains(x.Current())) sew.Add(anew->Apply(x.Current()));
+    for (const Made& f : made) {
+      const TopoDS_Wire far_w = f.other == 0 ? TopoDS_Wire() : wires[f.other - 1];
+      const TopoDS_Wire& rim_w = wires[f.rim - 1];
+      // Only a face that needs a seam (neither flat, a cylinder nor a cone) needs its circles to start together.
+      if (f.other != 0 && !level(f) && !one_axis(ring(now[f.other - 1]).Position(), ring(now[f.rim - 1]).Position(), tol) &&
+          round_band(far_w, rim_w, tol).IsNull())
+        return fail("the edges beside this one start at different places");
+      const char* err = nullptr;
+      add_beside(sew, far_w, rim_w, tol, err);
+      if (err) return fail(err);
+    }
+    const TopoDS_Shape solid = sewn_solid(sew);
+    if (solid.IsNull()) return fail("the edges couldn't be joined back to the body");
+    return put(out, solid);
   });
 }
 
@@ -3945,6 +4354,36 @@ double blend_radius(const TopoDS_Face& f) {
   if (sf.GetType() == GeomAbs_Torus) return sf.Torus().MinorRadius();
   if (sf.GetType() == GeomAbs_Cylinder) return sf.Cylinder().Radius();
   return -1.0;
+}
+
+// A free-form face whose sections one way are all arcs of one radius: a fillet's, its radius and the middle section's
+// center.
+bool freeform_blend(const BRepAdaptor_Surface& sf, double& radius, gp_Pnt& center) {
+  if (sf.GetType() != GeomAbs_BSplineSurface) return false;
+  double u0 = sf.FirstUParameter(), u1 = sf.LastUParameter(), v0 = sf.FirstVParameter(), v1 = sf.LastVParameter();
+  for (bool along_u : {true, false}) {
+    auto at = [&](double section, double k) {
+      double a = along_u ? k : section, b = along_u ? section : k;
+      return sf.Value(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b);
+    };
+    bool same = true;
+    // The middle section first: the others are held against its radius.
+    for (double section : {0.5, 0.0, 0.2, 0.35, 0.65, 0.8, 1.0}) {
+      gp_Circ arc;
+      if (!GeomConvert_CurveToAnaCurve::GetCircle(arc, at(section, 0), at(section, 0.5), at(section, 1))) { same = false; break; }
+      if (section == 0.5) {
+        radius = arc.Radius();
+        center = arc.Location();
+      }
+      double slack = 1e-4 * radius;  // the kernel's fillets are exact at a few sections, near enough between them
+      if (std::abs(arc.Radius() - radius) > slack || arc.Distance(at(section, 0.25)) > slack || arc.Distance(at(section, 0.75)) > slack) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return true;
+  }
+  return false;
 }
 
 // Moving flat faces that have fillets running along them, the way a direct modeler does: the fillets come off, the
@@ -5487,7 +5926,9 @@ int sk_blend_of(const SkShape* s, uint32_t index, double* radius, int* convex, i
     if (!sub_shape(s->shape, 1, index, sub)) return fail("no such face");
     TopoDS_Face f = TopoDS::Face(sub);
     double r = blend_radius(f);
-    if (r <= 0.0) return 0;
+    gp_Pnt c;
+    bool freeform = r <= 0.0;
+    if (freeform && !freeform_blend(BRepAdaptor_Surface(f), r, c)) return 0;
     // Smooth on two sides (a hole's wall or a boss isn't).
     TopTools_IndexedDataMapOfShapeListOfShape edge_faces;
     TopExp::MapShapesAndAncestors(s->shape, TopAbs_EDGE, TopAbs_FACE, edge_faces);
@@ -5508,12 +5949,11 @@ int sk_blend_of(const SkShape* s, uint32_t index, double* radius, int* convex, i
     gp_Vec n;
     gf.Normal((u0 + u1) / 2, (v0 + v1) / 2, p, n);
     BRepAdaptor_Surface sf(f);
-    gp_Pnt c;
     if (sf.GetType() == GeomAbs_Cylinder) {
       gp_Ax1 ax = sf.Cylinder().Axis();
       gp_Vec v(ax.Location(), p);
       c = ax.Location().Translated(gp_Vec(ax.Direction()) * v.Dot(gp_Vec(ax.Direction())));
-    } else {
+    } else if (!freeform) {
       gp_Torus t = sf.Torus();
       gp_Ax1 ax = t.Axis();
       gp_Vec v(ax.Location(), p);
@@ -5546,6 +5986,9 @@ int sk_axis_of(const SkShape* s, int kind, uint32_t index, double* out, int* fou
         }
       } else if (c.GetType() == GeomAbs_Circle) {
         ax = c.Circle().Axis();
+        ok = true;
+      } else if (gp_Circ circle; closed_circle(c, circle)) {
+        ax = circle.Axis();
         ok = true;
       } else {
         // A non-uniform scale leaves straight edges as B-splines: still a line if every sample lies on the chord.
@@ -5712,6 +6155,13 @@ int sk_edge_curve(const SkShape* s, uint32_t edge, int* kind, double* fixed, dou
         put3(3, c.Value((t0 + t1) / 2.0).XYZ());
         put3(6, c.Value(t1).XYZ());
       }
+      return 0;
+    }
+    if (gp_Circ circle; closed_circle(c, circle)) {
+      *kind = 1;
+      put3(0, circle.Location().XYZ());
+      put3(3, circle.Axis().Direction().XYZ());
+      fixed[6] = circle.Radius();
       return 0;
     }
     *kind = 3;
