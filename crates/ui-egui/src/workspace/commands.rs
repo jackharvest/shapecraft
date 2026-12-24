@@ -94,6 +94,11 @@ impl Workspace {
         if self.importing.is_some() || self.working.is_some() {
             return None;
         }
+        // While an opened step's picks are edited on the canvas, the view shows the model from before the step: Select All
+        // would pick bodies of the one there is now.
+        if id == "select_all" && self.edited_before().is_some() {
+            return None;
+        }
         // A History edit rebuilds from its step on: off the window's thread when it takes a while.
         if super::working::HISTORY_EDITS.contains(&id) {
             return self.run_off_thread(id, params);

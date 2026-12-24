@@ -6135,6 +6135,22 @@ mod open_step_click_tests {
     }
 
     #[test]
+    fn select_all_picks_nothing_while_a_steps_picks_are_edited() {
+        for mut ws in [plane_edited().0, editing_turned().0] {
+            let (tool, was) = (format!("{:?}", ws.tool), ws.session.selection.clone());
+            ws.key(egui::Key::A, egui::Modifiers::COMMAND);
+            tick(&mut ws);
+            assert_eq!(ws.session.selection, was);
+            assert_eq!(format!("{:?}", ws.tool), tool);
+        }
+        // Back to picking every body once the editing has ended.
+        let (mut ws, _) = plane_edited();
+        plane_edit(&mut ws, false);
+        ws.run("select_all", json!({})).unwrap();
+        assert_eq!(ws.session.selection.len(), ws.session.doc.bodies.len());
+    }
+
+    #[test]
     fn later_things_cant_be_picked_while_the_plane_is_edited() {
         let (mut ws, step) = plane_over_a(|_| ());
         let (c, later) = (face_pick(&ws, 2), ws.session.doc.planes[2].id);
