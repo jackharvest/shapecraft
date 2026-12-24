@@ -4194,7 +4194,15 @@ int sk_move_rims(const SkShape* s, const uint32_t* edges, size_t n, const double
           if (f.far == 0 || (f.rim != from && f.far != from)) continue;
           const int to = f.rim == from ? f.far : f.rim;
           if (is_settled(to) || level(f)) continue;
-          now[to - 1] = started(now[to - 1], start_of(now[from - 1]));
+          // The face is made from its far circle's start laid onto its rim's plane (`round_band`): a rim follows
+          // that way, and a far circle starts where that lands on the rim's start.
+          gp_Vec like = start_of(now[from - 1]);
+          if (to == f.far) {
+            const gp_Vec n_rim(ring(now[from - 1]).Axis().Direction()), n_far(ring(now[to - 1]).Axis().Direction());
+            const double lean = n_rim.Dot(n_far);
+            like = std::abs(lean) > 1e-9 ? like - n_rim * (like.Dot(n_far) / lean) : gp_Vec();
+          }
+          now[to - 1] = started(now[to - 1], like);
           settled.push_back(to);
         }
       }

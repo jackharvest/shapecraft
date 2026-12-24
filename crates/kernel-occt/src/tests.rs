@@ -2452,9 +2452,52 @@ fn tube_edges_turn_together() {
     assert!((v / 45000.0 - 1.0).abs() < 0.02, "{v}");
 }
 
+/// A turn about an axis through `at`, as the matrix and offset the kernel takes.
+fn turn_about(at: DVec3, axis: DVec3, degrees: f64) -> (shapecraft_kernel::DMat3, DVec3) {
+    let turn = shapecraft_kernel::DMat3::from_axis_angle(axis.normalize(), degrees.to_radians());
+    (turn, at - turn * at)
+}
+
 #[test]
 fn one_edge_through_move_rims_moves_as_alone() {
-    check_tube(&moved_together(&tube(), &[(50.0, 40.0)], [0.0, 0.0, -10.0]).unwrap(), 122000.0 / 3.0, 1);
+    let t = tube();
+    check_tube(&moved_together(&t, &[(50.0, 40.0)], [0.0, 0.0, -10.0]).unwrap(), 122000.0 / 3.0, 1);
+    let (rim, top) = (rim_at(&t, 50.0, 40.0), DVec3::Z * 50.0);
+    for (linear, offset) in [
+        (shapecraft_kernel::DMat3::IDENTITY, DVec3::Z * -10.0),
+        turn_about(top, DVec3::X, 10.0),
+        turn_about(top, DVec3::new(1.0, 1.0, 0.0), 10.0),
+    ] {
+        let alone = k().move_rim(&t, rim, linear, offset).unwrap();
+        let together = k().move_rims(&t, &[rim], linear, offset).unwrap();
+        assert!(k().is_valid(&alone).unwrap() && k().is_valid(&together).unwrap(), "{linear:?}");
+        assert_eq!(k().face_count(&together).unwrap(), k().face_count(&alone).unwrap(), "{linear:?}");
+        let (a, b) = (k().mass_props(&together).unwrap().volume, k().mass_props(&alone).unwrap().volume);
+        assert!((a / b - 1.0).abs() < 1e-6, "{linear:?}: {a} vs {b}");
+    }
+}
+
+#[test]
+fn tube_edges_turn_together_about_any_axis() {
+    let t = tube();
+    let edges = [rim_at(&t, 50.0, 40.0), rim_at(&t, 50.0, 50.0)];
+    let (turn, offset) = turn_about(DVec3::Z * 50.0, DVec3::new(1.0, 1.0, 0.0), 10.0);
+    let tilted = k().move_rims(&t, &edges, turn, offset).unwrap();
+    assert!(k().is_valid(&tilted).unwrap());
+    assert_eq!(k().face_count(&tilted).unwrap(), 4);
+    let v = k().mass_props(&tilted).unwrap().volume / std::f64::consts::PI;
+    assert!((v / 45000.0 - 1.0).abs() < 0.02, "{v}");
+}
+
+#[test]
+fn a_solid_cylinders_edge_turns_about_any_axis() {
+    let post = k().extrude_circle(DVec3::ZERO, 50.0, DVec3::Z * 50.0).unwrap();
+    let (turn, offset) = turn_about(DVec3::Z * 50.0, DVec3::new(1.0, 1.0, 0.0), 10.0);
+    let tilted = k().move_rims(&post, &[rim_at(&post, 50.0, 50.0)], turn, offset).unwrap();
+    assert!(k().is_valid(&tilted).unwrap());
+    assert_eq!(k().face_count(&tilted).unwrap(), 3);
+    let v = k().mass_props(&tilted).unwrap().volume / std::f64::consts::PI;
+    assert!((v / 125000.0 - 1.0).abs() < 0.02, "{v}");
 }
 
 #[test]

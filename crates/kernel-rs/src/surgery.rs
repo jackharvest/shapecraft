@@ -675,7 +675,7 @@ pub fn move_rims(s: &ArShape, picks: &[u32], linear: DMat3, offset: DVec3) -> Re
     loop {
         while let Some(&from) = settled.get(next) {
             next += 1;
-            let x = at(&rings, from)?.1.x;
+            let first = at(&rings, from)?.1;
             for (_, rim, far) in &faces {
                 let Some(far) = *far else { continue };
                 let to = if *rim == from {
@@ -689,7 +689,17 @@ pub fn move_rims(s: &ArShape, picks: &[u32], linear: DMat3, offset: DVec3) -> Re
                     continue;
                 }
                 if let Some((_, ring)) = rings.get_mut(&to) {
-                    ring.x = starts_like(x, ring.normal).unwrap_or(ring.x);
+                    // The face is made from its far circle's start laid onto its rim's plane (`between`): a rim
+                    // follows that way, and a far circle starts where that lands on the rim's start.
+                    let lean = first.normal.dot(ring.normal);
+                    let x = if to == *rim {
+                        starts_like(first.x, ring.normal)
+                    } else if lean.abs() > 1e-9 {
+                        (first.x - first.normal * (first.x.dot(ring.normal) / lean)).try_normalize()
+                    } else {
+                        None
+                    };
+                    ring.x = x.unwrap_or(ring.x);
                 }
                 if !o.edges.contains(&to) {
                     loose.push(to);
