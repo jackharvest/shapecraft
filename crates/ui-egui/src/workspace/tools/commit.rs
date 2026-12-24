@@ -741,17 +741,25 @@ impl Workspace {
         self.just_drawn = entities.into_iter().map(|entity| Pick::SketchEntity { sketch: ItemId(sketch), entity: entity as u32 }).collect();
     }
 
+    /// Runs a command that draws a shape; with Auto-constraining, the points placed link to the body they're on.
+    fn run_held(&mut self, id: &'static str, mut params: serde_json::Value) -> Option<serde_json::Value> {
+        params["hold"] = self.settings.auto_constrain.into();
+        params["far"] = self.snap_opts.distant_edges.into();
+        self.run(id, params)
+    }
+
     /// The rectangle from its first click to `cursor`: its middle and a corner with Center, else two corners (so
     /// the engine knows where it was started).
     pub(in crate::workspace) fn add_rectangle(&mut self, first: DVec2, cursor: DVec2) {
         self.rect_width = None;
         let params = if self.variant("Rectangle") == 0 {
-            let size = (cursor - first).abs() * 2.0;
+            // (Signed: the engine links the corner under the pointer.)
+            let size = (cursor - first) * 2.0;
             json!({ "center": [first.x, first.y], "size": [size.x, size.y] })
         } else {
             json!({ "corner": [first.x, first.y], "opposite": [cursor.x, cursor.y] })
         };
-        if let Some(v) = self.run("rectangle", params) {
+        if let Some(v) = self.run_held("rectangle", params) {
             self.select_new_entity(&v);
             self.tool = Tool::Rectangle { first: None };
         }
@@ -777,7 +785,7 @@ impl Workspace {
 
     /// Rectangle, 3 Points: side a→b, width out to c.
     pub(in crate::workspace) fn add_rect3(&mut self, a: DVec2, b: DVec2, c: DVec2) {
-        if let Some(v) = self.run("rectangle", json!({ "points": [[a.x, a.y], [b.x, b.y], [c.x, c.y]] })) {
+        if let Some(v) = self.run_held("rectangle", json!({ "points": [[a.x, a.y], [b.x, b.y], [c.x, c.y]] })) {
             self.select_new_entity(&v);
             self.tool = Tool::Rect3 { a: None, b: None };
         }
@@ -789,7 +797,7 @@ impl Workspace {
             return;
         }
         let first = if middle { "middle" } else { "a" };
-        if let Some(v) = self.run("slot", json!({ first: [a.x, a.y], "b": [b.x, b.y], "radius": r })) {
+        if let Some(v) = self.run_held("slot", json!({ first: [a.x, a.y], "b": [b.x, b.y], "radius": r })) {
             self.select_new_entity(&v);
             self.tool = Tool::Slot { middle, a: None, b: None, length: None, radius: None };
             if let Some(len) = length {
@@ -810,15 +818,15 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn add_circle(&mut self, c: DVec2, r: f64) {
-        if let Some(v) = self.run("circle", json!({ "center": [c.x, c.y], "radius": r })) {
+        if let Some(v) = self.run_held("circle", json!({ "center": [c.x, c.y], "radius": r })) {
             self.select_new_entity(&v);
             self.tool = Tool::Circle { center: None };
         }
     }
 
     pub(in crate::workspace) fn add_polygon(&mut self, c: DVec2, r: f64, angle: f64) {
-        if let Some(v) =
-            self.run("polygon", json!({ "center": [c.x, c.y], "radius": r, "sides": self.polygon_sides(), "angle": angle.to_degrees() }))
+        if let Some(v) = self
+            .run_held("polygon", json!({ "center": [c.x, c.y], "radius": r, "sides": self.polygon_sides(), "angle": angle.to_degrees() }))
         {
             self.select_new_entity(&v);
             self.tool = Tool::Polygon { center: None };
@@ -851,7 +859,7 @@ impl Workspace {
             return;
         }
         let angle = (major - c).to_angle().to_degrees();
-        if let Some(v) = self.run("ellipse", json!({ "center": [c.x, c.y], "rx": rx, "ry": ry, "angle": angle })) {
+        if let Some(v) = self.run_held("ellipse", json!({ "center": [c.x, c.y], "rx": rx, "ry": ry, "angle": angle })) {
             self.select_new_entity(&v);
             self.tool = Tool::Ellipse { center: None, major: None };
         }
@@ -861,7 +869,7 @@ impl Workspace {
         if points.len() >= 2 {
             let pts: Vec<[f64; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
             let params = if control { json!({ "points": pts, "control": true }) } else { json!({ "points": pts }) };
-            if let Some(v) = self.run("spline", params) {
+            if let Some(v) = self.run_held("spline", params) {
                 self.select_new_entity(&v);
             }
         }

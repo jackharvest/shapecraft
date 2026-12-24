@@ -661,7 +661,12 @@ impl Sketch {
             crate::Element::Center { lines } => crate::constraints::center_holds(es, lines),
             _ => true,
         };
-        self.constraints.retain(|c| c.elements().iter().all(ok));
+        // (A link to a body asks only the four lines themselves: another rectangle's side can lie on one of them.)
+        let linked = |el: &crate::Element| match *el {
+            crate::Element::Center { lines } => crate::constraints::is_rectangle(es, lines),
+            _ => true,
+        };
+        self.constraints.retain(|c| if c.on_body() { c.elements().iter().all(linked) } else { c.elements().iter().all(ok) });
         self.starts
             .retain(|el| ok(el) && (matches!(el, crate::Element::Center { .. }) || crate::rectangle_loop(es, el.entity()).is_some()));
     }

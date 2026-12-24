@@ -1326,7 +1326,7 @@ impl Session {
 
     /// Points a command about to be replayed at its faces and edges as they are now, and takes note of its sketch links.
     fn aim(&mut self, e: &mut LogEntry) {
-        self.lost_links = crate::refs::remap(self, e);
+        (self.lost_links, self.lost_faces) = crate::refs::remap(self, e);
         self.looped_links = crate::refs::looped(&e.refs);
         if e.command == "project" {
             crate::cmd::follow_projected(self, e);

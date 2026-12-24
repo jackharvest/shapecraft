@@ -332,14 +332,17 @@ fn mirrored(base: &[SketchEntity], lines: [u32; 4], edits: Vec<serde_json::Value
 
 impl Workspace {
     /// The `edits` that move `line` (or a corner at its end), kept about its rectangle's middle when that is held at the
-    /// origin, or with Auto-constraining when the rectangle was drawn from it.
+    /// origin or on a body, or with Auto-constraining when the rectangle was drawn from it.
     pub(super) fn about_held_center(&self, base: &[SketchEntity], line: u32, edits: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
         use shapecraft_doc::{Constraint, Element};
         let held = self.session.active_sketch().and_then(|sk| {
             sk.constraints
                 .iter()
                 .find_map(|c| match *c {
-                    Constraint::Coincident { a: Element::Center { lines }, b: Element::Origin { .. } } if lines.contains(&line) => {
+                    Constraint::Coincident { a: Element::Center { lines }, b }
+                    | Constraint::Midpoint { a: Element::Center { lines }, b }
+                        if b.is_fixed() && lines.contains(&line) =>
+                    {
                         Some(lines)
                     }
                     _ => None,
@@ -512,11 +515,13 @@ impl Workspace {
             if resp.drag_stopped()
                 && self.settings.auto_constrain
                 && !nothing
-                && drag.grab == Grab::Point
-                && let Pick::SketchPoint { entity, index: index @ (0 | 1), .. } = picked
-                && matches!(drag.base.get(entity as usize), Some(SketchEntity::Line { .. } | SketchEntity::Arc { .. }))
+                && drag.snaps_as_point()
+                && let Some(hold) = match (picked, drag.center()) {
+                    (Pick::SketchPoint { entity, index, .. }, _) => Some(json!([entity, index])),
+                    (_, center) => center.map(|lines| json!({ "center": lines })),
+                }
             {
-                params["hold"] = json!([entity, index]);
+                params["hold"] = hold;
                 params["far"] = json!(self.snap_opts.distant_edges);
             }
             self.run_live("set_entity", params, nothing);
@@ -845,11 +850,18 @@ mod tests {
         use crate::workspace::constraints::{POINT_BUTTON_BELOW, POINT_BUTTON_PAIR};
 
         fn on_body(primitive: serde_json::Value, distance: f64) -> (Workspace, egui::Context) {
+            on_bodies(&[primitive], distance)
+        }
+
+        /// A sketch open on the top of the first body these primitives make, seen from above.
+        fn on_bodies(primitives: &[serde_json::Value], distance: f64) -> (Workspace, egui::Context) {
             use glam::DVec3;
             use shapecraft_render::{Camera, StandardView};
 
             let mut s = shapecraft_engine::Session::new(std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Body edge snaps");
-            s.execute("primitive", &primitive).unwrap();
+            for primitive in primitives {
+                s.execute("primitive", primitive).unwrap();
+            }
             let body = s.doc.bodies[0].id;
             let inspected = s.execute("inspect", &json!({})).unwrap().value;
             let face = inspected["bodies"][0]["faces"]
@@ -948,27 +960,206 @@ mod tests {
         }
 
         #[test]
-        fn dragging_a_rectangle_links_nothing() {
-            for center in [false, true] {
-                let (mut ws, ctx) = on_board();
-                let a = uv(&ws, -150.0, 20.0);
-                let b = uv(&ws, -110.0, 60.0);
-                ws.session.execute("rectangle", &json!({"corner": a.to_array(), "opposite": b.to_array()})).unwrap();
-                ws.session.selection.clear();
-                let (x, y) = if center { (-130.0, 40.0) } else { (-150.0, 20.0) };
-                let from = screen(&ws, uv(&ws, x, y));
-                let to = screen(&ws, uv(&ws, x - 50.0, y));
-                drag(&ctx, &mut ws, from, to);
-                assert_eq!(link_count(&ws), 0);
-                let sk = ws.session.active_sketch().unwrap();
-                assert!(shapecraft_doc::rectangle_loop(&sk.entities, 0).is_some());
-                assert!(
-                    sk.entities
-                        .iter()
-                        .flat_map(shapecraft_doc::constraints::points)
-                        .any(|p| { (sk.plane.to_world(p).x + 200.0).abs() < 1e-3 })
-                );
+        fn a_shape_drawn_on_the_body_links_with_auto_constraining() {
+            type Draw = fn(&mut Workspace, [DVec2; 3]);
+            // On the board's lower left and lower right corners, with a third point on it (a rectangle's third corner is then on the right side).
+            let shapes: [(&str, usize, Draw); 9] = [
+                ("circle", 1, |ws, [a, ..]| ws.add_circle(a, 10.0)),
+                ("ellipse", 1, |ws, [a, _, c]| ws.add_ellipse(a, c, 10.0)),
+                ("polygon", 2, |ws, [a, b, _]| ws.add_polygon(a, a.distance(b), (b - a).to_angle())),
+                ("rectangle", 1, |ws, [a, _, c]| ws.add_rectangle(a, c)),
+                ("three points", 3, |ws, [a, b, c]| ws.add_rect3(a, b, c)),
+                ("slot", 2, |ws, [a, b, _]| ws.add_slot(false, a, b, 5.0, None, false)),
+                ("slot from its middle", 1, |ws, [a, _, c]| ws.add_slot(true, a, c, 5.0, None, false)),
+                ("spline", 2, |ws, [a, b, c]| ws.finish_spline(vec![a, c, b], false)),
+                ("control spline", 2, |ws, [a, b, c]| ws.finish_spline(vec![a, c, b], true)),
+            ];
+            for (name, linked, draw) in shapes {
+                for enabled in [false, true] {
+                    let (mut ws, _ctx) = on_board();
+                    ws.settings.auto_constrain = enabled;
+                    ws.variants.insert("Rectangle".into(), 1);
+                    let at = [[-200.0, -100.0], [200.0, -100.0], [120.0, -40.0]].map(|[x, y]| uv(&ws, x, y));
+                    draw(&mut ws, at);
+                    assert!(!ws.session.active_sketch().unwrap().entities.is_empty(), "{name}");
+                    assert_eq!(link_count(&ws), if enabled { linked } else { 0 }, "{name}, {enabled}");
+                    ws.session.execute("undo", &json!({})).unwrap();
+                    let sk = ws.session.active_sketch().unwrap();
+                    assert!(sk.entities.is_empty() && sk.constraints.is_empty(), "{name}: one undo takes it all");
+                }
             }
+        }
+
+        /// The corner under the pointer links, not the one opposite.
+        #[test]
+        fn a_center_rectangle_dragged_down_and_left_links_its_lower_left_corner() {
+            let (mut ws, _ctx) = on_board();
+            ws.variants.insert("Rectangle".into(), 0);
+            let (center, corner) = (uv(&ws, -150.0, -60.0), uv(&ws, -200.0, -100.0));
+            ws.add_rectangle(center, corner);
+            assert_eq!(link_count(&ws), 1);
+            let sk = ws.session.active_sketch().unwrap();
+            let link = sk.constraints.iter().find(|c| c.on_body()).unwrap();
+            let held = shapecraft_doc::constraints::point_of(&sk.entities, link.elements()[0]).unwrap();
+            assert!(held.distance(corner) < 1e-6, "{held:?}, not {corner:?}");
+        }
+
+        #[test]
+        fn a_rectangle_dropped_on_the_body_links_there() {
+            for enabled in [false, true] {
+                for center in [false, true] {
+                    let (mut ws, ctx) = on_board();
+                    ws.settings.auto_constrain = enabled;
+                    let a = uv(&ws, -150.0, 20.0);
+                    let b = uv(&ws, -110.0, 60.0);
+                    ws.session.execute("rectangle", &json!({"corner": a.to_array(), "opposite": b.to_array()})).unwrap();
+                    ws.session.selection.clear();
+                    let (x, y) = if center { (-130.0, 40.0) } else { (-150.0, 20.0) };
+                    let from = screen(&ws, uv(&ws, x, y));
+                    let to = screen(&ws, uv(&ws, -200.0, y));
+                    drag(&ctx, &mut ws, from, to);
+                    assert_eq!(link_count(&ws), usize::from(enabled), "by its middle: {center}");
+                    let sk = ws.session.active_sketch().unwrap();
+                    assert!(shapecraft_doc::rectangle_loop(&sk.entities, 0).is_some());
+                    if enabled {
+                        let link = sk.constraints.iter().find(|c| c.on_body()).unwrap().elements()[0];
+                        assert_eq!(matches!(link, shapecraft_doc::Element::Center { .. }), center, "{link:?}");
+                        let held = shapecraft_doc::constraints::point_of(&sk.entities, link).unwrap();
+                        assert!((sk.plane.to_world(held).x + 200.0).abs() < 1e-3, "{held:?}");
+                    }
+                }
+            }
+        }
+
+        /// Dragged by its middle until a side of it lies on one of an earlier rectangle.
+        #[test]
+        fn a_rectangle_dropped_beside_another_links_by_its_middle() {
+            let (mut ws, ctx) = on_holed_board();
+            for (corner, opposite) in [([70.0, -20.0], [110.0, 20.0]), ([-90.0, 30.0], [-50.0, 70.0])] {
+                let [a, b] = [corner, opposite].map(|[x, y]| uv(&ws, x, y).to_array());
+                ws.session.execute("rectangle", &json!({"corner": a, "opposite": b})).unwrap();
+            }
+            ws.session.selection.clear();
+            let (from, to) = (screen(&ws, uv(&ws, -70.0, 50.0)), screen(&ws, uv(&ws, 50.0, 0.0)));
+            drag(&ctx, &mut ws, from, to);
+            let sk = ws.session.active_sketch().unwrap();
+            let middle = shapecraft_doc::Element::Center { lines: [4, 5, 6, 7] };
+            let links: Vec<_> = sk.constraints.iter().filter(|c| c.on_body()).map(|c| c.elements()[0]).collect();
+            assert_eq!(links, [middle]);
+            let at = shapecraft_doc::constraints::point_of(&sk.entities, middle).unwrap();
+            assert!(at.distance(uv(&ws, 50.0, 0.0)) < 1e-3, "{at:?}");
+        }
+
+        /// The board with a hole 10 wide at world (50, 0), and a sketch open on its top.
+        fn on_holed_board() -> (Workspace, egui::Context) {
+            let board = json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20});
+            let hole = json!({"kind": "cylinder", "at": [50, 0, -5], "diameter": 10, "height": 40, "result": "subtract"});
+            on_bodies(&[board, hole], 850.0)
+        }
+
+        /// Where shape 0's center is: a circle's, an ellipse's, a polygon's or a rectangle's.
+        fn center(ws: &Workspace) -> DVec2 {
+            let sk = ws.session.active_sketch().unwrap();
+            match sk.entities[0] {
+                SketchEntity::Circle { center, .. } | SketchEntity::Ellipse { center, .. } | SketchEntity::Polygon { center, .. } => center,
+                _ => {
+                    let lines = shapecraft_doc::rectangle_loop(&sk.entities, 0).unwrap();
+                    shapecraft_doc::rectangle_frame(&sk.entities, lines).unwrap().corners().iter().sum::<DVec2>() / 4.0
+                }
+            }
+        }
+
+        #[test]
+        fn a_center_dropped_on_a_holes_center_links() {
+            for enabled in [false, true] {
+                for (command, mut params) in [
+                    ("circle", json!({"radius": 8})),
+                    ("ellipse", json!({"rx": 10, "ry": 6, "angle": 0})),
+                    ("polygon", json!({"radius": 8, "sides": 6, "angle": 0})),
+                    ("rectangle", json!({"size": [40, 40]})),
+                ] {
+                    let (mut ws, ctx) = on_holed_board();
+                    ws.settings.auto_constrain = enabled;
+                    let (c, hole) = (uv(&ws, -50.0, 40.0), uv(&ws, 50.0, 0.0));
+                    params["center"] = json!(c.to_array());
+                    ws.session.execute(command, &params).unwrap();
+                    ws.session.selection.clear();
+                    let before = ws.session.active_sketch().unwrap().entities.clone();
+                    let (from, onto) = (screen(&ws, c), screen(&ws, hole));
+                    drag(&ctx, &mut ws, from, onto);
+                    assert_eq!(link_count(&ws), usize::from(enabled), "{command}");
+                    assert!(center(&ws).distance(hole) < 1e-3, "{command}: {:?}", center(&ws));
+                    ws.session.execute("undo", &json!({})).unwrap();
+                    assert_eq!(ws.session.active_sketch().unwrap().entities, before, "{command}: one undo");
+                    assert_eq!(link_count(&ws), 0);
+                }
+            }
+        }
+
+        #[test]
+        fn a_corner_or_a_spline_point_dropped_on_a_holes_center_links() {
+            for enabled in [false, true] {
+                for shape in 0..4 {
+                    let (mut ws, ctx) = on_holed_board();
+                    ws.settings.auto_constrain = enabled;
+                    let (c, hole) = (uv(&ws, -50.0, 40.0), uv(&ws, 50.0, 0.0));
+                    let (a, b) = (c + DVec2::new(20.0, 0.0), c + DVec2::new(0.0, 20.0));
+                    let (command, params) = match shape {
+                        0 => ("polygon", json!({"center": c.to_array(), "radius": 20, "sides": 6, "angle": 0})),
+                        1 => ("spline", json!({"points": [b.to_array(), a.to_array(), c.to_array()]})),
+                        2 => ("rectangle", json!({"corner": (a - 10.0).to_array(), "opposite": a.to_array()})),
+                        _ => ("spline", json!({"points": [a.to_array(), b.to_array(), c.to_array()], "control": true})),
+                    };
+                    ws.session.execute(command, &params).unwrap();
+                    ws.session.selection.clear();
+                    let (from, onto) = (screen(&ws, a), screen(&ws, hole));
+                    drag(&ctx, &mut ws, from, onto);
+                    let sk = ws.session.active_sketch().unwrap();
+                    let there = sk.entities.iter().flat_map(shapecraft_doc::constraints::points).any(|p| p.distance(hole) < 1e-3);
+                    assert!(there, "{command}: dropped there");
+                    assert_eq!(link_count(&ws), usize::from(enabled), "{command}");
+                }
+            }
+        }
+
+        /// A rectangle's side and a circle's rim pulled onto the board's edge.
+        #[test]
+        fn dragging_a_side_or_a_rim_links_nothing() {
+            for (command, params) in [
+                ("rectangle", json!({"corner": [-150, 20], "opposite": [-110, 60]})),
+                ("circle", json!({"center": [-130, 40], "radius": 20})),
+            ] {
+                let (mut ws, ctx) = on_board();
+                assert!(uv(&ws, -150.0, 20.0).distance(DVec2::new(-150.0, 20.0)) < 1e-9);
+                ws.session.execute(command, &params).unwrap();
+                ws.session.selection.clear();
+                let before = ws.session.active_sketch().unwrap().entities.clone();
+                let (from, to) = (screen(&ws, uv(&ws, -150.0, 40.0)), screen(&ws, uv(&ws, -200.0, 40.0)));
+                drag(&ctx, &mut ws, from, to);
+                assert_ne!(ws.session.active_sketch().unwrap().entities, before, "{command}: it was dragged");
+                assert_eq!(link_count(&ws), 0, "{command}");
+            }
+        }
+
+        #[test]
+        fn a_rectangle_with_a_linked_middle_resizes_about_it() {
+            let (mut ws, ctx) = on_holed_board();
+            // (Off, it isn't kept about its middle just because it was drawn from there.)
+            ws.settings.auto_constrain = false;
+            let hole = uv(&ws, 50.0, 0.0);
+            ws.session.execute("rectangle", &json!({"center": hole.to_array(), "size": [60, 40], "hold": true})).unwrap();
+            assert_eq!(link_count(&ws), 1);
+            ws.session.selection.clear();
+            let (from, to) = (screen(&ws, uv(&ws, 80.0, 20.0)), screen(&ws, uv(&ws, 100.0, 35.0)));
+            drag(&ctx, &mut ws, from, to);
+            assert_eq!(link_count(&ws), 1);
+            assert!(center(&ws).distance(hole) < 1e-6, "{:?}", center(&ws));
+            let sk = ws.session.active_sketch().unwrap();
+            let f = shapecraft_doc::rectangle_frame(&sk.entities, shapecraft_doc::rectangle_loop(&sk.entities, 0).unwrap()).unwrap();
+            let mut size = [f.width, f.height];
+            size.sort_by(f64::total_cmp);
+            // (To within the grid it snaps to.)
+            assert!((size[0] - 70.0).abs() < 2.0 && (size[1] - 100.0).abs() < 2.0, "{size:?}");
         }
 
         #[test]
@@ -987,6 +1178,86 @@ mod tests {
             tap(&ctx, &mut ws, button_at);
             assert_eq!(link_count(&ws), 1);
             assert!(!ws.constraint_applies("disconnect"));
+        }
+
+        #[test]
+        fn the_link_button_frees_a_shapes_point() {
+            for (shape, command) in ["circle", "spline", "rectangle", "rectangle"].into_iter().enumerate() {
+                let (mut ws, ctx) = on_holed_board();
+                let [hole, a, b] = [[50.0, 0.0], [-50.0, 40.0], [100.0, 60.0]].map(|[x, y]| uv(&ws, x, y));
+                let params = match shape {
+                    0 => json!({"center": hole.to_array(), "radius": 20, "hold": true}),
+                    1 => json!({"points": [a.to_array(), hole.to_array(), b.to_array()], "hold": true}),
+                    2 => json!({"corner": hole.to_array(), "opposite": b.to_array(), "hold": true}),
+                    _ => json!({"center": hole.to_array(), "size": [60, 40], "hold": true}),
+                };
+                ws.session.execute(command, &params).unwrap();
+                assert_eq!(link_count(&ws), 1, "{command}");
+                let sk = ws.session.active_sketch().unwrap();
+                let (sketch, own) = (sk.id, sk.constraints.len() - 1);
+                let there = |(entity, e): (u32, &SketchEntity)| {
+                    let index = shapecraft_doc::constraints::points(e).iter().position(|p| p.distance(hole) < 1e-3)?;
+                    Some(Pick::SketchPoint { sketch, entity, index: index as u32 })
+                };
+                let pick = (0..).zip(&sk.entities).find_map(there).unwrap_or(Pick::SketchCenter { sketch, entity: 0 });
+                assert_eq!(matches!(pick, Pick::SketchCenter { .. }), shape == 3);
+                ws.session.selection = vec![pick];
+                assert!(ws.constraint_applies("disconnect"), "{command}");
+                let button_at = pad_center(&ws, hole, -POINT_BUTTON_PAIR);
+                assert_eq!(ws.link_button().unwrap().0.center(), button_at, "{command}");
+                tap(&ctx, &mut ws, button_at);
+                assert_eq!(link_count(&ws), 0, "{command}");
+                assert_eq!(ws.session.active_sketch().unwrap().constraints.len(), own, "{command}");
+                assert!(ws.link_button().is_none() && !ws.constraint_applies("disconnect"), "{command}");
+            }
+        }
+
+        #[test]
+        fn a_middle_held_only_on_the_origin_shows_no_link_button() {
+            use shapecraft_doc::{Constraint, Element};
+
+            let (mut ws, _ctx) = on_board();
+            ws.session.execute("rectangle", &json!({"center": [0, 0], "size": [60, 40]})).unwrap();
+            let sk = ws.session.active_sketch().unwrap();
+            let on_origin = |c: &Constraint| matches!(c, Constraint::Coincident { a: Element::Center { .. }, b: Element::Origin { .. } });
+            assert!(sk.constraints.iter().any(on_origin), "{:?}", sk.constraints);
+            ws.session.selection = vec![Pick::SketchCenter { sketch: sk.id, entity: 0 }];
+            assert!(ws.lock_button().is_some());
+            assert!(ws.link_button().is_none());
+        }
+
+        /// No point or button reaches a slot's middle, so its link has a badge on the center line, whatever it's on.
+        #[test]
+        fn a_slots_linked_middle_has_a_badge() {
+            use shapecraft_doc::{Constraint, Element};
+
+            // The board's corner, its hole's center and the middle of another body's top.
+            for (n, middle) in [[200.0, 100.0], [50.0, 0.0], [0.0, 170.0]].into_iter().enumerate() {
+                let board = json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20});
+                let hole = json!({"kind": "cylinder", "at": [50, 0, -5], "diameter": 10, "height": 40, "result": "subtract"});
+                let block = json!({"kind": "box", "at": [0, 170, 0], "length": 60, "width": 40, "height": 20, "result": "new"});
+                let (mut ws, _ctx) = on_bodies(&[board, hole, block], 850.0);
+                let m = uv(&ws, middle[0], middle[1]);
+                let b = m + DVec2::new(20.0, 0.0);
+                ws.session.execute("slot", &json!({"middle": m.to_array(), "b": b.to_array(), "radius": 8, "hold": true})).unwrap();
+                ws.session.selection.clear();
+                let links: Vec<_> = ws.session.active_sketch().unwrap().constraints.iter().filter(|c| c.on_body()).cloned().collect();
+                let [Constraint::Coincident { a: Element::Segment { .. }, b: on }] = links[..] else { panic!("{links:?}") };
+                let expected = match on {
+                    Element::BodyCorner { .. } => 0,
+                    Element::BodyPoint { .. } => 1,
+                    Element::BodyFace { .. } => 2,
+                    _ => panic!("{on:?}"),
+                };
+                assert_eq!(n, expected, "{on:?}");
+                let badges = ws.constraint_badges();
+                let [(at, sketch, index, _)] = badges[..] else { panic!("{}", badges.len()) };
+                assert!(at.center().distance(screen(&ws, m)) < 25.0, "{at:?}");
+                ws.selected_constraint = Some((sketch, index));
+                ws.delete_selection();
+                assert_eq!(link_count(&ws), 0);
+                assert!(ws.constraint_badges().is_empty());
+            }
         }
 
         fn pad_center(ws: &Workspace, p: DVec2, dx: f32) -> egui::Pos2 {
