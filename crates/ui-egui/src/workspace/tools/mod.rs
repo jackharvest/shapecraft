@@ -769,6 +769,8 @@ pub struct OffsetPlaneTool {
     pub step: Option<(usize, usize)>,
     /// The plane that step made, as it made it.
     pub made: Option<shapecraft_doc::ConstructionPlane>,
+    /// What that step's plane is measured from is being picked again.
+    pub editing: bool,
 }
 
 /// The origin planes' squares, as the commands name them.
@@ -792,7 +794,7 @@ impl OffsetPlaneTool {
                 }
                 _ => return None,
             };
-            Some(Self { from, anchor, dir, distance: 0.0, size: None, dragging: None, step: None, made: None })
+            Some(Self { from, anchor, dir, distance: 0.0, size: None, dragging: None, step: None, made: None, editing: false })
         })
     }
 
@@ -813,7 +815,15 @@ impl OffsetPlaneTool {
             dragging: None,
             step: None,
             made: None,
+            editing: false,
         })
+    }
+
+    /// The opened step's plane where the arrow stands now.
+    pub fn plane_now(&self) -> Option<shapecraft_doc::ConstructionPlane> {
+        let mut p = self.made.clone()?;
+        p.plane.origin = self.anchor + self.dir * self.distance;
+        Some(p)
     }
 
     pub fn request(&self, distance: f64) -> (&'static str, serde_json::Value) {

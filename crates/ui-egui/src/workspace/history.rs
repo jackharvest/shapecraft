@@ -342,6 +342,24 @@ pub(crate) fn on_step(ws: &mut Workspace, step: usize, at: glam::DVec3) -> bool 
     tris.iter().any(|t| to_triangle(at, t) < tol)
 }
 
+/// Whether a tool holds a result not yet applied (Cancel / Done showing).
+fn holds_result(ws: &Workspace) -> bool {
+    ws.is_live() && !matches!(ws.tool, super::tools::Tool::Idle)
+}
+
+/// Whether the filter and the steps are dimmed: while a tool holds a result, and from the moment a modeling tool is
+/// started, before any pull; not for a tool merely predicted for the selection.
+pub(super) fn rows_busy(ws: &Workspace) -> bool {
+    // (A step opened on the canvas from History leaves it as it is, its row lit, as observed, until what an Offset Plane
+    // step is measured from is edited.)
+    let step_open = ws.tool.opened_step().is_some() && !matches!(&ws.tool, super::tools::Tool::OffsetPlane(t) if t.editing);
+    let started = !matches!(ws.tool, super::tools::Tool::Idle | super::tools::Tool::PickPlane { .. })
+        && !step_open
+        && !ws.tool.is_sketch_tool()
+        && !ws.predicted;
+    holds_result(ws) || started
+}
+
 impl HistoryUi {
     /// The bodies a step made or changed, as they are now (when the models after each step aren't kept): from the
     /// touches History found for its filter.
@@ -790,17 +808,8 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
     // while a tool such as Trim or Mirror runs, not while drawing.
     let sketching = ws.session.active_sketch;
     let empty_sketch = sketching.filter(|&k| ws.session.doc.sketch(k).is_some_and(|sk| sk.entities.is_empty()));
-    // A tool holding a result not yet applied (Cancel / Done showing) dims the filter and its steps,
-    // and so does a modeling tool the moment it's started, before any pull; a
-    // tool merely predicted for the selection doesn't.
-    let held = ws.is_live() && !matches!(ws.tool, super::tools::Tool::Idle);
-    // (A step opened on the canvas from History leaves it as it is, its row lit, as observed.)
-    let step_open = ws.tool.opened_step().is_some();
-    let started = !matches!(ws.tool, super::tools::Tool::Idle | super::tools::Tool::PickPlane { .. })
-        && !step_open
-        && !ws.tool.is_sketch_tool()
-        && !ws.predicted;
-    let busy = held || started;
+    let held = holds_result(ws);
+    let busy = rows_busy(ws);
     let live = held && past > 0;
     let steps: Vec<(usize, HistoryStep)> = ws
         .session

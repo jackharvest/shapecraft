@@ -52,6 +52,8 @@ pub struct CardUi {
     rotate_base: Option<(usize, u64, Value, Value)>,
     /// The model from before the opened Rotate Around Axis step, which its picks belong to.
     pub(super) rotate_before: Option<shapecraft_engine::Session>,
+    /// The model from before the opened Offset Plane step, which what its plane is measured from is picked in.
+    pub(super) plane_before: Option<shapecraft_engine::Session>,
     /// What the opened tool last asked that step to change to. Asked for and still not so, the step can't be that.
     pub(super) rotate_asked: Option<Value>,
     /// A face or edge just clicked for that step goes into it at this time ([`super::Workspace::now`]), unless a second
@@ -1710,7 +1712,9 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                     if axis_editing || plane_editing {
                         beating_dot(ui, &p, pos2(rx - 6.0, y + 48.0));
                     }
+                    let from_editing = *label == "Plane" && slot.is_some_and(|(i, _)| offset_plane_editing(ws, i) == Some(true));
                     let slot_editing = axis_editing
+                        || from_editing
                         || plane_editing
                         || slot.is_some_and(|(i, s)| ws.pick_edit.as_ref().is_some_and(|e| e.step == i && e.slot == s));
                     // Extrude's To Object and Start Plane: a chip clicked picks again, and a dot beats while picking.
@@ -2381,6 +2385,8 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
     if let Some((i, slot)) = slot_click {
         if rotate_open(ws, i) {
             rotate_edit(ws, if slot.label == "Axis" { TurnField::Axis } else { TurnField::Turned });
+        } else if let Some(on) = offset_plane_editing(ws, i) {
+            plane_edit(ws, !on);
         } else if mirror_step_at(ws, i) {
             mirror_edit(ws, i, if slot.label == "Mirror Plane" { MirrorField::Plane } else { MirrorField::Items });
         } else if ws.pick_edit.as_ref().is_some_and(|e| e.step == i && e.slot == slot) {
@@ -3675,8 +3681,9 @@ fn step_tool(ws: &mut Workspace) {
                 .and_then(|h| super::offset_face::step_distance(ws, h))
                 .is_none_or(|d| (d - t.distance).abs() > 1e-9))
     {
-        ws.tool = Tool::Idle;
-        ws.card.step_tool_for = None;
+        let again = plane_step_tool(ws, i);
+        ws.card.step_tool_for = again.as_ref().map(|_| (i, ws.session.revision));
+        ws.tool = again.map_or(Tool::Idle, Tool::OffsetPlane);
     }
     // An opened Extrude whose first profile is another one now, or that has none, is put up again from the step.
     if ws.working.is_none()
@@ -4109,16 +4116,29 @@ pub(super) fn sync_circular_step(ws: &mut Workspace) {
 }
 
 /// The tool for an Offset Plane step opened from History, from the plane the step made: its arrow there, and its line
-/// back to where the plane is measured from, whatever that is.
+/// back to where the plane is measured from, whatever that is. Put up again, it goes on being edited.
 fn plane_step_tool(ws: &mut Workspace, i: usize) -> Option<super::tools::OffsetPlaneTool> {
     // A project just opened keeps no models: they're made up to the step's own, which for the last one is the project.
     let last = ws.session.doc.history.len().checked_sub(1)?;
     ws.session.model_before_rebuilt((i + 1).min(last));
     let made = super::history::plane_made(&ws.session, i)?;
+    let mut before = ws.session.fork();
+    if i == 0 {
+        let d = &mut before.doc;
+        d.bodies.clear();
+        d.sketches.clear();
+        d.planes.clear();
+        d.axes.clear();
+    } else {
+        before.doc = ws.session.model_before_rebuilt(i)?;
+    }
+    shown_as_now(&mut before.doc, &ws.session.doc);
     let all = ws.session.all_steps();
     let h = all.get(i)?;
     let distance = super::offset_face::step_distance(ws, h)?;
     let dir = made.plane.normal();
+    let editing = offset_plane_editing(ws, i) == Some(true);
+    ws.card.plane_before = Some(before);
     Some(super::tools::OffsetPlaneTool {
         from: h.entries.first()?.params.get("from").cloned().unwrap_or_default(),
         anchor: made.plane.origin - dir * distance,
@@ -4128,7 +4148,32 @@ fn plane_step_tool(ws: &mut Workspace, i: usize) -> Option<super::tools::OffsetP
         dragging: None,
         step: Some(super::offset_face::opened_at(ws, i)),
         made: Some(made),
+        editing,
     })
+}
+
+/// Whether the Plane of Offset Plane step `i` is being edited; None unless its tool is up on the canvas.
+fn offset_plane_editing(ws: &Workspace, i: usize) -> Option<bool> {
+    if let Tool::OffsetPlane(t) = &ws.tool { t.step.filter(|(s, _)| *s == i).map(|_| t.editing) } else { None }
+}
+
+/// Edit... on an opened Offset Plane step's Plane (`on`), or its Done: canvas clicks pick what the plane is measured from,
+/// the tool staying up.
+pub(super) fn plane_edit(ws: &mut Workspace, on: bool) {
+    let Tool::OffsetPlane(t) = &mut ws.tool else { return };
+    t.editing = on && t.step.is_some();
+    ws.preview = None;
+    if on {
+        ws.session.selection.clear();
+    }
+}
+
+/// The opened Offset Plane step is measured from `from` instead, its offset staying. Its plane's size starts over: `size`,
+/// or without one what suits the new start.
+pub(super) fn plane_repick(ws: &mut Workspace, from: Value, size: Option<f64>) {
+    if let Some((step, _)) = ws.tool.opened_step() {
+        let _ = ws.run("edit_step", json!({ "step": step, "params": { "from": from, "size": size } }));
+    }
 }
 
 /// A turn made with Rotate Around Axis, opened from History: its tool on the model as it was before the step, with the
