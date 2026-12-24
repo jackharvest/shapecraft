@@ -178,6 +178,26 @@ fn spline_points_survive_a_rebuild_and_bad_ones_are_refused() {
     let shapecraft_doc::SketchEntity::Spline { points: again } = &s.doc.sketches[0].entities[0] else { panic!() };
     assert_eq!(*again, points);
 }
+/// What a tall spline closes used to be no region. It is one now, after the others: a step saved before still finds
+/// the region it meant.
+#[test]
+fn a_tall_spline_closes_a_region_numbered_after_the_others() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("spline", &json!({"points": [[1, 1], [13, 41], [31, 1]]})).unwrap();
+    s.execute("line", &json!({"a": [31, 1], "b": [1, 1]})).unwrap();
+    assert_eq!(s.active_sketch().unwrap().regions().len(), 1);
+    s.execute("rectangle", &json!({"corner": [50, 0], "opposite": [60, 10]})).unwrap();
+    s.execute("circle", &json!({"center": [80, 0], "radius": 2})).unwrap();
+    let areas: Vec<f64> = s.active_sketch().unwrap().regions().iter().map(|r| r.area).collect();
+    assert_eq!(areas.len(), 3);
+    assert!((areas[0] - 100.0).abs() < 1e-6 && areas[1] < 13.0 && areas[2] > 700.0, "{areas:?}");
+    s.execute("extrude", &json!({"sketch": 1, "region": 2, "distance": 2})).unwrap();
+    assert!((volume(&mut s) - 2.0 * areas[2]).abs() < 1e-2);
+    s.execute("edit_step", &json!({"step": 1, "params": {"distance": 4}})).unwrap();
+    assert!((volume(&mut s) - 4.0 * areas[2]).abs() < 1e-2);
+}
+
 #[test]
 fn control_spline_closes_a_region() {
     let mut s = session();

@@ -517,19 +517,23 @@ impl Kernel for OcctKernel {
     }
 
     fn planar_regions(&self, frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<Vec<Shape>> {
+        Ok(self.planar_regions_late(frame, curves)?.0)
+    }
+
+    fn planar_regions_late(&self, frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<(Vec<Shape>, usize)> {
         if curves.len() > 100_000 {
             return Err(KernelError::InvalidInput("too many sketch curves".into()));
         }
         let (plane, kinds, data) = encode_curves(frame, curves)?;
         finite("sketch regions", &plane)?;
         finite("sketch regions", &data)?;
-        let (mut arr, mut n) = (ptr::null_mut(), 0usize);
+        let (mut arr, mut n, mut late) = (ptr::null_mut(), 0usize, 0usize);
         // SAFETY: buffers outlive the call and their sizes match `kinds`.
         check("sketch regions", unsafe {
-            ffi::sk_planar_regions(plane.as_ptr(), kinds.as_ptr(), data.as_ptr(), kinds.len(), &mut arr, &mut n)
+            ffi::sk_planar_regions(plane.as_ptr(), kinds.as_ptr(), data.as_ptr(), kinds.len(), &mut arr, &mut n, &mut late)
         })?;
         if arr.is_null() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
         // SAFETY: the shim returned `n` owned shapes in `arr`; each is taken once and the array freed.
         let faces = unsafe {
@@ -537,7 +541,7 @@ impl Kernel for OcctKernel {
             ffi::sk_shape_array_free(arr);
             v
         };
-        Ok(faces)
+        Ok((faces, late))
     }
 
     fn measure(&self, shape: &Shape, sub: SubShape) -> Result<(f64, DVec3)> {
