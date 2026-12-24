@@ -840,7 +840,7 @@ mod tests {
         use serde_json::json;
         use shapecraft_doc::{Pick, SketchEntity};
 
-        use super::super::super::in_app::{button, drag, frame, pass, screen, sketch_with, tap, watch};
+        use super::super::super::in_app::{button, drag, frame, kept_angles, line_before_a_box, pass, screen, sketch_with, tap, watch};
         use crate::workspace::Workspace;
         use crate::workspace::constraints::{POINT_BUTTON_BELOW, POINT_BUTTON_PAIR};
 
@@ -1299,7 +1299,7 @@ mod tests {
                 assert!(ws.entity_dims().is_empty());
                 use crate::workspace::viewport::dimensions::{DimEdit, DimKind};
                 ws.apply_dim(
-                    DimEdit { sketch: dim.sketch, entity: u32::MAX, kind: DimKind::PointDistance, other: None, pair: Some((dim.a, dim.b)) },
+                    DimEdit { sketch: dim.sketch, entity: u32::MAX, kind: DimKind::PointDistance, pair: Some((dim.a, dim.b)) },
                     85.0,
                 );
                 let dims = ws.point_dims();
@@ -1651,7 +1651,7 @@ mod tests {
                 let sk = ws.session.active_sketch().unwrap();
                 let level = |e: &SketchEntity| matches!(e, SketchEntity::Line { a, b } if (a.y - b.y).abs() < 1e-9);
                 let side = sk.entities.iter().position(|e| level(e) == (kind != DimKind::Height)).unwrap();
-                let edit = DimEdit { sketch: sk.id, entity: side as u32, kind, other: None, pair: None };
+                let edit = DimEdit { sketch: sk.id, entity: side as u32, kind, pair: None };
                 ws.set_dim(edit, value);
                 let (w, h) = size(&ws);
                 let got = if kind == DimKind::Height { h } else { w };
@@ -1664,8 +1664,8 @@ mod tests {
 
             let (mut ws, _) = sketch_with(&[json!(["rectangle", {"corner": [0, 0], "opposite": [20, 12]}])]);
             let sketch = ws.session.active_sketch.unwrap();
-            ws.set_dim(DimEdit { sketch, entity: 0, kind: DimKind::Width, other: None, pair: None }, 50.0);
-            ws.set_dim(DimEdit { sketch, entity: 1, kind: DimKind::Height, other: None, pair: None }, 30.0);
+            ws.set_dim(DimEdit { sketch, entity: 0, kind: DimKind::Width, pair: None }, 50.0);
+            ws.set_dim(DimEdit { sketch, entity: 1, kind: DimKind::Height, pair: None }, 30.0);
             let (w, h, m) = rect_of(&ws);
             assert!((w - 50.0).abs() < 1e-6 && (h - 30.0).abs() < 1e-6 && m.distance(DVec2::new(25.0, 15.0)) < 1e-6, "{w} × {h} at {m}");
         }
@@ -2422,7 +2422,7 @@ mod tests {
             let keep = |ws: &mut Workspace| {
                 let d = ws.point_dims().remove(0);
                 let pair = Some((d.a, d.b));
-                ws.apply_dim(DimEdit { sketch: d.sketch, entity: u32::MAX, kind: DimKind::PointDistance, other: None, pair }, 10.0);
+                ws.apply_dim(DimEdit { sketch: d.sketch, entity: u32::MAX, kind: DimKind::PointDistance, pair }, 10.0);
             };
             let near = |a: f32, b: f32| (a - b).abs() < 0.5;
             for view in [StandardView::Top, StandardView::Bottom] {
@@ -2504,7 +2504,7 @@ mod tests {
                 ws.run("constrain", json!({"kind": "point_distance", "value": 15})).unwrap();
                 let still = ends(&ws, sides[0] as usize)[0];
                 let sketch = ws.session.active_sketch.unwrap();
-                ws.apply_dim(DimEdit { sketch, entity: 0, kind, other: None, pair: None }, 30.0);
+                ws.apply_dim(DimEdit { sketch, entity: 0, kind, pair: None }, 30.0);
                 let (w, h, _) = rect_of(&ws);
                 let (typed, start) =
                     if kind == DimKind::Width { (w, ends(&ws, 3)[0].x - still.x) } else { (h, ends(&ws, 0)[0].y - still.y) };
@@ -2873,6 +2873,97 @@ mod tests {
             let snap = ws.sketch_snap().unwrap();
             assert!(snap.curve.is_some() && snap.p.distance(DVec2::new(0.0, -10.0)) < 1e-9, "{:?}", snap.p);
             assert_eq!(snap.guides.len(), 1, "the guide back to (-7, -10)");
+        }
+
+        #[test]
+        fn a_line_and_a_side_show_their_angle() {
+            use shapecraft_doc::{Constraint, Element};
+            for (on, side_first) in [(true, false), (true, true), (false, false), (false, true)] {
+                let (mut ws, ctx, mut picks) = line_before_a_box(on);
+                let line = picks[0];
+                if side_first {
+                    picks.reverse();
+                }
+                ws.session.selection = picks.to_vec();
+                frame(&ctx, &mut ws, Vec::new());
+                let dims = ws.angle_dims();
+                let [angle] = dims.as_slice() else { panic!("{on}: {} angles", dims.len()) };
+                assert!((angle.degrees - 20.0).abs() < 1e-6, "{on}: {}", angle.degrees);
+                assert!(ws.picked_angle().is_some_and(|d| (d - 20.0).abs() < 1e-6), "{on}");
+                assert!(ws.shown_entity_dims().is_empty(), "{on}");
+                ws.apply_dim(angle.edit(), 30.0);
+                assert!(
+                    matches!(kept_angles(&ws)[..], [Constraint::Angle { a: Element::BodyEdge { far, .. }, value: 30.0, .. }] if far != on),
+                    "{on}: {:?}",
+                    kept_angles(&ws)
+                );
+                frame(&ctx, &mut ws, Vec::new());
+                assert_eq!(ws.angle_dims().len(), 1, "{on}: once, with both still picked");
+                ws.session.selection.clear();
+                frame(&ctx, &mut ws, Vec::new());
+                assert!(ws.angle_dims().is_empty(), "{on}: hidden with nothing picked");
+                ws.session.selection = vec![line];
+                frame(&ctx, &mut ws, Vec::new());
+                let dims = ws.angle_dims();
+                let [angle] = dims.as_slice() else { panic!("{on}: {} angles once the line is picked", dims.len()) };
+                assert!((angle.degrees - 30.0).abs() < 1e-6, "{on}: {}", angle.degrees);
+            }
+        }
+
+        #[test]
+        fn a_line_parallel_to_a_side_shows_the_distance() {
+            for on in [true, false] {
+                let (mut ws, ctx, [_, side]) = line_before_a_box(on);
+                ws.session.execute("line", &json!({"a": [40, 5], "b": [40, 25]})).unwrap();
+                ws.session.selection = vec![Pick::SketchEntity { sketch: ws.session.active_sketch.unwrap(), entity: 1 }, side];
+                frame(&ctx, &mut ws, Vec::new());
+                assert!(ws.angle_dims().is_empty(), "{on}");
+                assert!(ws.picked_distance().is_some(), "{on}");
+            }
+        }
+
+        #[test]
+        fn a_side_off_the_plane_shows_its_angle_from_any_view() {
+            let (mut ws, ctx, picks) = line_before_a_box(false);
+            ws.session.selection = picks.to_vec();
+            ws.camera.orbit(20f64.to_radians() / 0.008, 0.0);
+            frame(&ctx, &mut ws, Vec::new());
+            assert_eq!(ws.angle_dims().len(), 1);
+        }
+
+        #[test]
+        fn a_live_angle_with_a_side_can_be_dragged_before_typing() {
+            use crate::workspace::viewport::dimensions::DimKind;
+            use shapecraft_doc::Constraint;
+            for on in [true, false] {
+                let (mut ws, ctx, picks) = line_before_a_box(on);
+                ws.session.selection = picks.to_vec();
+                frame(&ctx, &mut ws, Vec::new());
+                let label = ws.movable_labels().into_iter().find(|l| l.opens.kind == DimKind::Angle).unwrap();
+                let to = label.center + vec2(0.0, -40.0);
+                drag(&ctx, &mut ws, label.center, to);
+                let at = ws.angle_dims()[0].label;
+                assert!(at.distance(to) < 1.0, "{on}: dragged to {at:?}, not {to:?}");
+                let [(_, Constraint::Angle { spot: Some(moved), .. })] = ws.label_spots[..] else { panic!("{on}: {:?}", ws.label_spots) };
+                ws.apply_dim(label.opens, 30.0);
+                let kept = kept_angles(&ws);
+                assert!(matches!(kept[..], [Constraint::Angle { spot: Some(s), .. }] if s == moved), "{on}: kept where it was dragged");
+            }
+        }
+
+        #[test]
+        fn typing_an_angle_with_a_side_shows_no_other_dimension() {
+            let (mut ws, ctx, picks) = line_before_a_box(true);
+            let [_, Pick::Edge { body, edge }] = picks else { panic!() };
+            ws.session.execute("line", &json!({"a": [40, 5], "b": [40, 25]})).unwrap();
+            let sketch = ws.session.active_sketch.unwrap();
+            ws.session.selection = vec![Pick::SketchEntity { sketch, entity: 1 }, Pick::Edge { body, edge }];
+            ws.session.execute("constrain", &json!({"kind": "point_distance", "value": 25})).unwrap();
+            ws.session.selection = picks.to_vec();
+            frame(&ctx, &mut ws, Vec::new());
+            assert!(ws.point_dims().is_empty());
+            ws.dim_edit = Some(ws.angle_dims()[0].edit());
+            assert!(ws.point_dims().is_empty());
         }
     }
 }

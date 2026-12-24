@@ -149,3 +149,36 @@ pub(super) fn look_from(ctx: &egui::Context, ws: &mut Workspace, view: shapecraf
     ws.standard_view(view);
     frame(ctx, ws, Vec::new());
 }
+
+/// A 40 by 20 box 30 high on the origin and a sketch seen square from the front: on its front face (`on`), or 40 in
+/// front of it. Its upright edge on the right of that face, picked here, shows on the sketch at u = 20, from v = 0 to 30.
+/// The sketch has a line at 20 degrees to that edge, up and to the right of it.
+pub(super) fn line_before_a_box(on: bool) -> (Workspace, egui::Context, [shapecraft_doc::Pick; 2]) {
+    use glam::DVec3;
+    use shapecraft_doc::Pick;
+
+    let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Sides");
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 40, "width": 20, "height": 30})).unwrap();
+    let y = if on { -10.0 } else { -50.0 };
+    s.execute("sketch", &json!({"origin": [0, y, 0], "normal": [0, -1, 0], "x_dir": [1, 0, 0]})).unwrap();
+    let along = DVec2::from_angle(70f64.to_radians()) * 20.0;
+    s.execute("line", &json!({"a": [30, 10], "b": [30.0 + along.x, 10.0 + along.y]})).unwrap();
+    s.selection.clear();
+    let sketch = s.active_sketch.unwrap();
+    let mut ws = Workspace::new(s, crate::settings::Settings::default());
+    ws.settings.always_show_dimensions = false;
+    ws.camera = shapecraft_render::Camera::standard(shapecraft_render::StandardView::Front, DVec3::new(0.0, y, 15.0), 200.0);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut ws, Vec::new());
+    let m = &ws.session.doc.bodies[0].mesh;
+    let upright = |l: &Vec<[f32; 3]>| l.iter().all(|p| (p[0] - 20.0).abs() < 1e-3 && (p[1] + 10.0).abs() < 1e-3);
+    let edge = m.edges.iter().zip(&m.edge_ids).find(|(l, _)| upright(l)).map(|(_, e)| *e).unwrap();
+    let body = ws.session.doc.bodies[0].id;
+    (ws, ctx, [Pick::SketchEntity { sketch, entity: 0 }, Pick::Edge { body, edge }])
+}
+
+/// The open sketch's angles.
+pub(super) fn kept_angles(ws: &Workspace) -> Vec<shapecraft_doc::Constraint> {
+    let angle = |c: &&shapecraft_doc::Constraint| matches!(c, shapecraft_doc::Constraint::Angle { .. });
+    ws.session.active_sketch().unwrap().constraints.iter().filter(angle).cloned().collect()
+}

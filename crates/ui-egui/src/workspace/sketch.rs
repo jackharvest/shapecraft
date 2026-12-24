@@ -490,13 +490,7 @@ mod sketch_fillet_tests {
         let radius =
             |ws: &Workspace, k: usize| shapecraft_doc::constraints::curve(&ws.session.active_sketch().unwrap().entities[k]).unwrap().1;
         assert!((radius(&ws, 4) - 5.0).abs() < 1e-9, "the typed radius: {}", radius(&ws, 4));
-        let edit = crate::workspace::viewport::DimEdit {
-            sketch,
-            entity: 5,
-            kind: crate::workspace::viewport::DimKind::Radius,
-            other: None,
-            pair: None,
-        };
+        let edit = crate::workspace::viewport::DimEdit { sketch, entity: 5, kind: crate::workspace::viewport::DimKind::Radius, pair: None };
         ws.apply_dim(edit, 2.0);
         let ents = ws.session.active_sketch().unwrap().entities.clone();
         for k in 4..8 {
