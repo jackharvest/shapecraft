@@ -4183,8 +4183,14 @@ pub(super) fn plane_edit(ws: &mut Workspace, on: bool) {
 }
 
 /// The × on the Plane chip of opened Offset Plane step `i`: nothing is picked, and clicks pick again. The step fails until
-/// then. Its plane's size goes into it, so the card keeps the number; the next pick's size takes its place.
+/// then. Its plane's size goes into it, so the card keeps the number; the next pick's size takes its place. A number still
+/// being typed counts.
 pub(super) fn plane_let_go(ws: &mut Workspace, i: usize) {
+    if !ws.typed_ok() {
+        return;
+    }
+    // (Out of the command's range it would be stored unchecked, and no pick could mend the step.)
+    let typed = take_typed_offset(ws, i).filter(|d| d.abs() <= 1e6);
     let Tool::OffsetPlane(t) = &ws.tool else { return };
     let shown = t.made.as_ref().map(|p| p.size);
     plane_edit(ws, true);
@@ -4194,14 +4200,29 @@ pub(super) fn plane_let_go(ws: &mut Workspace, i: usize) {
     if let Some(size) = shown.filter(|_| !own) {
         params["size"] = json!(size);
     }
+    if let Some(distance) = typed {
+        params["distance"] = json!(distance);
+    }
     let _ = ws.run("edit_step", json!({ "step": i, "params": params }));
 }
 
+/// The number still being typed for opened Offset Plane step `i`, out of its field; None when it's the offset already.
+fn take_typed_offset(ws: &mut Workspace, i: usize) -> Option<f64> {
+    let typed = ws.numeric.take().and_then(|t| ws.eval_typed(&t))?;
+    let now = super::offset_face::step_distance(ws, ws.session.all_steps().get(i)?)?;
+    ((now - typed).abs() > 1e-9).then_some(typed)
+}
+
 /// The opened Offset Plane step is measured from `from` instead, its offset staying. Its plane's size starts over: `size`,
-/// or without one what suits the new start.
+/// or without one what suits the new start. A number still being typed goes along: a second change would be dropped while
+/// a long History is rebuilt.
 pub(super) fn plane_repick(ws: &mut Workspace, from: Value, size: Option<f64>) {
     if let Some((step, _)) = ws.tool.opened_step() {
-        let _ = ws.run("edit_step", json!({ "step": step, "params": { "from": from, "size": size } }));
+        let mut params = json!({ "from": from, "size": size });
+        if let Some(distance) = take_typed_offset(ws, step) {
+            params["distance"] = json!(distance);
+        }
+        let _ = ws.run("edit_step", json!({ "step": step, "params": params }));
     }
 }
 

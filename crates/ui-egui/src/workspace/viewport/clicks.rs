@@ -44,9 +44,9 @@ impl Workspace {
         if resp.secondary_clicked()
             && let Some(c) = self.cursor
         {
-            // While an opened turn's picks are edited, clicks find the model from before the step; the menu's commands
+            // While an opened step's picks are edited on the canvas, clicks find the model from before the step; the menu's commands
             // work on the one there is now.
-            let under = if self.edited_field().is_some() { None } else { self.pick_at(c).map(|(p, _)| p) };
+            let under = if self.edited_before().is_some() { None } else { self.pick_at(c).map(|(p, _)| p) };
             self.context_menu = Some((c, under, self.now));
             return;
         }
@@ -745,13 +745,10 @@ impl Workspace {
     }
 
     /// A click while an opened Offset Plane step's Plane is edited: an origin square, or a flat face, plane or sketch as
-    /// it was before the step, is what the plane is measured from now. A number still being typed counts first.
+    /// it was before the step, is what the plane is measured from now. A number still being typed counts too.
     fn edit_plane_at(&mut self, c: Pos2) {
-        if self.numeric.is_some() {
-            if !self.typed_ok() {
-                return;
-            }
-            self.commit_tool();
+        if !self.typed_ok() {
+            return;
         }
         let picked = match self.tile_under(c) {
             Some(square) => OffsetPlaneTool::from_square(square, self.size_on_square()),
@@ -761,10 +758,12 @@ impl Workspace {
                 OffsetPlaneTool::from_selection(&s)
             }),
         };
-        let (Some(new), Tool::OffsetPlane(t)) = (picked, &self.tool) else { return };
+        let Tool::OffsetPlane(t) = &self.tool else { return };
         let pick = |t: &OffsetPlaneTool| crate::workspace::step_picks::entry(&t.from).first().copied();
-        if new.from != t.from && (pick(&new).is_none() || pick(&new) != pick(t)) {
-            crate::workspace::step_card::plane_repick(self, new.from, new.size);
+        match picked.filter(|new| new.from != t.from && (pick(new).is_none() || pick(new) != pick(t))) {
+            Some(new) => crate::workspace::step_card::plane_repick(self, new.from, new.size),
+            None if self.numeric.is_some() => self.commit_tool(),
+            None => {}
         }
     }
 
@@ -6071,6 +6070,68 @@ mod open_step_click_tests {
         assert_eq!(param(&ws, step, "distance"), Some(json!(25.0)));
         assert_eq!(param(&ws, step, "from").unwrap()["body"], json!(ws.session.doc.bodies[1].id.0));
         assert!(ws.numeric.is_none());
+    }
+
+    #[test]
+    fn a_number_being_typed_and_a_pick_both_land_on_a_slow_history() {
+        let (mut ws, step) = plane_edited();
+        let undos = ws.session.undo_depth();
+        let b = face_pick(&ws, 1);
+        let c = spot(&ws, |p| p == Some(b));
+        ws.heavy_wait = std::time::Duration::ZERO;
+        ws.numeric = Some("25".into());
+        ws.click_at(c, false);
+        let ctx = egui::Context::default();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while ws.poll_working(&ctx) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        tick(&mut ws);
+        assert_eq!(param(&ws, step, "distance"), Some(json!(25.0)));
+        assert_eq!(param(&ws, step, "from").unwrap()["body"], json!(ws.session.doc.bodies[1].id.0));
+        assert_eq!(ws.session.undo_depth(), undos + 1, "one change");
+    }
+
+    #[test]
+    fn a_number_being_typed_counts_when_the_plane_is_let_go() {
+        for (typed, distance) in [("25", json!(25.0)), ("10", json!("h / 2")), ("2000000", json!("h / 2"))] {
+            let (mut ws, step) = plane_over_a(|_| ());
+            ws.numeric = Some(typed.into());
+            plane_let_go(&mut ws, step);
+            tick(&mut ws);
+            assert!(ws.numeric.is_none() && failed(&ws, step));
+            ws.notice = None;
+            let b = face_pick(&ws, 1);
+            click_on(&mut ws, |p| p == Some(b));
+            assert_eq!((param(&ws, step, "distance"), failed(&ws, step)), (Some(distance), false), "{typed}");
+            assert!(ws.notice.is_none(), "{:?}", ws.notice);
+        }
+        // One that doesn't work out keeps its field, and the plane.
+        let (mut ws, step) = plane_over_a(|_| ());
+        ws.numeric = Some("2 +".into());
+        plane_let_go(&mut ws, step);
+        tick(&mut ws);
+        assert!(ws.numeric.is_some() && ws.numeric_error.is_some() && !failed(&ws, step));
+    }
+
+    #[test]
+    fn a_right_click_while_the_plane_is_edited_is_on_nothing_from_before_the_step() {
+        let (mut ws, _) = plane_edited();
+        let b = face_pick(&ws, 1);
+        let at = spot(&ws, |p| p == Some(b));
+        let ctx = egui::Context::default();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0)));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| ws.ui(ui, None));
+            out.textures_delta.clear();
+        }
+        assert!(matches!(ws.context_menu, Some((_, None, _))), "{:?}", ws.context_menu);
     }
 
     #[test]
