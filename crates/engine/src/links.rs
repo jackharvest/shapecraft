@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use shapecraft_doc::constraints::{error, holds_at, placed, points, residuals, solve, with_point};
+use shapecraft_doc::constraints::{error, holds_at, placed, points, residuals, segment_of, solve, with_point};
 use shapecraft_doc::sketch_ops::lies_on;
 use shapecraft_doc::{Body, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
 
@@ -185,6 +185,36 @@ pub(crate) fn picked_edge(s: &Session, sketch: ItemId, body: ItemId, edge: u32) 
 /// Records which body edge a new dimension depends on.
 pub(crate) fn record_dimension(s: &mut Session, p: &Params, a: Element, b: Element) {
     log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, b]))]));
+}
+
+/// The side and the line of a recorded angle, as they were once it was typed.
+pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, line: Element) -> Option<[(DVec2, DVec2); 2]> {
+    let holds: Vec<Element> = parsed(p.raw("holds").filter(|_| s.replaying))?;
+    let side = holds.into_iter().find(|e| e.on_body())?;
+    let to: Vec<(u32, SketchEntity)> = parsed(p.raw("to")).unwrap_or_default();
+    let entities = &s.doc.sketch(sketch)?.entities;
+    // (A line that didn't move isn't in there.)
+    let line = match to.into_iter().find(|(k, _)| *k == line.entity()) {
+        Some((_, SketchEntity::Line { a, b })) => (a, b),
+        _ => segment_of(entities, line)?,
+    };
+    Some([segment_of(entities, side)?, line])
+}
+
+/// The elements that a command on a kept dimension names, `None` when a replay finds one of them gone. The History keeps
+/// which body edges they are, so that the dimension is found again wherever the body puts them.
+pub(crate) fn dimension_elements(s: &mut Session, p: &Params, sketch: ItemId) -> Result<Option<Vec<Element>>> {
+    let key = if s.replaying && p.has("holds") { "holds" } else { "elements" };
+    let elements: Vec<Element> = p.parse(key)?;
+    let on_body = elements.iter().any(|e| e.on_body());
+    if s.replaying {
+        if on_body && s.links_off {
+            return Ok(None);
+        }
+        return Ok(elements.into_iter().map(|el| now(s, sketch, el)).collect());
+    }
+    log(s, p, &["holds"], if on_body { Map::from_iter([("holds".into(), json!(elements))]) } else { Map::new() });
+    Ok(Some(elements))
 }
 
 /// The link among the edges of body `body` that the point touches: a corner, else a middle, else anywhere along.
@@ -545,6 +575,12 @@ fn joint(entities: &[SketchEntity], [entity, index]: [u32; 2]) -> Vec<[u32; 2]> 
     (0..).zip(entities).filter(|(_, e)| !matches!(e, SketchEntity::Text { .. })).flat_map(there).collect()
 }
 
+/// Whether the end, or one it meets, is held at the origin.
+pub(crate) fn at_origin(entities: &[SketchEntity], constraints: &[Constraint], end: [u32; 2]) -> bool {
+    let joint = joint(entities, end);
+    constraints.iter().any(|c| on_origin(c, &joint))
+}
+
 /// What the end `hold` links to where it was dropped with the rest of its `joint`, and exactly where that is. Nothing
 /// when something holds it already, or when another curve is there.
 fn dropped(
@@ -631,7 +667,8 @@ fn can_hold(sk: &Sketch, entities: &[SketchEntity], constraints: &[Constraint], 
 }
 
 /// The parameters of an edit that only a replay uses: the curves as they were before it, the links that the dropped end
-/// and those it meets had after it, the sizes it changed, and the ends it put on points that stayed where they were.
+/// and those it meets had after it (and the sizes to a body's edge that it changed), the sizes it changed, and the ends
+/// it put on points that stayed where they were.
 const EDITED: [&str; 4] = ["was", "holds", "sizes", "joins"];
 
 /// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it.
@@ -654,8 +691,17 @@ pub(crate) fn edit(s: &mut Session, p: &Params, sketch: ItemId, edits: &[(u32, S
         None
     } else if s.replaying {
         let joins = parsed(joins).unwrap_or_default();
-        carried_on(&sk.entities, was, edits)
-            .map(|carried| edited_again(s, sk, edits, carried, joins, parsed(sizes), end.zip(parsed(holds)), keep))
+        carried_on(&sk.entities, was, edits).map(|carried| {
+            let holds: Option<Vec<Constraint>> = parsed(holds);
+            // (The sizes to a body's edge are taken from the links, which name the edges as they are numbered now.)
+            let on_edges: Vec<Constraint> = holds.iter().flatten().filter(|c| body_link(c).is_none()).cloned().collect();
+            let sizes = parsed(sizes).map(|mut sizes: Vec<Constraint>| {
+                sizes.retain(|c| on_edges.is_empty() || !c.on_body());
+                sizes.extend(on_edges);
+                sizes
+            });
+            edited_again(s, sk, edits, carried, joins, sizes, end.zip(holds), keep)
+        })
     } else if hold.is_some() {
         let joint = end.map(|end| joint(&given, end)).unwrap_or_default();
         let Some(end) = end.filter(|_| !joint.is_empty()) else {
@@ -761,8 +807,9 @@ fn edited_again(
     match sizes {
         Some(sizes) => {
             for c in &mut constraints {
-                if let Some(size) = sizes.iter().find(|z| alike(z, c)) {
-                    c.clone_from(size);
+                // (A body's edge keeps the shape it has now.)
+                if let Some(size) = sizes.iter().find(|z| alike(z, c) || same_link(z, c)) {
+                    *c = size.with_elements(&c.elements()).unwrap_or_else(|| size.clone());
                 }
             }
         }
@@ -851,16 +898,22 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
         }
     }
     let sizes: Vec<&Constraint> = sk.constraints.iter().filter(|c| old.constraints.iter().any(|o| alike(o, c) && o != *c)).collect();
+    // (Those to a body's edge go with the links too: a replay may find the edge under another number.)
+    let mut holds: Vec<&Constraint> = sizes.iter().copied().filter(|c| c.on_body()).collect();
     params.retain(|k, _| !["entity", "value"].contains(&k.as_str()));
     params.insert("entities".into(), json!(now));
     params.insert("sizes".into(), json!(sizes));
     if !joins.is_empty() {
         params.insert("joins".into(), json!(joins));
     }
-    if let Some(end) = parsed(given.get("hold")) {
+    let end = parsed(given.get("hold"));
+    if let Some(end) = end {
         let joint = joint(&sk.entities, end);
         let ours = |c: &&Constraint| body_link(c).is_some_and(|(a, _)| joint.contains(&a));
-        params.insert("holds".into(), json!(sk.constraints.iter().filter(ours).collect::<Vec<_>>()));
+        holds.extend(sk.constraints.iter().filter(ours));
+    }
+    if end.is_some() || !holds.is_empty() {
+        params.insert("holds".into(), json!(holds));
     }
     s.log_params = Some(Value::Object(params));
 }
@@ -875,12 +928,17 @@ fn alike(a: &Constraint, b: &Constraint) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b) && a.elements().iter().zip(&b.elements()).all(same)
 }
 
-/// The same constraint as `was` on the same body edges, whatever shape they have now.
-fn same_link(c: &Constraint, was: &Constraint) -> bool {
-    let same = |(x, y): (&Element, &Element)| match (x, y) {
+/// Whether two elements are the same, a body's edge whatever shape it has now.
+pub(crate) fn same_element(x: Element, y: Element) -> bool {
+    match (x, y) {
         (Element::BodyEdge { body, edge, .. }, Element::BodyEdge { body: b, edge: e, .. }) => (body, edge) == (b, e),
         _ => x == y,
-    };
+    }
+}
+
+/// The same constraint as `was` on the same body edges, whatever shape they have now.
+fn same_link(c: &Constraint, was: &Constraint) -> bool {
+    let same = |(x, y): (&Element, &Element)| same_element(*x, *y);
     let (ours, theirs) = (c.elements(), was.elements());
     std::mem::discriminant(c) == std::mem::discriminant(was) && ours.len() == theirs.len() && ours.iter().zip(&theirs).all(same)
 }
@@ -897,10 +955,13 @@ pub(crate) fn to_delete(s: &mut Session, p: &Params, sketch: ItemId, index: f64)
             let Some(b) = now(s, sketch, b) else { return Ok(None) };
             return Ok(constraints.iter().position(|c| matches!(*c, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b))));
         }
+        if let Some([was]) = parsed::<[Constraint; 1]>(holds) {
+            return Ok(constraints.iter().position(|c| same_link(c, &was)));
+        }
         if let Some(end) = parsed::<[u32; 2]>(link) {
             return Ok(constraints.iter().position(|c| body_link(c).is_some_and(|(a, _)| a == end)));
         }
-        // A constraint to a body edge made with the chips: the same kind, between the same elements, wherever the edge is now.
+        // (As earlier versions recorded a constraint to a body edge.)
         if plain.is_none()
             && let Some(was) = parsed::<Constraint>(was)
         {
@@ -932,6 +993,7 @@ pub(crate) fn to_delete(s: &mut Session, p: &Params, sketch: ItemId, index: f64)
                 new.insert("holds".into(), json!([a, b]));
             } else if deleted.on_body() {
                 new.insert("was".into(), json!(deleted));
+                new.insert("holds".into(), json!([deleted]));
             } else {
                 new.insert("plain".into(), json!(plain_ones.filter(|(i, _)| *i < at).count()));
                 new.insert("was".into(), json!(deleted));

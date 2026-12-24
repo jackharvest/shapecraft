@@ -95,10 +95,8 @@ impl Workspace {
             }
         }
         for a in self.angle_dims() {
-            let dimension = sketch
-                .constraints
-                .iter()
-                .find(|c| matches!(c, Constraint::Angle { a: x, b: y, .. } if (x.entity(), y.entity()) == (a.first, a.second)));
+            let dimension =
+                sketch.constraints.iter().find(|c| matches!(c, Constraint::Angle { a: x, b: y, .. } if (*x, *y) == (a.first, a.second)));
             if let Some(dimension) = dimension
                 && let Some(quad) = angle_quad(self, &a, value_size(ctx, &format_degrees(a.degrees), true))
             {
@@ -172,8 +170,8 @@ impl Workspace {
     }
 
     fn edit_kept(&self, l: &KeptLabel) -> Option<DimEdit> {
-        let (entity, kind, other, pair) = match l.dimension {
-            Constraint::Distance { a, .. } => (a.entity(), DimKind::Length, None, None),
+        let (entity, kind, pair) = match l.dimension {
+            Constraint::Distance { a, .. } => (a.entity(), DimKind::Length, None),
             Constraint::Radius { a, .. } => {
                 let circle = self
                     .session
@@ -182,17 +180,17 @@ impl Workspace {
                     .entities
                     .get(a.entity() as usize)
                     .is_some_and(|e| matches!(e, shapecraft_doc::SketchEntity::Circle { .. }));
-                (a.entity(), if circle { DimKind::Diameter } else { DimKind::Radius }, None, None)
+                (a.entity(), if circle { DimKind::Diameter } else { DimKind::Radius }, None)
             }
-            Constraint::PointDistance { a, b, .. } => (u32::MAX, DimKind::PointDistance, None, Some((a, b))),
-            Constraint::Angle { a, b, .. } => (a.entity(), DimKind::Angle, Some(b.entity()), None),
+            Constraint::PointDistance { a, b, .. } => (u32::MAX, DimKind::PointDistance, Some((a, b))),
+            Constraint::Angle { a, b, .. } => (u32::MAX, DimKind::Angle, Some((a, b))),
             Constraint::Offset { ref pairs, at, .. } => {
                 let p = pairs.get(at.pair as usize)?;
-                (u32::MAX, DimKind::Offset, None, Some((p.source, p.copy)))
+                (u32::MAX, DimKind::Offset, Some((p.source, p.copy)))
             }
             _ => return None,
         };
-        Some(DimEdit { sketch: l.sketch, entity, kind, other, pair })
+        Some(DimEdit { sketch: l.sketch, entity, kind, pair })
     }
 
     pub(super) fn track_lock(&mut self, ui: &Ui, resp: &egui::Response) {
@@ -322,8 +320,8 @@ impl Workspace {
         let value = match edit.kind {
             DimKind::PointDistance => self.point_dims().into_iter().find(|d| d.live && edit.pair == Some((d.a, d.b)))?.value,
             DimKind::Angle => {
-                let pair = (edit.entity, edit.other?);
-                let kept = |c: &Constraint| matches!(c, Constraint::Angle { a, b, .. } if (a.entity(), b.entity()) == pair);
+                let pair = edit.pair?;
+                let kept = |c: &Constraint| matches!(*c, Constraint::Angle { a, b, .. } if (a, b) == pair);
                 if sk.constraints.iter().any(kept) {
                     return None;
                 }
@@ -359,7 +357,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::super::in_app::{
-        button, frame, frame_after, look_from, middle, painted, painted_values, pass, screen, sketch_with, tap, tilt,
+        button, frame, frame_after, kept_angles, line_before_a_box, look_from, middle, painted, painted_values, pass, screen, sketch_with,
+        tap, tilt,
     };
     use super::*;
     use glam::DVec2;
@@ -474,6 +473,40 @@ mod tests {
         assert_eq!(ws.session.undo_depth(), depth + 1);
         ws.run("undo", json!({})).unwrap();
         assert_eq!(ws.session.active_sketch().unwrap().constraints, before.constraints);
+    }
+
+    #[test]
+    fn an_angle_with_a_side_is_kept_retyped_and_deleted_by_clicks() {
+        for on in [true, false] {
+            let (mut ws, ctx, picks) = line_before_a_box(on);
+            ws.session.selection = picks.to_vec();
+            frame(&ctx, &mut ws, Vec::new());
+            let at = |ws: &Workspace| {
+                let a = &ws.angle_dims()[0];
+                quad_box(angle_quad(ws, a, value_size(&ctx, &format_degrees(a.degrees), true)).unwrap()).0
+            };
+            let value = at(&ws);
+            tap(&ctx, &mut ws, value);
+            assert!(ws.dim_edit.is_some_and(|e| e.kind == DimKind::Angle), "{on}: the value opens");
+            frame(&ctx, &mut ws, Vec::new());
+            let (lock, ..) = ws.keep_button(&ctx).unwrap();
+            tap(&ctx, &mut ws, lock);
+            assert!(matches!(kept_angles(&ws)[..], [Constraint::Angle { value, .. }] if (value - 20.0).abs() < 1e-6), "{on}");
+
+            ws.session.selection = vec![picks[0]];
+            frame(&ctx, &mut ws, Vec::new());
+            let value = at(&ws);
+            tap(&ctx, &mut ws, value);
+            assert!(ws.keep_button(&ctx).is_none(), "{on}: it's kept already");
+            ws.numeric = Some("40".into());
+            ws.commit_dim_edit();
+            let kept = kept_angles(&ws);
+            assert!(matches!(kept[..], [Constraint::Angle { value: 40.0, .. }]), "{on}: {kept:?}");
+
+            ws.session.selection = vec![picks[0]];
+            frame(&ctx, &mut ws, Vec::new());
+            delete_and_undo(&mut ws, &ctx, &kept[0]);
+        }
     }
 
     /// A size that isn't kept yet: its value opened, a click on the open padlock beside the field keeps it as it is.
