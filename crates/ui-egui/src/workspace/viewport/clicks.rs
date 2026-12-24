@@ -702,6 +702,9 @@ impl Workspace {
             self.start_tool(kind);
             return true;
         }
+        if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
+            return true;
+        }
         // Only over what the first click started (a predicted tool waiting for a drag), never a tool in use.
         let fresh = matches!(self.tool, Tool::Idle | Tool::OffsetFace(_) | Tool::Fillet(_) | Tool::Move(_) | Tool::Extrude(_));
         if !fresh || self.live_step == Some(self.session.revision) {
@@ -1164,6 +1167,12 @@ impl Workspace {
         // step stays open).
         if matches!(&self.tool, Tool::CircularPattern(t) if t.picking_center) {
             self.pick_center_at(c);
+            return;
+        }
+        // Offset Face's Opposite Face being picked: a click takes that face and does nothing else.
+        if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
+            let hit = self.pick_at(c).map(|(p, _)| p);
+            crate::workspace::offset_face::take_opposite(self, hit);
             return;
         }
         // A History step's card open: a click on the step itself leaves it be; anywhere else keeps its edits and

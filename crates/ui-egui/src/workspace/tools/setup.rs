@@ -1108,6 +1108,7 @@ impl OffsetFaceTool {
             kinds,
             whole: false,
             step: None,
+            picking_opposite: false,
         })
     }
 
@@ -2000,6 +2001,7 @@ mod tests {
             kinds: true,
             whole: false,
             step: None,
+            picking_opposite: false,
         }
     }
 

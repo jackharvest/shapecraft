@@ -1557,7 +1557,6 @@ mod tests {
         use ToolKind as K;
         let without = [
             K::OffsetPlane,
-            K::OffsetFace,
             K::Scale,
             K::ScaleNonUniform,
             K::Align,
