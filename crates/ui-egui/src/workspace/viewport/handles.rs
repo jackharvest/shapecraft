@@ -841,7 +841,7 @@ impl Workspace {
             Tool::Shell(t) => (t.anchor + t.dir * t.thickness, t.dir, t.thickness, 1.0),
             Tool::OffsetFace(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
             Tool::OffsetEdge(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
-            Tool::OffsetPlane(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
+            Tool::OffsetPlane(t) if t.has_start() => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
             // Around the circle it travels: degrees per mm of that circle.
             Tool::Revolve(t) => {
                 let (at, along) = self.revolve_handle(t)?;

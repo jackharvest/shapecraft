@@ -5458,7 +5458,7 @@ mod open_step_click_tests {
     use super::super::picking::OFFSET_PICKED;
     use super::super::scene::{ALIGN_TINT, EDITED_PLANE_TINT, STEP_PLANE_TINT};
     use crate::workspace::Workspace;
-    use crate::workspace::step_card::{plane_edit, rotate_edit, rotate_edit_end, rotate_step_drop};
+    use crate::workspace::step_card::{plane_edit, plane_let_go, rotate_edit, rotate_edit_end, rotate_step_drop};
     use crate::workspace::tools::{ExtrudeTool, OffsetPlaneTool, Tool, TurnField};
     use shapecraft_render::Overlay;
 
@@ -6069,6 +6069,126 @@ mod open_step_click_tests {
             }
         }
         assert!(ws.pick_at(spots[0]).is_none(), "C is away");
+    }
+
+    /// The Plane chip's × on [`plane_over_a`]'s step.
+    fn let_go() -> (Workspace, usize) {
+        let (mut ws, step) = plane_over_a(|_| ());
+        plane_let_go(&mut ws, step);
+        tick(&mut ws);
+        (ws, step)
+    }
+
+    fn failed(ws: &Workspace, step: usize) -> bool {
+        ws.session.all_steps()[step].error.is_some()
+    }
+
+    #[test]
+    fn the_planes_x_leaves_the_step_with_nothing_picked() {
+        let (ws, step) = let_go();
+        let t = the_plane_tool(&ws);
+        assert!(t.editing && !t.has_start(), "{t:?}");
+        assert!(ws.arrow_handle().is_none());
+        assert_eq!(ws.offset_plane_squares(), Some(None));
+        assert_eq!((ws.shown_doc().planes.len(), ws.shown_doc().bodies.len()), (1, 2));
+        assert!(edited_green(&ws).is_empty());
+        assert!(failed(&ws, step) && failed(&ws, step + 1));
+        assert_eq!(ws.history.open, Some(step));
+    }
+
+    #[test]
+    fn a_pick_after_the_x_brings_the_plane_back() {
+        let (mut ws, step) = let_go();
+        let b = face_pick(&ws, 1);
+        click_on(&mut ws, |p| p == Some(b));
+        assert!(!failed(&ws, step) && !failed(&ws, step + 1));
+        assert_eq!((param(&ws, step, "distance"), param(&ws, step, "size")), (Some(json!("h / 2")), None));
+        let t = the_plane_tool(&ws);
+        assert!(t.editing && t.anchor.distance(DVec3::new(50.0, 50.0, 10.0)) < 1e-6 && t.distance == 10.0, "{t:?}");
+        assert!(ws.arrow_handle().is_some());
+    }
+
+    #[test]
+    fn ending_without_a_pick_leaves_the_step_failed() {
+        let (mut ws, step) = let_go();
+        plane_edit(&mut ws, false);
+        tick(&mut ws);
+        assert_eq!((failed(&ws, step), ws.history.open, the_plane_tool(&ws).editing), (true, Some(step), false));
+        assert!(ws.arrow_handle().is_none() && ws.offset_plane_squares().is_none());
+        assert_eq!(ws.shown_doc().bodies.len(), 3);
+        ws.press_done();
+        tick(&mut ws);
+        assert_eq!((failed(&ws, step), ws.history.open), (true, None));
+        // Opened later, it can still be picked for.
+        ws.open_history_step(step);
+        tick(&mut ws);
+        plane_edit(&mut ws, true);
+        tick(&mut ws);
+        let b = face_pick(&ws, 1);
+        click_on(&mut ws, |p| p == Some(b));
+        assert!(!failed(&ws, step) && !failed(&ws, step + 1));
+    }
+
+    #[test]
+    fn a_failed_offset_plane_step_opens_in_a_project_just_opened() {
+        let (ws, step) = let_go();
+        let opened = shapecraft_engine::Session::with_document(ws.session.kernel.clone(), ws.session.doc.clone(), None);
+        let mut ws = Workspace::new(opened, crate::settings::Settings::default());
+        tick(&mut ws);
+        ws.open_history_step(step);
+        tick(&mut ws);
+        plane_edit(&mut ws, true);
+        tick(&mut ws);
+        assert_eq!(ws.shown_doc().bodies.len(), 2);
+        ws.click_at(square_spot(&ws, 2), false);
+        tick(&mut ws);
+        assert!(!failed(&ws, step));
+    }
+
+    #[test]
+    fn cancel_after_the_x_brings_the_plane_back() {
+        for by_key in [false, true] {
+            let (mut ws, step) = plane_over_a(|_| ());
+            let was = ws.session.all_steps()[step].entries[0].params.clone();
+            plane_let_go(&mut ws, step);
+            tick(&mut ws);
+            if by_key {
+                ws.escape();
+                tick(&mut ws);
+                assert!(failed(&ws, step) && ws.history.open == Some(step), "the first Escape only ends the editing");
+                ws.escape();
+            } else {
+                ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
+            }
+            assert_eq!(ws.session.all_steps()[step].entries[0].params, was);
+            assert_eq!((ws.session.doc.planes.len(), ws.history.open), (3, None));
+        }
+    }
+
+    #[test]
+    fn undo_after_the_x_goes_on_editing() {
+        let (mut ws, step) = let_go();
+        ws.act(crate::workspace::toolbar::Action::Command("undo"), "undo");
+        tick(&mut ws);
+        let t = the_plane_tool(&ws);
+        assert!(t.editing && t.has_start() && !failed(&ws, step), "{t:?}");
+        assert_eq!((edited_green(&ws).len(), ws.arrow_handle().is_some()), (1, true));
+    }
+
+    #[test]
+    fn a_step_failing_for_another_reason_opens_only_its_card() {
+        let (mut ws, step) = plane_over_a(|_| ());
+        ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
+        plane_gone(&mut ws, step);
+        assert!(failed(&ws, step + 1));
+        ws.open_history_step(step + 1);
+        tick(&mut ws);
+        assert!(matches!(ws.tool, Tool::Idle), "{:?}", ws.tool);
+    }
+
+    fn plane_gone(ws: &mut Workspace, step: usize) {
+        ws.run("edit_step", json!({"step": step, "params": {"from": {}}})).unwrap();
+        tick(ws);
     }
 
     /// Two 10 mm blocks at x = 0 and 30; the second turned whole and the first's top tilted, 20° about the line along
