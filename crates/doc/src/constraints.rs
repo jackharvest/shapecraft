@@ -1191,6 +1191,13 @@ pub fn center_holds(es: &[SketchEntity], lines: [u32; 4]) -> bool {
     })
 }
 
+/// Whether these four lines (lowest number first, each once) make a rectangle, whatever other lines meet them: a side of
+/// theirs can lie on one of another rectangle.
+pub fn is_rectangle(es: &[SketchEntity], lines: [u32; 4]) -> bool {
+    let own: Option<Vec<SketchEntity>> = lines.iter().map(|k| es.get(*k as usize).cloned()).collect();
+    lines.is_sorted_by(|a, b| a < b) && own.is_some_and(|own| crate::rectangle_loop(&own, 0).is_some())
+}
+
 /// Where a point element lies (a segment's middle, a curve's center).
 pub fn point_of(es: &[SketchEntity], el: Element) -> Option<DVec2> {
     match el {

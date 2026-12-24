@@ -1,11 +1,14 @@
 //! Links between a whole shape and the bodies around it: which curves are one shape, where they go when some of its points
 //! are given, and how the points placed while drawing it link. (Lines and arcs on their own are in [`crate::links`].)
 
-use std::collections::{BTreeSet, HashSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use glam::{DVec2, DVec3};
 use serde_json::{Map, Value, json};
-use shapecraft_doc::constraints::{error, params, placed as place_of, point_of, points, residuals, solve, with_params, with_point};
+use shapecraft_doc::constraints::{
+    error, is_rectangle, params, placed as place_of, point_of, points, residuals, solve, with_params, with_point,
+};
 use shapecraft_doc::{Constraint, Element, ItemId, Sketch, SketchEntity, rectangle_loop};
 
 use crate::cmd::slot_curves;
@@ -24,7 +27,7 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
-    fn curves(&self) -> &[u32] {
+    pub(crate) fn curves(&self) -> &[u32] {
         match self {
             Shape::One(k) => std::slice::from_ref(k),
             Shape::Rectangle(lines) => lines,
@@ -34,7 +37,7 @@ impl Shape {
 
     /// Whether [`moved`] can put this element somewhere: a point of the curve, a rectangle's corner or middle, or a slot's
     /// center or middle.
-    fn has(&self, el: Element) -> bool {
+    pub(crate) fn has(&self, el: Element) -> bool {
         match (self, el) {
             (Shape::One(k), Element::Point { entity, .. }) => entity == *k,
             (Shape::Rectangle(lines), Element::Point { entity, .. }) => lines.contains(&entity),
@@ -42,6 +45,32 @@ impl Shape {
             (Shape::Slot(_), _) => self.along_slot(el).is_some(),
             _ => false,
         }
+    }
+
+    /// A rectangle's or slot's middle, which a recorded join has as the third point of this line of it.
+    fn middle(&self) -> Option<(u32, Element)> {
+        match *self {
+            Shape::One(_) => None,
+            Shape::Rectangle(lines) => {
+                let lines = sorted(lines);
+                Some((lines[0], Element::Center { lines }))
+            }
+            Shape::Slot([.., entity]) => Some((entity, Element::Segment { entity, index: 0 })),
+        }
+    }
+
+    /// The point of the shape that a recorded join has as `[curve, point]`.
+    pub(crate) fn key(&self, [entity, index]: [u32; 2]) -> Option<Element> {
+        let middle = self.middle().filter(|(k, _)| [*k, 2] == [entity, index]).map(|(_, el)| el);
+        middle.or_else(|| Some(Element::Point { entity, index }).filter(|el| self.has(*el)))
+    }
+
+    /// The points that [`moved`] can put somewhere, as [`Shape::key`] takes them, and where they are.
+    pub(crate) fn keys(&self, entities: &[SketchEntity]) -> Vec<([u32; 2], DVec2)> {
+        let of = |k: u32| (0..).zip(entities.get(k as usize).map(points).unwrap_or_default()).map(move |(i, p)| ([k, i], p));
+        let mut keys: Vec<_> = self.curves().iter().flat_map(|k| of(*k)).filter(|(key, _)| self.key(*key).is_some()).collect();
+        keys.extend(self.middle().and_then(|(k, el)| Some(([k, 2], point_of(entities, el)?))));
+        keys
     }
 
     /// Where an element is on a slot's center line, from 0 to 1.
@@ -62,62 +91,92 @@ fn sorted(mut lines: [u32; 4]) -> [u32; 4] {
 }
 
 /// The shape curve `entity` belongs to. None for a line or arc on its own, and for text.
-// (Dropping a shape is what needs it.)
-#[cfg_attr(not(test), expect(dead_code, reason = "used once dropped shapes link"))]
+#[cfg(test)]
 pub(crate) fn shape_of(entities: &[SketchEntity], constraints: &[Constraint], entity: u32) -> Option<Shape> {
-    match entities.get(entity as usize)? {
-        SketchEntity::Text { .. } => None,
-        SketchEntity::Line { .. } | SketchEntity::Arc { .. } => slot_of(entities, constraints, entity)
-            .map(Shape::Slot)
-            .or_else(|| rectangle_of(entities, constraints, entity).map(Shape::Rectangle)),
-        _ => Some(Shape::One(entity)),
+    Shapes::new(entities, constraints).at(Element::Curve { entity })
+}
+
+/// A curve's points that constraints join to others: its point, and the other curve and its point.
+type Joints = Vec<(u32, [u32; 2])>;
+
+/// Finds which of a sketch's curves are one shape.
+pub(crate) struct Shapes<'a> {
+    entities: &'a [SketchEntity],
+    constraints: &'a [Constraint],
+    /// By curve. (Read only for lines and arcs.)
+    joined: OnceCell<HashMap<u32, Joints>>,
+}
+
+impl<'a> Shapes<'a> {
+    pub(crate) fn new(entities: &'a [SketchEntity], constraints: &'a [Constraint]) -> Self {
+        Shapes { entities, constraints, joined: OnceCell::new() }
     }
-}
 
-/// The points that constraints join, both ways round.
-fn joined(constraints: &[Constraint]) -> impl Iterator<Item = ([u32; 2], [u32; 2])> + '_ {
-    let pair = |c: &Constraint| match *c {
-        Constraint::Coincident { a: Element::Point { entity: a, index: i }, b: Element::Point { entity: b, index: j } } => {
-            Some([([a, i], [b, j]), ([b, j], [a, i])])
+    /// The shape this element is of: a rectangle's middle names its four sides.
+    pub(crate) fn at(&self, el: Element) -> Option<Shape> {
+        if let Element::Center { lines } = el {
+            return is_rectangle(self.entities, lines).then_some(Shape::Rectangle(lines));
         }
-        _ => None,
-    };
-    constraints.iter().filter_map(pair).flatten()
-}
-
-/// The slot curve `entity` belongs to, read off the joins it was drawn with.
-fn slot_of(entities: &[SketchEntity], constraints: &[Constraint], entity: u32) -> Option<[u32; 5]> {
-    let is_arc = |k: u32| matches!(entities.get(k as usize), Some(SketchEntity::Arc { .. }));
-    let is_line = |k: u32| matches!(entities.get(k as usize), Some(SketchEntity::Line { .. }));
-    let on = |at: [u32; 2], index: u32| joined(constraints).filter(move |(a, b)| *a == at && b[1] == index).map(|(_, b)| b[0]);
-    let slot = |middle: u32| {
-        let left = on([middle, 0], 2).find(|k| is_arc(*k))?;
-        let right = on([middle, 1], 2).find(|k| is_arc(*k))?;
-        let top = on([right, 0], 1).find(|k| is_line(*k) && on([*k, 0], 1).any(|a| a == left))?;
-        let bottom = on([right, 1], 0).find(|k| is_line(*k) && on([*k, 1], 0).any(|a| a == left))?;
-        Some([top, right, bottom, left, middle])
-    };
-    // A center line is joined to an arc's center.
-    let middles = joined(constraints).filter(|(a, b)| b[1] == 2 && a[1] == 0 && is_line(a[0])).map(|(a, _)| a[0]);
-    middles.filter_map(slot).find(|curves| curves.contains(&entity))
-}
-
-/// The rectangle line `entity` is a side of: of the lines it's joined to by constraints, else of any that meet it (where
-/// two rectangles touch, only the constraints tell whose side a line is).
-fn rectangle_of(entities: &[SketchEntity], constraints: &[Constraint], entity: u32) -> Option<[u32; 4]> {
-    let mut lines = vec![entity];
-    let mut next = 0;
-    while let Some(&k) = lines.get(next) {
-        for (_, [other, _]) in joined(constraints).filter(|(a, _)| a[0] == k) {
-            if !lines.contains(&other) {
-                lines.push(other);
+        let entity = *el.curves().first()?;
+        match self.entities.get(entity as usize)? {
+            SketchEntity::Text { .. } => None,
+            SketchEntity::Line { .. } | SketchEntity::Arc { .. } => {
+                self.slot_of(entity).map(Shape::Slot).or_else(|| self.rectangle_of(entity).map(Shape::Rectangle))
             }
+            _ => Some(Shape::One(entity)),
         }
-        next += 1;
     }
-    let own: Option<Vec<SketchEntity>> = lines.iter().map(|k| entities.get(*k as usize).cloned()).collect();
-    let in_own = own.and_then(|own| rectangle_loop(&own, 0)).map(|sides| sides.map(|i| lines[i as usize]));
-    in_own.or_else(|| rectangle_loop(entities, entity))
+
+    /// The points that constraints join to those of curve `k`, with its own point's number.
+    fn joined(&self, k: u32) -> &[(u32, [u32; 2])] {
+        let read = || {
+            let mut joined: HashMap<u32, Joints> = HashMap::new();
+            for c in self.constraints {
+                if let Constraint::Coincident { a: Element::Point { entity: a, index: i }, b: Element::Point { entity: b, index: j } } = *c
+                {
+                    joined.entry(a).or_default().push((i, [b, j]));
+                    joined.entry(b).or_default().push((j, [a, i]));
+                }
+            }
+            joined
+        };
+        self.joined.get_or_init(read).get(&k).map_or(&[], Vec::as_slice)
+    }
+
+    /// The curve, those joined to it and those joined to these.
+    fn around(&self, entity: u32) -> Vec<u32> {
+        let beside = |k: u32| self.joined(k).iter().map(|(_, to)| to[0]);
+        let mut seen = HashSet::new();
+        let all = std::iter::once(entity).chain(beside(entity)).chain(beside(entity).flat_map(beside));
+        all.filter(|k| seen.insert(*k)).collect()
+    }
+
+    /// The slot curve `entity` belongs to, read off the joins it was drawn with.
+    fn slot_of(&self, entity: u32) -> Option<[u32; 5]> {
+        let is_arc = |k: u32| matches!(self.entities.get(k as usize), Some(SketchEntity::Arc { .. }));
+        let is_line = |k: u32| matches!(self.entities.get(k as usize), Some(SketchEntity::Line { .. }));
+        let on = |[k, i]: [u32; 2], index: u32| {
+            self.joined(k).iter().filter(move |(from, to)| *from == i && to[1] == index).map(|(_, to)| to[0])
+        };
+        let slot = |middle: u32| {
+            let left = on([middle, 0], 2).find(|k| is_arc(*k))?;
+            let right = on([middle, 1], 2).find(|k| is_arc(*k))?;
+            let top = on([right, 0], 1).find(|k| is_line(*k) && on([*k, 0], 1).any(|a| a == left))?;
+            let bottom = on([right, 1], 0).find(|k| is_line(*k) && on([*k, 1], 0).any(|a| a == left))?;
+            Some([top, right, bottom, left, middle])
+        };
+        // (The center line is joined to both arcs, and they to the sides.)
+        self.around(entity).into_iter().filter(|k| is_line(*k)).filter_map(slot).find(|curves| curves.contains(&entity))
+    }
+
+    /// The rectangle line `entity` is a side of: of the lines it's joined to by constraints, else of any that meet it (where
+    /// two rectangles touch, only the constraints tell whose side a line is).
+    fn rectangle_of(&self, entity: u32) -> Option<[u32; 4]> {
+        let lines = self.around(entity);
+        let own: Option<Vec<SketchEntity>> = lines.iter().map(|k| self.entities.get(*k as usize).cloned()).collect();
+        let in_own = own.and_then(|own| rectangle_loop(&own, 0)).map(|sides| sides.map(|i| lines[i as usize]));
+        in_own.or_else(|| rectangle_loop(self.entities, entity))
+    }
 }
 
 /// Where the two ends of a length that were at `was` go, with these places along it (0 to 1) given: one moves it, two
@@ -253,10 +312,27 @@ fn bent(e: &SketchEntity, to: &[(usize, DVec2)]) -> Option<SketchEntity> {
     Some(with_params(e, &numbers))
 }
 
+/// The curves with the shape [`moved`] to its `given` points, or to those that can't slide along an edge when it can't have
+/// them all where they're given. None when it can't be fitted to those either.
+pub(crate) fn placed(
+    entities: &[SketchEntity],
+    constraints: &[Constraint],
+    shape: &Shape,
+    given: &[(Element, DVec2)],
+) -> Option<Vec<SketchEntity>> {
+    let slides =
+        |el: Element| constraints.iter().any(|c| matches!(*c, Constraint::Coincident { a, b: Element::BodyEdge { .. } } if a == el));
+    let without_sliding = || {
+        let fixed: Vec<(Element, DVec2)> = given.iter().copied().filter(|(el, _)| !slides(*el)).collect();
+        moved(entities, shape, &fixed)
+    };
+    Some(with_curves(entities, &moved(entities, shape, given).or_else(without_sliding)?))
+}
+
 /// The curves with the shape where its `given` points put it, moved as little further as its constraints need: earlier
 /// curves hold still, unless `others_move` and there's no other way. None when they can't all hold, or when a rectangle
 /// would turn.
-fn fitted(
+pub(crate) fn fitted(
     entities: &[SketchEntity],
     constraints: &[Constraint],
     shape: &Shape,
@@ -264,14 +340,7 @@ fn fitted(
     others_move: bool,
 ) -> Option<Vec<SketchEntity>> {
     let ours: BTreeSet<u32> = shape.curves().iter().copied().collect();
-    // Points that can slide along an edge give way when the shape can't have them all where they're given.
-    let slides =
-        |el: Element| constraints.iter().any(|c| matches!(*c, Constraint::Coincident { a, b: Element::BodyEdge { .. } } if a == el));
-    let without_sliding = || {
-        let fixed: Vec<(Element, DVec2)> = given.iter().copied().filter(|(el, _)| !slides(*el)).collect();
-        moved(entities, shape, &fixed)
-    };
-    let start = with_curves(entities, &moved(entities, shape, given).or_else(without_sliding)?);
+    let start = placed(entities, constraints, shape, given)?;
     let own: Vec<Constraint> = constraints.iter().filter(|c| !c.entities().is_disjoint(&ours)).cloned().collect();
     let size = start.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length()));
     let fitted = if error(&start, &own) <= size * 1e-9 {
@@ -407,7 +476,7 @@ fn link(s: &Session, sketch: ItemId, shape: &Shape, placed: &[Element], far: boo
 }
 
 /// The point of these curves at `at`, centers included, and exactly where it is.
-fn point_at(entities: &[SketchEntity], at: DVec2) -> Option<(Element, DVec2)> {
+pub(crate) fn point_at(entities: &[SketchEntity], at: DVec2) -> Option<(Element, DVec2)> {
     let near = at.length().max(1.0) * 1e-7;
     (0..).zip(entities).filter(|(_, e)| !matches!(e, SketchEntity::Text { .. })).find_map(|(entity, e)| {
         let (index, p) = (0..).zip(points(e)).find(|(_, p)| p.distance(at) < near)?;
@@ -421,7 +490,7 @@ fn is_origin(sk: &Sketch, p: DVec2) -> bool {
 }
 
 /// The shape's points that these constraints hold on the origin, and where that is.
-fn on_the_origin<'a>(constraints: &'a [Constraint], shape: &'a Shape) -> impl Iterator<Item = (Element, DVec2)> + 'a {
+pub(crate) fn on_the_origin<'a>(constraints: &'a [Constraint], shape: &'a Shape) -> impl Iterator<Item = (Element, DVec2)> + 'a {
     constraints.iter().filter_map(|c| match *c {
         Constraint::Coincident { a, b: b @ Element::Origin { .. } } if shape.has(a) => Some((a, point_of(&[], b)?)),
         _ => None,

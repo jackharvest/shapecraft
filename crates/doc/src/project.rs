@@ -256,8 +256,20 @@ fn version_of(doc: &Document) -> u32 {
     let holds_shape = |e: &crate::LogEntry| {
         matches!(e.command.as_str(), "circle" | "ellipse" | "rectangle" | "polygon" | "slot" | "spline") && e.params.get("holds").is_some()
     };
+    // One linked by a point it was dropped with, which an earlier version would leave where it was dropped.
+    let drops_shape = |e: &crate::LogEntry| {
+        let line_or_arc = |k: u64| {
+            let edit = e.params["entities"].as_array().and_then(|list| list.iter().find(|edit| edit[0] == k));
+            edit.is_some_and(|edit| edit[1]["type"] == "line" || edit[1]["type"] == "arc")
+        };
+        let hold = &e.params["hold"];
+        let is_new = hold.is_object()
+            || hold[1].as_u64().is_some_and(|index| index >= 2)
+            || hold[0].as_u64().is_some_and(|curve| !line_or_arc(curve));
+        e.command == "set_entity" && is_new && e.params["holds"].as_array().is_some_and(|holds| !holds.is_empty())
+    };
     if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| c.elements().iter().any(on_point))
-        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(|e| holds_on_point(e) || holds_shape(e))
+        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(|e| holds_on_point(e) || holds_shape(e) || drops_shape(e))
     {
         FILE_VERSION
     } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
@@ -1826,6 +1838,37 @@ mod file_ops_tests {
             assert_eq!(with(curve, serde_json::json!({"hold": true, "holds": [link]})), 2, "{curve}");
         }
         assert_eq!(with("circle", serde_json::json!({"center": [0, 0], "radius": 5, "hold": true})), 2);
+    }
+
+    #[test]
+    fn the_new_forms_of_hold_need_version_9() {
+        let link = serde_json::json!({"kind": "coincident", "a": {"kind": "point", "entity": 0, "index": 0},
+            "b": {"kind": "body_corner", "body": 1, "edges": [2, 3], "u": 0, "v": 0}});
+        let line = serde_json::json!({"type": "line", "a": [0, 0], "b": [1, 0]});
+        let arc = serde_json::json!({"type": "arc", "a": [0, 0], "mid": [1, 1], "b": [2, 0]});
+        let circle = serde_json::json!({"type": "circle", "center": [0, 0], "radius": 5});
+        let with = |hold: serde_json::Value, holds: serde_json::Value| {
+            let params = serde_json::json!({"sketch": 1, "entities": [[3, circle], [4, line], [5, arc]], "hold": hold, "holds": holds});
+            let entry =
+                crate::LogEntry { command: "set_entity".into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new() };
+            let mut doc = Document::new("Part");
+            doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
+            let version = file_of(&doc).version;
+            doc.future = std::mem::take(&mut doc.history);
+            assert_eq!(file_of(&doc).version, version, "in the future");
+            version
+        };
+        for (hold, version) in [
+            (serde_json::json!([4, 0]), 2),
+            (serde_json::json!([5, 1]), 2),
+            (serde_json::json!([5, 2]), 9),
+            (serde_json::json!([3, 0]), 9),
+            (serde_json::json!({"center": [6, 7, 8, 9]}), 9),
+            (serde_json::Value::Null, 2),
+        ] {
+            assert_eq!(with(hold.clone(), serde_json::json!([link])), version, "{hold}");
+            assert_eq!(with(hold.clone(), serde_json::json!([])), 2, "without a link: {hold}");
+        }
     }
 
     #[test]

@@ -2,18 +2,19 @@
 //! stays there; on a corner, a round edge's center, a plane crossing or a face's middle it's held there. A replay draws
 //! the curve again from what was recorded about its links, at the edges as they are then.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use glam::{DVec2, DVec3};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use shapecraft_doc::constraints::{error, holds_at, placed, points, residuals, solve, with_point};
+use shapecraft_doc::constraints::{error, holds_at, is_rectangle, placed, point_of, points, residuals, solve, with_point};
 use shapecraft_doc::sketch_ops::lies_on;
 use shapecraft_doc::{Body, BodySpot, Constraint, Document, EdgeShape, Element, ItemId, Sketch, SketchEntity, SketchPlane, circle_through};
 use shapecraft_kernel::EdgeCurve;
 
 use crate::cmd::{body_edge_entities, edge_entity, keep_sizes};
 use crate::keep::follow;
+use crate::shape_links::{self, Shape, Shapes};
 use crate::{EngineError, Params, Result, Session, refs};
 
 /// A body's edge that lies on a sketch's plane, as a curve of the sketch.
@@ -620,7 +621,7 @@ fn held_end(c: &Constraint, entity: u32) -> Option<(usize, Element)> {
 
 /// What on a body a constraint holds the center of arc `entity` on.
 fn held_center(c: &Constraint, entity: u32) -> Option<Element> {
-    body_link(c).filter(|(a, _)| *a == [entity, 2]).map(|(_, b)| b)
+    body_link(c).filter(|(a, _)| *a == Element::Point { entity, index: 2 }).map(|(_, b)| b)
 }
 
 /// Where a recorded line or arc goes in a replay.
@@ -764,7 +765,7 @@ fn with_center(s: &Session, sketch: ItemId, far: bool) -> Option<(u32, SketchEnt
     let a = Element::Point { entity, index: 2 };
     let [p, q, at] = points(arc)[..] else { return None };
     let (link, to) = link_at(s, sketch, a, at, far)?;
-    let on_origin = |c: &Constraint| on_origin(c, &[[entity, 2]]);
+    let on_origin = |c: &Constraint| on_origin(c, &[a]);
     if matches!(link, Constraint::Coincident { b: Element::BodyEdge { .. }, .. })
         || (yields_to_origin(&link) && sk.constraints.iter().any(on_origin))
     {
@@ -799,13 +800,12 @@ pub(crate) fn has_links(s: &Session, sketch: ItemId) -> bool {
 }
 
 /// The point that a constraint holds on a body, and what on.
-fn body_link(c: &Constraint) -> Option<([u32; 2], Element)> {
+pub(crate) fn body_link(c: &Constraint) -> Option<(Element, Element)> {
     match *c {
-        Constraint::Coincident { a: Element::Point { entity, index }, b }
-        | Constraint::Midpoint { a: Element::Point { entity, index }, b }
-            if b.on_body() =>
+        Constraint::Coincident { a, b } | Constraint::Midpoint { a, b }
+            if b.on_body() && matches!(a, Element::Point { .. } | Element::Center { .. } | Element::Segment { .. }) =>
         {
-            Some(([entity, index], b))
+            Some((a, b))
         }
         _ => None,
     }
@@ -842,43 +842,77 @@ fn near(entities: &[SketchEntity]) -> f64 {
     entities.iter().flat_map(|e| points(e).into_iter().take(2)).fold(1.0f64, |m, p| m.max(p.length())) * 1e-7
 }
 
-/// The points at the spot of the end `hold`, itself among them. None when it isn't the end of a line or arc.
-fn joint(entities: &[SketchEntity], [entity, index]: [u32; 2]) -> Vec<[u32; 2]> {
-    let is_end = |e: &&SketchEntity| matches!(e, SketchEntity::Line { .. } | SketchEntity::Arc { .. }) && index < 2;
-    let Some(spot) = entities.get(entity as usize).filter(is_end).and_then(|e| points(e).get(index as usize).copied()) else {
-        return Vec::new();
-    };
-    let near = near(entities);
-    let there = |(k, e): (u32, &SketchEntity)| {
-        (0..).zip(points(e)).filter(|(_, p)| p.distance(spot) <= near).map(|(i, _)| [k, i]).collect::<Vec<_>>()
-    };
-    (0..).zip(entities).filter(|(_, e)| !matches!(e, SketchEntity::Text { .. })).flat_map(there).collect()
+/// The point that "hold" names: `[curve, point]`, or `{"center": [its four sides]}` for a rectangle's middle.
+pub(crate) fn held_point(v: &Value) -> Option<Element> {
+    if let Some(sides) = v.get("center") {
+        let mut lines: [u32; 4] = parsed(Some(sides))?;
+        lines.sort_unstable();
+        return Some(Element::Center { lines });
+    }
+    let [entity, index] = parsed(Some(v))?;
+    Some(Element::Point { entity, index })
 }
 
-/// What the end `hold` links to where it was dropped with the rest of its `joint`, and exactly where that is. Nothing
-/// when something holds it already, or when another curve is there.
+/// Whether the element is the end of a line or arc.
+fn is_end(entities: &[SketchEntity], el: Element) -> bool {
+    let Element::Point { entity, index: 0 | 1 } = el else { return false };
+    matches!(entities.get(entity as usize), Some(SketchEntity::Line { .. } | SketchEntity::Arc { .. }))
+}
+
+/// The points at the spot of `hold`, itself among them; a rectangle's middle is only itself. None when there's no such
+/// point, and for text.
+fn joint(entities: &[SketchEntity], hold: Element) -> Vec<Element> {
+    let no_text = |e: &SketchEntity| !matches!(e, SketchEntity::Text { .. });
+    let spot = match hold {
+        Element::Center { lines } if is_rectangle(entities, lines) => return vec![hold],
+        Element::Point { entity, .. } if entities.get(entity as usize).is_some_and(no_text) => point_of(entities, hold),
+        _ => None,
+    };
+    let Some(spot) = spot else { return Vec::new() };
+    let near = near(entities);
+    let there = |(entity, e): (u32, &SketchEntity)| {
+        let at_spot = (0..).zip(points(e)).filter(|(_, p)| p.distance(spot) <= near);
+        at_spot.map(|(index, _)| Element::Point { entity, index }).collect::<Vec<_>>()
+    };
+    (0..).zip(entities).filter(|(_, e)| no_text(e)).flat_map(there).collect()
+}
+
+/// What the point `hold` links to where it was dropped with the rest of its `joint`, and exactly where that is. Nothing
+/// when something holds it already, or when another curve's point is there (for the end of a line or arc: another curve).
 fn dropped(
     s: &Session,
     sketch: ItemId,
     entities: &[SketchEntity],
-    joint: &[[u32; 2]],
-    hold: [u32; 2],
+    joint: &[Element],
+    hold: Element,
     far: bool,
 ) -> Option<(Constraint, DVec2)> {
     let sk = s.doc.sketch(sketch)?;
-    let [entity, index] = hold;
-    let at = points(entities.get(entity as usize)?).get(index as usize).copied()?;
-    if !holds_at(entities, &sk.constraints, entity, index).is_empty() {
+    let at = point_of(entities, hold)?;
+    let held = match hold {
+        Element::Point { entity, index } => !holds_at(entities, &sk.constraints, entity, index).is_empty(),
+        _ => sk.constraints.iter().any(|c| match *c {
+            Constraint::Coincident { a, b } | Constraint::Midpoint { a, b } => {
+                b == hold || (a == hold && !matches!(b, Element::Origin { .. }))
+            }
+            _ => false,
+        }),
+    };
+    if held {
         return None;
     }
-    let others = (0..).zip(entities).filter(|(k, _)| !joint.iter().any(|[e, _]| e == k));
-    if others.into_iter().any(|(_, e)| lies_on(std::slice::from_ref(e), usize::MAX, at).is_some()) {
+    let is_end = is_end(entities, hold);
+    let there = |e: &SketchEntity| {
+        let e = std::slice::from_ref(e);
+        if is_end { lies_on(e, usize::MAX, at).is_some() } else { shape_links::point_at(e, at).is_some() }
+    };
+    if (0..).zip(entities).any(|(k, e)| !joint.iter().any(|a| a.curves().contains(&k)) && there(e)) {
         return None;
     }
-    let (link, to) = link_at(s, sketch, Element::Point { entity, index }, at, far)?;
+    let (link, to) = link_at(s, sketch, hold, at, far)?;
     let origin = sk.plane.to_local(DVec3::ZERO);
     let held = sk.constraints.iter().any(|c| on_origin(c, joint));
-    // Held on the origin, the end can't go anywhere else.
+    // Held on the origin, the point can't go anywhere else.
     let stays = if yields_to_origin(&link) {
         held || at.distance(origin) < 1e-9
     } else {
@@ -888,21 +922,21 @@ fn dropped(
 }
 
 /// Whether the constraint holds one of these points on the origin.
-fn on_origin(c: &Constraint, joint: &[[u32; 2]]) -> bool {
-    matches!(*c, Constraint::Coincident { a: Element::Point { entity, index }, b: Element::Origin { .. } } if joint.contains(&[entity, index]))
+fn on_origin(c: &Constraint, joint: &[Element]) -> bool {
+    matches!(c, Constraint::Coincident { a, b: Element::Origin { .. } } if joint.contains(a))
 }
 
-/// The links that were recorded for an end left at `spot` and those it meets, as they are now, and where they take it.
+/// The links that were recorded for a point left at `spot` and those it meets, as they are now, and where they take it.
 /// `None` when all of them let go, or there were none.
-fn placed_again(s: &Session, sketch: ItemId, recorded: &[Constraint], joint: &[[u32; 2]], spot: DVec2) -> Option<(DVec2, Vec<Constraint>)> {
+fn placed_again(s: &Session, sketch: ItemId, recorded: &[Constraint], joint: &[Element], spot: DVec2) -> Option<(DVec2, Vec<Constraint>)> {
     let (mut at, mut links) = (None, Vec::new());
     let ours = recorded.iter().filter_map(|c| Some((c, body_link(c)?))).filter(|(_, (a, _))| joint.contains(a));
     // (A point has one link at most.)
-    for (c, ([entity, index], was)) in ours.take(joint.len()) {
+    for (c, (a, was)) in ours.take(joint.len()) {
         // As far as the edge went there: an end can have slid past the end of its edge.
         if let Some(b) = now(s, sketch, was)
             && let (Some(from), Some(to)) = (placed(c, spot, was), placed(c, spot, b))
-            && let Some(link) = c.with_elements(&[Element::Point { entity, index }, b])
+            && let Some(link) = c.with_elements(&[a, b])
         {
             at = at.or(Some(spot + (to - from)));
             links.push(link);
@@ -912,11 +946,21 @@ fn placed_again(s: &Session, sketch: ItemId, recorded: &[Constraint], joint: &[[
 }
 
 /// The curves with the points of `joint` at `to`.
-fn with_joint(entities: &[SketchEntity], joint: &[[u32; 2]], to: DVec2) -> Vec<SketchEntity> {
+fn with_joint(entities: &[SketchEntity], joint: &[Element], to: DVec2) -> Vec<SketchEntity> {
     let mut entities = entities.to_vec();
-    for &[k, index] in joint {
-        if let Some(e) = entities.get_mut(k as usize) {
-            *e = with_end(e, index, to);
+    for &el in joint {
+        match el {
+            Element::Point { entity, index } => {
+                if let Some(e) = entities.get_mut(entity as usize) {
+                    *e = with_end(e, index, to);
+                }
+            }
+            Element::Center { lines } => {
+                if let Some(sides) = shape_links::moved(&entities, &Shape::Rectangle(lines), &[(el, to)]) {
+                    entities = with_curves(&entities, &sides);
+                }
+            }
+            _ => {}
         }
     }
     entities
@@ -940,41 +984,58 @@ fn whole(entities: &[SketchEntity], edits: &[(u32, SketchEntity)]) -> bool {
 
 /// Whether all constraints can hold after an edit of the sketch, with the curves edited keeping a length.
 fn can_hold(sk: &Sketch, entities: &[SketchEntity], constraints: &[Constraint], edits: &[(u32, SketchEntity)]) -> bool {
-    whole(entities, edits) && follow(&sk.entities, entities, constraints).is_some_and(|es| whole(&es, edits))
+    settled(sk, entities, constraints, edits).is_some()
 }
 
-/// The parameters of an edit that only a replay uses: the curves as they were before it, the links that the dropped end
-/// and those it meets had after it, the sizes it changed, and the ends it put on points that stayed where they were.
-const EDITED: [&str; 4] = ["was", "holds", "sizes", "joins"];
+/// The curves once all constraints hold after an edit of the sketch; `None` when they can't, or a curve edited loses its
+/// length.
+fn settled(sk: &Sketch, entities: &[SketchEntity], constraints: &[Constraint], edits: &[(u32, SketchEntity)]) -> Option<Vec<SketchEntity>> {
+    if !whole(entities, edits) {
+        return None;
+    }
+    follow(&sk.entities, entities, constraints).filter(|es| whole(es, edits))
+}
 
-/// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it.
-const CONSTRAINED: [&str; 3] = ["was", "to", "holds"];
+/// The parameters of an edit that only a replay uses: the curves as they were before it, the links that the dropped point
+/// and those it meets had after it, the sizes it changed, the points it put on ones that stayed where they were, and
+/// whether it has curves of a shape that is linked to a body or on another curve's point, which then moves as a whole. (Of
+/// such a shape "joins" has all points that are on another curve's, moved or not.)
+const EDITED: [&str; 5] = ["was", "holds", "sizes", "joins", "whole"];
+
+/// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it, and
+/// "joins" and "whole" as in [`EDITED`], for shapes only.
+const CONSTRAINED: [&str; 5] = ["was", "to", "holds", "joins", "whole"];
 
 /// The sketch's curves and constraints after a command, not solved yet.
 type Edited = (Vec<SketchEntity>, Vec<Constraint>);
 
-/// Puts the curves `edits` (by number, all there) in the sketch; with "hold", the end dropped links to the body's edge
-/// it's on, and with "keep_sizes" (as drags send it) their dimensions keep their values. A replay moves only what the
+/// Puts the curves `edits` (by number, all there) in the sketch; with "hold", the point dropped links to what it's on of a
+/// body, and with "keep_sizes" (as drags send it) their dimensions keep their values. A replay moves only what the
 /// edit moved, by what [`record_solved`] kept.
 pub(crate) fn edit(s: &mut Session, p: &Params, sketch: ItemId, edits: &[(u32, SketchEntity)]) -> Result<()> {
     let no_sketch = || EngineError::BadParams(format!("no sketch {}", sketch.0));
-    let ([was, holds, sizes, joins], hold) = (EDITED.map(|k| p.raw(k)), p.raw("hold").filter(|v| !v.is_null()));
-    let end: Option<[u32; 2]> = parsed(hold);
+    let ([was, holds, sizes, joins, mark], hold) = (EDITED.map(|k| p.raw(k)), p.raw("hold").filter(|v| !v.is_null()));
+    let end = hold.and_then(held_point);
     let keep = p.bool_or("keep_sizes", false);
     let sk = s.doc.sketch(sketch).ok_or_else(no_sketch)?;
     let given = with_curves(&sk.entities, edits);
     let edited = if s.links_off {
         None
     } else if s.replaying {
-        let joins = parsed(joins).unwrap_or_default();
-        carried_on(&sk.entities, was, edits)
-            .map(|carried| edited_again(s, sk, edits, carried, joins, parsed(sizes), end.zip(parsed(holds)), keep))
+        let held = end.zip(parsed(holds));
+        // (Any other point than the end of a line or arc was dropped with its whole shape.)
+        let dropped = end.filter(|end| held.is_some() && (is_whole(mark) || !is_end(&given, *end)));
+        let joins = joins_in(&sk.entities, joins);
+        Left::new(sk, was, edits, &joins, is_whole(mark), dropped)
+            .and_then(|left| Some(edited_again(s, sk, left.carried()?, &left, joins, parsed(sizes), held, keep)))
     } else if hold.is_some() {
-        let joint = end.map(|end| joint(&given, end)).unwrap_or_default();
-        let Some(end) = end.filter(|_| !joint.is_empty()) else {
-            return Err(EngineError::BadParams("'hold' must be an end of a line or arc: [element, 0 or 1]".into()));
+        // (A rectangle's middle may be one only until this edit: then it can't link.)
+        let there = |end: &Element| !joint(&given, *end).is_empty() || !joint(&sk.entities, *end).is_empty();
+        let Some(end) = end.filter(there) else {
+            let what = "'hold' must be a point of a curve: [element, point], or a rectangle's middle: {\"center\": [its four lines]}";
+            return Err(EngineError::BadParams(what.into()));
         };
-        dropped_on(s, sk, edits, &given, &joint, end, [keep, p.bool_or("far", false)])
+        dropped_on(s, sk, edits, &given, end, [keep, p.bool_or("far", false)])
     } else {
         None
     };
@@ -993,46 +1054,252 @@ pub(crate) fn edit(s: &mut Session, p: &Params, sketch: ItemId, edits: &[(u32, S
     Ok(())
 }
 
-/// The sketch with the end `hold`, dropped with the rest of its joint, linked to what's there, if everything can hold
-/// with that. `at_spot` are the points where it was dropped; `keep` leaves the dimensions' values as they are and `far`
-/// lets it link to edges off the plane.
+/// The sketch with the point `hold`, dropped with the rest of its joint, linked to what's there, if everything can hold
+/// with that and its shape is the same as without. `keep` leaves the dimensions' values as they are and `far` lets it link
+/// to edges off the plane.
 fn dropped_on(
     s: &Session,
     sk: &Sketch,
     edits: &[(u32, SketchEntity)],
     given: &[SketchEntity],
-    at_spot: &[[u32; 2]],
-    hold: [u32; 2],
+    hold: Element,
     [keep, far]: [bool; 2],
 ) -> Option<Edited> {
     let before = joint(&sk.entities, hold);
-    let joint: Vec<[u32; 2]> = at_spot.iter().copied().filter(|a| before.contains(a)).collect();
+    let joint: Vec<Element> = joint(given, hold).into_iter().filter(|a| before.contains(a)).collect();
+    if !joint.contains(&hold) {
+        return None;
+    }
     let (link, to) = dropped(s, sk.id, given, &joint, hold, far)?;
     let (entities, mut constraints) = (with_joint(given, &joint, to), sk.constraints.clone());
     constraints.retain(|c| !on_origin(c, &joint));
     if !keep {
         keep_sizes(&mut constraints, &entities, edits);
     }
+    let shape = Shapes::new(given, &constraints).at(hold);
+    let without = shape.and_then(|shape| Some((shape, follow(&sk.entities, given, &constraints)?)));
     constraints.push(link);
-    can_hold(sk, &entities, &constraints, edits).then_some((entities, constraints))
+    let with = settled(sk, &entities, &constraints, edits)?;
+    if let Some((shape, without)) = without {
+        // (A corner that wasn't dropped goes as far as the others together.)
+        let near = |(p, q): (DVec2, DVec2)| p.distance(q) <= 3.0 * reach(sk.plane.to_world(p));
+        let both = |k: &u32| without.get(*k as usize).zip(with.get(*k as usize));
+        if !shape.curves().iter().filter_map(both).all(|(a, b)| points(a).into_iter().zip(points(b)).all(near)) {
+            return None;
+        }
+    }
+    Some((entities, constraints))
 }
 
-/// The curves with what a recorded command made of some of them, which were as `was` has them before it. `None` when the
-/// two don't go together.
-fn carried_on(entities: &[SketchEntity], was: Option<&Value>, to: &[(u32, SketchEntity)]) -> Option<Vec<SketchEntity>> {
-    let was = parsed(was).filter(|was: &Vec<(u32, SketchEntity)>| was.iter().map(|w| w.0).eq(to.iter().map(|e| e.0)))?;
-    let mut entities = entities.to_vec();
-    for ((k, was), (_, to)) in was.iter().zip(to) {
-        let slot = entities.get_mut(*k as usize)?;
-        *slot = Some(carried(was, to, slot)).filter(sound).unwrap_or_else(|| to.clone());
+/// Whether a recorded command is marked "whole" (see [`EDITED`]).
+fn is_whole(mark: Option<&Value>) -> bool {
+    mark == Some(&Value::Bool(true))
+}
+
+/// The shapes that these elements are of, each once. Where rectangles touch, their middles tell best whose side a line is,
+/// so these count first.
+fn shapes_of(entities: &[SketchEntity], constraints: &[Constraint], mut els: Vec<Element>) -> Vec<Shape> {
+    els.sort_by_key(|el| !matches!(el, Element::Center { .. }));
+    let (all, mut seen, mut shapes) = (Shapes::new(entities, constraints), HashSet::new(), Vec::new());
+    for el in els {
+        if !el.curves().iter().any(|k| seen.contains(k))
+            && let Some(shape) = all.at(el)
+        {
+            seen.extend(shape.curves().iter().copied());
+            shapes.push(shape);
+        }
     }
-    Some(entities)
+    shapes
+}
+
+/// The shapes with each after those that `joins` have it on, and at the end those on each other in a loop or on one of these,
+/// whose curves are given too: nothing tells where such a join would take them.
+fn in_order(shapes: Vec<Shape>, joins: &[[u32; 4]]) -> (Vec<Shape>, HashSet<u32>) {
+    let of: HashMap<u32, usize> = shapes.iter().enumerate().flat_map(|(i, shape)| shape.curves().iter().map(move |k| (*k, i))).collect();
+    let (mut waits, mut on_it) = (vec![0usize; shapes.len()], vec![Vec::new(); shapes.len()]);
+    for [k, _, other, _] in joins {
+        if let (Some(&i), Some(&on)) = (of.get(k), of.get(other))
+            && i != on
+        {
+            waits[i] += 1;
+            on_it[on].push(i);
+        }
+    }
+    let mut order: Vec<usize> = (0..shapes.len()).filter(|i| waits[*i] == 0).collect();
+    let mut next = 0;
+    while let Some(&on) = order.get(next) {
+        for &i in &on_it[on] {
+            waits[i] -= 1;
+            if waits[i] == 0 {
+                order.push(i);
+            }
+        }
+        next += 1;
+    }
+    let looped: Vec<usize> = (0..shapes.len()).filter(|i| waits[*i] > 0).collect();
+    let curves = looped.iter().flat_map(|i| shapes[*i].curves()).copied().collect();
+    (order.into_iter().chain(looped).map(|i| shapes[i]).collect(), curves)
+}
+
+/// The recorded "joins", as `[curve, point, other curve, its point]`: one for each point at most, and only between points
+/// that are there.
+fn joins_in(entities: &[SketchEntity], recorded: Option<&Value>) -> Vec<[u32; 4]> {
+    let count: Vec<usize> = entities.iter().map(|e| points(e).len()).collect();
+    let there = |k: u32, index: u32| count.get(k as usize).is_some_and(|n| (index as usize) < *n);
+    // (A middle counts as a line's third point: see [`Shape::key`].)
+    let middle = |k: u32, index: u32| index == 2 && matches!(entities.get(k as usize), Some(SketchEntity::Line { .. }));
+    let mut joins: Vec<[u32; 4]> = parsed(recorded).unwrap_or_default();
+    let mut seen = HashSet::new();
+    joins.retain(|&[k, index, other, point]| (there(k, index) || middle(k, index)) && there(other, point) && seen.insert([k, index]));
+    joins
+}
+
+/// The points that these constraints hold on a body.
+fn linked_points(constraints: &[Constraint]) -> impl Iterator<Item = Element> + '_ {
+    constraints.iter().filter_map(|c| Some(body_link(c)?.0))
+}
+
+/// What a recorded command did to some of a sketch's curves, which may be elsewhere now.
+struct Left<'a> {
+    now: &'a [SketchEntity],
+    /// The sketch's curves with those the command changed as they were before it, and as it left them.
+    was: Vec<SketchEntity>,
+    given: Vec<SketchEntity>,
+    /// The curves it changed, as it left them.
+    edits: &'a [(u32, SketchEntity)],
+    /// The shapes among these that move whole, keeping the size it left them with, and all their curves.
+    shapes: Vec<Shape>,
+    whole: BTreeSet<u32>,
+    /// The points it had on others, by curve: which point, and the other curve and its point.
+    joins: HashMap<u32, Vec<[u32; 3]>>,
+}
+
+impl<'a> Left<'a> {
+    /// `None` when the recorded curves before and after it don't go together. With `whole`, the shapes linked to a body or on
+    /// another curve's point move whole, and the one of the point `dropped` always does.
+    fn new(
+        sk: &'a Sketch,
+        was: Option<&Value>,
+        edits: &'a [(u32, SketchEntity)],
+        joins: &[[u32; 4]],
+        whole: bool,
+        dropped: Option<Element>,
+    ) -> Option<Self> {
+        let was = parsed(was).filter(|was: &Vec<(u32, SketchEntity)>| was.iter().map(|w| w.0).eq(edits.iter().map(|e| e.0)))?;
+        let given = with_curves(&sk.entities, edits);
+        let edited: BTreeSet<u32> = edits.iter().map(|(k, _)| *k).collect();
+        let mut els: Vec<Element> = dropped.into_iter().collect();
+        if whole {
+            els.extend(linked_points(&sk.constraints));
+            els.extend(joins.iter().map(|j| Element::Curve { entity: j[0] }));
+            els.extend(dropped.into_iter().flat_map(|el| joint(&given, el)));
+        }
+        els.retain(|el| el.curves().iter().all(|k| edited.contains(k)));
+        let mut shapes = shapes_of(&given, &sk.constraints, els);
+        shapes.retain(|shape| shape.curves().iter().all(|k| edited.contains(k)));
+        let (shapes, looped) = in_order(shapes, joins);
+        let whole = shapes.iter().flat_map(Shape::curves).copied().collect();
+        let mut by_curve: HashMap<u32, Vec<[u32; 3]>> = HashMap::new();
+        for &[k, index, other, point] in joins.iter().filter(|j| !(looped.contains(&j[0]) && looped.contains(&j[2]))) {
+            by_curve.entry(k).or_default().push([index, other, point]);
+        }
+        Some(Left { now: &sk.entities, was: with_curves(&sk.entities, &was), given, edits, shapes, whole, joins: by_curve })
+    }
+
+    /// The sketch's curves with what the command made of them: whole shapes just as it left them, and of the others only what
+    /// it moved. `None` when one isn't there.
+    fn carried(&self) -> Option<Vec<SketchEntity>> {
+        let mut entities = self.now.to_vec();
+        for (k, to) in self.edits {
+            let slot = entities.get_mut(*k as usize)?;
+            let was = self.was.get(*k as usize)?;
+            let part = (!self.whole.contains(k)).then(|| carried(was, to, slot));
+            *slot = part.filter(sound).unwrap_or_else(|| to.clone());
+        }
+        Some(entities)
+    }
+
+    /// The points of the shape that the constraints hold on a body or the origin, and where that puts them: one that can slide
+    /// goes to the nearest place on its edge, from where it is now when the command didn't move it.
+    fn held(&self, constraints: &[Constraint], shape: &Shape) -> Vec<(Element, DVec2)> {
+        let left_at = |el: Element| {
+            let (was, to) = (point_of(&self.was, el)?, point_of(&self.given, el)?);
+            if was.distance(to) < 1e-6 { point_of(self.now, el) } else { Some(to) }
+        };
+        let links = constraints.iter().filter_map(|c| {
+            let (a, b) = body_link(c).filter(|(a, _)| shape.has(*a))?;
+            Some((a, placed(c, left_at(a)?, b)?))
+        });
+        links.chain(shape_links::on_the_origin(constraints, shape)).collect()
+    }
+
+    /// Where the points of the shape go: those [`Left::held`], and after them (the count is how many come first) the one of
+    /// the `dropped` joint, which goes to its place, and those that were on another curve's point, where `entities` have it.
+    fn goes(
+        &self,
+        entities: &[SketchEntity],
+        constraints: &[Constraint],
+        shape: &Shape,
+        dropped: Option<(&[Element], DVec2)>,
+    ) -> (Vec<(Element, DVec2)>, usize) {
+        let mut to = self.held(constraints, shape);
+        let count = to.len();
+        if let Some((joint, at)) = dropped {
+            let mut ours = to.iter_mut().filter(|(el, _)| joint.contains(el)).peekable();
+            if ours.peek().is_some() {
+                ours.for_each(|(_, p)| *p = at);
+            } else {
+                to.extend(joint.iter().find(|el| shape.has(**el)).map(|el| (*el, at)));
+            }
+        }
+        let known: HashSet<Element> = to.iter().map(|(el, _)| *el).collect();
+        for &k in shape.curves() {
+            for &[index, other, point] in self.joins.get(&k).into_iter().flatten().filter(|j| !shape.curves().contains(&j[1])) {
+                if let Some(el) = shape.key([k, index]).filter(|el| !known.contains(el))
+                    && let Some(p) = point_of(entities, Element::Point { entity: other, index: point })
+                {
+                    to.push((el, p));
+                }
+            }
+        }
+        (to, count)
+    }
+
+    /// The curves with the shape moved to where these points of it are given. What the command left at one of its points
+    /// goes along. `None` when it can't be fitted to them.
+    fn with_shape(
+        &self,
+        entities: &[SketchEntity],
+        constraints: &[Constraint],
+        shape: &Shape,
+        to: &[(Element, DVec2)],
+    ) -> Option<Vec<SketchEntity>> {
+        let mut entities = shape_links::placed(entities, constraints, shape, to)?;
+        let near = near(&self.given);
+        let of =
+            |es: &[SketchEntity]| -> Vec<DVec2> { shape.curves().iter().filter_map(|k| es.get(*k as usize)).flat_map(points).collect() };
+        let places: Vec<(DVec2, DVec2)> = of(&self.given).into_iter().zip(of(&entities)).collect();
+        for (k, e) in self.edits.iter().filter(|(k, e)| !self.whole.contains(k) && !matches!(e, SketchEntity::Text { .. })) {
+            let met = |p: DVec2| places.iter().find(|(q, _)| q.distance(p) <= near).map(|(_, to)| *to);
+            let mut ends: Vec<(u32, DVec2)> = (0..).zip(points(e)).filter_map(|(i, p)| Some((i, met(p)?))).collect();
+            if matches!(e, SketchEntity::Arc { .. }) && ends.len() > 1 {
+                // (Its ends take its center along.)
+                ends.retain(|(i, _)| *i < 2);
+            }
+            let Some(slot) = entities.get_mut(*k as usize) else { continue };
+            let along = ends.into_iter().fold(slot.clone(), |e, (i, to)| with_end(&e, i, to));
+            if sound(&along) {
+                *slot = along;
+            }
+        }
+        Some(entities)
+    }
 }
 
 /// Has a recorded constraint start from where it left the curves it moved (see [`record_solved`]): they stay there when
 /// their links let go. Gives the curves as they were until then. A live call ignores the keys, and they aren't logged.
 pub(crate) fn start_where_left(s: &mut Session, p: &Params, sketch: ItemId) -> Option<Vec<SketchEntity>> {
-    let [was, to, _] = CONSTRAINED.map(|k| p.raw(k));
+    let [was, to, _, joins, mark] = CONSTRAINED.map(|k| p.raw(k));
     if !s.replaying {
         log(s, p, &CONSTRAINED, Map::new());
         return None;
@@ -1041,35 +1308,38 @@ pub(crate) fn start_where_left(s: &mut Session, p: &Params, sketch: ItemId) -> O
     let links_off = s.links_off;
     let sk = s.doc.sketch_mut(sketch)?;
     // (Without any links the curves are where they were drawn, so these are too.)
-    let carried = if links_off { Some(with_curves(&sk.entities, &to)) } else { carried_on(&sk.entities, was, &to) };
+    let carried = if links_off {
+        Some(with_curves(&sk.entities, &to))
+    } else {
+        Left::new(sk, was, &to, &joins_in(&sk.entities, joins), is_whole(mark), None).and_then(|left| {
+            let with_shape = |es: Vec<SketchEntity>, shape: &Shape| {
+                let (to, held) = left.goes(&es, &sk.constraints, shape, None);
+                let fitted = |to: &[(Element, DVec2)]| left.with_shape(&es, &sk.constraints, shape, to);
+                fitted(&to).or_else(|| fitted(&to[..held])).unwrap_or(es)
+            };
+            Some(left.shapes.iter().fold(left.carried()?, with_shape))
+        })
+    };
     let carried = carried.filter(|es| whole(es, &to))?;
     Some(std::mem::replace(&mut sk.entities, carried))
 }
 
-/// A recorded edit made again: `edits` are the curves as it left them and `entities` what they make of the sketch's
-/// curves now. `joins` are the ends it put on other curves' points, and `held` the end that was dropped and the links it
-/// had then. `keep` leaves the dimensions' values as they are, as the edit did.
+/// A recorded edit made again: `left` is what it did and `entities` what that makes of the sketch's curves now. `joins` are
+/// the points it put on other curves' points, and `held` the point that was dropped and the links it had then. `keep` leaves
+/// the dimensions' values as they are, as the edit did.
 #[allow(clippy::too_many_arguments)]
 fn edited_again(
     s: &Session,
     sk: &Sketch,
-    edits: &[(u32, SketchEntity)],
     mut entities: Vec<SketchEntity>,
+    left: &Left,
     joins: Vec<[u32; 4]>,
     sizes: Option<Vec<Constraint>>,
-    held: Option<([u32; 2], Vec<Constraint>)>,
+    held: Option<(Element, Vec<Constraint>)>,
     keep: bool,
 ) -> Edited {
-    let given = with_curves(&sk.entities, edits);
+    let (given, edits) = (&left.given, left.edits);
     let at = |es: &[SketchEntity], k: u32, index: u32| es.get(k as usize).and_then(|e| points(e).get(index as usize).copied());
-    for &[k, index, other, point] in joins.iter().filter(|j| j[1] < 2 && j[0] != j[2]) {
-        if let (Some(e), Some(to)) = (entities.get(k as usize), at(&entities, other, point)) {
-            let joined = with_end(e, index, to);
-            if let Some(slot) = entities.get_mut(k as usize).filter(|_| sound(&joined)) {
-                *slot = joined;
-            }
-        }
-    }
     let mut constraints = sk.constraints.clone();
     match sizes {
         Some(sizes) => {
@@ -1079,45 +1349,272 @@ fn edited_again(
                 }
             }
         }
-        None if !keep => keep_sizes(&mut constraints, &given, edits),
+        None if !keep => keep_sizes(&mut constraints, given, edits),
         None => {}
     }
-    let Some((end, mut links)) = held else { return (entities, constraints) };
-    let Some(spot) = at(&given, end[0], end[1]) else { return (entities, constraints) };
-    // What the end was dropped on keeps its own links and place, and the end goes there.
-    let mut joint = joint(&given, end);
-    let met = joins.iter().find(|[k, index, ..]| joint.contains(&[*k, *index])).and_then(|j| at(&entities, j[2], j[3]));
-    joint.retain(|a| !joins.iter().any(|[.., other, point]| a == &[*other, *point]));
+    // What the dropped point was dropped on keeps its own links and place, and the point goes there.
+    let drop = held.and_then(|(end, mut links)| {
+        let spot = point_of(given, end)?;
+        let mut joint = joint(given, end);
+        let met: HashSet<Element> = joins.iter().map(|&[.., entity, index]| Element::Point { entity, index }).collect();
+        joint.retain(|a| !met.contains(a));
+        links.retain(|c| body_link(c).is_some_and(|(a, _)| joint.contains(&a)));
+        Some((end, spot, joint, links))
+    });
+    if let Some((_, _, joint, links)) = &drop
+        && !links.is_empty()
+    {
+        // A corner or middle took the place of the origin.
+        constraints.retain(|c| !on_origin(c, joint));
+    }
     // (A curve that the edit left without a length has none to keep.)
-    let near = near(&given);
+    let near = near(given);
     let has_length = |e: &SketchEntity| sound(e) && !matches!(points(e)[..], [a, b, ..] if a.distance(b) <= near);
     let edits: Vec<_> = edits.iter().filter(|(_, e)| has_length(e)).cloned().collect();
-    let ours = |c: &Constraint| body_link(c).map(|(a, _)| a).filter(|a| joint.contains(a));
-    links.retain(|c| ours(c).is_some());
-    if !links.is_empty() {
-        // A corner or middle took the place of the origin.
-        constraints.retain(|c| !on_origin(c, &joint));
+    let mut done = false;
+    if !left.shapes.is_empty() {
+        // (The dropped point's own shape, or one that the dropped line's end took along.)
+        let ours = drop.as_ref().filter(|(_, _, joint, _)| left.shapes.iter().any(|shape| joint.iter().any(|a| shape.has(*a))));
+        let (es, cs) =
+            shapes_again(s, sk, left, &entities, &constraints, ours.map(|(_, spot, joint, links)| (*spot, &joint[..], &links[..])));
+        let holds = can_hold(sk, &es, &cs, &edits);
+        if holds {
+            (entities, constraints) = (es, cs);
+        } else {
+            unlink(&mut constraints, |k| left.whole.contains(k));
+        }
+        done = ours.is_some_and(|(end, ..)| holds || left.shapes.iter().any(|shape| shape.has(*end)));
     }
-    if let Some((to, links)) = placed_again(s, sk.id, &links, &joint, spot) {
-        let (entities, mut constraints) = (with_joint(&entities, &joint, met.unwrap_or(to)), constraints.clone());
-        let linked: Vec<[u32; 2]> = links.iter().filter_map(ours).collect();
-        constraints.retain(|c| ours(c).is_none_or(|a| linked.contains(&a)));
-        // (A link that was there already keeps its place in the list.)
-        for (link, a) in links.into_iter().zip(linked) {
-            match constraints.iter_mut().find(|c| ours(c) == Some(a)) {
-                Some(slot) => *slot = link,
-                None => constraints.push(link),
+    let end = drop.as_ref().map(|(end, ..)| *end);
+    // (Of the centers only the one dropped goes onto a point.)
+    let joins: Vec<[u32; 4]> =
+        joins.into_iter().filter(|[k, index, ..]| *index < 2 || end == Some(Element::Point { entity: *k, index: *index })).collect();
+    for &[k, index, other, point] in joins.iter().filter(|j| j[0] != j[2] && !left.whole.contains(&j[0])) {
+        if let (Some(e), Some(to)) = (entities.get(k as usize), at(&entities, other, point)) {
+            let joined = with_end(e, index, to);
+            if let Some(slot) = entities.get_mut(k as usize).filter(|_| sound(&joined)) {
+                *slot = joined;
             }
         }
+    }
+    let Some((_, spot, joint, links)) = drop.filter(|_| !done) else { return (entities, constraints) };
+    let met =
+        joins.iter().find(|[k, i, ..]| joint.contains(&Element::Point { entity: *k, index: *i })).and_then(|j| at(&entities, j[2], j[3]));
+    if let Some((to, links)) = placed_again(s, sk.id, &links, &joint, spot) {
+        let entities = with_joint(&entities, &joint, met.unwrap_or(to));
+        let constraints = relinked(&constraints, &joint, links);
         if can_hold(sk, &entities, &constraints, &edits) {
             return (entities, constraints);
         }
     }
-    constraints.retain(|c| ours(c).is_none());
+    constraints = relinked(&constraints, &joint, Vec::new());
     if !links.is_empty() {
         entities = with_joint(&entities, &joint, met.unwrap_or(spot));
     }
-    (if whole(&entities, &edits) { entities } else { given }, constraints)
+    (if whole(&entities, &edits) { entities } else { left.given.clone() }, constraints)
+}
+
+/// Takes the links to bodies off the points of these curves.
+fn unlink(constraints: &mut Vec<Constraint>, of: impl Fn(&u32) -> bool) {
+    constraints.retain(|c| body_link(c).is_none_or(|(a, _)| !a.curves().iter().any(&of)));
+}
+
+/// The constraints with these `links` as the only ones that the points of `joint` have to a body.
+fn relinked(constraints: &[Constraint], joint: &[Element], links: Vec<Constraint>) -> Vec<Constraint> {
+    let ours = |c: &Constraint| body_link(c).map(|(a, _)| a).filter(|a| joint.contains(a));
+    let linked: Vec<Element> = links.iter().filter_map(ours).collect();
+    let mut constraints: Vec<Constraint> = constraints.iter().filter(|c| ours(c).is_none_or(|a| linked.contains(&a))).cloned().collect();
+    // (A link that was there already keeps its place in the list.)
+    for (link, a) in links.into_iter().zip(linked) {
+        match constraints.iter_mut().find(|c| ours(c) == Some(a)) {
+            Some(slot) => *slot = link,
+            None => constraints.push(link),
+        }
+    }
+    constraints
+}
+
+/// The sketch with the whole shapes of a recorded edit where their links, the origin and the points they were put on have
+/// them now. `dropped` is the place of the point that was dropped, the points it met and the links those got. A shape whose
+/// links can't hold together stays as the edit left it, without them.
+fn shapes_again(
+    s: &Session,
+    sk: &Sketch,
+    left: &Left,
+    entities: &[SketchEntity],
+    constraints: &[Constraint],
+    dropped: Option<(DVec2, &[Element], &[Constraint])>,
+) -> Edited {
+    let (mut entities, mut constraints, mut at) = (entities.to_vec(), constraints.to_vec(), None);
+    if let Some((spot, joint, links)) = dropped {
+        let (to, links) = placed_again(s, sk.id, links, joint, spot).unzip();
+        at = to.map(|to| (joint, to));
+        constraints = relinked(&constraints, joint, links.unwrap_or_default());
+    }
+    for shape in &left.shapes {
+        let (to, held) = left.goes(&entities, &constraints, shape, at);
+        let fitted = |to: &[(Element, DVec2)]| {
+            let start = left.with_shape(&entities, &constraints, shape, to)?;
+            shape_links::fitted(&start, &constraints, shape, to, true)
+        };
+        // (Off the points it was put on rather than off its links.)
+        match fitted(&to).or_else(|| if to.len() > held { fitted(&to[..held]) } else { None }) {
+            Some(es) => entities = es,
+            None => unlink(&mut constraints, |k| shape.curves().contains(k)),
+        }
+    }
+    (entities, constraints)
+}
+
+/// A place in the sketch with points of edited shapes, as [`joins_of`] looks at it.
+struct Place {
+    at: DVec2,
+    /// The shapes' points that can be put somewhere (as [`Shape::key`] takes them) and whose they are.
+    keys: Vec<([u32; 2], usize)>,
+    /// All points of the shapes: whose, which, and whether it stayed. (Without those that moved with the dropped point.)
+    points: Vec<(usize, [u32; 2], bool)>,
+    /// The first point of a curve outside these shapes that stayed, and the first that moved.
+    stayed: Option<[u32; 2]>,
+    moved: Option<[u32; 2]>,
+}
+
+/// The [`Place`]s, each found without a look at the others. A point within `near` of one's place is at it.
+struct Places {
+    near: f64,
+    all: Vec<Place>,
+    /// Their numbers, by the square of a grid they're in: only a few fit in one.
+    squares: HashMap<[u64; 2], Vec<usize>>,
+}
+
+impl Places {
+    fn square(&self, p: DVec2) -> [u64; 2] {
+        // (Kept as floats: the center of a nearly straight arc is further off than an integer goes. Adding 0 turns -0 into 0.)
+        (p / (self.near * 4.0)).floor().to_array().map(|x| (x + 0.0).to_bits())
+    }
+
+    fn find(&self, p: DVec2) -> Option<usize> {
+        let ([left, low], [right, high]) = (self.square(p - self.near), self.square(p + self.near));
+        let across = [Some(left), (right != left).then_some(right)].into_iter().flatten();
+        let up = [Some(low), (high != low).then_some(high)];
+        let squares = across.flat_map(|x| up.into_iter().flatten().map(move |y| [x, y]));
+        squares.filter_map(|at| self.squares.get(&at)).flatten().copied().find(|i| self.all[*i].at.distance(p) <= self.near)
+    }
+
+    fn add(&mut self, at: DVec2, key: [u32; 2], shape: usize) {
+        if !at.is_finite() {
+            return;
+        }
+        let i = self.find(at).unwrap_or_else(|| {
+            self.squares.entry(self.square(at)).or_default().push(self.all.len());
+            self.all.push(Place { at, keys: Vec::new(), points: Vec::new(), stayed: None, moved: None });
+            self.all.len() - 1
+        });
+        self.all[i].keys.push((key, shape));
+    }
+}
+
+/// The points of these `shapes` (and whether each is linked to a body) that are on another curve's point, by curve, as
+/// recorded in "joins". Best is a point of a curve that isn't of these shapes, which stayed where it was from `old` to `now`.
+/// Of these shapes only an earlier one counts (see [`turns_of`]), so that none are on each other in a loop. A shape without
+/// links may also have gone along with an earlier curve (but not at the `joint` that was dropped, which has its own place).
+///
+/// Any number of points can be at one place, so they're looked at place by place and never each with each.
+pub(crate) fn joins_of(
+    old: &[SketchEntity],
+    now: &[SketchEntity],
+    shapes: &[(Shape, bool)],
+    joint: &HashSet<Element>,
+) -> BTreeMap<u32, Vec<[u32; 4]>> {
+    if shapes.is_empty() {
+        return BTreeMap::new();
+    }
+    let of: HashMap<u32, usize> =
+        shapes.iter().enumerate().flat_map(|(i, (shape, _))| shape.curves().iter().map(move |k| (*k, i))).collect();
+    let mut places = Places { near: near(now), all: Vec::new(), squares: HashMap::new() };
+    for (i, (shape, _)) in shapes.iter().enumerate() {
+        for (key, p) in shape.keys(now) {
+            places.add(p, key, i);
+        }
+    }
+    let others = (0..).zip(old.iter().zip(now)).filter(|(_, (_, e))| !matches!(e, SketchEntity::Text { .. }));
+    for (entity, (was, e)) in others {
+        for (index, (from, to)) in (0..).zip(points(was).into_iter().zip(points(e))) {
+            let Some(i) = places.find(to) else { continue };
+            let (place, point) = (&mut places.all[i], [entity, index]);
+            let stayed = from.distance(to) < 1e-6;
+            if !stayed && joint.contains(&Element::Point { entity, index }) {
+                continue;
+            }
+            match of.get(&entity) {
+                Some(shape) => place.points.push((*shape, point, stayed)),
+                None if stayed => place.stayed = place.stayed.or(Some(point)),
+                None => place.moved = place.moved.or(Some(point)),
+            }
+        }
+    }
+    let turns = turns_of(shapes, &places.all);
+    let mut found: BTreeMap<[u32; 2], [u32; 2]> = BTreeMap::new();
+    for Place { keys, mut points, stayed, moved, .. } in places.all {
+        points.sort_unstable_by_key(|(shape, ..)| turns[*shape]);
+        // The first point that stayed, and the first that moved, of the shapes up to each of these.
+        let mut best: [Option<[u32; 2]>; 2] = [None; 2];
+        let firsts: Vec<_> = points
+            .iter()
+            .map(|(_, point, stayed)| {
+                let slot = &mut best[usize::from(!stayed)];
+                *slot = Some(slot.map_or(*point, |first| first.min(*point)));
+                best
+            })
+            .collect();
+        for (key, i) in keys {
+            let (shape, linked) = &shapes[i];
+            let before = points.partition_point(|(other, ..)| turns[*other] < turns[i]);
+            let [on_stayed, on_moved] = before.checked_sub(1).map_or([None; 2], |last| firsts[last]);
+            let moved = moved.filter(|[other, _]| shape.curves().iter().all(|k| other < k));
+            let along = moved.or(on_moved).filter(|_| !linked);
+            if let Some(other) = stayed.or(on_stayed).or(along) {
+                found.insert(key, other);
+            }
+        }
+    }
+    let mut joins: BTreeMap<u32, Vec<[u32; 4]>> = BTreeMap::new();
+    for ([k, index], [other, point]) in found {
+        joins.entry(k).or_default().push([k, index, other, point]);
+    }
+    joins
+}
+
+/// When each of these shapes goes to its place, no two at once: first those held by a body or by another curve that
+/// stayed, then those that meet them, and so on; for the rest, and between equals, by link and number.
+fn turns_of(shapes: &[(Shape, bool)], places: &[Place]) -> Vec<(usize, bool, Option<u32>)> {
+    let mut steps: Vec<usize> = shapes.iter().map(|(_, linked)| if *linked { 0 } else { usize::MAX }).collect();
+    let mut at: Vec<Vec<usize>> = vec![Vec::new(); shapes.len()];
+    for (k, place) in places.iter().enumerate() {
+        if place.stayed.is_some() {
+            place.keys.iter().for_each(|(_, i)| steps[*i] = 0);
+        }
+        for (i, ..) in &place.points {
+            at[*i].push(k);
+        }
+    }
+    let mut order: Vec<usize> = (0..shapes.len()).filter(|i| steps[*i] == 0).collect();
+    let (mut next, mut seen) = (0, vec![false; places.len()]);
+    while let Some(&on) = order.get(next) {
+        for &k in &at[on] {
+            // (The first shape there takes all the others along.)
+            if std::mem::replace(&mut seen[k], true) {
+                continue;
+            }
+            for &(_, i) in &places[k].keys {
+                if steps[i] == usize::MAX {
+                    steps[i] = steps[on] + 1;
+                    order.push(i);
+                }
+            }
+        }
+        next += 1;
+    }
+    shapes.iter().zip(steps).map(|((shape, linked), steps)| (steps, !linked, shape.curves().iter().min().copied())).collect()
 }
 
 /// Has the History keep what the edit or constraint that just ran came to, in a sketch with links: every curve it
@@ -1133,7 +1630,30 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
         None => given.get("entity").and_then(Value::as_f64).is_some_and(|n| n as u32 == k),
     };
     let curves = || (0..).zip(old.entities.iter().zip(&sk.entities));
-    let (was, now): (Vec<_>, Vec<_>) = curves().filter(|(k, (a, b))| a != b || named(*k)).map(|(k, (a, b))| ((k, a), (k, b))).unzip();
+    let changed: BTreeSet<u32> = curves().filter(|(k, (a, b))| a != b || named(*k)).map(|(k, _)| k).collect();
+    let end = given.get("hold").and_then(held_point).filter(|_| edit);
+    let joint: HashSet<Element> = end.map(|end| joint(&sk.entities, end)).unwrap_or_default().into_iter().collect();
+    let holds_now = || sk.constraints.iter().filter(|c| body_link(c).is_some_and(|(a, _)| joint.contains(&a)));
+    // Of a shape linked to a body or on another curve's point, all curves: it's moved whole. (This runs on every move of a
+    // drag, so it looks only at the shapes of the curves that changed, and once at the rest of the sketch.)
+    let mut els: Vec<Element> = end.into_iter().chain(linked_points(&sk.constraints)).collect();
+    let on_body: HashSet<u32> = els.iter().skip(usize::from(end.is_some())).flat_map(|el| el.curves()).collect();
+    els.retain(|el| el.curves().iter().any(|k| changed.contains(k)));
+    els.extend(changed.iter().map(|&entity| Element::Curve { entity }));
+    let mut shapes: Vec<(Shape, bool)> = shapes_of(&sk.entities, &sk.constraints, els)
+        .into_iter()
+        .map(|shape| (shape, shape.curves().iter().any(|k| on_body.contains(k))))
+        .collect();
+    let shape_joins = joins_of(&old.entities, &sk.entities, &shapes, &joint);
+    let dropped = holds_now().next().is_some();
+    shapes.retain(|(shape, linked)| {
+        *linked
+            || shape.curves().iter().any(|k| shape_joins.contains_key(k))
+            || (dropped && shape.keys(&sk.entities).iter().any(|(key, _)| shape.key(*key).is_some_and(|el| joint.contains(&el))))
+    });
+    let whole: BTreeSet<u32> = shapes.iter().flat_map(|(shape, _)| shape.curves()).copied().collect();
+    let ours = |k: &u32| changed.contains(k) || whole.contains(k);
+    let (was, now): (Vec<_>, Vec<_>) = curves().filter(|(k, _)| ours(k)).map(|(k, (a, b))| ((k, a), (k, b))).unzip();
     // (What `set_entity` takes: not too many, and no line that the solver left without a length.)
     if now.is_empty() || now.len() > 10_000 || !now.iter().all(|(_, e)| sound(e)) {
         return;
@@ -1142,8 +1662,15 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
     let mut params = given.clone();
     params.retain(|k, _| !EDITED.contains(&k.as_str()) && !CONSTRAINED.contains(&k.as_str()));
     params.insert("was".into(), json!(was));
+    if !whole.is_empty() {
+        params.insert("whole".into(), json!(true));
+    }
+    let mut joins: Vec<[u32; 4]> = shape_joins.into_values().flatten().collect();
     if !edit {
         params.insert("to".into(), json!(now));
+        if !joins.is_empty() {
+            params.insert("joins".into(), json!(joins));
+        }
         if let Some(holds) = holds {
             params.insert("holds".into(), holds);
         }
@@ -1151,29 +1678,36 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
         return;
     }
     let near = near(&sk.entities);
-    let mut joins: Vec<[u32; 4]> = Vec::new();
-    for ((k, was), (_, now)) in was.iter().zip(&now).filter(|(_, (_, e))| matches!(e, SketchEntity::Line { .. } | SketchEntity::Arc { .. }))
-    {
+    // The point of a curve that stayed where it was, and where a point is now.
+    let met = |to: DVec2, k: u32| {
+        curves().filter(|(other, (_, e))| *other != k && !matches!(e, SketchEntity::Text { .. })).find_map(|(other, (a, b))| {
+            let stayed = |(p, q): (DVec2, DVec2)| p.distance(q) < 1e-6 && q.distance(to) <= near;
+            Some([other, points(a).into_iter().zip(points(b)).position(stayed)? as u32])
+        })
+    };
+    let alone = |k: &u32, e: &SketchEntity| !whole.contains(k) && matches!(e, SketchEntity::Line { .. } | SketchEntity::Arc { .. });
+    for ((k, was), (_, now)) in was.iter().zip(&now).filter(|(_, (k, e))| alone(k, e)) {
         for (index, (_, to)) in (0..2).zip(points(was).into_iter().zip(points(now))).filter(|(_, (a, b))| a.distance(*b) >= 1e-6) {
-            let met =
-                curves().filter(|(other, (_, e))| other != k && !matches!(e, SketchEntity::Text { .. })).find_map(|(other, (a, b))| {
-                    let stayed = |(p, q): (DVec2, DVec2)| p.distance(q) < 1e-6 && q.distance(to) <= near;
-                    Some([*k, index, other, points(a).into_iter().zip(points(b)).position(stayed)? as u32])
-                });
-            joins.extend(met);
+            joins.extend(met(to, *k).map(|[other, point]| [*k, index, other, point]));
         }
     }
     let sizes: Vec<&Constraint> = sk.constraints.iter().filter(|c| old.constraints.iter().any(|o| alike(o, c) && o != *c)).collect();
+    // The center of an arc on its own that was dropped.
+    if let Some(end @ Element::Point { entity, index }) = end.filter(|end| !is_end(&sk.entities, *end))
+        && !whole.contains(&entity)
+        && let (Some(from), Some(to)) = (point_of(&old.entities, end), point_of(&sk.entities, end))
+        && from.distance(to) >= 1e-6
+    {
+        joins.extend(met(to, entity).map(|[other, point]| [entity, index, other, point]));
+    }
     params.retain(|k, _| !["entity", "value"].contains(&k.as_str()));
     params.insert("entities".into(), json!(now));
     params.insert("sizes".into(), json!(sizes));
     if !joins.is_empty() {
         params.insert("joins".into(), json!(joins));
     }
-    if let Some(end) = parsed(given.get("hold")) {
-        let joint = joint(&sk.entities, end);
-        let ours = |c: &&Constraint| body_link(c).is_some_and(|(a, _)| joint.contains(&a));
-        params.insert("holds".into(), json!(sk.constraints.iter().filter(ours).collect::<Vec<_>>()));
+    if end.is_some() {
+        params.insert("holds".into(), json!(holds_now().collect::<Vec<_>>()));
     }
     s.log_params = Some(Value::Object(params));
 }
@@ -1211,6 +1745,7 @@ pub(crate) fn to_delete(s: &mut Session, p: &Params, sketch: ItemId, index: f64)
             return Ok(constraints.iter().position(|c| matches!(*c, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b))));
         }
         if let Some(end) = parsed::<[u32; 2]>(link) {
+            let end = Element::Point { entity: end[0], index: end[1] };
             return Ok(constraints.iter().position(|c| body_link(c).is_some_and(|(a, _)| a == end)));
         }
         // A constraint to a body edge made with the chips: the same kind, between the same elements, wherever the edge is now.
@@ -1239,8 +1774,8 @@ pub(crate) fn to_delete(s: &mut Session, p: &Params, sketch: ItemId, index: f64)
     if !s.replaying {
         let mut new = Map::new();
         if has_links(s, sketch) {
-            if let Some((end, _)) = body_link(deleted) {
-                new.insert("link".into(), json!(end));
+            if let Some((Element::Point { entity, index }, _)) = body_link(deleted) {
+                new.insert("link".into(), json!([entity, index]));
             } else if let Constraint::PointDistance { a, b: b @ Element::BodyEdge { .. }, .. } = *deleted {
                 new.insert("holds".into(), json!([a, b]));
             } else if deleted.on_body() {
