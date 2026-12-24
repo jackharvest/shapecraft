@@ -555,7 +555,7 @@ impl Workspace {
             Tool::Fill(t) => t.request().is_some() && !self.preview_failed(),
             Tool::BodyMirror(t) => t.request().is_some() && !self.preview_failed(),
             Tool::Shell(t) => t.thickness.abs() > 1e-9,
-            Tool::OffsetPlane(t) => t.distance.abs() > 1e-9,
+            Tool::OffsetPlane(t) => t.step.is_some() || t.distance.abs() > 1e-9,
             // A History step opened on the canvas: Done from the start (as observed).
             Tool::Extrude(t) => t.step.is_some(),
             Tool::Fillet(t) => t.step.is_some(),

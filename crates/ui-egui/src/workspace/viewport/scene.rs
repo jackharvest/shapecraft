@@ -978,7 +978,7 @@ impl Workspace {
             return tints;
         }
         // Offset Plane's new plane is a dark green until it's made (as observed).
-        if matches!(self.tool, Tool::OffsetPlane(_))
+        if matches!(&self.tool, Tool::OffsetPlane(t) if t.step.is_none())
             && let Some(p) = self.preview.as_ref().and_then(|p| p.doc.as_ref()?.planes.last())
         {
             return vec![(p.id, Rgba(50, 80, 30, 66))];

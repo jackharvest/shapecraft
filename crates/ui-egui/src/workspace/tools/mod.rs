@@ -765,6 +765,10 @@ pub struct OffsetPlaneTool {
     /// How big the new plane is drawn, when started from an origin square; else the engine sizes it.
     pub size: Option<f64>,
     pub dragging: Option<(egui::Pos2, f64)>,
+    /// The History step it has open, and the undo depth when it opened.
+    pub step: Option<(usize, usize)>,
+    /// The plane that step made, as it made it.
+    pub made: Option<shapecraft_doc::ConstructionPlane>,
 }
 
 /// The origin planes' squares, as the commands name them.
@@ -788,7 +792,7 @@ impl OffsetPlaneTool {
                 }
                 _ => return None,
             };
-            Some(Self { from, anchor, dir, distance: 0.0, size: None, dragging: None })
+            Some(Self { from, anchor, dir, distance: 0.0, size: None, dragging: None, step: None, made: None })
         })
     }
 
@@ -800,7 +804,16 @@ impl OffsetPlaneTool {
     /// Started from an origin square (0 XY, 1 XZ, 2 YZ), its new plane drawn `size` mm big.
     pub fn from_square(square: usize, size: f64) -> Option<Self> {
         let (name, plane) = SQUARES.get(square)?;
-        Some(Self { from: json!(name), anchor: plane.origin, dir: plane.normal(), distance: 0.0, size: Some(size), dragging: None })
+        Some(Self {
+            from: json!(name),
+            anchor: plane.origin,
+            dir: plane.normal(),
+            distance: 0.0,
+            size: Some(size),
+            dragging: None,
+            step: None,
+            made: None,
+        })
     }
 
     pub fn request(&self, distance: f64) -> (&'static str, serde_json::Value) {
@@ -2260,6 +2273,7 @@ impl Tool {
             Tool::Fillet(t) => t.step,
             Tool::Shell(t) => t.step,
             Tool::OffsetFace(t) => t.step,
+            Tool::OffsetPlane(t) => t.step,
             Tool::CircularPattern(t) => t.step,
             Tool::Pattern(t) => t.step,
             Tool::RotateAxis(t) => t.step,
@@ -2276,6 +2290,7 @@ impl Tool {
             Tool::Fillet(t) => fillet_request(t, t.radius).1,
             Tool::Shell(t) => t.request(t.thickness).1,
             Tool::OffsetFace(t) => json!({ "distance": t.measured(t.distance) }),
+            Tool::OffsetPlane(t) => json!({ "distance": t.distance }),
             Tool::CircularPattern(t) => t.request(t.angle)?.1,
             Tool::Pattern(t) => t.request(t.active_dir().distance).1,
             Tool::RotateAxis(t) => t.request(t.angle)?.1,

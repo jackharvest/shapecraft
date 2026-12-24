@@ -481,7 +481,12 @@ impl Workspace {
                     }
                     Tool::OffsetPlane(mut t) => {
                         t.dragging = None;
+                        let opened = t.step.is_some();
                         self.tool = Tool::OffsetPlane(t);
+                        // A History step changes when it's let go.
+                        if opened {
+                            self.commit_tool();
+                        }
                     }
                     _ => {}
                 }
