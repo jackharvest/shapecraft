@@ -670,20 +670,27 @@ fn step_offset_rows(ws: &Workspace, i: usize, step: &shapecraft_doc::HistoryStep
     Some(offset_rows(faces, kind, if offered { OFFSET_TYPES } else { &[] }, value, expr))
 }
 
+/// Whether `step` is an Offset Plane one left with nothing to measure from.
+fn plane_unpicked(step: &shapecraft_doc::HistoryStep) -> bool {
+    let from = step.entries.first().and_then(|e| e.params.get("from"));
+    step.kind == "offset_plane" && from.and_then(Value::as_object).is_some_and(Map::is_empty)
+}
+
 /// An Offset Plane step, as its card lists it: what the plane is measured from, how far (the pull while its arrow is
 /// held) and how big it is drawn. Without a size of its own the step's plane says how big that is.
 fn step_plane_rows(ws: &Workspace, i: usize, step: &shapecraft_doc::HistoryStep) -> Option<Vec<Row>> {
     let params = &step.entries.first()?.params;
     let vars = &ws.session.doc.variables;
-    let nothing = params.get("from").and_then(Value::as_object).is_some_and(Map::is_empty);
     let offset = history::feature("offset_plane")?.fields.first()?;
     let tool = if let Tool::OffsetPlane(t) = &ws.tool { Some(t).filter(|t| t.step.is_some_and(|(s, _)| s == i)) } else { None };
     let (value, expr) = match tool.filter(|t| t.dragging.is_some()) {
         Some(t) => (t.distance, None),
         None => (history::value(step, offset, vars), history::expression(step, offset).map(str::to_string)),
     };
-    let mut rows =
-        vec![Row::Picks("Plane", "face", usize::from(!nothing)), Row::Number(offset.label, offset.key, offset.kind, value, expr)];
+    let mut rows = vec![
+        Row::Picks("Plane", "face", usize::from(!plane_unpicked(step))),
+        Row::Number(offset.label, offset.key, offset.kind, value, expr),
+    ];
     let made = tool.and_then(|t| t.made.as_ref()).map(|p| p.size);
     if made.is_some() || params.get("size").is_some() {
         let size = history::Field { key: "size", label: "Size", kind: FieldKind::Length, default: made.unwrap_or_default() };
@@ -1792,7 +1799,7 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                             Align2::RIGHT_CENTER,
                             tr(if editing {
                                 "Done"
-                            } else if (slot.is_some() || matches!(source, Source::Tool(_))) && *count == 0 {
+                            } else if (slot.is_some() && *label != "Plane" || matches!(source, Source::Tool(_))) && *count == 0 {
                                 "Select..."
                             } else {
                                 "Edit..."
@@ -2278,6 +2285,8 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
             rotate_step_axis_off(ws);
         } else if mirror_step_at(ws, i) {
             mirror_step_drop(ws, i, None);
+        } else if offset_plane_editing(ws, i).is_some() {
+            plane_let_go(ws, i);
         } else {
             step_picks::drop_one(ws, i, slot, k);
         }
@@ -3711,7 +3720,8 @@ fn step_tool(ws: &mut Workspace) {
     ws.card.step_tool_for = Some((i, ws.session.revision));
     let all = ws.session.all_steps();
     let Some(h) = all.get(i) else { return };
-    if h.suppressed || h.error.is_some() {
+    // (One with nothing picked is up so that something can be.)
+    if h.suppressed || h.error.is_some() && !plane_unpicked(h) {
         return;
     }
     let Some(e) = h.entries.first() else { return };
@@ -4116,12 +4126,13 @@ pub(super) fn sync_circular_step(ws: &mut Workspace) {
 }
 
 /// The tool for an Offset Plane step opened from History, from the plane the step made: its arrow there, and its line
-/// back to where the plane is measured from, whatever that is. Put up again, it goes on being edited.
+/// back to where the plane is measured from, whatever that is. Put up again, it goes on being edited. With nothing to
+/// measure from it has no arrow.
 fn plane_step_tool(ws: &mut Workspace, i: usize) -> Option<super::tools::OffsetPlaneTool> {
     // A project just opened keeps no models: they're made up to the step's own, which for the last one is the project.
     let last = ws.session.doc.history.len().checked_sub(1)?;
     ws.session.model_before_rebuilt((i + 1).min(last));
-    let made = super::history::plane_made(&ws.session, i)?;
+    let made = super::history::plane_made(&ws.session, i);
     let mut before = ws.session.fork();
     if i == 0 {
         let d = &mut before.doc;
@@ -4135,19 +4146,22 @@ fn plane_step_tool(ws: &mut Workspace, i: usize) -> Option<super::tools::OffsetP
     shown_as_now(&mut before.doc, &ws.session.doc);
     let all = ws.session.all_steps();
     let h = all.get(i)?;
+    if made.is_none() && !plane_unpicked(h) {
+        return None;
+    }
     let distance = super::offset_face::step_distance(ws, h)?;
-    let dir = made.plane.normal();
+    let (origin, dir) = made.as_ref().map(|p| (p.plane.origin, p.plane.normal())).unwrap_or_default();
     let editing = offset_plane_editing(ws, i) == Some(true);
     ws.card.plane_before = Some(before);
     Some(super::tools::OffsetPlaneTool {
         from: h.entries.first()?.params.get("from").cloned().unwrap_or_default(),
-        anchor: made.plane.origin - dir * distance,
+        anchor: origin - dir * distance,
         dir,
         distance,
         size: None,
         dragging: None,
         step: Some(super::offset_face::opened_at(ws, i)),
-        made: Some(made),
+        made,
         editing,
     })
 }
@@ -4166,6 +4180,21 @@ pub(super) fn plane_edit(ws: &mut Workspace, on: bool) {
     if on {
         ws.session.selection.clear();
     }
+}
+
+/// The × on the Plane chip of opened Offset Plane step `i`: nothing is picked, and clicks pick again. The step fails until
+/// then. Its plane's size goes into it, so the card keeps the number; the next pick's size takes its place.
+pub(super) fn plane_let_go(ws: &mut Workspace, i: usize) {
+    let Tool::OffsetPlane(t) = &ws.tool else { return };
+    let shown = t.made.as_ref().map(|p| p.size);
+    plane_edit(ws, true);
+    let all = ws.session.all_steps();
+    let own = all.get(i).and_then(|h| h.entries.first()).is_some_and(|e| e.params.get("size").is_some());
+    let mut params = json!({ "from": {} });
+    if let Some(size) = shown.filter(|_| !own) {
+        params["size"] = json!(size);
+    }
+    let _ = ws.run("edit_step", json!({ "step": i, "params": params }));
 }
 
 /// The opened Offset Plane step is measured from `from` instead, its offset staying. Its plane's size starts over: `size`,
@@ -4411,7 +4440,7 @@ pub(super) fn step_profiles(ws: &Workspace, step: usize) -> Option<(shapecraft_d
 fn step_error(ws: &Workspace, step: usize) -> Option<String> {
     let all = ws.session.all_steps();
     let h = all.get(step)?;
-    h.error.clone().filter(|_| history::profile_count(h) == Some(0))
+    h.error.clone().filter(|_| history::profile_count(h) == Some(0) || plane_unpicked(h))
 }
 
 /// A Revolve goes about its axis with one profile; an Extrude takes any number.
@@ -10164,6 +10193,40 @@ mod cut_tests {
         let slots = step_picks::slots("plane_parallel_face");
         assert_eq!((slots[0].label, slots[0].noun), ("Reference", "item"));
         assert_eq!(nothing_picked(step_picks::slots("offset_plane")[0].label), "Select a face or a plane...");
+    }
+
+    #[test]
+    fn the_planes_x_keeps_the_cards_numbers() {
+        for size in [None, Some(8.0)] {
+            let (mut ws, step) = opened_plane(on_top, json!("h / 2"));
+            if let Some(v) = size {
+                apply(&mut ws, Source::Step(step), "size", json!(v));
+                step_tool(&mut ws);
+            }
+            let was = card_value(&ws, step, "size");
+            assert!(was.is_some());
+            plane_let_go(&mut ws, step);
+            step_tool(&mut ws);
+            let (_, rows, _) = step_rows(&ws, step).unwrap();
+            assert!(matches!(rows[0], Row::Picks("Plane", "face", 0)));
+            assert_eq!((card_value(&ws, step, "distance"), card_value(&ws, step, "size")), (Some(10.0), was));
+            assert!(ws.session.all_steps()[step..].iter().all(|h| h.error.is_some()), "it and the later plane fail");
+            assert!(step_error(&ws, step).is_some());
+        }
+    }
+
+    #[test]
+    fn numbers_wait_while_nothing_is_picked() {
+        let (mut ws, step) = opened_plane(on_top, json!(10));
+        assert!(ws.tool.takes_numbers());
+        plane_let_go(&mut ws, step);
+        step_tool(&mut ws);
+        apply(&mut ws, Source::Step(step), "distance", json!(12));
+        step_tool(&mut ws);
+        assert_eq!((card_value(&ws, step, "distance"), step_param(&ws, step, "distance")), (Some(10.0), Some(10.0)));
+        assert!(!ws.tool.takes_numbers());
+        let t = plane_tool(&ws);
+        assert!(t.editing && !t.has_start(), "{t:?}");
     }
 
     /// A box and a cylinder beside it, Offset Face run with these parameters and its step opened.

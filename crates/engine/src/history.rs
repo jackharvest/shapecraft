@@ -559,8 +559,13 @@ impl Session {
         self.check_not_editing_past()?;
         let mut steps = self.all_steps();
         let step = steps.get_mut(index).ok_or_else(|| EngineError::BadParams(format!("no step {index}")))?;
-        // An Extrude left without a profile stays, marked as failing, until one is picked again.
-        let emptied = step.kind == "extrude" && changes.get("regions").and_then(Value::as_array).is_some_and(Vec::is_empty);
+        // An Extrude left without a profile stays, marked as failing, until one is picked again; so does an Offset Plane
+        // left with nothing to measure from.
+        let emptied = match step.kind.as_str() {
+            "extrude" => changes.get("regions").and_then(Value::as_array).is_some_and(Vec::is_empty),
+            "offset_plane" => changes.get("from").and_then(Value::as_object).is_some_and(Map::is_empty),
+            _ => false,
+        };
         let entry = step
             .entries
             .first_mut()
@@ -581,6 +586,11 @@ impl Session {
             } else {
                 params.insert(k.clone(), v.clone());
             }
+        }
+        // Nothing else can be checked, so nothing else changes, until an Offset Plane has something to measure from.
+        let unpicked = params.get("from").and_then(Value::as_object).is_some_and(Map::is_empty);
+        if entry.command == "offset_plane" && unpicked && !emptied {
+            return Err(EngineError::NotAvailable(crate::cmd::NO_START.into()));
         }
         // Only a total has an opposite face.
         if entry.command == "offset_face" && params.get("distance_type").and_then(Value::as_str) != Some("total") {

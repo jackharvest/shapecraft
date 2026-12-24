@@ -819,6 +819,11 @@ impl OffsetPlaneTool {
         })
     }
 
+    /// Whether there is something to measure from: an opened step's can be let go.
+    pub fn has_start(&self) -> bool {
+        !self.from.as_object().is_some_and(serde_json::Map::is_empty)
+    }
+
     /// The opened step's plane where the arrow stands now.
     pub fn plane_now(&self) -> Option<shapecraft_doc::ConstructionPlane> {
         let mut p = self.made.clone()?;
@@ -2378,7 +2383,8 @@ impl Tool {
             Tool::BodyEdgeOffset(_) => true,
             Tool::Midplane | Tool::MidplanePick => false,
             Tool::Boolean(_) => false,
-            Tool::OffsetFace(_) | Tool::Scale(_) | Tool::OffsetEdge(_) | Tool::OffsetPlane(_) => true,
+            Tool::OffsetPlane(t) => t.has_start(),
+            Tool::OffsetFace(_) | Tool::Scale(_) | Tool::OffsetEdge(_) => true,
             Tool::Thread(_) => true,
             // A typed radius, once there's a corner to round (#125).
             Tool::SketchFillet { corners, .. } => !corners.is_empty(),
