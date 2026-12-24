@@ -350,7 +350,7 @@ fn holds_result(ws: &Workspace) -> bool {
 /// Whether the filter and the steps are dimmed: while a tool holds a result, and from the moment a modeling tool is
 /// started, before any pull; not for a tool merely predicted for the selection.
 pub(super) fn rows_busy(ws: &Workspace) -> bool {
-    // (A step opened on the canvas from History leaves it as it is, its row lit, as observed, until what an Offset Plane
+    // (A step opened on the canvas from History leaves it as it is, its row lit, until what an Offset Plane
     // step is measured from is edited.)
     let step_open = ws.tool.opened_step().is_some() && !matches!(&ws.tool, super::tools::Tool::OffsetPlane(t) if t.editing);
     let started = !matches!(ws.tool, super::tools::Tool::Idle | super::tools::Tool::PickPlane { .. })
@@ -1080,7 +1080,8 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
         // The sketch being edited, or the Mirror step a field of is.
         let lit = (sketching.is_some() && step.kind == "sketch" && step.sketch == sketching)
             || (ws.history.open == Some(i) && ws.edits_mirror_step());
-        let dim = future || step.suppressed || busy || ws.history.step_drag == Some(i);
+        // (The open row is blue: dim text couldn't be read on it.)
+        let dim = future || step.suppressed || (busy && !open) || ws.history.step_drag == Some(i);
         let text_color = if dim { Tokens::text_faint() } else { Tokens::text_strong() };
         let err_h = if open && step.error.is_some() { ERROR_H + 8.0 } else { 0.0 };
         let feature = history::feature(&step.kind);
