@@ -181,9 +181,14 @@ pub struct Settings {
     /// name when it became the default, so the old "off" that nobody chose doesn't stick.
     #[serde(rename = "pen_hold_opens_menu")]
     pub pen_hold_menu: bool,
+    /// Holding the pen still opens a wheel of actions around its tip (the right-click menu is under its More).
+    pub pen_wheel: bool,
     /// Preferences ▸ Tablet, on Windows: what the pen's side button does ("Undo", "Right-click", "Erase" while it's held,
     /// or "Nothing"), and what its other end does ("Erase", "Undo", "Draw" as the tip does, or "Nothing").
     pub pen_side_button: String,
+    /// And what two quick presses of the side button do ("Search Commands", "Action Wheel", "Right-click", "Undo", "Redo",
+    /// "Zoom to Fit" or "Nothing").
+    pub pen_side_twice: String,
     pub pen_back: String,
     /// Preferences ▸ General: in a sketch with no tool on and nothing picked, a click on nothing leaves the sketch.
     pub sketch_tap_leaves: bool,
@@ -299,7 +304,9 @@ impl Default for Settings {
             pen_circles: true,
             pen_arcs: true,
             pen_hold_menu: true,
+            pen_wheel: true,
             pen_side_button: "Undo".into(),
+            pen_side_twice: "Search Commands".into(),
             pen_back: "Erase".into(),
             sketch_tap_leaves: false,
             keep_sketches: false,

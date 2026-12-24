@@ -4271,13 +4271,6 @@ msgstr "Modelado"
 msgid "More"
 msgstr "Más"
 
-msgid "More options, like a right-click."
-msgstr "Más opciones, como un clic derecho."
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "More options, like a right-click (so does the button, on a stylus that has one)."
-msgstr "Más opciones, como un clic derecho (también con el botón, si el lápiz lo tiene)."
-
 #: crates/ui-egui/src/onboarding.rs
 msgid "More options."
 msgstr "Más opciones."
@@ -5041,10 +5034,6 @@ msgstr "Las caras pintadas conservan su color"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan"
 msgstr "Desplazar"
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "Pan, and pinch to zoom."
-msgstr "Desplaza, y pellizca para hacer zoom."
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan:"

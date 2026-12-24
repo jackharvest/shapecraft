@@ -522,6 +522,14 @@ pub struct Workspace {
     pub pen_input: bool,
     /// The pencil was held still here: an Area Selection starts once it moves (iPad: long-press, then drag).
     pub pen_held: Option<egui::Pos2>,
+    /// The wheel of actions around the pen's tip, and whether this hold already gave it up for a drag.
+    pub(in crate::workspace) wheel: Option<viewport::Wheel>,
+    pub(in crate::workspace) wheel_spent: bool,
+    /// Where and when the pen last tapped: a second tap there soon is a double tap.
+    pub(in crate::workspace) pen_tap: Option<(Pos2, f64)>,
+    /// The pen moving the view with a modifier key held, and whether its press began that way.
+    pub(in crate::workspace) pen_nav: Option<viewport::PenNav>,
+    pub(in crate::workspace) pen_nav_press: bool,
     /// When the keyboard was last used, on a desktop with a pen or touch screen beside it.
     pub typed_at: Option<f64>,
     /// How much wider edges, curves and snaps reach than for a mouse: more for a pencil or a finger (tablet). Above
@@ -1150,6 +1158,11 @@ impl Workspace {
             finger_nav: false,
             pen_input: false,
             pen_held: None,
+            wheel: None,
+            wheel_spent: false,
+            pen_tap: None,
+            pen_nav: None,
+            pen_nav_press: false,
             typed_at: None,
             pick_slop: 1.0,
             items_w_here: None,

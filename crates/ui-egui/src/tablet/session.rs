@@ -257,6 +257,7 @@ pub(super) fn run(shared: &Arc<Shared>, device: &str, inbox: Receiver<ToSession>
                     match n {
                         Nav::Pan(d) => ws.touch_pan(d),
                         Nav::Zoom(f, at) => ws.touch_zoom(f, at),
+                        Nav::Turn(clockwise) => ws.touch_turn(clockwise),
                     }
                 }
             }

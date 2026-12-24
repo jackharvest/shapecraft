@@ -186,6 +186,7 @@ mod tests {
         use crate::tablet::{NativeTouch, Pointer, PointerPhase, PointerTool};
         let _one = crate::tablet::PEN_HOLD_TEST.lock();
         let (mut ws, ctx) = sketch_with(&[]);
+        ws.settings.pen_wheel = false;
         ws.tool = Tool::Line { first: None, last: None };
         let mut touch = NativeTouch::default();
         let at = pos2(700.0, 400.0);

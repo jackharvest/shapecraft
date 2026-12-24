@@ -1313,6 +1313,8 @@ fn tablet_tab(ui: &mut Ui, r: Rect, s: &mut Settings) {
     y += 22.0;
     check(ui, pos2(col, y), "pref-pen-arcs", &mut s.pen_arcs, "A quick back and forth with Line switches to an arc, and back");
     y += 22.0;
+    check(ui, pos2(col, y), "pref-pen-wheel", &mut s.pen_wheel, "Hold still for a wheel of actions around the tip");
+    y += 22.0;
     check(ui, pos2(col, y), "pref-pen-hold", &mut s.pen_hold_menu, "Hold still, then lift, for more options (like a right-click)");
     y += 22.0;
     check(ui, pos2(col, y), "pref-plane-squares", &mut s.touch_plane_squares, "Show the plane squares when starting a sketch");
@@ -1322,6 +1324,10 @@ fn tablet_tab(ui: &mut Ui, r: Rect, s: &mut Settings) {
         y += 4.0;
         row_label(&p, col, y, "Side Button:");
         popup(ui, pos2(col, y), 130.0, "pref-pen-side", &mut s.pen_side_button, &["Undo", "Right-click", "Erase", "Nothing"]);
+        y += 28.0;
+        row_label(&p, col, y, "Pressed Twice:");
+        let twice = ["Search Commands", "Action Wheel", "Right-click", "Undo", "Redo", "Zoom to Fit", "Nothing"];
+        popup(ui, pos2(col, y), 130.0, "pref-pen-twice", &mut s.pen_side_twice, &twice);
         y += 28.0;
         row_label(&p, col, y, "Back of the Pen:");
         popup(ui, pos2(col, y), 130.0, "pref-pen-back", &mut s.pen_back, &["Erase", "Undo", "Draw", "Nothing"]);

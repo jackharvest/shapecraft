@@ -27,18 +27,22 @@ Close the tab or let the iPad sleep and the copy keeps going: open it again and 
 | Input | What it does |
 | --- | --- |
 | Apple Pencil | The pointer: tap, drag, draw. Edges, sketch curves and snap points reach about twice as far as for a mouse, and a small wobble during a tap still counts as a tap. On iPads with Pencil hover, holding the tip above the glass lights up what a tap would pick, and what's lit holds on until the tip moves well away, so the tap picks it. |
+| Pencil, tap twice | The whole body (one tap takes the face or edge under it). The two taps may land a little apart. |
 | Pencil, drag on nothing | Area Selection, as with a mouse: drag right for what's fully inside the box, left for what it crosses. The Pencil never moves the view (fingers do). |
-| Pencil, hold, then drag | Area Selection too, starting where the Pencil rested (also over a body or face). |
-| Pencil, hold, then lift | The right-click menu of what is under it: the view, an item, a History step, a project card (Preferences ▸ Tablet ▸ Pen turns this off). A stylus with a button can use that too. |
+| Pencil, hold | In the 3D view, a wheel of actions opens around the tip, for what is under it (else for what is picked, or the running tool). Slide to one and lift to run it, or lift at once and tap one. **More** at the bottom is the right-click menu, **Undo** is on the left. A tap off the wheel, or in its middle, closes it. On an arrow or another handle no wheel opens. Preferences ▸ Tablet ▸ Pen turns the wheel off. |
+| Pencil, hold, then drag | Slid out past the wheel, it is a drag from where the Pencil rested: Area Selection (also over a body or face), or a line with a sketch tool on. |
+| Pencil, hold, then lift | Off the 3D view, or with the wheel turned off: the right-click menu of what is under it: an item, a History step, a project card (Preferences ▸ Tablet ▸ Pen turns this off). A stylus with a button can use that too. |
+| Pencil with Shift, Ctrl or Alt held | Turns, pans or zooms the view, dragging or hovering over it. |
 | Pencil in a sketch | **Sketch** arms Line at once: draw straight onto the floor grid or a face. The shape follows the stroke while you draw it: one that bends is an arc along it, one that goes round and closes is a circle where it was drawn, and lifting the pen keeps what's shown (Preferences ▸ Tablet ▸ Pen turns either off). Once the pen rests on a line it stays a line, so steering a line never bends it. **Cancel** at the bottom drops an unfinished line or rectangle and keeps the tool. A quick back and forth while drawing switches the line to an arc that sets off the way the stroke did, and another switches back. |
 | Pen on a Windows computer (Surface Pen) | Draws like the Pencil. The other end erases sketch curves and the side button undoes; Preferences ▸ Tablet gives each something else to do (Side Button: Undo, Right-click, Erase while it's held, Nothing. Back of the Pen: Erase, Undo, Draw, Nothing). |
+| Pen's side button, pressed twice quickly | Opens Search Commands at the pen; twice again closes it. Preferences ▸ Tablet ▸ Pressed Twice makes it the wheel of actions, a right-click, Undo, Redo, Zoom to Fit or nothing. Unless it is nothing, a single press that undoes waits a third of a second to see whether a second one follows. |
 | Pencil on a value pill | Opens a number pad beside it (digits, minus, backspace, ✓). |
 | Fingers in the 3D view | Move the view only: fingers never pick, draw or drag handles (the Pencil does). |
 | One finger, tap | Press a button. In the 3D view: nothing. |
 | One finger, double tap | In the 3D view: zoom to the face under it. |
 | One finger, drag | In the 3D view: turn the view, even with a sketch tool on (an unfinished line stays where the Pencil left it). Over lists: scroll. |
 | One finger, hold | Over a panel: right-click (context menu). In the 3D view: nothing. |
-| Two fingers | In the 3D view: pan and pinch to zoom. Over lists: scroll. |
+| Two fingers | In the 3D view: pan and pinch to zoom. Square to a face, turning them turns the view a quarter that way. Over lists: scroll. |
 | Three-finger swipe | Left: undo. Right: redo. The on-screen Undo and Redo buttons sit at the bottom of the tool column. |
 | Palm on the glass while drawing | Ignored. |
 | Magic Keyboard / any keyboard | Every shortcut, ⌘ included. Typing a number while a tool runs works as on the computer. |

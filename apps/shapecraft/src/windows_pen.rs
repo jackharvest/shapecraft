@@ -46,9 +46,14 @@ impl eframe::App for Desktop {
         if let Some(ws) = self.inner.workspace() {
             self.pen.side_does = Side::named(&ws.settings.pen_side_button);
             self.pen.back_does = Back::named(&ws.settings.pen_back);
+            self.pen.twice = ws.settings.pen_side_twice != "Nothing";
         }
+        self.pen.now = raw.time.unwrap_or_else(|| ctx.input(|i| i.time));
         let mut list = Vec::new();
         let mut undos = 0;
+        // Undos that waited for a second press come before what the pen does now.
+        let mut waited = u32::from(self.pen.due());
+        let mut twice = None;
         let mut records = std::mem::take(&mut self.waiting);
         records.extend(pointers::take());
         self.waiting = self.pen.not_yet(&mut records, ppp);
@@ -59,6 +64,8 @@ impl eframe::App for Desktop {
             let over = self.inner.workspace().map_or(Over::Panel, |ws| over(ws));
             let step = self.pen.take(r, ppp, over);
             undos += u32::from(step.undo);
+            waited += u32::from(step.waited);
+            twice = step.twice.or(twice);
             if let (Some(began), Some(ws)) = (step.began, self.inner.workspace()) {
                 match began {
                     Stroke::Erase => {
@@ -83,11 +90,26 @@ impl eframe::App for Desktop {
         }
         self.pen.shown();
         self.touch.input_beside_mouse(raw, list, self.inner.workspace());
-        let modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let z = |shift| {
+            let modifiers = Modifiers { ctrl: true, command: true, shift, ..Modifiers::NONE };
+            [true, false].map(|pressed| Event::Key { key: Key::Z, physical_key: None, pressed, repeat: false, modifiers })
+        };
+        for _ in 0..waited {
+            raw.events.splice(0..0, z(false));
+        }
         for _ in 0..undos {
-            for pressed in [true, false] {
-                raw.events.push(Event::Key { key: Key::Z, physical_key: None, pressed, repeat: false, modifiers });
+            raw.events.extend(z(false));
+        }
+        if let (Some(at), Some(ws)) = (twice, self.inner.workspace()) {
+            match ws.settings.pen_side_twice.clone().as_str() {
+                "Undo" => raw.events.extend(z(false)),
+                "Redo" => raw.events.extend(z(true)),
+                does => ws.pen_button_twice(does, at),
             }
+            ctx.request_repaint();
+        }
+        if let Some(wait) = self.pen.waits() {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
     }
 
@@ -215,6 +237,10 @@ struct Step {
     began: Option<Stroke>,
     ended: Option<Stroke>,
     undo: bool,
+    /// An undo that waited for a second press, before what this record does.
+    waited: bool,
+    /// The side button was pressed the second time in a row, with the pen here.
+    twice: Option<Pos2>,
 }
 
 /// The pens and fingers in reach of the screen.
@@ -223,6 +249,14 @@ struct Pen {
     /// Where each was last, and what it's doing if it touches.
     seen: Vec<(u64, PointerTool, Pos2, Option<Stroke>)>,
     side: bool,
+    /// The side button is down, whatever it does.
+    button: bool,
+    /// Two quick presses of it do something of their own.
+    twice: bool,
+    /// The time of this frame, of the last press a second one may follow, and whether that one's undo still waits.
+    now: f64,
+    pressed: Option<f64>,
+    undo_waits: bool,
     /// The side button is down as a right-click.
     right: bool,
     side_does: Side,
@@ -234,6 +268,19 @@ struct Pen {
 impl Pen {
     /// How far from where it was last seen (points) the pen may land and still be over the same thing.
     const NEAR: f32 = 8.0;
+    /// How soon a second press of the side button makes two, in seconds.
+    const TWICE: f64 = 0.35;
+
+    /// How long the waiting undo still waits.
+    fn waits(&self) -> Option<f64> {
+        let since = self.pressed.filter(|_| self.undo_waits)?;
+        Some((since + Self::TWICE - self.now).max(0.0))
+    }
+
+    /// No second press came in time: the first one's undo goes ahead.
+    fn due(&mut self) -> bool {
+        self.waits().is_some_and(|w| w <= 0.0) && std::mem::take(&mut self.undo_waits)
+    }
 
     /// A pen that lands where the view hasn't seen it hovers there for a frame first, so what it lands on is known: takes
     /// the landing and what follows it out of `records`, for the next frame.
@@ -262,6 +309,7 @@ impl Pen {
         if r.phase == Phase::HoverExit {
             let Some((id, tool, pos, _)) = before else { return step };
             self.side &= tool != PointerTool::Pen;
+            self.button &= tool != PointerTool::Pen;
             step.ended = held;
             let right = tool == PointerTool::Pen && std::mem::take(&mut self.right);
             let phase = if held.is_some() || right { PointerPhase::Cancel } else { PointerPhase::Leave };
@@ -273,12 +321,28 @@ impl Pen {
         let pos = egui::pos2(r.x / ppp, r.y / ppp);
         let was_right = self.right;
         if tool == PointerTool::Pen {
-            let side = r.buttons & pointers::STYLUS_PRIMARY != 0 && self.side_does != Side::Nothing;
+            let button = r.buttons & pointers::STYLUS_PRIMARY != 0;
+            let side = button && self.side_does != Side::Nothing;
             // Pressed, above the glass or on it, but not squeezed by accident in the middle of a stroke.
-            let pressed = side && !self.side && matches!(held, None | Some(Stroke::Nothing));
-            step.undo = pressed && self.side_does == Side::Undo;
+            let mut pressed = button && !self.button && matches!(held, None | Some(Stroke::Nothing));
+            if pressed && self.twice {
+                let second = self.pressed.take().is_some_and(|t| self.now - t <= Self::TWICE);
+                if second {
+                    // Both presses are this one thing: the first one's undo never happens.
+                    self.undo_waits = false;
+                    step.twice = Some(pos);
+                    pressed = false;
+                } else {
+                    // One whose time is up in this very frame.
+                    step.waited = std::mem::take(&mut self.undo_waits);
+                    self.pressed = Some(self.now);
+                    self.undo_waits = self.side_does == Side::Undo;
+                }
+            }
+            step.undo = pressed && self.side_does == Side::Undo && !self.undo_waits;
             self.right = side && self.side_does == Side::RightClick && (self.right || pressed);
             self.side = side;
+            self.button = button;
         }
         let mut now = held;
         let phase = match r.phase {
@@ -297,6 +361,11 @@ impl Pen {
                     (Kind::Eraser, Back::Nothing) => Stroke::Nothing,
                     _ => Stroke::Draw,
                 };
+                // A new stroke isn't what the waiting undo is for.
+                if stroke != Stroke::Nothing {
+                    step.waited |= std::mem::take(&mut self.undo_waits);
+                    self.pressed = None;
+                }
                 step.began = Some(stroke);
                 now = Some(stroke);
                 PointerPhase::Down
@@ -423,6 +492,53 @@ mod tests {
         assert_eq!(steps[0].began, Some(Stroke::Draw));
         assert!(steps.iter().all(|s| !s.undo));
         assert_eq!(Side::named("anything else"), Side::Undo);
+    }
+
+    /// Two quick presses are one thing of their own, and a single one still undoes, once it's clear it is single.
+    #[test]
+    fn the_side_button_pressed_twice() {
+        let press = |pen: &mut Pen, now: f64| {
+            pen.now = now;
+            let step = pen.take(record(Kind::Stylus, Phase::Hover, SIDE), 2.0, Over::Sketch);
+            pen.take(record(Kind::Stylus, Phase::Hover, 0), 2.0, Over::Sketch);
+            step
+        };
+        let new = |side: &str| Pen { side_does: Side::named(side), twice: true, ..Pen::default() };
+        let mut pen = new("Undo");
+        let one = press(&mut pen, 1.0);
+        assert!(!one.undo && !one.waited && one.twice.is_none() && !pen.due() && pen.waits().is_some());
+        let two = press(&mut pen, 1.2);
+        assert_eq!((two.undo, two.waited, two.twice), (false, false, Some(egui::pos2(10.0, 20.0))));
+        pen.now = 5.0;
+        assert!(!pen.due(), "no undo was left behind");
+        // Alone, it undoes once, a moment later.
+        press(&mut pen, 6.0);
+        pen.now = 6.2;
+        assert!(!pen.due());
+        pen.now = 6.4;
+        assert!(pen.due() && !pen.due() && pen.waits().is_none());
+        // Three make two and one; two slow ones are two single ones.
+        assert_eq!([7.0, 7.1, 7.2].map(|t| press(&mut pen, t).twice.is_some()), [false, true, false]);
+        pen.now = 8.0;
+        assert!(pen.due());
+        let slow = [9.0, 9.5].map(|t| press(&mut pen, t));
+        assert!(slow.iter().all(|s| s.twice.is_none()) && slow[1].waited && !slow[1].undo);
+        // A stroke begun meanwhile comes after the undo, and ends the wait.
+        press(&mut pen, 20.0);
+        let down = pen.take(record(Kind::Stylus, Phase::Down, 0), 2.0, Over::Sketch);
+        assert!(down.waited && down.began == Some(Stroke::Draw) && pen.waits().is_none());
+        pen.take(record(Kind::Stylus, Phase::Up, 0), 2.0, Over::Sketch);
+        // The second press is no right-click, and with nothing on a single press two still count.
+        let mut pen = new("Right-click");
+        assert_eq!(press(&mut pen, 1.0).pointer.map(|p| p.button), Some(RIGHT));
+        let two = press(&mut pen, 1.2);
+        assert_eq!((two.twice.is_some(), two.pointer.map(|p| p.button)), (true, Some(0)));
+        let mut pen = new("Nothing");
+        press(&mut pen, 1.0);
+        assert!(press(&mut pen, 1.2).twice.is_some());
+        // Not mapped: the undo doesn't wait.
+        let mut pen = Pen::default();
+        assert!(press(&mut pen, 1.0).undo && press(&mut pen, 1.1).undo);
     }
 
     #[test]

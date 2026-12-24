@@ -47,6 +47,7 @@ pub(in crate::workspace) mod paint;
 mod pattern_copies;
 mod pen_arc;
 mod pen_fit;
+mod pen_wheel;
 mod picking;
 mod presses;
 mod scene;
@@ -61,6 +62,7 @@ use glam::{DVec2, DVec3};
 use shapecraft_doc::{Pick, SketchPlane};
 use shapecraft_render::{PlaneTile, Rgba, SceneColors, SceneInput};
 
+pub(in crate::workspace) use self::pen_wheel::{PenNav, Wheel};
 use self::snap::to_d;
 use super::Workspace;
 use super::step_card::carded_step;
@@ -219,6 +221,8 @@ impl Workspace {
         // Fingers turn the view from anywhere; what picks and draws leaves a press on another control alone.
         let raw = resp;
         let resp = self.own_presses(ui, &raw);
+        let resp = self.pen_navigates(ui, &raw, resp);
+        let resp = self.pen_wheel(ui, resp);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let field = self.field_pointer(ui);
         let cursor = pointer.filter(|p| rect.contains(*p) && (resp.hovered() || field.is_some()) || resp.dragged());
@@ -248,6 +252,10 @@ impl Workspace {
         };
         if !over_field && !finger {
             self.cursor = cursor;
+        }
+        // Under the wheel, what the pen rested on stays aimed at and lit.
+        if let Some(w) = &self.wheel {
+            self.cursor = Some(w.tip);
         }
         self.viewport_hot = raw.hovered() || raw.dragged() || field.is_some();
         self.track_lock(ui, &resp);

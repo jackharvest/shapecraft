@@ -618,6 +618,9 @@ impl Workspace {
             }
             return;
         }
+        if self.wheel.take().is_some() {
+            return;
+        }
         // An open context menu closes first (as observed).
         if self.context_menu.take().is_some() {
             return;

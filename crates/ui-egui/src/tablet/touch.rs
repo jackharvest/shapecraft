@@ -10,6 +10,7 @@
 //! - Palm rejection: fingers are ignored while the pencil touches the glass and briefly after.
 
 use std::collections::VecDeque;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
@@ -24,6 +25,9 @@ const SWIPE: f32 = 50.0;
 /// A pencil tap wobbles on the glass: this little movement this soon is still a tap at the spot it touched.
 const PEN_SLOP: f32 = 7.0;
 const PEN_TAP: Duration = Duration::from_millis(300);
+/// How far two fingers turn before the view turns a quarter with them (radians): more than half a quarter, so
+/// fingers that stop there don't turn it back and forth, and well past what a pinch wobbles.
+const TURN: f32 = 0.9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -50,6 +54,8 @@ pub(super) enum Nav {
     Pan(Vec2),
     /// Grow by this factor (> 1 is closer) around this point.
     Zoom(f32, Pos2),
+    /// A quarter turn, clockwise or not.
+    Turn(bool),
 }
 
 struct Finger {
@@ -79,6 +85,9 @@ enum Mode {
         over_view: Option<bool>,
         /// How far the fingers' middle has gone in all (a three-finger swipe is undo / redo).
         travel: Vec2,
+        /// Which way the second of two fingers is from the first, and how far that has turned.
+        way: Option<f32>,
+        turned: f32,
     },
     /// A finger held still: over the 3D view nothing happens; over a panel it is a right-click,
     /// decided once the frame has said what is under it.
@@ -149,6 +158,12 @@ fn centroid(f: &[Finger]) -> Pos2 {
 fn spread(f: &[Finger], c: Pos2) -> f32 {
     let n = f.len().max(1) as f32;
     (f.iter().map(|f| f.at.distance(c)).sum::<f32>() / n).max(1.0)
+}
+
+/// Which way the second finger is from the first, of two (an angle on the screen, growing clockwise).
+fn two_way(f: &[Finger]) -> Option<f32> {
+    let [a, b] = f else { return None };
+    Some((b.at - a.at).angle()).filter(|a| a.is_finite())
 }
 
 impl Router {
@@ -254,7 +269,7 @@ impl Router {
                 if device == Device::Pen {
                     // Held still and let go: the right-click's menu, for a pen without a button.
                     let still = self.pen_held.is_some_and(|at| at.distance(pos) < PEN_SLOP);
-                    if still && kind == Kind::Up && button == PointerButton::Primary && super::pen_hold_menu() {
+                    if still && kind == Kind::Up && button == PointerButton::Primary && super::pen_hold_menu() && !super::wheel_open() {
                         let (down, up) =
                             (self.button(pos, PointerButton::Secondary, true), self.button(pos, PointerButton::Secondary, false));
                         super::set_menu_hold(true);
@@ -365,7 +380,7 @@ impl Router {
                     self.now.push(Event::PointerMoved(pos));
                 }
             }
-            Mode::Multi { centroid, spread, moved, over_view, travel, most, .. } => {
+            Mode::Multi { centroid, spread, moved, over_view, travel, most, way, turned, .. } => {
                 let c = self::centroid(&self.fingers);
                 let s = self::spread(&self.fingers, c);
                 let dc = c - *centroid;
@@ -378,6 +393,16 @@ impl Router {
                     Some(true) => {
                         self.nav.push(Nav::Pan(dc));
                         self.nav.push(Nav::Zoom(s / *spread, c));
+                        let now = two_way(&self.fingers);
+                        if let (Some(was), Some(now)) = (*way, now) {
+                            *turned += (now - was + PI).rem_euclid(TAU) - PI;
+                            // The next quarter starts where this one ends.
+                            if turned.abs() > TURN {
+                                self.nav.push(Nav::Turn(*turned > 0.0));
+                                *turned -= FRAC_PI_2.copysign(*turned);
+                            }
+                        }
+                        *way = now;
                     }
                     Some(false) => {
                         self.now.push(Event::PointerMoved(c));
@@ -426,7 +451,17 @@ impl Router {
                     // Lifting one of several: the rest carry on (a tap's fingers never lift at quite the same time),
                     // measured from where they are so the view doesn't jump.
                     let c = centroid(&self.fingers);
-                    self.mode = Mode::Multi { since, centroid: c, spread: spread(&self.fingers, c), moved, most, over_view, travel };
+                    self.mode = Mode::Multi {
+                        since,
+                        centroid: c,
+                        spread: spread(&self.fingers, c),
+                        moved,
+                        most,
+                        over_view,
+                        travel,
+                        way: None,
+                        turned: 0.0,
+                    };
                     return;
                 }
                 // A three-finger swipe sideways: left undoes, right redoes Taps do nothing.
@@ -463,6 +498,8 @@ impl Router {
             most: self.fingers.len(),
             over_view: None,
             travel: Vec2::ZERO,
+            way: two_way(&self.fingers),
+            turned: 0.0,
         };
         // Look at what's under the fingers' middle; `after_frame` reads the answer.
         self.now.push(Event::PointerMoved(c));
@@ -675,6 +712,30 @@ mod tests {
         assert_eq!(presses(&r.take().0), vec![(PointerButton::Primary, false)]);
         r.pointer(Kind::Move, Device::Touch, 1, pos2(10.0, 50.0), 0, t);
         assert!(r.take().0.iter().any(|e| matches!(e, Event::MouseWheel { delta, .. } if delta.y == 20.0)));
+    }
+
+    /// Two fingers turned on the glass: a quarter turn each time, not from a pinch's wobble.
+    #[test]
+    fn two_fingers_turned_turn_the_view_a_quarter() {
+        for (degrees, turns) in [(25, vec![]), (60, vec![true]), (-60, vec![false]), (150, vec![true, true])] {
+            let mut r = Router::default();
+            let t = Instant::now();
+            let mid = pos2(400.0, 300.0);
+            let finger = |id: i64, a: f32| mid + Vec2::angled(a.to_radians()) * if id == 1 { -80.0 } else { 80.0 };
+            for id in [1, 2] {
+                r.pointer(Kind::Down, Device::Touch, id, finger(id, 0.0), 0, t);
+            }
+            r.take();
+            r.after_frame(true, false);
+            let mut got = Vec::new();
+            for k in 1..=10 {
+                for id in [1, 2] {
+                    r.pointer(Kind::Move, Device::Touch, id, finger(id, degrees as f32 * k as f32 / 10.0), 0, t);
+                }
+                got.extend(r.take().1.into_iter().filter_map(|n| if let Nav::Turn(c) = n { Some(c) } else { None }));
+            }
+            assert_eq!(got, turns, "{degrees}°");
+        }
     }
 
     #[test]

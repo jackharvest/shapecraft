@@ -70,8 +70,8 @@ impl Workspace {
         {
             return;
         }
-        if resp.double_clicked()
-            && let Some(c) = self.cursor
+        let twice = self.pen_double_tap(resp).or(self.cursor.filter(|_| resp.double_clicked()));
+        if let Some(c) = twice
             && self.double_click(c)
         {
             return;
@@ -1023,7 +1023,7 @@ impl Workspace {
     }
 
     /// The field of an opened Rotate Around Axis step that clicks pick for.
-    fn edited_field(&self) -> Option<TurnField> {
+    pub(super) fn edited_field(&self) -> Option<TurnField> {
         if let Tool::RotateAxis(t) = &self.tool { t.editing } else { None }
     }
 

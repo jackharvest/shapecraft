@@ -117,7 +117,7 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
     }
     // A cycled option's bubble takes the banner's place for a moment.
     let bubble = crate::workspace::badges::cycle_bubble(ws, ui);
-    let held = ws.pen_input && ws.pen_held.is_some() && ws.area_open();
+    let held = ws.pen_input && ws.pen_held.is_some() && ws.area_open() && ws.wheel.is_none();
     let predicted = if ws.area.is_some() || held || bubble { None } else { predicted };
     // Loft, Sweep and Fill with picks that make nothing: why, in the banner's place (as a refusal is), while the
     // card is shut (the card has its own red bar).
@@ -626,6 +626,7 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
     }
     crate::motion::popup_end(ui, "flyout", flyout_begin, flyout_shown);
 
+    ws.paint_pen_wheel(ui);
     if let Some((at, under, opened)) = ws.context_menu {
         context_menu(ws, ui, at, under, opened);
     }

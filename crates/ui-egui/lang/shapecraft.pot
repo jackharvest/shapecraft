@@ -4287,13 +4287,6 @@ msgstr ""
 msgid "More"
 msgstr ""
 
-msgid "More options, like a right-click."
-msgstr ""
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "More options, like a right-click (so does the button, on a stylus that has one)."
-msgstr ""
-
 #: crates/ui-egui/src/onboarding.rs
 msgid "More options."
 msgstr ""
@@ -5056,10 +5049,6 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan"
-msgstr ""
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "Pan, and pinch to zoom."
 msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
@@ -7276,6 +7265,12 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Side Button:"
+msgstr ""
+
+msgid "Pressed Twice:"
+msgstr ""
+
+msgid "Action Wheel"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/badges.rs
@@ -9607,4 +9602,20 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/badges.rs
 msgid "r - Inner Radius"
+msgstr ""
+
+#: crates/ui-egui/src/onboarding.rs
+msgid "A wheel of actions around the tip. More in it is the right-click menu."
+msgstr ""
+
+#: crates/ui-egui/src/onboarding.rs
+msgid "Pan, and pinch to zoom. Turn them to turn a flat view."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/prefs.rs
+msgid "Hold still for a wheel of actions around the tip"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/viewport/pen_wheel.rs
+msgid "Zoom to Fit"
 msgstr ""
