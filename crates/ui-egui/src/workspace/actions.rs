@@ -1290,6 +1290,73 @@ mod align_then_slide {
         assert!((volume(&mut ws) - 1000.0).abs() < 1e-6);
     }
 
+    /// Picks these edges (body, edge) and starts Move/Rotate, which gives no gizmo on them and waits for items.
+    fn waits_for_items(ws: &mut Workspace, edges: [(shapecraft_doc::ItemId, u32); 2]) {
+        let picks: Vec<_> = edges.iter().map(|(body, edge)| json!({"kind": "edge", "body": body.0, "edge": edge})).collect();
+        ws.session.execute("select", &json!({ "picks": picks })).unwrap();
+        ws.start_tool(crate::workspace::toolbar::ToolKind::Move);
+        assert!(tools::MoveTool::from_selection(&ws.session).is_none_or(|t| t.edge.is_none()), "no gizmo on the edges");
+        assert!(!matches!(ws.tool, Tool::Move(_)), "waiting for items, not {:?}", ws.tool.hint());
+    }
+
+    /// The first edge of this body that `is` holds for.
+    fn edge_where(ws: &Workspace, body: usize, is: impl Fn(&shapecraft_kernel::EdgeCurve) -> bool) -> u32 {
+        let (k, shape) = (&ws.session.kernel, &ws.session.doc.bodies[body].shape);
+        (0..k.edge_count(shape).unwrap()).find(|e| is(&k.edge_curve(shape, *e).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn a_rim_and_a_closed_edge_that_isnt_round_wait_for_items() {
+        use shapecraft_kernel::EdgeCurve;
+        let kernel = std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new());
+        let mut ws = Workspace::new(shapecraft_engine::Session::new(kernel, "Oval"), crate::settings::Settings::default());
+        let s = &mut ws.session;
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("ellipse", &json!({"center": [0, 0], "rx": 30, "ry": 20})).unwrap();
+        s.execute("extrude", &json!({"sketch": s.active_sketch.unwrap().0, "region": 0, "distance": 10})).unwrap();
+        s.active_sketch = None;
+        let body = s.doc.bodies[0].id;
+        s.execute(
+            "primitive",
+            &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 20, "height": 10, "result": "subtract", "from": [body.0]}),
+        )
+        .unwrap();
+        let round = edge_where(&ws, 0, |c| matches!(c, EdgeCurve::Circle { .. }));
+        let oval = edge_where(&ws, 0, |c| !matches!(c, EdgeCurve::Circle { .. } | EdgeCurve::Line { .. }));
+        ws.session.execute("select", &json!({"picks": [{"kind": "edge", "body": body.0, "edge": oval}]})).unwrap();
+        let alone = tools::MoveTool::from_selection(&ws.session).and_then(|t| t.edge);
+        assert_eq!(alone, Some((body, vec![oval])), "the oval edge alone has its gizmo");
+        waits_for_items(&mut ws, [(body, round), (body, oval)]);
+    }
+
+    #[test]
+    fn a_rim_and_a_straight_edge_wait_for_items() {
+        use shapecraft_kernel::EdgeCurve;
+        let kernel = std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new());
+        let mut ws = Workspace::new(shapecraft_engine::Session::new(kernel, "Plate"), crate::settings::Settings::default());
+        let s = &mut ws.session;
+        s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 120, "width": 120, "height": 10})).unwrap();
+        s.execute(
+            "primitive",
+            &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 40, "height": 10, "result": "subtract", "from": [1]}),
+        )
+        .unwrap();
+        let body = s.doc.bodies[0].id;
+        let round = edge_where(&ws, 0, |c| matches!(c, EdgeCurve::Circle { .. }));
+        let straight = edge_where(&ws, 0, |c| matches!(c, EdgeCurve::Line { .. }));
+        waits_for_items(&mut ws, [(body, round), (body, straight)]);
+    }
+
+    #[test]
+    fn rims_of_two_bodies_wait_for_items() {
+        use shapecraft_kernel::EdgeCurve;
+        let (mut ws, body) = wide_tube();
+        ws.session.execute("primitive", &json!({"kind": "cylinder", "at": [200, 0, 0], "diameter": 100, "height": 50})).unwrap();
+        let other = ws.session.doc.bodies[1].id;
+        let rims = [(body, hole_rim(&ws, 50.0)), (other, edge_where(&ws, 1, |c| matches!(c, EdgeCurve::Circle { .. })))];
+        waits_for_items(&mut ws, rims);
+    }
+
     #[test]
     fn a_cancelled_move_of_two_rims_leaves_the_body() {
         let (mut ws, body) = wide_tube();

@@ -977,7 +977,7 @@ fn closed_edge_box(b: &shapecraft_doc::Body, edge: u32) -> Option<(DVec3, DVec3)
     (pts.len() >= 3 && size > 1e-9 && first.distance(last) <= size * 1e-4).then_some((min, max))
 }
 
-/// Two or more picked closed edges (rims) of one body, nothing else picked: them and the box around them.
+/// Two or more picked circles (rims) of one body, nothing else picked: them and the box around them.
 fn picked_rims(s: &Session) -> Option<((ItemId, Vec<u32>), DVec3, DVec3)> {
     let [Pick::Edge { body, .. }, _, ..] = s.selection.as_slice() else { return None };
     let b = s.doc.body(*body)?;
@@ -990,6 +990,9 @@ fn picked_rims(s: &Session) -> Option<((ItemId, Vec<u32>), DVec3, DVec3)> {
             return None;
         }
         let drawn = closed_edge_box(b, edge)?;
+        if !matches!(s.kernel.edge_curve(&b.shape, edge), Ok(shapecraft_kernel::EdgeCurve::Circle { .. })) {
+            return None;
+        }
         // The edge's own box where the kernel gives it: the drawn points are only close to it.
         let (lo, hi) = s.kernel.edge(&b.shape, edge).and_then(|e| s.kernel.bounds(&e)).map_or(drawn, |bb| (bb.min, bb.max));
         edges.push(edge);

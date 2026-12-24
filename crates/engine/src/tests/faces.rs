@@ -2215,6 +2215,18 @@ fn a_hole_through_a_plate_moves_as_before() {
 }
 
 #[test]
+fn rims_of_a_hole_through_a_plate_say_why_they_dont_move_together() {
+    let mut s = holed_plate();
+    let before = volume(&mut s);
+    pick_rims(&mut s, &[(10.0, 20.0), (0.0, 20.0)]);
+    let picked = s.selection.clone();
+    let e = s.execute("move_edge", &json!({"by": [0, 0, 2]})).unwrap_err().to_string();
+    assert!(e.contains("only between round walls and flat ends"), "{e}");
+    assert!((volume(&mut s) - before).abs() < 1e-9, "{} {before}", volume(&mut s));
+    assert_eq!(s.selection, picked);
+}
+
+#[test]
 fn a_copied_wall_goes_the_old_way() {
     let mut s = wide_tube();
     let inner = wall(&s, 40.0);

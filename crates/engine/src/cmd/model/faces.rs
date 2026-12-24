@@ -930,6 +930,7 @@ fn pick_moved(s: &mut Session, p: &Params, body: ItemId, now: &[Option<u32>]) ->
 
 const SEVERAL_ROUND: &str = "several edges move together only when all of them are round";
 const ONE_BODY: &str = "pick edges of one body to move them together";
+const NOT_BETWEEN: &str = "these edges move together only between round walls and flat ends";
 const ONLY_PART: &str = "this is only part of the fillet's edge, which a turn can split: undo the turn to move the edge further";
 
 /// The turn a command asks for ("origin", "axis", "angle" in degrees).
@@ -939,6 +940,11 @@ fn turn_asked(p: &Params) -> Result<(shapecraft_kernel::Axis, f64)> {
         return Err(EngineError::BadParams("a turn needs a finite origin, axis and angle".into()));
     }
     Ok((shapecraft_kernel::Axis::new(origin, axis.normalize()), angle))
+}
+
+/// [`move_edges`], saying why when the edges aren't of the kind that moves together.
+fn move_together(s: &mut Session, body: ItemId, edges: &[u32], linear: glam::DMat3, offset: DVec3) -> Result<Vec<Option<u32>>> {
+    move_edges(s, body, edges, linear, offset).map_err(|e| if not_rims(&e) { EngineError::NotAvailable(NOT_BETWEEN.into()) } else { e })
 }
 
 /// [`move_edge`] with several edges of one body: all round ones, moved or turned together. They stay picked.
@@ -965,7 +971,7 @@ fn move_several(s: &mut Session, p: &Params, body: ItemId, edges: &[u32]) -> Res
             edges.iter().copied().map(Some).collect()
         } else {
             let rot = glam::DMat3::from_axis_angle(axis.dir.normalize(), angle.to_radians());
-            move_edges(s, body, edges, rot, axis.origin - rot * axis.origin)?
+            move_together(s, body, edges, rot, axis.origin - rot * axis.origin)?
         }
     } else {
         let by = p.vec3("by")?;
@@ -975,7 +981,7 @@ fn move_several(s: &mut Session, p: &Params, body: ItemId, edges: &[u32]) -> Res
         if by.length() < 1e-12 {
             return Ok(json!({ "body": body.0 }));
         }
-        move_edges(s, body, edges, glam::DMat3::IDENTITY, by)?
+        move_together(s, body, edges, glam::DMat3::IDENTITY, by)?
     };
     pick_moved(s, p, body, &now)?;
     Ok(json!({ "body": body.0 }))
