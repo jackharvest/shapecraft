@@ -14,8 +14,9 @@ use crate::{
 };
 
 /// The newest version, which only a project with a link to a round edge's center, a plane crossing or a face's middle (or a
-/// history that makes one) is saved as. Each project gets the lowest version that can hold it, so earlier versions keep
-/// opening it, and one they would misread says it was made by a newer ShapeCraft instead.
+/// history that makes one, or that links a shape other than a line or arc) is saved as. Each project gets the lowest version
+/// that can hold it, so earlier versions keep opening it, and one they would misread says it was made by a newer ShapeCraft
+/// instead.
 pub const FILE_VERSION: u32 = 9;
 /// Projects with a point lock, or whose history locks or unlocks points.
 const FILE_VERSION_POINT_LOCKS: u32 = 8;
@@ -251,8 +252,12 @@ fn version_of(doc: &Document) -> u32 {
     // A link to a body's point or face, or the steps that keep one.
     let on_point = |e: &crate::Element| matches!(e, crate::Element::BodyPoint { .. } | crate::Element::BodyFace { .. });
     let holds_on_point = |e: &crate::LogEntry| e.params.get("holds").is_some_and(names_body_point);
+    // A shape drawn with links, which an earlier version would leave where it was drawn.
+    let holds_shape = |e: &crate::LogEntry| {
+        matches!(e.command.as_str(), "circle" | "ellipse" | "rectangle" | "polygon" | "slot" | "spline") && e.params.get("holds").is_some()
+    };
     if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| c.elements().iter().any(on_point))
-        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(holds_on_point)
+        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(|e| holds_on_point(e) || holds_shape(e))
     {
         FILE_VERSION
     } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
@@ -1799,6 +1804,28 @@ mod file_ops_tests {
             doc.future = std::mem::take(&mut doc.history);
             assert_eq!(file_of(&doc).version, version, "in the future: {b:?}");
         }
+    }
+
+    #[test]
+    fn links_on_a_shape_need_version_9() {
+        let link = serde_json::json!({"kind": "coincident", "a": {"kind": "point", "entity": 0, "index": 0},
+            "b": {"kind": "body_corner", "body": 1, "edges": [2, 3], "u": 0, "v": 0}});
+        let with = |command: &str, params: serde_json::Value| {
+            let entry = crate::LogEntry { command: command.into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new() };
+            let mut doc = Document::new("Part");
+            doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
+            let version = file_of(&doc).version;
+            doc.future = std::mem::take(&mut doc.history);
+            assert_eq!(file_of(&doc).version, version, "in the future: {command}");
+            version
+        };
+        for shape in ["circle", "ellipse", "rectangle", "polygon", "slot", "spline"] {
+            assert_eq!(with(shape, serde_json::json!({"hold": true, "holds": [link]})), 9, "{shape}");
+        }
+        for curve in ["line", "arc"] {
+            assert_eq!(with(curve, serde_json::json!({"hold": true, "holds": [link]})), 2, "{curve}");
+        }
+        assert_eq!(with("circle", serde_json::json!({"center": [0, 0], "radius": 5, "hold": true})), 2);
     }
 
     #[test]

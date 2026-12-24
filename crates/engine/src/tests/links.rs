@@ -9,24 +9,24 @@ use super::{edges_where, session, top_face};
 use crate::Session;
 
 /// A 400 x 200 x 20 board around the world's middle (step 0), and a sketch open on its top.
-fn board(s: &mut Session) -> ItemId {
+pub(super) fn board(s: &mut Session) -> ItemId {
     s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20})).unwrap();
     sketch_on_top(s)
 }
 
-fn sketch_on_top(s: &mut Session) -> ItemId {
+pub(super) fn sketch_on_top(s: &mut Session) -> ItemId {
     let (body, top) = (s.doc.bodies[0].id, top_face(s));
     s.execute("sketch", &json!({"body": body.0, "face": top})).unwrap();
     s.active_sketch.unwrap()
 }
 
 /// World (x, y) on the sketch's plane, in the sketch.
-fn uv(s: &Session, x: f64, y: f64) -> DVec2 {
+pub(super) fn uv(s: &Session, x: f64, y: f64) -> DVec2 {
     let pl = s.active_sketch().unwrap().plane;
     pl.to_local(DVec3::new(x, y, pl.origin.z))
 }
 
-fn draw(s: &mut Session, a: [f64; 2], b: [f64; 2]) {
+pub(super) fn draw(s: &mut Session, a: [f64; 2], b: [f64; 2]) {
     let (a, b) = (uv(s, a[0], a[1]), uv(s, b[0], b[1]));
     s.execute("line", &json!({"a": [a.x, a.y], "b": [b.x, b.y], "hold": true})).unwrap();
 }
@@ -38,7 +38,7 @@ fn end(s: &Session, k: usize, index: usize) -> DVec2 {
     DVec2::new(w.x, w.y)
 }
 
-fn links(s: &Session) -> usize {
+pub(super) fn links(s: &Session) -> usize {
     s.active_sketch().unwrap().constraints.iter().filter(|c| c.on_body()).count()
 }
 
@@ -194,7 +194,7 @@ fn from_origin_on_bottom(at: [f64; 3]) -> Session {
     s
 }
 
-fn origin_holds(s: &Session) -> usize {
+pub(super) fn origin_holds(s: &Session) -> usize {
     let cs = &s.active_sketch().unwrap().constraints;
     cs.iter().filter(|c| matches!(c, Constraint::Coincident { b: Element::Origin { .. }, .. })).count()
 }
@@ -236,20 +236,20 @@ fn an_arc_with_both_ends_at_a_corner_lets_go() {
 }
 
 /// No step of the History has an error.
-fn no_errors(s: &Session) {
+pub(super) fn no_errors(s: &Session) {
     for h in &s.doc.history {
         assert!(h.error.is_none(), "{}: {:?}", h.label, h.error);
     }
 }
 
 /// Opens the History's first sketch step again.
-fn reopen(s: &mut Session) {
+pub(super) fn reopen(s: &mut Session) {
     let step = s.doc.history.iter().position(|h| h.kind == "sketch").unwrap();
     s.execute("edit_sketch_step", &json!({"step": step})).unwrap();
 }
 
 /// Leaves the sketch, changes the first step and opens the sketch again.
-fn edit_first_step(s: &mut Session, params: serde_json::Value) {
+pub(super) fn edit_first_step(s: &mut Session, params: serde_json::Value) {
     s.execute("exit_sketching", &json!({})).unwrap();
     s.execute("edit_step", &json!({"step": 0, "params": params})).unwrap();
     no_errors(s);
@@ -262,7 +262,7 @@ fn grow(s: &mut Session) {
 }
 
 /// End `index` of line `k` is at world (x, y).
-fn assert_end(s: &Session, k: usize, index: usize, x: f64, y: f64) {
+pub(super) fn assert_end(s: &Session, k: usize, index: usize, x: f64, y: f64) {
     let e = end(s, k, index);
     assert!(e.distance(DVec2::new(x, y)) < 1e-4, "line {k}, end {index}: {e:?}, not ({x}, {y})");
 }
@@ -341,7 +341,7 @@ fn suppressed(change: impl Fn(&mut Session, ItemId)) -> Session {
 }
 
 /// Leaves the sketch, brings step 1 back (`on`) or suppresses it, and opens the sketch again.
-fn turn_step_1(s: &mut Session, on: bool) {
+pub(super) fn turn_step_1(s: &mut Session, on: bool) {
     s.execute("exit_sketching", &json!({})).unwrap();
     s.execute("suppress_step", &json!({"step": 1, "suppressed": !on})).unwrap();
     no_errors(s);
@@ -428,7 +428,7 @@ fn an_undone_and_redone_line_keeps_its_links() {
 }
 
 /// The project saved and opened again in a new session.
-fn saved_and_loaded(s: &mut Session, name: &str) -> Session {
+pub(super) fn saved_and_loaded(s: &mut Session, name: &str) -> Session {
     let dir = std::env::temp_dir().join(format!("shapecraft-links-{name}-{}", std::process::id()));
     s.execute("save", &json!({"path": dir.to_string_lossy()})).unwrap();
     let doc = shapecraft_doc::project::load(&*super::kernel(), &dir).unwrap();
@@ -725,13 +725,13 @@ fn a_corner_that_could_be_either_stays_linked_where_it_is() {
     assert!(at[0].distance(DVec2::new(10.0, 0.0)) < 1e-4 && at[1].distance(DVec2::new(40.0, 30.0)) < 1e-4, "{at:?}");
 }
 
-fn solid(s: &mut Session, params: serde_json::Value) -> ItemId {
+pub(super) fn solid(s: &mut Session, params: serde_json::Value) -> ItemId {
     s.execute("primitive", &params).unwrap();
     s.doc.bodies.last().unwrap().id
 }
 
 /// The board, and through it a hole 10 wide at each of these places along its middle (a step each, from step 1).
-fn holed_board(s: &mut Session, holes: &[f64]) -> ItemId {
+pub(super) fn holed_board(s: &mut Session, holes: &[f64]) -> ItemId {
     let board = solid(s, json!({"kind": "box", "at": [0, 0, 0], "length": 400, "width": 200, "height": 20}));
     for x in holes {
         solid(s, json!({"kind": "cylinder", "at": [x, 0, -5], "diameter": 10, "height": 40, "result": "subtract"}));
@@ -969,7 +969,7 @@ fn links_of(s: &Session, k: u32, index: u32) -> Vec<Constraint> {
 }
 
 /// The params of the last command in the History.
-fn last_logged(s: &Session) -> serde_json::Value {
+pub(super) fn last_logged(s: &Session) -> serde_json::Value {
     s.doc.history.last().unwrap().entries.last().unwrap().params.clone()
 }
 
@@ -1457,7 +1457,7 @@ fn a_line_drawn_while_the_links_are_gone_stays_joined_when_they_return() {
 }
 
 /// Runs every step again from an empty document, with nothing changed.
-fn rebuild_unchanged(s: &mut Session) {
+pub(super) fn rebuild_unchanged(s: &mut Session) {
     s.execute("exit_sketching", &json!({})).unwrap();
     s.replayed = Default::default();
     s.execute("edit_step", &json!({"step": 0, "params": {"length": 400}})).unwrap();
@@ -1479,7 +1479,7 @@ fn assert_same(s: &Session, was: &shapecraft_doc::Sketch) {
     }
 }
 
-fn assert_same_curves(s: &Session, was: &shapecraft_doc::Sketch) {
+pub(super) fn assert_same_curves(s: &Session, was: &shapecraft_doc::Sketch) {
     let now = s.active_sketch().unwrap();
     assert_eq!(now.entities.len(), was.entities.len());
     for (e, w) in now.entities.iter().zip(&was.entities) {
@@ -2515,13 +2515,13 @@ fn crossings_are_found_far_from_the_origin() {
 }
 
 /// A sketch on a plane of its own at z = 20 where (u, v) is world (x, y): one on the board's top moves with the top's middle.
-fn sketch_at_20(s: &mut Session) -> ItemId {
+pub(super) fn sketch_at_20(s: &mut Session) -> ItemId {
     s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1], "x_dir": [1, 0, 0]})).unwrap();
     s.active_sketch.unwrap()
 }
 
 /// Leaves the sketch, changes step `step` and opens the sketch again.
-fn change_step(s: &mut Session, step: usize, params: serde_json::Value) {
+pub(super) fn change_step(s: &mut Session, step: usize, params: serde_json::Value) {
     s.execute("exit_sketching", &json!({})).unwrap();
     s.execute("edit_step", &json!({"step": step, "params": params})).unwrap();
     no_errors(s);
@@ -2529,7 +2529,7 @@ fn change_step(s: &mut Session, step: usize, params: serde_json::Value) {
 }
 
 /// The hole that is step `step` moved to `x`.
-fn move_hole(s: &mut Session, step: usize, x: f64) {
+pub(super) fn move_hole(s: &mut Session, step: usize, x: f64) {
     change_step(s, step, json!({"at": [x, 0, -5]}));
 }
 
@@ -2539,7 +2539,7 @@ fn draw_arc(s: &mut Session, points: [[f64; 2]; 3]) {
 }
 
 /// A sketch on the plane y = 0, looking along +y.
-fn sketch_across(s: &mut Session) -> ItemId {
+pub(super) fn sketch_across(s: &mut Session) -> ItemId {
     s.execute("sketch", &json!({"origin": [0, 0, 0], "normal": [0, -1, 0]})).unwrap();
     s.active_sketch.unwrap()
 }

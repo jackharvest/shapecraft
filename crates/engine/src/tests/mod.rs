@@ -20,6 +20,7 @@ mod links;
 mod meshes;
 mod print;
 mod project;
+mod shape_links;
 mod shapr;
 mod sketch;
 mod thread;

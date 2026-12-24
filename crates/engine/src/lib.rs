@@ -25,6 +25,7 @@ mod params;
 pub mod print;
 pub mod progress;
 mod refs;
+mod shape_links;
 pub mod thread;
 pub use cmd::{CommandSpec, body_edge_entities, face_offset, offset_body_edges, offset_entities, registry};
 pub use history::KeptModels;

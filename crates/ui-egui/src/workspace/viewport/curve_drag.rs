@@ -948,6 +948,51 @@ mod tests {
         }
 
         #[test]
+        fn a_shape_drawn_on_the_body_links_with_auto_constraining() {
+            type Draw = fn(&mut Workspace, [DVec2; 3]);
+            // On the board's lower left and lower right corners, with a third point on it (a rectangle's third corner is then on the right side).
+            let shapes: [(&str, usize, Draw); 9] = [
+                ("circle", 1, |ws, [a, ..]| ws.add_circle(a, 10.0)),
+                ("ellipse", 1, |ws, [a, _, c]| ws.add_ellipse(a, c, 10.0)),
+                ("polygon", 2, |ws, [a, b, _]| ws.add_polygon(a, a.distance(b), (b - a).to_angle())),
+                ("rectangle", 1, |ws, [a, _, c]| ws.add_rectangle(a, c)),
+                ("three points", 3, |ws, [a, b, c]| ws.add_rect3(a, b, c)),
+                ("slot", 2, |ws, [a, b, _]| ws.add_slot(false, a, b, 5.0, None, false)),
+                ("slot from its middle", 1, |ws, [a, _, c]| ws.add_slot(true, a, c, 5.0, None, false)),
+                ("spline", 2, |ws, [a, b, c]| ws.finish_spline(vec![a, c, b], false)),
+                ("control spline", 2, |ws, [a, b, c]| ws.finish_spline(vec![a, c, b], true)),
+            ];
+            for (name, linked, draw) in shapes {
+                for enabled in [false, true] {
+                    let (mut ws, _ctx) = on_board();
+                    ws.settings.auto_constrain = enabled;
+                    ws.variants.insert("Rectangle".into(), 1);
+                    let at = [[-200.0, -100.0], [200.0, -100.0], [120.0, -40.0]].map(|[x, y]| uv(&ws, x, y));
+                    draw(&mut ws, at);
+                    assert!(!ws.session.active_sketch().unwrap().entities.is_empty(), "{name}");
+                    assert_eq!(link_count(&ws), if enabled { linked } else { 0 }, "{name}, {enabled}");
+                    ws.session.execute("undo", &json!({})).unwrap();
+                    let sk = ws.session.active_sketch().unwrap();
+                    assert!(sk.entities.is_empty() && sk.constraints.is_empty(), "{name}: one undo takes it all");
+                }
+            }
+        }
+
+        /// The corner under the pointer links, not the one opposite.
+        #[test]
+        fn a_center_rectangle_dragged_down_and_left_links_its_lower_left_corner() {
+            let (mut ws, _ctx) = on_board();
+            ws.variants.insert("Rectangle".into(), 0);
+            let (center, corner) = (uv(&ws, -150.0, -60.0), uv(&ws, -200.0, -100.0));
+            ws.add_rectangle(center, corner);
+            assert_eq!(link_count(&ws), 1);
+            let sk = ws.session.active_sketch().unwrap();
+            let link = sk.constraints.iter().find(|c| c.on_body()).unwrap();
+            let held = shapecraft_doc::constraints::point_of(&sk.entities, link.elements()[0]).unwrap();
+            assert!(held.distance(corner) < 1e-6, "{held:?}, not {corner:?}");
+        }
+
+        #[test]
         fn dragging_a_rectangle_links_nothing() {
             for center in [false, true] {
                 let (mut ws, ctx) = on_board();

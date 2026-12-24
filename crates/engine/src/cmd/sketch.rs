@@ -6,7 +6,7 @@ use shapecraft_doc::{Along, Constraint, Element, ItemId, LineSpot, Pick, RoundSp
 use shapecraft_kernel::EdgeCurve;
 
 use super::{CommandSpec, always};
-use crate::{EngineError, Params, Result, Session};
+use crate::{EngineError, Params, Result, Session, shape_links};
 
 fn in_sketch(s: &Session) -> bool {
     s.active_sketch.is_some()
@@ -97,40 +97,10 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Rectangle",
             shortcut: Some("R"),
             help: "Click one corner, then the opposite one",
-            params: r#"{"corner":[u,v], "opposite":[u,v]} | {"center":[u,v], "size":[w,h]} | {"points":[[u,v],[u,v],[u,v]]} (3 Points: one side, then the width; a turned rectangle is four lines); "anchor": false: a point drawn on the origin isn't held there"#,
+            params: r#"{"corner":[u,v], "opposite":[u,v]} | {"center":[u,v], "size":[w,h] (signed: with hold, the corner at center + size / 2 is the one placed)} | {"points":[[u,v],[u,v],[u,v]]} (3 Points: one side, then the width; a turned rectangle is four lines); "anchor": false: a point drawn on the origin isn't held there; "hold": true? (links the points placed to the body points and edges they're on), "far": true? (with hold: also off the plane)"#,
             modifies: true,
             enabled: in_sketch,
-            run: |s, p| {
-                if p.has("points") {
-                    let pts: [[f64; 2]; 3] = p.parse("points")?;
-                    let [a, b, c] = pts.map(glam::DVec2::from_array);
-                    let side = b - a;
-                    let n = side.perp().try_normalize().ok_or_else(|| EngineError::BadParams("the first side has no length".into()))?;
-                    let w = (c - b).dot(n);
-                    if !w.is_finite() || w.abs() < 1e-9 || !a.is_finite() || !side.is_finite() {
-                        return Err(EngineError::BadParams("rectangle needs a width and a height".into()));
-                    }
-                    let corners = [a, b, b + n * w, a + n * w];
-                    let out = add_lines(s, p, [0, 1, 2, 3].map(|i| SketchEntity::Line { a: corners[i], b: corners[(i + 1) % 4] }))?;
-                    let out = hold_rectangle(s, out)?;
-                    return mark_start(s, p, out, Some(a));
-                }
-                let (a, b, start) = if p.has("center") {
-                    let (c, size) = (p.vec2("center")?, p.vec2("size")?);
-                    (c - size.abs() / 2.0, c + size.abs() / 2.0, None)
-                } else {
-                    let corner = p.vec2("corner")?;
-                    (corner, p.vec2("opposite")?, Some(corner))
-                };
-                let size = (b - a).abs();
-                if size.x < 1e-9 || size.y < 1e-9 {
-                    return Err(EngineError::BadParams("rectangle needs a width and a height".into()));
-                }
-                // Four lines, as the reference draws it: each side can be picked on its own.
-                let out = add_lines(s, p, SketchEntity::rectangle_lines(a, b))?;
-                let out = hold_rectangle(s, out)?;
-                mark_start(s, p, out, start)
-            },
+            run: |s, p| shape_links::draw(s, p, |e| rectangle_points(p, e), rectangle),
         },
         CommandSpec {
             id: "polygon",
@@ -138,21 +108,23 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Polygon",
             shortcut: Some("G"),
             help: "Click the center, then a corner. Type to set the size",
-            params: r#"{"center":[u,v], "radius": r, "sides": 5, "angle": degrees (90: a corner points up)}"#,
+            params: r#"{"center":[u,v], "radius": r, "sides": 5, "angle": degrees (90: a corner points up), "hold": true? (links the points placed to the body points and edges they're on), "far": true? (with hold: also off the plane)}"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
-                let center = p.vec2("center")?;
-                let radius = p.f64("radius")?;
-                let sides = p.f64_or("sides", 5.0)?;
-                if radius <= 1e-9 || !(3.0..=f64::from(SketchEntity::MAX_SIDES)).contains(&sides) {
-                    return Err(EngineError::BadParams(format!(
-                        "a polygon needs a positive radius and 3–{} sides",
-                        SketchEntity::MAX_SIDES
-                    )));
-                }
-                let angle = p.f64_or("angle", 90.0)?.to_radians();
-                add_entity(s, p, SketchEntity::Polygon { center, radius, sides: sides as u32, angle, inner: false })
+                shape_links::draw(s, p, first_points(2), |s, p| {
+                    let center = p.vec2("center")?;
+                    let radius = p.f64("radius")?;
+                    let sides = p.f64_or("sides", 5.0)?;
+                    if radius <= 1e-9 || !(3.0..=f64::from(SketchEntity::MAX_SIDES)).contains(&sides) {
+                        return Err(EngineError::BadParams(format!(
+                            "a polygon needs a positive radius and 3–{} sides",
+                            SketchEntity::MAX_SIDES
+                        )));
+                    }
+                    let angle = p.f64_or("angle", 90.0)?.to_radians();
+                    add_entity(s, p, SketchEntity::Polygon { center, radius, sides: sides as u32, angle, inner: false })
+                })
             },
         },
         CommandSpec {
@@ -161,10 +133,10 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Slot",
             shortcut: None,
             help: "Click the two end centers (or the middle and one end), then pull out the radius",
-            params: r#"{"a":[u,v], "b":[u,v], "radius": r}  (the two end centers) | {"middle":[u,v], "b":[u,v], "radius": r}  (two lines and two arcs, with a construction line between the centers)"#,
+            params: r#"{"a":[u,v], "b":[u,v], "radius": r}  (the two end centers) | {"middle":[u,v], "b":[u,v], "radius": r}  (two lines and two arcs, with a construction line between the centers); "hold": true? (links the points placed to the body points and edges they're on), "far": true? (with hold: also off the plane)"#,
             modifies: true,
             enabled: in_sketch,
-            run: slot,
+            run: |s, p| shape_links::draw(s, p, |e| slot_points(p, e), slot),
         },
         CommandSpec {
             id: "extend",
@@ -200,17 +172,19 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Ellipse",
             shortcut: None,
             help: "Click the center, then the end of one axis, then pull out the other",
-            params: r#"{"center":[u,v], "rx": mm, "ry": mm, "angle": degrees (0)}"#,
+            params: r#"{"center":[u,v], "rx": mm, "ry": mm, "angle": degrees (0), "hold": true? (links the points placed to the body points and edges they're on), "far": true? (with hold: also off the plane)}"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
-                let center = p.vec2("center")?;
-                let (rx, ry) = (p.f64("rx")?, p.f64("ry")?);
-                if rx <= 1e-9 || ry <= 1e-9 {
-                    return Err(EngineError::BadParams("both radii must be positive".into()));
-                }
-                let angle = p.f64_or("angle", 0.0)?.to_radians();
-                add_entity(s, p, SketchEntity::Ellipse { center, rx, ry, angle })
+                shape_links::draw(s, p, first_points(1), |s, p| {
+                    let center = p.vec2("center")?;
+                    let (rx, ry) = (p.f64("rx")?, p.f64("ry")?);
+                    if rx <= 1e-9 || ry <= 1e-9 {
+                        return Err(EngineError::BadParams("both radii must be positive".into()));
+                    }
+                    let angle = p.f64_or("angle", 0.0)?.to_radians();
+                    add_entity(s, p, SketchEntity::Ellipse { center, rx, ry, angle })
+                })
             },
         },
         CommandSpec {
@@ -434,22 +408,25 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Spline/Fit",
             shortcut: Some("I"),
             help: "Click the points it should pass through (or, with control, the points that pull it); Return ends it",
-            params: r#"{"points": [[u,v], …], "control": false}  (2–1000 points; control: they're control points)"#,
+            params: r#"{"points": [[u,v], …], "control": false, "hold": true? (links the points placed to the body points and edges they're on), "far": true? (with hold: also off the plane)}  (2–1000 points; control: they're control points)"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
-                let raw: Vec<[f64; 2]> = p.parse("points")?;
-                if raw.len() < 2 || raw.len() > 1000 || raw.iter().flatten().any(|v| !v.is_finite()) {
-                    return Err(EngineError::BadParams("a spline needs 2–1000 finite points".into()));
-                }
-                let points: Vec<glam::DVec2> = raw.iter().map(|q| glam::DVec2::new(q[0], q[1])).collect();
-                if points.windows(2).any(|w| w[0].distance(w[1]) < 1e-9) {
-                    return Err(EngineError::BadParams("spline points must be distinct".into()));
-                }
-                if p.bool_or("control", false) {
-                    return add_entity(s, p, SketchEntity::ControlSpline { poles: points });
-                }
-                add_entity(s, p, SketchEntity::Spline { points })
+                let count = p.raw("points").and_then(Value::as_array).map_or(0, |l| l.len().min(1000)) as u32;
+                shape_links::draw(s, p, first_points(count), |s, p| {
+                    let raw: Vec<[f64; 2]> = p.parse("points")?;
+                    if raw.len() < 2 || raw.len() > 1000 || raw.iter().flatten().any(|v| !v.is_finite()) {
+                        return Err(EngineError::BadParams("a spline needs 2–1000 finite points".into()));
+                    }
+                    let points: Vec<glam::DVec2> = raw.iter().map(|q| glam::DVec2::new(q[0], q[1])).collect();
+                    if points.windows(2).any(|w| w[0].distance(w[1]) < 1e-9) {
+                        return Err(EngineError::BadParams("spline points must be distinct".into()));
+                    }
+                    if p.bool_or("control", false) {
+                        return add_entity(s, p, SketchEntity::ControlSpline { poles: points });
+                    }
+                    add_entity(s, p, SketchEntity::Spline { points })
+                })
             },
         },
         CommandSpec {
@@ -469,16 +446,18 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Circle",
             shortcut: Some("C"),
             help: "Place the center, then drag out the radius.",
-            params: r#"{"center":[u,v], "radius": r}"#,
+            params: r#"{"center":[u,v], "radius": r, "hold": true? (links the points placed to the body points and edges they're on), "far": true? (with hold: also off the plane)}"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
-                let center = p.vec2("center")?;
-                let radius = p.f64("radius")?;
-                if radius <= 1e-9 {
-                    return Err(EngineError::BadParams("radius must be positive".into()));
-                }
-                add_entity(s, p, SketchEntity::Circle { center, radius })
+                shape_links::draw(s, p, first_points(1), |s, p| {
+                    let center = p.vec2("center")?;
+                    let radius = p.f64("radius")?;
+                    if radius <= 1e-9 {
+                        return Err(EngineError::BadParams("radius must be positive".into()));
+                    }
+                    add_entity(s, p, SketchEntity::Circle { center, radius })
+                })
             },
         },
     ]
@@ -1823,6 +1802,69 @@ fn hold_rectangle(s: &mut Session, out: Value) -> Result<Value> {
     Ok(out)
 }
 
+fn rectangle(s: &mut Session, p: &Params) -> Result<Value> {
+    if p.has("points") {
+        let pts: [[f64; 2]; 3] = p.parse("points")?;
+        let [a, b, c] = pts.map(glam::DVec2::from_array);
+        let side = b - a;
+        let n = side.perp().try_normalize().ok_or_else(|| EngineError::BadParams("the first side has no length".into()))?;
+        let w = (c - b).dot(n);
+        if !w.is_finite() || w.abs() < 1e-9 || !a.is_finite() || !side.is_finite() {
+            return Err(EngineError::BadParams("rectangle needs a width and a height".into()));
+        }
+        let corners = [a, b, b + n * w, a + n * w];
+        let out = add_lines(s, p, [0, 1, 2, 3].map(|i| SketchEntity::Line { a: corners[i], b: corners[(i + 1) % 4] }))?;
+        let out = hold_rectangle(s, out)?;
+        return mark_start(s, p, out, Some(a));
+    }
+    let (a, b, start) = if p.has("center") {
+        let (c, size) = (p.vec2("center")?, p.vec2("size")?);
+        (c - size.abs() / 2.0, c + size.abs() / 2.0, None)
+    } else {
+        let corner = p.vec2("corner")?;
+        (corner, p.vec2("opposite")?, Some(corner))
+    };
+    let size = (b - a).abs();
+    if size.x < 1e-9 || size.y < 1e-9 {
+        return Err(EngineError::BadParams("rectangle needs a width and a height".into()));
+    }
+    // Four lines: each side can be picked on its own.
+    let out = add_lines(s, p, SketchEntity::rectangle_lines(a, b))?;
+    let out = hold_rectangle(s, out)?;
+    mark_start(s, p, out, start)
+}
+
+/// The points a rectangle with sides `e` was placed by, in the order they were given.
+fn rectangle_points(p: &Params, e: &[u32]) -> Vec<Element> {
+    let &[e0, e1, e2, e3] = e else { return Vec::new() };
+    // (Side n starts at corner n.)
+    let corner = |entity| Element::Point { entity, index: 0 };
+    if p.has("points") {
+        return [e0, e1, e2].map(corner).to_vec();
+    }
+    // The corner on this side of the opposite one.
+    let toward = |d: DVec2| corner(if d.y < 0.0 { [e0, e1] } else { [e3, e2] }[usize::from(d.x >= 0.0)]);
+    if p.has("center") {
+        let mut lines = [e0, e1, e2, e3];
+        lines.sort_unstable();
+        return std::iter::once(Element::Center { lines }).chain(p.vec2("size").ok().map(toward)).collect();
+    }
+    let (Ok(corner), Ok(opposite)) = (p.vec2("corner"), p.vec2("opposite")) else { return Vec::new() };
+    vec![toward(corner - opposite), toward(opposite - corner)]
+}
+
+/// The first `count` points of the one curve drawn.
+fn first_points(count: u32) -> impl FnOnce(&[u32]) -> Vec<Element> {
+    move |e| e.iter().flat_map(|&entity| (0..count).map(move |index| Element::Point { entity, index })).collect()
+}
+
+/// The centers a slot was placed by: both ends of its center line, or its middle and an end.
+fn slot_points(p: &Params, e: &[u32]) -> Vec<Element> {
+    let &[.., entity] = e else { return Vec::new() };
+    let first = if p.has("middle") { Element::Segment { entity, index: 0 } } else { Element::Point { entity, index: 0 } };
+    vec![first, Element::Point { entity, index: 1 }]
+}
+
 /// Adds several elements as one shape; reports the first and all of them.
 fn add_lines(s: &mut Session, p: &Params, lines: [SketchEntity; 4]) -> Result<Value> {
     let mut entities = Vec::new();
@@ -1835,6 +1877,20 @@ fn add_lines(s: &mut Session, p: &Params, lines: [SketchEntity; 4]) -> Result<Va
     Ok(json!({ "sketch": sketch, "entity": entities[0], "entities": entities }))
 }
 
+/// The curves of a slot between the centers `a` and `b`: a side, the end about `b`, the other side, the end about `a`, and
+/// the line between the centers. `None` when those are in one place.
+pub(crate) fn slot_curves(a: DVec2, b: DVec2, r: f64) -> Option<[SketchEntity; 5]> {
+    let d = (b - a).try_normalize().filter(|_| a.is_finite() && b.is_finite() && a.distance(b) > 1e-6)?;
+    let n = d.perp() * r;
+    Some([
+        SketchEntity::Line { a: a + n, b: b + n },
+        SketchEntity::Arc { a: b + n, mid: b + d * r, b: b - n },
+        SketchEntity::Line { a: b - n, b: a - n },
+        SketchEntity::Arc { a: a - n, mid: a - d * r, b: a + n },
+        SketchEntity::Line { a, b },
+    ])
+}
+
 /// Two lines and two arcs around a construction line, held together: ends joined, sides tangent, arcs equal and
 /// centered on the line's ends, which is level or upright if it was drawn so.
 fn slot(s: &mut Session, p: &Params) -> Result<Value> {
@@ -1842,20 +1898,10 @@ fn slot(s: &mut Session, p: &Params) -> Result<Value> {
     let b = p.vec2("b")?;
     let a = if p.has("middle") { p.vec2("middle")? * 2.0 - b } else { p.vec2("a")? };
     let r = p.f64("radius")?;
-    let Some(d) = (b - a).try_normalize().filter(|_| a.is_finite() && b.is_finite() && a.distance(b) > 1e-6) else {
-        return Err(EngineError::BadParams("a slot's two centers can't be in one place".into()));
-    };
+    let curves = slot_curves(a, b, r).ok_or_else(|| EngineError::BadParams("a slot's two centers can't be in one place".into()))?;
     if !(r.is_finite() && r > 1e-6 && r < 1e6) {
         return Err(EngineError::BadParams("a slot's radius must be a positive number".into()));
     }
-    let n = d.perp() * r;
-    let curves = [
-        SketchEntity::Line { a: a + n, b: b + n },
-        SketchEntity::Arc { a: b + n, mid: b + d * r, b: b - n },
-        SketchEntity::Line { a: b - n, b: a - n },
-        SketchEntity::Arc { a: a - n, mid: a - d * r, b: a + n },
-        SketchEntity::Line { a, b },
-    ];
     let mut e = Vec::new();
     let mut sketch = Value::Null;
     for c in curves {
@@ -1880,6 +1926,7 @@ fn slot(s: &mut Session, p: &Params) -> Result<Value> {
     sk.constraints.push(C::Equal { a: round(right), b: round(left) });
     sk.constraints.push(C::Coincident { a: point(middle, 0), b: point(left, 2) });
     sk.constraints.push(C::Coincident { a: point(middle, 1), b: point(right, 2) });
+    let d = (b - a).normalize_or_zero();
     if d.y.abs() < 1e-9 {
         sk.constraints.push(C::Horizontal { a: side(middle) });
     } else if d.x.abs() < 1e-9 {

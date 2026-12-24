@@ -242,7 +242,7 @@ fn centers_at(s: &Session, b: &Body, plane: &SketchPlane, at: DVec2, reach: f64,
 
 /// How far from a body's edge a point of the sketch still counts as on it: snapped points come from single-precision
 /// meshes, so they are a little off the exact edge.
-fn reach(world: DVec3) -> f64 {
+pub(crate) fn reach(world: DVec3) -> f64 {
     1e-3 + 1e-6 * world.length()
 }
 
@@ -472,7 +472,7 @@ pub(crate) fn sound(e: &SketchEntity) -> bool {
 }
 
 /// The parameters that only a replay uses (see [`record`]).
-const KEYS: [&str; 3] = ["entity", "holds", "joins"];
+pub(crate) const KEYS: [&str; 3] = ["entity", "holds", "joins"];
 
 /// Has the History keep what the line or arc just drawn is held on, in a sketch with links: its number, its constraints
 /// (those from index `before` on) and the curves' points its ends were drawn onto.
@@ -499,7 +499,7 @@ pub(crate) fn record(s: &mut Session, p: &Value, sketch: ItemId, entity: u32, be
 }
 
 /// Has the History keep a live call's params without the `keys` that only a replay uses, and with the `new` ones.
-fn log(s: &mut Session, p: &Params, keys: &[&str], new: Map<String, Value>) {
+pub(crate) fn log(s: &mut Session, p: &Params, keys: &[&str], new: Map<String, Value>) {
     let Some(given) = p.all().as_object() else { return };
     if new.is_empty() && !keys.iter().any(|k| given.contains_key(*k)) {
         return;
@@ -787,12 +787,12 @@ fn with_center(s: &Session, sketch: ItemId, far: bool) -> Option<(u32, SketchEnt
 }
 
 /// A recorded parameter, unless it isn't what it should be.
-fn parsed<T: DeserializeOwned>(v: Option<&Value>) -> Option<T> {
+pub(crate) fn parsed<T: DeserializeOwned>(v: Option<&Value>) -> Option<T> {
     serde_json::from_value(v?.clone()).ok()
 }
 
 /// Whether the sketch has links to bodies, or had some that let go and may come back when an earlier step changes.
-fn has_links(s: &Session, sketch: ItemId) -> bool {
+pub(crate) fn has_links(s: &Session, sketch: ItemId) -> bool {
     let recorded = || s.doc.history.iter().filter(|h| h.sketch == Some(sketch)).flat_map(|h| &h.entries);
     s.doc.sketch(sketch).is_some_and(|k| k.constraints.iter().any(Constraint::on_body))
         || recorded().any(|e| e.params.get("holds").is_some())
@@ -923,7 +923,7 @@ fn with_joint(entities: &[SketchEntity], joint: &[[u32; 2]], to: DVec2) -> Vec<S
 }
 
 /// The curves with these in place of the ones that have their numbers.
-fn with_curves(entities: &[SketchEntity], values: &[(u32, SketchEntity)]) -> Vec<SketchEntity> {
+pub(crate) fn with_curves(entities: &[SketchEntity], values: &[(u32, SketchEntity)]) -> Vec<SketchEntity> {
     let mut entities = entities.to_vec();
     for (k, e) in values {
         if let Some(slot) = entities.get_mut(*k as usize) {
