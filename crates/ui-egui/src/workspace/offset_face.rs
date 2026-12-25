@@ -123,7 +123,7 @@ pub(super) fn let_go(ws: &mut Workspace, k: usize) {
 }
 
 /// The faces an Offset Face step moves, on every body.
-fn step_faces(h: &HistoryStep) -> Vec<Pick> {
+pub(super) fn step_faces(h: &HistoryStep) -> Vec<Pick> {
     let slot = &step_picks::slots("offset_face")[0];
     let more = h.entries.first().and_then(|e| e.params.get("more")).and_then(Value::as_array);
     step_picks::picks(h, slot).into_iter().chain(more.into_iter().flatten().flat_map(step_picks::entry)).collect()

@@ -73,7 +73,8 @@ pub struct HistoryUi {
 /// dark see-through ghost. A pattern: its copies green (joined on: only faintly), the bodies it repeated
 /// green once it joins, cuts or intersects, and the bodies an Intersect worked on as they were, see-through. A turn
 /// made with Rotate Around Axis: what it turned as it was, see-through, and the turned bodies green. A mirror: what it
-/// made green, and without a copy what it moved as it was, see-through.
+/// made green, and without a copy what it moved as it was, see-through. An Offset Face: the bodies it changed green, all
+/// over, the faces it moved outlined where they were.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StepLook {
     pub made: Vec<[glam::DVec3; 3]>,
@@ -121,6 +122,30 @@ fn all_triangles(ms: &Meshes) -> Vec<[glam::DVec3; 3]> {
 pub(in crate::workspace) fn all_edges(ms: &Meshes) -> Vec<[glam::DVec3; 2]> {
     let at = |p: &[f32; 3]| glam::DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
     ms.iter().flat_map(|m| m.edges.iter()).flat_map(|e| e.windows(2).map(|w| [at(&w[0]), at(&w[1])])).collect()
+}
+
+/// The straight pieces of a face's border. A line with the face on both sides (a round wall's seam) isn't part of it.
+pub(in crate::workspace) fn face_edges(m: &shapecraft_kernel::Mesh, face: u32) -> Vec<[glam::DVec3; 2]> {
+    let at = |p: &[f32; 3]| glam::DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+    let border = m.edges.iter().zip(&m.edge_faces).filter(|(_, f)| f.contains(&face) && **f != [face, face]);
+    border.flat_map(|(l, _)| l.windows(2).map(|w| [at(&w[0]), at(&w[1])])).collect()
+}
+
+/// An Offset Face: every body it changed green, all of it, and the edges of the faces it moved where they were before
+/// it. `None` for any other step, or when the models aren't kept.
+fn offset_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> {
+    let h = s.doc.history.get(step).filter(|h| h.kind == "offset_face")?;
+    let result = s.step_result(step)?;
+    let before = s.model_before(step)?;
+    let outline = super::offset_face::step_faces(h)
+        .into_iter()
+        .filter_map(|p| match p {
+            shapecraft_doc::Pick::Face { body, face } => Some(face_edges(&before.body(body)?.mesh, face)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    Some(StepLook { made: all_triangles(&result), outline, ..Default::default() })
 }
 
 /// A turn made with Rotate Around Axis: the turned bodies green, and what turned as it was before, see-through and
@@ -184,7 +209,8 @@ fn pattern_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook>
 /// What a step took away, and the faces of its result that lie on that (the ones it made). `None` when it took
 /// nothing away, so the step's whole result is shown.
 pub(crate) fn step_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> {
-    if let Some(look) = pattern_look(s, step).or_else(|| rotate_look(s, step)).or_else(|| mirror_look(s, step)) {
+    let own = pattern_look(s, step).or_else(|| rotate_look(s, step)).or_else(|| mirror_look(s, step));
+    if let Some(look) = own.or_else(|| offset_look(s, step)) {
         return Some(look);
     }
     let removed = s.step_removed(step)?;

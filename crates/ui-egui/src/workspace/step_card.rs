@@ -9647,6 +9647,127 @@ mod cut_tests {
         (title, rows.iter().map(label).collect())
     }
 
+    /// The lowest and highest corner of these points.
+    fn span<'a>(points: impl Iterator<Item = &'a glam::DVec3>) -> (glam::DVec3, glam::DVec3) {
+        points.fold((glam::DVec3::splat(f64::MAX), glam::DVec3::splat(f64::MIN)), |(l, h), p| (l.min(*p), h.max(*p)))
+    }
+
+    #[test]
+    fn an_offset_step_is_green_all_over_with_its_old_face_outlined() {
+        // Pulled out: a 20 mm box to 22. Hovered and open look the same.
+        for hovered in [true, false] {
+            let (mut ws, step) = opened_offset(false);
+            let look = step_look_of(&mut ws, step, hovered);
+            let (lo, hi) = span(look.made.iter().flatten());
+            assert!(lo.z.abs() < 1e-4 && (hi.z - 22.0).abs() < 1e-4, "the whole body: {lo} {hi}");
+            assert!(look.outline.iter().flatten().all(|p| (p.z - 20.0).abs() < 1e-4) && !look.outline.is_empty());
+            assert!(look.gone.is_empty() && look.was.is_empty() && look.faint.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_pushed_in_offset_step_outlines_the_face_outside_it() {
+        let (mut ws, step) = offset_on(|s| {
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+            json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": -3})
+        });
+        let look = step_look_of(&mut ws, step, false);
+        let (lo, hi) = span(look.made.iter().flatten());
+        assert!(lo.z.abs() < 1e-4 && (hi.z - 17.0).abs() < 1e-4, "the smaller body: {lo} {hi}");
+        assert!(look.outline.iter().flatten().all(|p| (p.z - 20.0).abs() < 1e-4) && !look.outline.is_empty());
+        assert!(look.gone.is_empty());
+    }
+
+    #[test]
+    fn a_round_offset_step_outlines_its_old_wall() {
+        for hole in [false, true] {
+            // Pulled out of the part: a rod grows, a hole shrinks.
+            let r: f64 = if hole { 4.0 } else { 6.0 };
+            let (mut ws, step) = opened_round(hole, Some("diameter"), json!(2.0 * r));
+            let look = step_look_of(&mut ws, step, false);
+            let radius = |p: &glam::DVec3| p.truncate().length();
+            let (lo, hi) = span(look.made.iter().flatten());
+            assert!(lo.z.abs() < 1e-4 && (hi.z - 20.0).abs() < 1e-4, "hole {hole}: the whole body: {lo} {hi}");
+            assert!(look.made.iter().flatten().any(|p| (radius(p) - r).abs() < 1e-3), "hole {hole}: the new wall");
+            assert!(!look.outline.is_empty());
+            for p in look.outline.iter().flatten() {
+                assert!((radius(p) - 5.0).abs() < 1e-3, "hole {hole}: {p}");
+                assert!(p.z.abs() < 1e-4 || (p.z - 20.0).abs() < 1e-4, "hole {hole}: {p}");
+            }
+            // The rims only: no line up the wall.
+            assert!(look.outline.iter().all(|[a, b]| (a.z - b.z).abs() < 1e-4), "hole {hole}");
+        }
+    }
+
+    #[test]
+    fn an_offset_of_several_bodies_is_green_on_all() {
+        let (mut ws, step) = opened_offset_of(|s| {
+            let cylinder = &s.doc.bodies[1];
+            let top = (0..3).find(|&f| s.kernel.face_plane(&cylinder.shape, f).unwrap().is_some_and(|p| p.normal.z > 0.99)).unwrap();
+            json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)],
+                "more": [{"body": cylinder.id.0, "faces": [top]}], "distance": 2})
+        });
+        let look = step_look_of(&mut ws, step, false);
+        let (lo, hi) = span(look.made.iter().flatten());
+        assert!(lo.x < 20.0 && hi.x > 40.0 && (hi.z - 22.0).abs() < 1e-4, "both bodies: {lo} {hi}");
+        let outline = || look.outline.iter().flatten();
+        assert!(outline().any(|p| p.x < 20.0) && outline().any(|p| p.x > 40.0));
+        assert!(outline().all(|p| (p.z - 20.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn a_later_step_stays_out_of_the_offsets_look() {
+        let (mut ws, step) = opened_offset(false);
+        let corner = glam::DVec3::new(20.0, 0.0, 22.0);
+        let body = ws.session.doc.bodies[0].id;
+        let m = &ws.session.doc.bodies[0].mesh;
+        let on_edge = |p: &[f32; 3]| (p[0] - 20.0).abs() < 1e-4 && (p[2] - 22.0).abs() < 1e-4;
+        let edge = *m.edges.iter().zip(&m.edge_ids).find(|(l, _)| l.iter().all(on_edge)).unwrap().1;
+        ws.session.execute("fillet", &json!({"body": body.0, "edges": [edge], "radius": 1})).unwrap();
+        ws.session.selection.clear();
+        let now = &ws.session.doc.bodies[0].mesh;
+        assert!(now.positions.iter().all(|p| glam::Vec3::from(*p).as_dvec3().distance(corner) > 1e-3), "filleted away");
+        let look = step_look_of(&mut ws, step, true);
+        let (lo, hi) = span(look.made.iter().flatten());
+        assert!(lo.z.abs() < 1e-4 && (hi.z - 22.0).abs() < 1e-4, "the whole body: {lo} {hi}");
+        assert!(look.made.iter().flatten().any(|p| p.distance(corner) < 1e-3), "as the offset left it");
+    }
+
+    #[test]
+    fn a_pulled_offset_step_stays_green_with_its_old_face_in_place() {
+        let (mut ws, step) = opened_offset(false);
+        ws.show_history = true;
+        let t = offset_tool(&ws);
+        ws.tool = Tool::OffsetFace(super::super::tools::OffsetFaceTool { distance: 5.0, dragging: Some((pos2(0.0, 0.0), 2.0)), ..t });
+        settle(&mut ws);
+        let (shown, look) = ws.shown_look().unwrap();
+        assert_eq!(shown, step);
+        let (lo, hi) = span(look.made.iter().flatten());
+        assert!(lo.z.abs() < 1e-4 && (hi.z - 25.0).abs() < 1e-4, "the pull shows: {lo} {hi}");
+        assert!(look.outline.iter().flatten().all(|p| (p.z - 20.0).abs() < 1e-4) && !look.outline.is_empty());
+    }
+
+    #[test]
+    fn an_offset_step_of_a_project_just_opened_gets_its_look() {
+        let (ws, step) = opened_offset(false);
+        let opened = shapecraft_engine::Session::with_document(ws.session.kernel.clone(), ws.session.doc.clone(), None);
+        let mut ws = Workspace::new(opened, crate::settings::Settings::default());
+        ws.show_history = true;
+        ws.history.open = Some(step);
+        let ctx = egui::Context::default();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        ws.refresh_step_look(&ctx);
+        while ws.history.rebuilding.is_some() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            ws.refresh_step_look(&ctx);
+        }
+        ws.refresh_step_look(&ctx);
+        let (_, look) = ws.shown_look().unwrap();
+        let (lo, hi) = span(look.made.iter().flatten());
+        assert!(lo.z.abs() < 1e-4 && (hi.z - 22.0).abs() < 1e-4, "the whole body: {lo} {hi}");
+        assert!(look.outline.iter().flatten().all(|p| (p.z - 20.0).abs() < 1e-4) && !look.outline.is_empty());
+    }
+
     #[test]
     fn an_opened_offset_face_step_has_its_arrow() {
         for (total, shown) in [(false, 2.0), (true, 22.0)] {

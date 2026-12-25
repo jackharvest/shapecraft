@@ -11,7 +11,7 @@ use shapecraft_render::{Overlay, Rgba, SceneColors};
 use super::picking::SPLIT_PICKED;
 use super::snap::{ellipse_minor, slot_end, slot_ends, slot_radius};
 use crate::workspace::Workspace;
-use crate::workspace::history::{all_edges, triangles};
+use crate::workspace::history::{all_edges, face_edges, triangles};
 use crate::workspace::tools::{MirrorField, MirrorPlane, Tool, TurnField};
 
 /// Undo / Redo's flash: how long, how far toward its colour at the brightest, and the colour.
@@ -56,8 +56,8 @@ fn pick_overlays(doc: &Document, p: Pick, color: Rgba) -> Vec<Overlay> {
             let own = m.triangle_faces.iter().zip(m.indices.as_chunks::<3>().0).filter(|(f, _)| **f == face);
             let v = |i: u32| m.positions.get(i as usize).map(at);
             let tris = own.filter_map(|(_, t)| Some([v(t[0])?, v(t[1])?, v(t[2])?])).collect();
-            let border = m.edges.iter().zip(&m.edge_faces).filter(|(_, f)| f.contains(&face)).flat_map(|(l, _)| l.windows(2));
-            std::iter::once(Overlay::Fill { tris, color }).chain(border.map(|w| line(at(&w[0]), at(&w[1]), 1.0))).collect()
+            let border = face_edges(m, face).into_iter().map(|[a, b]| line(a, b, 1.0));
+            std::iter::once(Overlay::Fill { tris, color }).chain(border).collect()
         }
         Pick::Edge { edge, .. } => {
             let points = m.edge_ids.iter().position(|e| *e == edge).and_then(|k| m.edges.get(k));
