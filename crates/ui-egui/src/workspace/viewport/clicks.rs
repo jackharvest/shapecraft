@@ -13,9 +13,7 @@ use super::handles::SECTION_FLIP;
 use super::snap::{ellipse_minor, slot_end, slot_radius};
 use crate::workspace::ToolKind;
 use crate::workspace::Workspace;
-use crate::workspace::tools::{
-    AXES, AlignLive, AxisPick, OffsetField, OffsetPlaneTool, RotateAxisTool, Tool, TurnField, align_from, badge_spot,
-};
+use crate::workspace::tools::{AXES, AlignLive, AxisPick, OffsetPlaneTool, RotateAxisTool, Tool, TurnField, align_from, badge_spot};
 
 /// How long after a click a second one may still make it a double-click, in seconds (egui waits 0.3).
 const DOUBLE_CLICK: f64 = 0.35;
@@ -1082,8 +1080,9 @@ impl Workspace {
         sk.regions().iter().find(|r| r.contains(local)).map(|r| r.index)
     }
 
-    /// What a click for Offset Face's Opposite Face hits: the face, also through a sketch on it, else whatever is there.
-    fn opposite_under(&self, c: Pos2) -> Option<Pick> {
+    /// What a click hits for Offset Face's Opposite Face, or an opened step's Face: the face, also through a sketch
+    /// on it, else whatever is there.
+    fn face_first_under(&self, c: Pos2) -> Option<Pick> {
         self.face_under(c).map(|(body, face)| Pick::Face { body, face }).or_else(|| self.pick_at(c).map(|(p, _)| p))
     }
 
@@ -1094,13 +1093,8 @@ impl Workspace {
             None => {}
         }
         // The same for a field of an opened Offset Face step.
-        if let Tool::OffsetFace(t) = &self.tool
-            && let Some(field) = t.editing
-        {
-            let hit = match field {
-                OffsetField::Faces => self.pick_at(c).map(|(p, _)| p),
-                OffsetField::Opposite => self.opposite_under(c),
-            };
+        if matches!(&self.tool, Tool::OffsetFace(t) if t.editing.is_some()) {
+            let hit = self.face_first_under(c);
             crate::workspace::offset_face::edit_click(self, hit);
             return;
         }
@@ -1158,7 +1152,7 @@ impl Workspace {
                     _ => None,
                 }
             } else if ed.takes_opposite() {
-                self.opposite_under(c)
+                self.face_first_under(c)
             } else {
                 self.pick_at(c).map(|(p, _)| p)
             };
@@ -1193,7 +1187,7 @@ impl Workspace {
         }
         // Offset Face's Opposite Face being picked: a click takes that face and does nothing else.
         if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
-            let hit = self.opposite_under(c);
+            let hit = self.face_first_under(c);
             crate::workspace::offset_face::take_opposite(self, hit);
             return;
         }

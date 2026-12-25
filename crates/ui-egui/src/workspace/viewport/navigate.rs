@@ -295,6 +295,10 @@ impl Workspace {
                 }
                 self.hover = None;
             }
+            // An opened Offset Face step's faces being picked: only what a click there takes.
+            Tool::OffsetFace(t) if t.editing.is_some() => {
+                self.hover = self.face_under(c).map(|(body, face)| Pick::Face { body, face });
+            }
             Tool::Project => self.hover = self.pick_to_project(c).map(|(p, _)| p),
             t if t.is_sketch_tool() => self.hover = None,
             _ => {

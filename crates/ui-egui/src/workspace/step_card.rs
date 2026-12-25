@@ -11257,4 +11257,39 @@ mod cut_tests {
         agrees(&ws, step);
         assert_eq!(offset_tool(&ws).editing, Some(OffsetField::Faces));
     }
+
+    #[test]
+    fn a_sketch_on_an_offsets_face_doesnt_hide_it() {
+        // A 20 mm box with a shown sketch on its bottom, which the step moves 2 down.
+        let (mut ws, step) = offset_on(|s| {
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+            s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+            s.execute("rectangle", &json!({"corner": [-8, -8], "opposite": [8, 8]})).unwrap();
+            s.execute("exit_sketching", &json!({})).unwrap();
+            s.selection.clear();
+            json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::NEG_Z)], "distance": 2})
+        });
+        let (was, depth) = (step_params(&ws, step), ws.session.undo_depth());
+        let bottom = Pick::Face { body: before(&ws).doc.bodies[0].id, face: flat(before(&ws), glam::DVec3::NEG_Z) };
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        for picked in [vec![], vec![bottom]] {
+            click_from_below(&mut ws, glam::DVec3::NEG_Z, 2.0);
+            let at = ws.cursor.unwrap();
+            assert!(matches!(ws.pick_at(at), Some((Pick::Region { .. }, _))), "the sketch is in front");
+            assert_eq!(offset_tool(&ws).picks(), picked);
+            assert_eq!(ws.hover, Some(bottom), "what a click takes lights up");
+            let empty = ws.to_screen(glam::DVec3::new(0.0, 18.0, 0.0)).unwrap();
+            assert!(ws.pick_at(empty).is_none());
+            click_spot(&mut ws, empty);
+            assert_eq!((offset_tool(&ws).picks(), ws.hover), (picked, None));
+            assert_eq!((offset_tool(&ws).editing, ws.history.open), (Some(OffsetField::Faces), Some(step)));
+        }
+        agrees(&ws, step);
+        assert_eq!((step_params(&ws, step), ws.session.undo_depth()), (was, depth));
+        // An edge doesn't light up: a click takes no edge.
+        let edge = ws.to_screen(glam::DVec3::new(10.0, 3.0, 0.0)).unwrap();
+        assert!(matches!(ws.pick_at(edge), Some((Pick::Edge { .. }, _))));
+        click_spot(&mut ws, edge);
+        assert_eq!((offset_tool(&ws).picks(), ws.hover), (vec![bottom], None));
+    }
 }
