@@ -408,12 +408,21 @@ fn a_set_handle_shapes_the_body_and_survives_saving() {
 #[test]
 fn a_set_handle_goes_along_with_its_curve() {
     let (mut s, handle) = a_handled_spline();
-    // Points come and go: it stays with its own.
+    // Points come and go: it stays with its own, and gives the curve the same slope there (three points, then four).
+    let is = |h: Option<glam::DVec2>, to: glam::DVec2| h.is_some_and(|h| h.distance(to) < 1e-9);
     s.execute("add_spline_point", &json!({"entity": 0, "at": [4, 6]})).unwrap();
-    assert_eq!(spline_handles(s.active_sketch().unwrap())[0].iter().position(|h| *h == Some(handle)), Some(2));
+    let now = spline_handles(s.active_sketch().unwrap()).remove(0);
+    assert!(now.len() == 4 && now.iter().flatten().count() == 1 && is(now[2], handle * 0.75), "{now:?}");
     pick_points(&mut s, &[1]);
     s.execute("delete", &json!({})).unwrap();
-    assert_eq!(spline_handles(s.active_sketch().unwrap()), [vec![None, Some(handle), None]]);
+    let now = spline_handles(s.active_sketch().unwrap()).remove(0);
+    assert!(now.len() == 3 && now.iter().flatten().count() == 1 && is(now[1], handle), "{now:?}");
+    // Down to two points it goes on as well.
+    pick_points(&mut s, &[0]);
+    s.execute("delete", &json!({})).unwrap();
+    let now = spline_handles(s.active_sketch().unwrap()).remove(0);
+    assert!(now.len() == 2 && is(now[0], handle * 1.5) && now[1].is_none(), "{now:?}");
+    s.execute("undo", &json!({})).unwrap();
     pick_points(&mut s, &[1]);
     s.execute("delete", &json!({})).unwrap();
     assert!(spline_handles(s.active_sketch().unwrap())[0].iter().all(Option::is_none), "it goes with its point");

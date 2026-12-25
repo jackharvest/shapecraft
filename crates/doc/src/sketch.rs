@@ -686,15 +686,18 @@ impl Sketch {
 
     /// Gives spline `entity` other points. What was tied to its point `i` goes on with point `to(i)`, or lets go where
     /// there is none; so do the points of its copies in a linked pattern, which are remade from it. The handles set at
-    /// its points go with them.
+    /// its points go with them and keep the slope they give the curve, so they get shorter with more points and longer
+    /// with fewer, as in the reference.
     pub fn set_spline_points(&mut self, entity: u32, points: Vec<DVec2>, to: impl Fn(u32) -> Option<u32>) {
         use crate::Element;
         match self.entities.get_mut(entity as usize) {
             Some(SketchEntity::Spline { points: slot, handles }) => {
+                use shapecraft_kernel::spline::handle_scale;
+                let longer = handle_scale(slot.len()) / handle_scale(points.len().max(1));
                 let mut kept = vec![None; points.len()];
                 for (i, h) in handles.iter().enumerate() {
                     if let Some(place) = to(i as u32).and_then(|k| kept.get_mut(k as usize)) {
-                        *place = *h;
+                        *place = h.map(|h| h * longer);
                     }
                 }
                 if no_handles(&kept) {

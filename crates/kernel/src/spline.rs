@@ -93,8 +93,9 @@ fn through(points: &[DVec3], slopes: &[Option<DVec3>], params: Vec<f64>) -> Opti
     if count > MOST {
         return None;
     }
-    // (A straight line can't turn, so two points take the degree their slopes need.)
-    let p = if n == 2 { count - 1 } else { (n - 1).min(3) };
+    // (A straight line can't turn: two points with a slope get a parabola, and with both a second one that joins it
+    // halfway, as in the reference.)
+    let p = if n == 2 { (count - 1).min(2) } else { (n - 1).min(3) };
     let mut knots = vec![0.0; p + 1];
     knots.extend((1..count - p).map(|j| at[j..j + p].iter().sum::<f64>() / p as f64));
     knots.extend(std::iter::repeat_n(1.0, p + 1));
@@ -258,6 +259,39 @@ mod tests {
             let near = (0..=4000).map(|k| f.point(f64::from(k) / 4000.0).distance(s)).fold(f64::MAX, f64::min);
             assert!(near < 3.0, "{near} px from {s}");
         }
+    }
+
+    /// One curve as points came and went in the reference, read off the screen: its points, the handles set, spots of the
+    /// curve and the length it gave (mm, at 20.4 points each).
+    #[test]
+    fn set_handles_keep_their_slope_as_points_come_and_go() {
+        let (a, m, b) = (v(428.7, 584.8), v(594.5, 369.5), v(734.8, 381.3));
+        let two = [Some(v(40.8, -145.3)), Some(v(15.3, 81.7))];
+        let three = [Some(v(27.2, -96.6)), None, Some(v(10.3, 54.3))];
+        let q = [v(376.4, 656.4), v(469.5, 380.9), v(622.3, 286.5), v(966.8, 631.6)];
+        let four = [None, None, Some(v(154.3, -61.4)), None];
+        let seen_two = [v(480.0, 473.0), v(520.0, 425.0), v(560.0, 391.0), v(600.0, 366.5), v(640.0, 347.5), v(680.0, 337.5)];
+        let seen_three = [v(480.0, 468.0), v(500.0, 441.5), v(520.0, 420.5), v(560.0, 388.0), v(680.0, 349.5), v(715.0, 354.5)];
+        let seen_four = [v(420.0, 566.0), v(530.0, 332.5), v(700.0, 264.0), v(780.0, 264.0), v(860.0, 305.5), v(930.0, 422.0)];
+        let cases: [(&[DVec3], &[Option<DVec3>], &[DVec3], f64); 3] =
+            [(&[a, b], &two, &seen_two, 22.0583), (&[a, m, b], &three, &seen_three, 21.5597), (&q, &four, &seen_four, 54.2137)];
+        for (q, handles, seen, length) in cases {
+            let line = fit_handles(q, handles).unwrap().sample(4000);
+            for s in seen {
+                let near = line.iter().map(|p| p.distance(*s)).fold(f64::MAX, f64::min);
+                assert!(near < 1.5, "{} points: {near} px from {s}", q.len());
+            }
+            let long = line.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() / 20.4;
+            assert!((long - length).abs() < 3e-3 * length, "{} points: {long} for {length}", q.len());
+        }
+        // The same slope: the handle times the number of points.
+        assert!((two[0].unwrap() * 2.0).distance(three[0].unwrap() * 3.0) < 1.0);
+        assert!((two[1].unwrap() * 2.0).distance(three[2].unwrap() * 3.0) < 1.0);
+        // One handle of two makes a parabola, both make two that meet halfway.
+        let one = fit_handles(&[a, b], &[two[0], None]).unwrap();
+        assert_eq!((one.degree, one.poles.len()), (2, 3));
+        let both = fit_handles(&[a, b], &two).unwrap();
+        assert_eq!((both.degree, both.knot_runs()), (2, (vec![0.0, 0.5, 1.0], vec![3, 1, 3])));
     }
 
     #[test]
