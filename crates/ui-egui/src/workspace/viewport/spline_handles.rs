@@ -9,7 +9,6 @@ use shapecraft_doc::{Pick, SketchEntity};
 use shapecraft_render::{Overlay, Rgba};
 
 use crate::workspace::Workspace;
-use crate::workspace::tools::Tool;
 
 /// How near (screen points) a press has to be to a dot; a pen or finger reaches a little further.
 const REACH: f32 = 8.0;
@@ -32,7 +31,7 @@ impl Workspace {
     /// The open sketch's fit-point spline that is picked, or has its one picked point: its number and the point's. A
     /// pattern's copy isn't one, as it's remade from the curve it copies.
     pub(in crate::workspace) fn picked_fit_spline(&self) -> Option<(u32, Option<u32>)> {
-        if !matches!(self.tool, Tool::Idle) || self.measuring || self.visualizing || self.drawings.is_some() {
+        if !self.shows_picked() || self.measuring || self.visualizing || self.drawings.is_some() {
             return None;
         }
         let sk = self.session.active_sketch()?;
@@ -49,23 +48,27 @@ impl Workspace {
     /// The dots of the handles that show.
     pub(super) fn spline_handles(&self) -> Vec<Dot> {
         let Some((entity, only)) = self.picked_fit_spline() else { return Vec::new() };
-        let Some(SketchEntity::Spline { points, handles }) = self.session.active_sketch().and_then(|sk| sk.entities.get(entity as usize))
+        let Some(SketchEntity::Spline { points, handles, closed }) =
+            self.session.active_sketch().and_then(|sk| sk.entities.get(entity as usize))
         else {
             return Vec::new();
         };
         if only.is_none() && points.len() > MOST_SHOWN {
             return Vec::new();
         }
-        let Some(fit) = shapecraft_doc::spline_fit(points, handles) else { return Vec::new() };
-        let k = shapecraft_kernel::spline::handle_scale(points.len());
+        let Some(fit) = shapecraft_doc::spline_fit(points, handles, *closed) else { return Vec::new() };
+        let k = shapecraft_kernel::spline::handle_scale(points.len(), fit.closed);
         let last = points.len() - 1;
-        let shown = (0..points.len()).filter(|i| only.is_none_or(|o| o as usize == *i));
+        // A closed one's ends are one point, with one handle to both sides.
+        let (closed, only) = (fit.closed, only.map(|o| if fit.closed && o as usize == last { 0 } else { o }));
+        let shown = (0..points.len() - usize::from(closed)).filter(|i| only.is_none_or(|o| o as usize == *i));
         shown
             .flat_map(|i| {
                 let by = fit.derivative(fit.params[i]).truncate() / k;
-                let set = handles.get(i).is_some_and(Option::is_some);
+                let is_set = |i: usize| handles.get(i).is_some_and(Option::is_some);
+                let set = is_set(i) || closed && i == 0 && is_set(last);
                 let dot = move |side: f64| Dot { entity, index: i as u32, side, point: points[i], end: points[i] + by * side, set };
-                [(i < last).then(|| dot(1.0)), (i > 0).then(|| dot(-1.0))]
+                [(i < last).then(|| dot(1.0)), (i > 0 || closed).then(|| dot(-1.0))]
             })
             .flatten()
             .filter(|d| d.end.is_finite() && d.end.distance(d.point) > 1e-9)
@@ -113,6 +116,7 @@ mod tests {
 
     use super::super::in_app::{button, drag, frame, screen, sketch_with, tap, watch};
     use super::*;
+    use crate::workspace::tools::Tool;
 
     /// An open sketch with a spline through four points, seen from above.
     fn a_spline() -> (Workspace, egui::Context) {
@@ -128,7 +132,7 @@ mod tests {
 
     fn spline(ws: &Workspace) -> (Vec<DVec2>, Vec<Option<DVec2>>) {
         match &ws.session.active_sketch().unwrap().entities[0] {
-            SketchEntity::Spline { points, handles } => (points.clone(), handles.clone()),
+            SketchEntity::Spline { points, handles, .. } => (points.clone(), handles.clone()),
             e => panic!("{e:?}"),
         }
     }
@@ -255,7 +259,7 @@ mod tests {
         frame(&ctx, &mut ws, vec![button(at, true)]);
         frame(&ctx, &mut ws, vec![button(at, false)]);
         let es = &ws.session.active_sketch().unwrap().entities;
-        let [SketchEntity::Spline { points: a, handles: ha }, SketchEntity::Spline { points: b, handles: hb }] = &es[..] else {
+        let [SketchEntity::Spline { points: a, handles: ha, .. }, SketchEntity::Spline { points: b, handles: hb, .. }] = &es[..] else {
             panic!("{es:?}")
         };
         assert_eq!((a.len(), b.len()), (2, 3));

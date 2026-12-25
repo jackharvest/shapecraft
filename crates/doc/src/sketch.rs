@@ -133,6 +133,10 @@ pub enum SketchEntity {
         points: Vec<DVec2>,
         #[serde(default, skip_serializing_if = "no_handles")]
         handles: Vec<Option<DVec2>>,
+        /// It was closed when it was drawn: where its last point is its first again it runs on smoothly ([`is_loop`]).
+        /// Without this, one that comes back to its start has a corner there.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed: bool,
     },
     /// A smooth curve pulled toward its control points (a clamped B-spline); it starts and ends on the first and last.
     ControlSpline {
@@ -154,22 +158,29 @@ fn no_handles(handles: &[Option<DVec2>]) -> bool {
     handles.iter().all(Option::is_none)
 }
 
+/// Whether a spline through `points` is a closed loop: drawn as one, with its last point its first again and two or more
+/// others between them.
+pub fn is_loop(points: &[DVec2], closed: bool) -> bool {
+    closed && matches!(points, [first, _, _, .., last] if first.distance(*last) < 1e-9)
+}
+
 /// The smooth curve through the points with the handles set on it (see [`SketchEntity::Spline`]), as the kernel makes it.
-pub fn spline_fit(points: &[DVec2], handles: &[Option<DVec2>]) -> Option<shapecraft_kernel::spline::Fit> {
+pub fn spline_fit(points: &[DVec2], handles: &[Option<DVec2>], closed: bool) -> Option<shapecraft_kernel::spline::Fit> {
     let flat: Vec<DVec3> = points.iter().map(|p| p.extend(0.0)).collect();
-    fit_in_space(&flat, &handles.iter().map(|h| h.map(|h| h.extend(0.0))).collect::<Vec<_>>())
+    fit_in_space(&flat, &handles.iter().map(|h| h.map(|h| h.extend(0.0))).collect::<Vec<_>>(), closed)
 }
 
 /// (Handles that can't be met are left out rather than the curve.)
-fn fit_in_space(points: &[DVec3], handles: &[Option<DVec3>]) -> Option<shapecraft_kernel::spline::Fit> {
+fn fit_in_space(points: &[DVec3], handles: &[Option<DVec3>], closed: bool) -> Option<shapecraft_kernel::spline::Fit> {
     use shapecraft_kernel::spline;
-    spline::fit_handles(points, handles).or_else(|| spline::fit(points))
+    let round = || spline::fit_loop(points, handles).or_else(|| spline::fit_loop(points, &[]));
+    closed.then(round).flatten().or_else(|| spline::fit_handles(points, handles)).or_else(|| spline::fit(points))
 }
 
 /// Points along the smooth curve through the points (the kernel and Shapr3D make the same curve), `per_segment`
 /// between each pair.
-pub fn spline_points(pts: &[DVec2], handles: &[Option<DVec2>], per_segment: usize) -> Vec<DVec2> {
-    match spline_fit(pts, handles) {
+pub fn spline_points(pts: &[DVec2], handles: &[Option<DVec2>], closed: bool, per_segment: usize) -> Vec<DVec2> {
+    match spline_fit(pts, handles, closed) {
         Some(f) => f.sample(per_segment).into_iter().map(|p| p.truncate()).collect(),
         None => pts.to_vec(),
     }
@@ -375,6 +386,9 @@ impl SketchEntity {
     /// The most sides a polygon takes.
     pub const MAX_SIDES: u32 = 5000;
 
+    /// The most points a spline takes.
+    pub const MAX_POINTS: usize = 1000;
+
     /// Corners of a regular polygon, in order.
     pub fn polygon_points(center: DVec2, radius: f64, sides: u32, angle: f64) -> Vec<DVec2> {
         let n = sides.clamp(3, Self::MAX_SIDES);
@@ -440,7 +454,7 @@ impl SketchEntity {
                     })
                     .collect()
             }
-            SketchEntity::Spline { ref points, ref handles } => spline_points(points, handles, 16),
+            SketchEntity::Spline { ref points, ref handles, closed } => spline_points(points, handles, closed, 16),
             SketchEntity::ControlSpline { ref poles } => bspline_points(poles, 16),
             SketchEntity::Circle { center, radius } => {
                 let n = 96;
@@ -691,19 +705,20 @@ impl Sketch {
     pub fn set_spline_points(&mut self, entity: u32, points: Vec<DVec2>, to: impl Fn(u32) -> Option<u32>) {
         use crate::Element;
         match self.entities.get_mut(entity as usize) {
-            Some(SketchEntity::Spline { points: slot, handles }) => {
+            Some(SketchEntity::Spline { points: slot, handles, closed }) => {
                 use shapecraft_kernel::spline::handle_scale;
-                let longer = handle_scale(slot.len()) / handle_scale(points.len().max(1));
+                let still = is_loop(&points, *closed);
+                let longer = handle_scale(slot.len(), is_loop(slot, *closed)) / handle_scale(points.len(), still);
                 let mut kept = vec![None; points.len()];
                 for (i, h) in handles.iter().enumerate() {
-                    if let Some(place) = to(i as u32).and_then(|k| kept.get_mut(k as usize)) {
-                        *place = h.map(|h| h * longer);
+                    if let (Some(h), Some(place)) = (h, to(i as u32).and_then(|k| kept.get_mut(k as usize))) {
+                        *place = Some(*h * longer);
                     }
                 }
                 if no_handles(&kept) {
                     kept.clear();
                 }
-                (*slot, *handles) = (points, kept);
+                (*slot, *handles, *closed) = (points, kept, still);
             }
             Some(SketchEntity::ControlSpline { poles }) => *poles = points,
             _ => return,
@@ -723,19 +738,90 @@ impl Sketch {
             .collect();
     }
 
-    /// The splines whose handles are set go on without them, through more points and as good as the same (within a few
-    /// thousandths of a millimeter). What was tied to their points stays so. How many there were.
+    /// Makes spline `entity` one point longer, on from its first or its last point to `at`, as a pen stroke that starts
+    /// there does in the reference: the handles set on it let go, and ending on its other end closes it. `anchor`: drawn
+    /// onto the origin it stays there, as a new curve's point does.
+    pub fn spline_goes_on(&mut self, entity: u32, at: DVec2, first: bool, anchor: bool) -> Result<(), &'static str> {
+        use crate::{Constraint, Element};
+        let Some(SketchEntity::Spline { points, .. } | SketchEntity::ControlSpline { poles: points }) = self.entities.get(entity as usize)
+        else {
+            return Err("Points can be added to splines only.");
+        };
+        let mut longer = points.clone();
+        let (Some(&start), Some(&end)) = (points.first(), points.last()) else { return Err("This spline has no points.") };
+        let (from, other) = if first { (start, end) } else { (end, start) };
+        if start.distance(end) < 1e-9 {
+            return Err("This spline is closed: it has no end to go on from.");
+        }
+        if at.distance(from) < 1e-9 {
+            return Err("The spline already has a point there.");
+        }
+        if longer.len() >= SketchEntity::MAX_POINTS {
+            return Err("This spline has as many points as it can.");
+        }
+        let closes = at.distance(other) < 1e-9;
+        if closes && longer.len() < 3 {
+            return Err("A spline through two points can't be closed.");
+        }
+        let place = if first { 0 } else { longer.len() };
+        longer.insert(place, if closes { other } else { at });
+        self.set_spline_points(entity, longer, |i| Some(i + u32::from(first)));
+        if let Some(SketchEntity::Spline { handles, closed, .. }) = self.entities.get_mut(entity as usize) {
+            handles.clear();
+            *closed = closes;
+        }
+        let origin = self.plane.to_local(DVec3::ZERO);
+        if let Some(b) = Element::origin_at(origin).filter(|_| anchor && !closes && at.distance(origin) < 1e-9) {
+            self.constraints.push(Constraint::Coincident { a: Element::Point { entity, index: place as u32 }, b });
+        }
+        Ok(())
+    }
+
+    /// Opens closed spline `entity` at `at`, on the way from its point `k` to the next one: it starts and ends there now, so
+    /// it can have a corner. A handle set there lets go, as at any break; the others keep the slope they give the curve.
+    pub fn spline_opens(&mut self, entity: u32, k: usize, at: DVec2) {
+        let Some(SketchEntity::Spline { points, .. }) = self.entities.get(entity as usize) else { return };
+        // (Its last point is its first again.)
+        let Some(n) = points.len().checked_sub(1).filter(|n| k < *n) else { return };
+        let next = (k + 1) % n;
+        let mut round: Vec<DVec2> = (0..n).filter_map(|i| points.get((next + i) % n).copied()).collect();
+        let away = |p: Option<&DVec2>| p.is_none_or(|p| p.distance(at) > 1e-9);
+        let before = usize::from(away(round.first()));
+        if before == 1 {
+            round.insert(0, at);
+        }
+        if away(round.last()) {
+            round.push(at);
+        }
+        self.set_spline_points(entity, round, |i| Some(((i as usize + n - next) % n + before) as u32));
+        if let Some(SketchEntity::Spline { points, handles, closed }) = self.entities.get_mut(entity as usize) {
+            use shapecraft_kernel::spline::handle_scale;
+            let longer = handle_scale(points.len(), true) / handle_scale(points.len(), false);
+            let last = handles.len().saturating_sub(1);
+            for (i, h) in handles.iter_mut().enumerate() {
+                *h = h.filter(|_| i > 0 && i < last).map(|h| h * longer);
+            }
+            if no_handles(handles) {
+                handles.clear();
+            }
+            *closed = false;
+        }
+    }
+
+    /// The splines whose handles are set, and the closed ones, go on without that, through more points and as good as the
+    /// same (within a few thousandths of a millimeter). What was tied to their points stays so. How many there were.
     pub fn drop_spline_handles(&mut self) -> usize {
         use crate::Element;
         let mut places: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
         let bare = |e: &mut SketchEntity| {
-            let SketchEntity::Spline { points, handles } = e else { return None };
-            if no_handles(handles) {
+            let SketchEntity::Spline { points, handles, closed } = e else { return None };
+            if no_handles(handles) && !is_loop(points, *closed) {
                 handles.clear();
+                *closed = false;
                 return None;
             }
-            let (new, kept) = crate::sketch_offset::without_handles(points, handles)?;
-            (*points, *handles) = (new, Vec::new());
+            let (new, kept) = crate::sketch_offset::without_handles(points, handles, *closed)?;
+            (*points, *handles, *closed) = (new, Vec::new(), false);
             Some(kept)
         };
         for (i, e) in (0..).zip(&mut self.entities) {
@@ -862,11 +948,12 @@ impl Sketch {
                 let major = self.plane.x * angle.cos() + self.plane.y * angle.sin();
                 out.push(PlanarCurve::Ellipse { center: w(center), major, rx, ry });
             }
-            SketchEntity::Spline { ref points, ref handles } => {
+            SketchEntity::Spline { ref points, ref handles, closed } => {
+                let round = is_loop(points, closed);
                 let points: Vec<DVec3> = points.iter().map(|p| w(*p)).collect();
                 let turned = |h: DVec2| self.plane.x * h.x + self.plane.y * h.y;
-                let fitted = (!no_handles(handles))
-                    .then(|| fit_in_space(&points, &handles.iter().map(|h| h.map(turned)).collect::<Vec<_>>()))
+                let fitted = (round || !no_handles(handles))
+                    .then(|| fit_in_space(&points, &handles.iter().map(|h| h.map(turned)).collect::<Vec<_>>(), round))
                     .flatten();
                 out.push(fitted.map_or_else(|| PlanarCurve::Spline { points }, PlanarCurve::Fitted));
             }

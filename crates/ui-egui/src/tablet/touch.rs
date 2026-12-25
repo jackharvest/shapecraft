@@ -101,6 +101,8 @@ pub(super) struct Router {
     now: Vec<Event>,
     /// Events for the frames after this one, a batch each (a press and its release a frame apart).
     later: VecDeque<Vec<Event>>,
+    /// How many batches went to the app.
+    taken: u64,
     nav: Vec<Nav>,
     fingers: Vec<Finger>,
     ignored: Vec<i64>,
@@ -113,6 +115,9 @@ pub(super) struct Router {
     pen_hold: Option<(Pos2, Instant)>,
     /// The pencil was held still long enough: the Area Selection starts here once it moves.
     pub pen_held: Option<Pos2>,
+    /// The batch the pencil came down in, and the first one that may have what it does next (see `send`).
+    pen_began: u64,
+    pen_next: u64,
     /// What moved the pointer last: a pencil or a finger reaches farther for edges than a mouse.
     pub device: Device,
     /// The keyboard's modifiers, from the last key or pointer event.
@@ -130,6 +135,7 @@ impl Default for Router {
         Self {
             now: Vec::new(),
             later: VecDeque::new(),
+            taken: 0,
             nav: Vec::new(),
             fingers: Vec::new(),
             ignored: Vec::new(),
@@ -139,6 +145,8 @@ impl Default for Router {
             pen_press: None,
             pen_hold: None,
             pen_held: None,
+            pen_began: 0,
+            pen_next: 0,
             device: Device::Mouse,
             mods: Modifiers::NONE,
             frame: 0,
@@ -206,6 +214,15 @@ impl Router {
         }
     }
 
+    /// The app takes a stroke only when it begins, moves and ends in three frames, so one that a slow moment brings all at
+    /// once is spread over them, and what the pencil does next comes after it.
+    fn send(&mut self, ev: Event) {
+        match self.pen_next.saturating_sub(self.taken) as usize {
+            0 => self.now.push(ev),
+            ahead => self.after(ahead, ev),
+        }
+    }
+
     pub fn key(&mut self, ev: Event) {
         self.now.push(ev);
     }
@@ -239,8 +256,12 @@ impl Router {
                 }
                 self.finger = false;
                 super::set_menu_hold(false);
-                self.now.push(Event::PointerMoved(pos));
-                self.now.push(self.button(pos, button, true));
+                self.send(Event::PointerMoved(pos));
+                self.send(self.button(pos, button, true));
+                if device == Device::Pen {
+                    self.pen_began = self.pen_next.max(self.taken);
+                    self.pen_next = self.pen_began + 1;
+                }
             }
             Kind::Move | Kind::Hover => {
                 if let Some((at, since)) = self.pen_hold
@@ -259,13 +280,27 @@ impl Router {
                     }
                     self.pen_press = None;
                 }
-                self.now.push(Event::PointerMoved(pos));
+                self.send(Event::PointerMoved(pos));
             }
             Kind::Up | Kind::Cancel => {
                 // A tap that wobbled lifts where it touched, so it stays a click on what it touched.
-                let pos = self.pen_press.take().filter(|(at, _)| at.distance(pos) < PEN_SLOP).map_or(pos, |(at, _)| at);
-                self.now.push(Event::PointerMoved(pos));
-                self.now.push(self.button(pos, button, false));
+                let tap = self.pen_press.take().filter(|(at, _)| at.distance(pos) < PEN_SLOP);
+                let pos = tap.map_or(pos, |(at, _)| at);
+                if tap.is_some() {
+                    self.pen_next = self.pen_began;
+                }
+                self.send(Event::PointerMoved(pos));
+                if device == Device::Pen {
+                    if tap.is_none() {
+                        self.pen_next = self.pen_next.max(self.pen_began + 2);
+                    }
+                    // The system took the pencil away: a stroke is told that this is no end of it.
+                    if kind == Kind::Cancel {
+                        self.send(Event::PointerGone);
+                    }
+                }
+                self.send(self.button(pos, button, false));
+                let ahead = self.pen_next.saturating_sub(self.taken) as usize;
                 if device == Device::Pen {
                     // Held still and let go: the right-click's menu, for a pen without a button.
                     let still = self.pen_held.is_some_and(|at| at.distance(pos) < PEN_SLOP);
@@ -273,8 +308,8 @@ impl Router {
                         let (down, up) =
                             (self.button(pos, PointerButton::Secondary, true), self.button(pos, PointerButton::Secondary, false));
                         super::set_menu_hold(true);
-                        self.after(1, down);
-                        self.after(2, up);
+                        self.after(ahead + 1, down);
+                        self.after(ahead + 2, up);
                     }
                     self.pen_down = false;
                     self.pen_up = Some(now);
@@ -282,10 +317,10 @@ impl Router {
                     self.pen_held = None;
                 }
                 if kind == Kind::Cancel {
-                    self.after(1, Event::PointerGone);
+                    self.after(ahead + 1, Event::PointerGone);
                 }
             }
-            Kind::Leave => self.now.push(Event::PointerGone),
+            Kind::Leave => self.send(Event::PointerGone),
         }
     }
 
@@ -536,6 +571,7 @@ impl Router {
     /// This frame's events and view changes; the next batch moves up.
     pub fn take(&mut self) -> (Vec<Event>, Vec<Nav>) {
         let events = std::mem::take(&mut self.now);
+        self.taken += 1;
         if let Some(next) = self.later.pop_front() {
             self.now = next;
         }
@@ -677,7 +713,53 @@ mod tests {
         r.pointer(Kind::Down, Device::Pen, 1, pos2(100.0, 100.0), 0, t);
         r.pointer(Kind::Move, Device::Pen, 1, pos2(130.0, 100.0), 0, t + Duration::from_millis(30));
         r.pointer(Kind::Up, Device::Pen, 1, pos2(160.0, 100.0), 0, t + Duration::from_millis(60));
-        assert!(r.take().0.iter().any(|e| *e == Event::PointerMoved(pos2(160.0, 100.0))));
+        let went = (0..3).flat_map(|_| r.take().0).any(|e| e == Event::PointerMoved(pos2(160.0, 100.0)));
+        assert!(went);
+    }
+
+    /// A whole stroke between two frames (a slow moment) still begins, moves and ends in three of them, none of its places
+    /// lost, and one that the system cut short says so before it ends.
+    #[test]
+    fn a_pencil_stroke_quicker_than_the_screen_takes_three_frames() {
+        let t = Instant::now();
+        let next = |r: &mut Router| {
+            let (ev, _) = r.take();
+            r.after_frame(true, false);
+            ev
+        };
+        let across = |ev: &[Event]| -> Vec<f32> {
+            ev.iter().filter_map(|e| if let Event::PointerMoved(p) = e { Some(p.x) } else { None }).collect()
+        };
+        for end in [Kind::Up, Kind::Cancel] {
+            let mut r = Router::default();
+            next(&mut r);
+            r.pointer(Kind::Down, Device::Pen, 1, pos2(100.0, 100.0), 0, t);
+            for x in [130.0, 160.0] {
+                r.pointer(Kind::Move, Device::Pen, 1, pos2(x, 100.0), 0, t);
+            }
+            r.pointer(end, Device::Pen, 1, pos2(190.0, 100.0), 0, t);
+            r.pointer(Kind::Hover, Device::Pen, 1, pos2(250.0, 100.0), 0, t);
+            r.pointer(Kind::Leave, Device::Pen, 1, pos2(250.0, 100.0), 0, t);
+            let down = next(&mut r);
+            assert_eq!((across(&down), presses(&down)), (vec![100.0], vec![(PointerButton::Primary, true)]), "{end:?}");
+            let on = next(&mut r);
+            assert_eq!((across(&on), presses(&on)), (vec![130.0, 160.0, 190.0], vec![]), "{end:?}");
+            let up = next(&mut r);
+            assert_eq!((across(&up), presses(&up)), (vec![250.0], vec![(PointerButton::Primary, false)]), "{end:?}");
+            let (gone, lifts) =
+                (up.iter().position(|e| *e == Event::PointerGone), up.iter().position(|e| matches!(e, Event::PointerButton { .. })));
+            assert!(gone.is_some() && (gone < lifts) == (end == Kind::Cancel), "{end:?}: {up:?}");
+        }
+        // Over more frames nothing waits.
+        let mut r = Router::default();
+        r.pointer(Kind::Down, Device::Pen, 1, pos2(100.0, 100.0), 0, t);
+        assert_eq!(presses(&next(&mut r)), vec![(PointerButton::Primary, true)]);
+        for x in [130.0, 160.0] {
+            r.pointer(Kind::Move, Device::Pen, 1, pos2(x, 100.0), 0, t);
+            assert_eq!(across(&next(&mut r)), vec![x]);
+        }
+        r.pointer(Kind::Up, Device::Pen, 1, pos2(190.0, 100.0), 0, t);
+        assert_eq!(presses(&next(&mut r)), vec![(PointerButton::Primary, false)]);
     }
 
     #[test]
@@ -794,7 +876,8 @@ mod tests {
         r.pointer(Kind::Up, Device::Touch, 1, pos2(300.0, 300.0), 0, t);
         assert!(presses(&r.take().0).is_empty());
         r.pointer(Kind::Up, Device::Pen, 9, pos2(60.0, 60.0), 0, t);
-        assert_eq!(presses(&r.take().0), vec![(PointerButton::Primary, false)]);
+        let ends: Vec<_> = (0..3).flat_map(|_| presses(&r.take().0)).collect();
+        assert_eq!(ends, vec![(PointerButton::Primary, false)]);
     }
 
     /// Two fingers over a long History scroll it (as two fingers scroll any panel), and back: the real touch path,

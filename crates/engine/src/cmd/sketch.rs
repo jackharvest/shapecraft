@@ -68,8 +68,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             label: "New Spline Point",
             menu: "",
             shortcut: None,
-            help: "Add a point to a spline, on the curve where it's nearest to the spot given (a control-point spline keeps its shape and gets one more control point)",
-            params: r#"{"entity": n, "at": [u,v], "sketch": id?}  (delete one by selecting it and running delete)"#,
+            help: "Add a point to a spline, on the curve where it's nearest to the spot given (a control-point spline keeps its shape and gets one more control point), or make it longer from one of its ends",
+            params: r#"{"entity": n, "at": [u,v], "end": "first"|"last"? (the curve goes on from that end to the spot instead; the handles set on it let go, on its other end it closes, and "anchor": false: on the origin it isn't held there), "sketch": id?}  (delete one by selecting it and running delete)"#,
             modifies: true,
             enabled: in_sketch,
             run: super::spline_points::add,
@@ -445,7 +445,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Spline/Fit",
             shortcut: Some("I"),
             help: "Click the points it should pass through (or, with control, the points that pull it); Return ends it",
-            params: r#"{"points": [[u,v], …], "control": false}  (2–1000 points; control: they're control points)"#,
+            params: r#"{"points": [[u,v], …], "control": false, "handles": [[du,dv] | null, …]? (tangent handles, from each point to its handle's end), "closed": bool? (with the last point on the first one: no corner there)}  (2–1000 points; control: they're control points, without handles)"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
@@ -460,7 +460,12 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 if p.bool_or("control", false) {
                     return add_entity(s, p, SketchEntity::ControlSpline { poles: points });
                 }
-                add_entity(s, p, SketchEntity::Spline { points, handles: Vec::new() })
+                let handles: Vec<Option<DVec2>> = if p.has("handles") { p.parse("handles")? } else { Vec::new() };
+                if !sound_spline(&points, &handles) {
+                    return Err(EngineError::BadParams("those handles aren't possible".into()));
+                }
+                let closed = shapecraft_doc::is_loop(&points, p.bool_or("closed", false));
+                add_entity(s, p, SketchEntity::Spline { points, handles, closed })
             },
         },
         CommandSpec {
@@ -469,7 +474,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Replace a sketch element, e.g. after editing one of its dimensions (several at once with \"entities\")",
-            params: r#"{"sketch": id, "entity": n, "value": {"type": "line", "a": [u,v], "b": [u,v]} | {"type": "spline", "points": [[u,v], …], "handles": [[du,dv] | null, …]? (tangent handles, from each point to its handle's end)} | …} | {"sketch": id, "entities": [[n, value], …]}; "hold": [n, 0|1]? (a line's or arc's end, dropped there: it links to the body edge or corner it's on); "keep_sizes": bool? (dimensions on the elements keep their values, as drags ask; without it they take the new sizes)"#,
+            params: r#"{"sketch": id, "entity": n, "value": {"type": "line", "a": [u,v], "b": [u,v]} | {"type": "spline", "points": [[u,v], …], "handles": [[du,dv] | null, …]? (tangent handles, from each point to its handle's end), "closed": bool? (no corner where the last point is the first one)} | …} | {"sketch": id, "entities": [[n, value], …]}; "hold": [n, 0|1]? (a line's or arc's end, dropped there: it links to the body edge or corner it's on); "keep_sizes": bool? (dimensions on the elements keep their values, as drags ask; without it they take the new sizes)"#,
             modifies: true,
             enabled: |_| true,
             run: set_entity,
@@ -495,6 +500,15 @@ pub(super) fn commands() -> Vec<CommandSpec> {
     ]
 }
 
+/// Whether a spline can have these points and handles.
+fn sound_spline(points: &[DVec2], handles: &[Option<DVec2>]) -> bool {
+    let set = handles.iter().flatten().count();
+    (2..=1000).contains(&points.len())
+        && handles.len() <= points.len()
+        && points.len() + set <= shapecraft_kernel::spline::MOST
+        && handles.iter().flatten().all(|h| (1e-9..1e7).contains(&h.length()))
+}
+
 fn set_entity(s: &mut Session, p: &Params) -> Result<Value> {
     let id = p.id("sketch")?;
     let edits: Vec<(f64, SketchEntity)> =
@@ -510,13 +524,7 @@ fn set_entity(s: &mut Session, p: &Params) -> Result<Value> {
             SketchEntity::Polygon { radius, sides, .. } => *radius > 1e-9 && (3..=SketchEntity::MAX_SIDES).contains(sides),
             SketchEntity::Ellipse { rx, ry, .. } => *rx > 1e-9 && *ry > 1e-9,
             SketchEntity::Arc { a, mid, b } => shapecraft_doc::circle_through(*a, *mid, *b).is_some(),
-            SketchEntity::Spline { points, handles } => {
-                let set = handles.iter().flatten().count();
-                (2..=1000).contains(&points.len())
-                    && handles.len() <= points.len()
-                    && points.len() + set <= shapecraft_kernel::spline::MOST
-                    && handles.iter().flatten().all(|h| (1e-9..1e7).contains(&h.length()))
-            }
+            SketchEntity::Spline { points, handles, .. } => sound_spline(points, handles),
             SketchEntity::ControlSpline { poles } => (2..=1000).contains(&poles.len()),
             SketchEntity::Text { text, size, .. } => {
                 !text.is_empty() && text.chars().count() <= shapecraft_doc::text::MAX_CHARS && *size > 1e-6
@@ -749,7 +757,7 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
             let m = at_angle(tm);
             [SketchEntity::Arc { a, mid: at_angle(tm / 2.0), b: m }, SketchEntity::Arc { a: m, mid: at_angle((tm + tb) / 2.0), b }]
         }
-        SketchEntity::Spline { points, handles } if points.len() >= 2 => {
+        SketchEntity::Spline { points, handles, closed } if points.len() >= 2 => {
             // Into the span nearest the point, then split there: the two halves share it.
             let (k, m) = points
                 .windows(2)
@@ -760,6 +768,13 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
                 })
                 .min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at)))
                 .ok_or_else(|| EngineError::NotAvailable("that spline is too short".into()))?;
+            if shapecraft_doc::is_loop(&points, closed) {
+                // A closed one stays one curve, which starts and ends there. (As a pattern's copy it's no copy any more.)
+                sketch.patterns.retain(|p| !p.copies.iter().flatten().any(|c| *c as usize == i));
+                sketch.spline_opens(i as u32, k, m);
+                s.selection.retain(|pk| !matches!(pk, Pick::SketchEntity { sketch, .. } if *sketch == id));
+                return Ok(json!({ "sketch": id.0, "entities": [i] }));
+            }
             let mut first: Vec<DVec2> = points[..=k].to_vec();
             let mut second: Vec<DVec2> = points[k + 1..].to_vec();
             if first.last().is_none_or(|l| l.distance(m) > 1e-9) {
@@ -778,7 +793,10 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
                 if kept.iter().any(Option::is_some) { kept } else { Vec::new() }
             };
             let (one, two) = (kept(&first), kept(&second));
-            [SketchEntity::Spline { points: first, handles: one }, SketchEntity::Spline { points: second, handles: two }]
+            [
+                SketchEntity::Spline { points: first, handles: one, closed: false },
+                SketchEntity::Spline { points: second, handles: two, closed: false },
+            ]
         }
         _ => return Err(EngineError::NotAvailable("only lines, arcs and splines can be broken".into())),
     };

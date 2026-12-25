@@ -1747,6 +1747,26 @@ msgstr "無法開啟“{}”：{}"
 msgid "Device"
 msgstr "裝置"
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw a bend through three points of the circle in one stroke, or tap the three points."
+msgstr "一筆畫出經過圓上三點的彎線，或輕點這三個點。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw along the middle of the slot, turn sharply out to its side, then lift the pen."
+msgstr "沿槽口中線畫，再急轉向其側邊，然後抬筆。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw one axis from the center in one stroke. The other one gets half as long."
+msgstr "從中心一筆畫出一條軸。另一條軸的長度是它的一半。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw the arc in one stroke: it bends the way the pen goes."
+msgstr "一筆畫出圓弧：它隨筆的走向彎曲。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw two sides in one stroke, with a corner between them, then lift the pen."
+msgstr "一筆畫出兩條邊，中間有一個拐角，然後抬筆。"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Invert Pan"
 msgstr "反轉平移"
@@ -1790,6 +1810,14 @@ msgstr "找不到 SpaceMouse"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Play Saved Views"
 msgstr "播放已儲存的視圖"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on."
+msgstr "將筆從一點拖到下一點，然後抬筆。從曲線的一端開始可繼續畫。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles."
+msgstr "將筆從一點拖到下一點，然後抬筆。從曲線的一端開始可繼續畫。輕點某個點可顯示其手柄。"
 
 #: crates/ui-egui/src/workspace/tour.rs
 msgid "Save at least two views first"

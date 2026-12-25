@@ -1015,9 +1015,12 @@ pub fn params(e: &SketchEntity) -> Vec<f64> {
         SketchEntity::Polygon { center, radius, angle, .. } => vec![center.x, center.y, *radius, *angle],
         SketchEntity::Arc { a, mid, b } => vec![a.x, a.y, mid.x, mid.y, b.x, b.y],
         SketchEntity::Ellipse { center, rx, ry, angle } => vec![center.x, center.y, *rx, *ry, *angle],
-        SketchEntity::Spline { points, .. } | SketchEntity::ControlSpline { poles: points } => {
-            points.iter().flat_map(|p| [p.x, p.y]).collect()
+        // (A loop's last point is its first again: no place of its own.)
+        SketchEntity::Spline { points, closed, .. } => {
+            let own = points.len() - usize::from(crate::sketch::is_loop(points, *closed));
+            points.iter().take(own).flat_map(|p| [p.x, p.y]).collect()
         }
+        SketchEntity::ControlSpline { poles } => poles.iter().flat_map(|p| [p.x, p.y]).collect(),
         SketchEntity::Text { origin, .. } => vec![origin.x, origin.y],
     }
 }
@@ -1034,8 +1037,10 @@ pub fn with_params(e: &SketchEntity, v: &[f64]) -> SketchEntity {
         }
         SketchEntity::Arc { .. } => SketchEntity::Arc { a: p(0), mid: p(2), b: p(4) },
         SketchEntity::Ellipse { .. } => SketchEntity::Ellipse { center: p(0), rx: s(2), ry: s(3), angle: s(4) },
-        SketchEntity::Spline { points, handles } => {
-            SketchEntity::Spline { points: (0..points.len()).map(|i| p(i * 2)).collect(), handles: handles.clone() }
+        SketchEntity::Spline { points, handles, closed } => {
+            let own = points.len() - usize::from(crate::sketch::is_loop(points, *closed));
+            let points = (0..points.len()).map(|i| p(if i < own { i * 2 } else { 0 })).collect();
+            SketchEntity::Spline { points, handles: handles.clone(), closed: *closed }
         }
         SketchEntity::ControlSpline { poles } => SketchEntity::ControlSpline { poles: (0..poles.len()).map(|i| p(i * 2)).collect() },
         SketchEntity::Text { text, size, angle, font, .. } => {
@@ -1104,10 +1109,15 @@ pub fn with_point(e: &SketchEntity, index: usize, to: DVec2) -> Option<SketchEnt
             1 => SketchEntity::Arc { a: *a, mid: *mid, b: to },
             _ => SketchEntity::Arc { a: *a + by, mid: *mid + by, b: *b + by },
         },
-        SketchEntity::Spline { points, handles } => {
+        SketchEntity::Spline { points, handles, closed } => {
             let mut points = points.clone();
+            // A loop's ends are one point.
+            let last = points.len().checked_sub(1)?;
+            if crate::sketch::is_loop(&points, *closed) && (index == 0 || index == last) {
+                (points[0], points[last]) = (to, to);
+            }
             *points.get_mut(index)? = to;
-            SketchEntity::Spline { points, handles: handles.clone() }
+            SketchEntity::Spline { points, handles: handles.clone(), closed: *closed }
         }
         SketchEntity::ControlSpline { poles } => {
             let mut poles = poles.clone();
@@ -2313,7 +2323,11 @@ mod tests {
     fn a_group_with_text_and_spline_translates() {
         let es = vec![
             SketchEntity::Text { origin: DVec2::new(1.0, 1.0), text: "Hi".into(), size: 5.0, angle: 0.0, font: None },
-            SketchEntity::Spline { points: vec![DVec2::ZERO, DVec2::new(3.0, 4.0), DVec2::new(6.0, 0.0)], handles: Vec::new() },
+            SketchEntity::Spline {
+                points: vec![DVec2::ZERO, DVec2::new(3.0, 4.0), DVec2::new(6.0, 0.0)],
+                handles: Vec::new(),
+                closed: false,
+            },
         ];
         let out = group_move(&es, &[], &all(2), DVec2::new(1.0, 2.0)).unwrap();
         for (a, b) in es.iter().zip(&out) {

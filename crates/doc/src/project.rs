@@ -255,7 +255,8 @@ pub fn version_of(doc: &Document) -> u32 {
             || (e.command == "constrain" && e.params["kind"] == "lock" && e.params["elements"].as_array().is_some_and(|a| !a.is_empty()))
     };
     let exact = |e: &crate::LogEntry| matches!(e.command.as_str(), "offset_edge" | "offset_body_edge") && e.params["exact"] == true;
-    let handled = |e: &SketchEntity| matches!(e, SketchEntity::Spline { handles, .. } if handles.iter().any(Option::is_some));
+    let handled =
+        |e: &SketchEntity| matches!(e, SketchEntity::Spline { handles, closed, .. } if *closed || handles.iter().any(Option::is_some));
     if doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(exact) {
         FILE_VERSION
     } else if doc.sketches.iter().flat_map(|s| s.entities.iter().chain(&s.bounds)).any(handled)
@@ -281,10 +282,13 @@ pub fn version_of(doc: &Document) -> u32 {
     }
 }
 
-/// Whether a step's parameters give a spline with handles.
+/// Whether a step's parameters give a spline with handles or a closed one, or go on from the end of one.
 fn sets_handles(params: &serde_json::Value) -> bool {
     match params {
-        serde_json::Value::Object(m) => m.contains_key("handles") || m.values().any(sets_handles),
+        serde_json::Value::Object(m) => {
+            let on = m.contains_key("points") && m.get("closed").is_some_and(|c| c == true);
+            on || m.contains_key("handles") || m.contains_key("entity") && m.contains_key("end") || m.values().any(sets_handles)
+        }
         serde_json::Value::Array(a) => a.iter().any(sets_handles),
         _ => false,
     }
@@ -1783,32 +1787,43 @@ mod file_ops_tests {
         let id = doc.alloc_id();
         let mut sketch = Sketch::new(id, "Sketch 01".into(), SketchPlane::XY, None);
         let points = vec![glam::DVec2::ZERO, glam::DVec2::new(5.0, 9.0), glam::DVec2::new(10.0, 0.0)];
-        sketch.entities.push(SketchEntity::Spline { points: points.clone(), handles: Vec::new() });
+        sketch.entities.push(SketchEntity::Spline { points: points.clone(), handles: Vec::new(), closed: false });
         doc.sketches.push(sketch);
         assert_eq!(file_of(&doc).version, 2, "a plain spline opens in any version");
         // And is written as it always was; one written before reads back the same.
         let plain = serde_json::to_value(&doc.sketches[0].entities[0]).unwrap();
-        assert!(plain.get("handles").is_none(), "{plain}");
+        assert!(plain.get("handles").is_none() && plain.get("closed").is_none(), "{plain}");
         assert_eq!(serde_json::from_value::<SketchEntity>(plain).unwrap(), doc.sketches[0].entities[0]);
         let handles = vec![None, Some(glam::DVec2::new(3.0, 1.0)), None];
-        doc.sketches[0].entities[0] = SketchEntity::Spline { points, handles };
+        doc.sketches[0].entities[0] = SketchEntity::Spline { points: points.clone(), handles, closed: false };
         assert_eq!(file_of(&doc).version, 9);
         // So does one that only its history sets.
         let value = serde_json::to_value(&doc.sketches[0].entities[0]).unwrap();
+        // And a closed one, or one that a step went on from its end.
+        let around = points.iter().chain(&points[..1]).copied().collect();
+        doc.sketches[0].entities[0] = SketchEntity::Spline { points: around, handles: Vec::new(), closed: true };
+        assert_eq!(file_of(&doc).version, 9);
+        let closed = serde_json::to_value(&doc.sketches[0].entities[0]).unwrap();
         doc.sketches.clear();
         assert_eq!(file_of(&doc).version, 2);
-        doc.history = vec![HistoryStep {
-            entries: vec![crate::LogEntry {
-                command: "set_entity".into(),
-                params: serde_json::json!({"entity": 0, "value": value}),
+        let version = |command: &str, params: serde_json::Value| {
+            let entry = crate::LogEntry {
+                command: command.into(),
+                params,
                 selection: Vec::new(),
                 active_sketch: None,
                 refs: Vec::new(),
                 areas: Vec::new(),
-            }],
-            ..Default::default()
-        }];
-        assert_eq!(file_of(&doc).version, 9);
+            };
+            let mut doc = doc.clone();
+            doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
+            file_of(&doc).version
+        };
+        assert_eq!(version("set_entity", serde_json::json!({"entity": 0, "value": value})), 9);
+        assert_eq!(version("set_entity", serde_json::json!({"entity": 0, "value": closed})), 9);
+        assert_eq!(version("add_spline_point", serde_json::json!({"entity": 0, "at": [1, 2], "end": "last"})), 9);
+        assert_eq!(version("add_spline_point", serde_json::json!({"entity": 0, "at": [1, 2]})), 2);
+        assert_eq!(version("spline", serde_json::json!({"points": [[0, 0], [1, 2]], "closed": false})), 2);
     }
 
     #[test]

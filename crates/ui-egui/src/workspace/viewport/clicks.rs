@@ -359,6 +359,11 @@ impl Workspace {
                 return;
             }
         }
+        self.click_in_view(ui, c, shift);
+    }
+
+    /// A click on the sketch's own buttons and badges, a dimension's value, else on what is in the view.
+    pub(super) fn click_in_view(&mut self, ui: &Ui, c: Pos2, shift: bool) {
         if let Some((r, sketch, entity, index)) = self.link_button()
             && r.contains(c)
         {
@@ -412,6 +417,9 @@ impl Workspace {
             self.numeric = Some(String::new());
             self.numpad_at = Some(c);
             return;
+        }
+        if self.pen_input && self.tool.is_sketch_tool() {
+            return self.pen_taps(c);
         }
         // In a sketch a press holds what is lit (`track_hover`), so that is what the click picks, even if the pointer
         // slipped a little before the button went up.
@@ -529,9 +537,8 @@ impl Workspace {
     /// Press, drag, release draws with the two-point sketch tools, as observed: the press places the first point
     /// and the release the second (a short drag is just a click).
     pub(super) fn sketch_drags(&mut self, ui: &Ui, resp: &egui::Response) -> bool {
-        // A pen stroke is a shape of its own, not the next point of one the mouse left waiting.
-        if self.pen_input && !self.touch_drag && resp.drag_started_by(egui::PointerButton::Primary) {
-            self.drop_one_stroke_shape();
+        if self.pen_strokes(ui, resp) {
+            return true;
         }
         let two_point = matches!(
             self.tool,
@@ -545,12 +552,20 @@ impl Workspace {
                 self.pending_tool,
                 Some(ToolKind::Line | ToolKind::Rectangle | ToolKind::Circle | ToolKind::Polygon | ToolKind::Ellipse)
             ));
+        // The pen may slide to Translate's points: one goes where it lifts, so a tap that slips counts too. Only the first
+        // one also goes where the pen came down.
+        let slides = self.pen_input && matches!(self.tool, Tool::Translate { .. });
         // A drawing tool still waiting for its plane: the press picks the plane and the first point, as a click does.
         if resp.drag_started_by(egui::PointerButton::Primary)
-            && two_point
+            && (two_point || slides)
             && !self.touch_drag
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
         {
+            if slides && matches!(self.tool, Tool::Translate { from: Some(_), .. }) {
+                self.sketch_drag = Some(origin);
+                self.pen_stroke = PenStroke { next: true, ..PenStroke::start(self.now) };
+                return true;
+            }
             let on_square = self.touch_square_under(origin);
             let now = self.cursor;
             self.cursor = Some(origin);
@@ -565,42 +580,14 @@ impl Workspace {
             return true;
         }
         let Some(origin) = self.sketch_drag else { return false };
-        // The pen's Line becomes the arc or circle it draws while it draws it; a quick back and forth switches between
-        // a line and an arc by hand. Preferences ▸ Tablet turns either off.
-        if self.pen_input {
-            // Everywhere the pen has been since the last frame: a quick stroke is over in a few.
-            let path: Vec<Pos2> = ui.input(|i| {
-                let moved = i.events.iter().filter_map(|e| if let egui::Event::PointerMoved(p) = e { Some(*p) } else { None });
-                moved.chain(i.pointer.interact_pos()).collect()
-            });
-            for at in path {
-                if self.pen_stroke.wiggled(at, self.now) && self.settings.pen_arcs {
-                    self.pen_stroke.switched = true;
-                    self.switch_line_and_arc(origin, at);
-                } else {
-                    self.shape_pen_stroke(origin, at);
-                }
-            }
-        }
         if resp.drag_stopped() {
-            if self.finish_pen_circle() {
-                self.pen_stroke.clear();
-                self.sketch_drag = None;
-                return true;
-            }
-            if self.pen_stroke.arc.is_some() {
-                let now = self.cursor;
-                self.cursor = ui.input(|i| i.pointer.interact_pos());
-                self.finish_pen_arc();
-                self.cursor = now;
-                self.pen_stroke.clear();
-                self.sketch_drag = None;
-                return true;
-            }
+            let next = self.pen_stroke.next;
+            // A pen that slips as it taps the first point places that one only.
+            let least = if slides { super::pen_lift::SAME_POINT } else { 6.0 };
             self.pen_stroke.clear();
             self.sketch_drag = None;
             if let Some(end) = ui.input(|i| i.pointer.interact_pos())
-                && (end - origin).length() > 6.0
+                && (next || (end - origin).length() > least)
             {
                 let now = self.cursor;
                 self.cursor = Some(end);
@@ -2260,7 +2247,7 @@ pub(super) fn moved_side(base: &[SketchEntity], line: u32, by: DVec2) -> Vec<ser
         .collect()
 }
 
-/// A pen stroke being drawn with Line: where it has been, and what that makes it. Once the pen rests on a line, or
+/// A pen stroke being drawn: with Line, where it has been, and what that makes it. Once the pen rests on a line, or
 /// turns sharply back, it stays a line, so swinging one round to fix its angle or pulling it back to fix its length
 /// never bends it (#14).
 #[derive(Clone, Debug, Default)]
@@ -2273,11 +2260,17 @@ pub(crate) struct PenStroke {
     wiggle: super::pen_arc::Wiggle,
     /// The pen wiggled: line or arc is by hand from here on.
     pub(super) switched: bool,
+    /// The stroke only aims the second of two points, the first being placed already.
+    pub(super) next: bool,
     /// Where the stroke starts in the sketch, snapped.
     pub(super) from: Option<DVec2>,
     pub(super) shape: Shape,
     /// The stroke is an arc now: the way it sets off, in the sketch.
     pub(super) arc: Option<DVec2>,
+    /// The shape it draws.
+    pub(super) begun: Option<super::pen_shapes::Begun>,
+    /// Pulling a curve's handle with a drawing tool in hand: the step that makes.
+    pub(super) pull: Option<u64>,
 }
 
 impl PenStroke {

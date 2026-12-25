@@ -89,7 +89,7 @@ impl Workspace {
 
     /// The link button under the picked point, when a constraint holds it.
     pub(super) fn link_button(&self) -> Option<(Rect, ItemId, u32, u32)> {
-        if !matches!(self.tool, super::tools::Tool::Idle) || self.dragging_handle() || self.sketch_drag.is_some() || self.area.is_some() {
+        if !self.shows_picked() || self.dragging_handle() || self.sketch_drag.is_some() || self.area.is_some() {
             return None;
         }
         let [pick @ Pick::SketchPoint { sketch, entity, index }] = self.session.selection.as_slice() else { return None };
@@ -108,8 +108,11 @@ impl Workspace {
     fn corner_point(&self) -> Option<(ItemId, u32, DVec2)> {
         let (entity, Some(index)) = self.picked_fit_spline()? else { return None };
         let sk = self.session.active_sketch()?;
-        let points = constraints::points(sk.entities.get(entity as usize)?);
-        (index > 0 && index as usize + 1 < points.len()).then(|| (sk.id, entity, points[index as usize]))
+        let curve = sk.entities.get(entity as usize)?;
+        let points = constraints::points(curve);
+        // (On a closed one, the point it starts and ends at, too.)
+        let round = matches!(curve, SketchEntity::Spline { points, closed, .. } if shapecraft_doc::is_loop(points, *closed));
+        (round || index > 0 && index as usize + 1 < points.len()).then(|| (sk.id, entity, points[index as usize]))
     }
 
     /// The button right of the padlock that breaks a spline in two at the picked point, leaving a corner there.
@@ -124,7 +127,7 @@ impl Workspace {
     /// The padlock button under the one picked point or rectangle center: its rect, the sketch, the point, and
     /// whether the point is locked. Shown under the same conditions as the link button.
     pub(super) fn lock_button(&self) -> Option<(Rect, ItemId, Element, bool)> {
-        if !matches!(self.tool, super::tools::Tool::Idle) || self.dragging_handle() || self.sketch_drag.is_some() || self.area.is_some() {
+        if !self.shows_picked() || self.dragging_handle() || self.sketch_drag.is_some() || self.area.is_some() {
             return None;
         }
         let [pick @ (Pick::SketchPoint { sketch, .. } | Pick::SketchCenter { sketch, .. })] = self.session.selection.as_slice() else {

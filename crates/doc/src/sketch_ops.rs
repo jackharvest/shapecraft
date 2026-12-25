@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use glam::{DAffine2, DVec2};
 
 use crate::constraints::{self, Constraint, Element, OffsetPair, OffsetSpot};
-use crate::sketch::{SketchEntity, arc_points, bspline_points, circle_through, spline_fit, spline_points};
+use crate::sketch::{SketchEntity, arc_points, bspline_points, circle_through, is_loop, spline_fit, spline_points};
 use crate::sketch_curve::Curve;
 
 const EPS: f64 = 1e-9;
@@ -762,14 +762,15 @@ pub fn offset(e: &SketchEntity, d: f64) -> Option<SketchEntity> {
             let s = |p: DVec2| c + (p - c) * k;
             SketchEntity::Arc { a: s(a), mid: s(mid), b: s(b) }
         }
-        SketchEntity::Spline { ref points, ref handles } if handles.iter().any(Option::is_some) => {
-            // With handles set the curve's own direction at a point is known, and how its offset runs there.
-            let fit = spline_fit(points, handles)?;
+        SketchEntity::Spline { ref points, ref handles, closed } if handles.iter().any(Option::is_some) || is_loop(points, closed) => {
+            // With handles set the curve's own direction at a point is known, and how its offset runs there. (A closed one
+            // goes on where it ends, so its first and last points move alike.)
+            let fit = spline_fit(points, handles, closed)?;
             let beside = |u: f64| {
                 let t = fit.derivative(u).truncate().try_normalize()?;
                 Some(fit.point(u).truncate() + t.perp() * d)
             };
-            let k = shapecraft_kernel::spline::handle_scale(points.len());
+            let k = shapecraft_kernel::spline::handle_scale(points.len(), fit.closed);
             let (mut moved, mut turned) = (Vec::new(), Vec::new());
             for (i, &u) in fit.params.iter().enumerate() {
                 moved.push(beside(u)?);
@@ -777,7 +778,12 @@ pub fn offset(e: &SketchEntity, d: f64) -> Option<SketchEntity> {
                 let along = (beside(to)? - beside(from)?) / (to - from) / k;
                 turned.push(handles.get(i).copied().flatten().map(|_| along));
             }
-            SketchEntity::Spline { points: moved, handles: turned }
+            if fit.closed
+                && let (Some(first), Some(last)) = (moved.first().copied(), moved.last_mut())
+            {
+                *last = first;
+            }
+            SketchEntity::Spline { points: moved, handles: turned, closed: fit.closed }
         }
         SketchEntity::Spline { ref points, .. } => {
             let n = points.len();
@@ -790,14 +796,15 @@ pub fn offset(e: &SketchEntity, d: f64) -> Option<SketchEntity> {
                     t.try_normalize().map(|t| points[i] + t.perp() * d)
                 })
                 .collect::<Option<Vec<_>>>()?;
-            SketchEntity::Spline { points: moved, handles: Vec::new() }
+            SketchEntity::Spline { points: moved, handles: Vec::new(), closed: false }
         }
         // Poles moved along the control polygon's normals: close to an offset for gentle curves.
-        SketchEntity::ControlSpline { ref poles } => match offset(&SketchEntity::Spline { points: poles.clone(), handles: Vec::new() }, d)?
-        {
-            SketchEntity::Spline { points, .. } => SketchEntity::ControlSpline { poles: points },
-            _ => return None,
-        },
+        SketchEntity::ControlSpline { ref poles } => {
+            match offset(&SketchEntity::Spline { points: poles.clone(), handles: Vec::new(), closed: false }, d)? {
+                SketchEntity::Spline { points, .. } => SketchEntity::ControlSpline { poles: points },
+                _ => return None,
+            }
+        }
         // The offset of an ellipse isn't an ellipse; not drawn yet. Text doesn't offset.
         SketchEntity::Ellipse { .. } | SketchEntity::Text { .. } => return None,
     })
@@ -830,7 +837,7 @@ pub fn fit_polyline(points: &[DVec2]) -> Option<SketchEntity> {
     if pts.len() > 1000 {
         return None;
     }
-    Some(SketchEntity::Spline { points: pts, handles: Vec::new() })
+    Some(SketchEntity::Spline { points: pts, handles: Vec::new(), closed: false })
 }
 
 /// A curve flattened onto another sketch's plane, where `m` takes one plane's coordinates to the other's. Parallel planes
@@ -885,9 +892,9 @@ pub fn flatten(e: &SketchEntity, m: DAffine2) -> Vec<SketchEntity> {
     match *e {
         SketchEntity::Arc { a, mid, b } => fit_polyline(&mapped(arc_points(a, mid, b, 32))).into_iter().collect(),
         // Through more points than it was drawn with: the curve through the flattened ones alone would bulge otherwise.
-        SketchEntity::Spline { ref points, ref handles } => {
+        SketchEntity::Spline { ref points, ref handles, closed } => {
             let per = (900 / points.len().max(1)).clamp(1, 16);
-            vec![SketchEntity::Spline { points: mapped(spline_points(points, handles, per)), handles: Vec::new() }]
+            vec![SketchEntity::Spline { points: mapped(spline_points(points, handles, closed, per)), handles: Vec::new(), closed }]
         }
         SketchEntity::ControlSpline { ref poles } => vec![SketchEntity::ControlSpline { poles: mapped(poles.clone()) }],
         _ => mapped(e.outline()).windows(2).filter_map(|w| straight(w[0], w[1])).collect(),
@@ -906,9 +913,10 @@ pub fn transform(e: &SketchEntity, m: DAffine2) -> Vec<SketchEntity> {
         SketchEntity::Line { a, b } => vec![SketchEntity::Line { a: p(a), b: p(b) }],
         SketchEntity::Circle { center, radius } => vec![SketchEntity::Circle { center: p(center), radius: radius * k }],
         SketchEntity::Arc { a, mid, b } => vec![SketchEntity::Arc { a: p(a), mid: p(mid), b: p(b) }],
-        SketchEntity::Spline { ref points, ref handles } => vec![SketchEntity::Spline {
+        SketchEntity::Spline { ref points, ref handles, closed } => vec![SketchEntity::Spline {
             points: points.iter().map(|q| p(*q)).collect(),
             handles: handles.iter().map(|h| h.map(|h| m.transform_vector2(h))).collect(),
+            closed,
         }],
         SketchEntity::ControlSpline { ref poles } => vec![SketchEntity::ControlSpline { poles: poles.iter().map(|q| p(*q)).collect() }],
         SketchEntity::Polygon { center, radius, sides, angle, inner } => {
@@ -949,9 +957,10 @@ mod tests {
         let e = SketchEntity::Spline {
             points: vec![v(0.0, 0.0), v(4.0, 9.0), v(12.0, 1.0), v(20.0, 6.0)],
             handles: vec![None, Some(v(1.0, 3.0))],
+            closed: false,
         };
         let drawn = |e: &SketchEntity| match e {
-            SketchEntity::Spline { points, handles } => spline_points(points, handles, 16),
+            SketchEntity::Spline { points, handles, closed } => spline_points(points, handles, *closed, 16),
             _ => panic!("{e:?}"),
         };
         for m in [
@@ -970,6 +979,7 @@ mod tests {
         let e = SketchEntity::Spline {
             points: vec![v(0.0, 0.0), v(4.0, 9.0), v(12.0, 1.0), v(20.0, 6.0)],
             handles: vec![None, Some(v(1.8, 1.6))],
+            closed: false,
         };
         let curve = drawn(&e);
         for d in [0.5, -0.5] {
@@ -991,7 +1001,7 @@ mod tests {
             SketchEntity::Arc { a: v(1.0, 0.0), mid: v(0.0, 1.0), b: v(-1.0, 0.0) },
             SketchEntity::Circle { center: v(2.0, 2.0), radius: 3.0 },
             SketchEntity::Ellipse { center: v(0.0, 0.0), rx: 5.0, ry: 2.0, angle: 0.3 },
-            SketchEntity::Spline { points: vec![v(0.0, 0.0), v(3.0, 2.0), v(5.0, 0.0)], handles: Vec::new() },
+            SketchEntity::Spline { points: vec![v(0.0, 0.0), v(3.0, 2.0), v(5.0, 0.0)], handles: Vec::new(), closed: false },
             SketchEntity::ControlSpline { poles: vec![v(0.0, 0.0), v(3.0, 2.0), v(5.0, 0.0)] },
             SketchEntity::Rectangle { min: v(0.0, 0.0), max: v(4.0, 2.0) },
         ];
@@ -1023,7 +1033,11 @@ mod tests {
         // Arcs and curves through points: along the flattened original to a few thousandths.
         for e in [
             SketchEntity::Arc { a: v(10.0, 0.0), mid: v(0.0, 10.0), b: v(-10.0, 0.0) },
-            SketchEntity::Spline { points: vec![v(0.0, 0.0), v(3.0, 9.0), v(12.0, -4.0), v(20.0, 0.0)], handles: Vec::new() },
+            SketchEntity::Spline {
+                points: vec![v(0.0, 0.0), v(3.0, 9.0), v(12.0, -4.0), v(20.0, 0.0)],
+                handles: Vec::new(),
+                closed: false,
+            },
             SketchEntity::ControlSpline { poles: vec![v(0.0, 0.0), v(3.0, 9.0), v(12.0, -4.0), v(20.0, 0.0)] },
         ] {
             let made = flatten(&e, m);
@@ -1195,9 +1209,10 @@ mod tests {
     #[test]
     fn trim_splines_between_crossings() {
         let points = vec![v(0.0, 0.0), v(10.0, 8.0), v(20.0, -8.0), v(30.0, 0.0)];
-        for spline in
-            [SketchEntity::Spline { points: points.clone(), handles: Vec::new() }, SketchEntity::ControlSpline { poles: points.clone() }]
-        {
+        for spline in [
+            SketchEntity::Spline { points: points.clone(), handles: Vec::new(), closed: false },
+            SketchEntity::ControlSpline { poles: points.clone() },
+        ] {
             let es = vec![
                 spline,
                 SketchEntity::Line { a: v(5.0, -20.0), b: v(5.0, 20.0) },
@@ -1217,6 +1232,63 @@ mod tests {
             // The first bit up to the line.
             assert_eq!(trim(&es, 0, v(1.0, 1.0)).unwrap().entities.len(), 3);
         }
+    }
+
+    #[test]
+    fn a_closed_spline_stays_a_loop_moved_offset_trimmed_or_solved() {
+        let points = vec![v(0.0, 0.0), v(30.0, -4.0), v(34.0, 22.0), v(6.0, 26.0), v(0.0, 0.0)];
+        let e = SketchEntity::Spline { points: points.clone(), handles: Vec::new(), closed: true };
+        let round = |e: &SketchEntity| {
+            let SketchEntity::Spline { points, handles, closed } = e else { panic!("{e:?}") };
+            assert!(is_loop(points, *closed), "{e:?}");
+            let f = spline_fit(points, handles, *closed).unwrap();
+            assert!(f.closed && f.derivative(0.0).distance(f.derivative(1.0)) < 1e-6);
+        };
+        round(&e);
+        let line = spline_points(&points, &[], true, 400);
+        assert!(line[0].distance(line[line.len() - 1]) < 1e-9);
+        for m in [DAffine2::from_translation(v(3.0, -7.0)), DAffine2::from_angle(0.7), tilt(30.0)] {
+            flatten(&e, m).iter().chain(&transform(&e, m)).for_each(round);
+        }
+        // Beside it all the way, on both sides, in one piece, and the exact copy too.
+        let far = |p: DVec2| line.windows(2).map(|w| point_to_line(p, w[0], w[1])).fold(f64::MAX, f64::min);
+        for d in [1.0, -1.0] {
+            let copy = offset(&e, d).unwrap();
+            round(&copy);
+            let made = crate::sketch_offset::offset_exact(&e, d).unwrap();
+            let [exact] = &made[..] else { panic!("{made:?}") };
+            for p in exact.outline() {
+                assert!((far(p) - 1.0).abs() < 0.01, "{} at {p}", far(p));
+            }
+            let ends = exact.outline();
+            assert!(ends[0].distance(ends[ends.len() - 1]) < 1e-6);
+        }
+        // Its ends are one point: moving either moves both, and so does the solver.
+        for i in [0, 4] {
+            let moved = constraints::with_point(&e, i, v(-3.0, 2.0)).unwrap();
+            round(&moved);
+            assert_eq!(constraints::points(&moved)[i], v(-3.0, 2.0));
+        }
+        assert_eq!(constraints::params(&e).len(), 8);
+        assert_eq!(constraints::with_params(&e, &constraints::params(&e)), e);
+        let held = [Constraint::Coincident { a: Element::Point { entity: 0, index: 4 }, b: Element::Point { entity: 1, index: 0 } }];
+        let es = vec![e.clone(), SketchEntity::Line { a: v(-2.0, -1.0), b: v(-20.0, 0.0) }];
+        let solved = constraints::solve(&es, &held, &[1].into()).unwrap();
+        round(&solved[0]);
+        assert!(constraints::points(&solved[0])[0].distance(v(-2.0, -1.0)) < 1e-6);
+        // Trimmed between two crossings, what's left is one piece, wherever the loop was closed.
+        for (cut, at) in [((v(-10.0, 12.0), v(50.0, 12.0)), v(10.0, -4.0)), ((v(-10.0, 12.0), v(50.0, 12.0)), v(10.0, 28.0))] {
+            let es = vec![e.clone(), SketchEntity::Line { a: cut.0, b: cut.1 }];
+            let left = trim(&es, 0, at).unwrap().entities;
+            assert_eq!(left.len(), 2, "{left:?}");
+            for p in left[0].outline() {
+                assert!(far(p) < 0.01 && (p.y - 12.0) * (at.y - 12.0) < 1e-6, "{p}");
+            }
+        }
+        // Drawn apart, it's a plain spline that comes back to its start: a corner there.
+        let open = spline_fit(&points, &[], false).unwrap();
+        assert!(open.derivative(0.0).distance(open.derivative(1.0)) > 1.0);
+        assert!(!is_loop(&points[..4], true) && !is_loop(&[points[0], points[1], points[0]], true));
     }
 
     #[test]

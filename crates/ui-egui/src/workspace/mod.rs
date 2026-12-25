@@ -535,6 +535,8 @@ pub struct Workspace {
     pub(in crate::workspace) pen_nav_press: bool,
     /// The pen is (or was, until the lift is dealt with) pressed on the view itself.
     pub(in crate::workspace) pen_on_view: bool,
+    /// The pen was what aimed in the view last, for as long as fingers move the view.
+    pub(in crate::workspace) pen_aimed: bool,
     /// When the keyboard was last used, on a desktop with a pen or touch screen beside it.
     pub typed_at: Option<f64>,
     /// How much wider edges, curves and snaps reach than for a mouse: more for a pencil or a finger (tablet). Above
@@ -1170,6 +1172,7 @@ impl Workspace {
             pen_nav: None,
             pen_nav_press: false,
             pen_on_view: false,
+            pen_aimed: false,
             typed_at: None,
             pick_slop: 1.0,
             items_w_here: None,

@@ -1747,6 +1747,26 @@ msgstr "„{}“ sa nepodarilo otvoriť: {}"
 msgid "Device"
 msgstr "Zariadenie"
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw a bend through three points of the circle in one stroke, or tap the three points."
+msgstr "Nakreslite jedným ťahom ohyb cez tri body kružnice alebo na tri body ťuknite."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw along the middle of the slot, turn sharply out to its side, then lift the pen."
+msgstr "Kreslite stredom drážky, ostro odbočte k jej boku a potom zdvihnite pero."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw one axis from the center in one stroke. The other one gets half as long."
+msgstr "Nakreslite jednu os jedným ťahom od stredu. Druhá bude o polovicu kratšia."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw the arc in one stroke: it bends the way the pen goes."
+msgstr "Nakreslite oblúk jedným ťahom: ohne sa tak, ako ide pero."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw two sides in one stroke, with a corner between them, then lift the pen."
+msgstr "Nakreslite dve strany jedným ťahom, s rohom medzi nimi, a potom zdvihnite pero."
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Invert Pan"
 msgstr "Obrátiť posun"
@@ -1790,6 +1810,14 @@ msgstr "SpaceMouse sa nenašla"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Play Saved Views"
 msgstr "Prehrať uložené pohľady"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on."
+msgstr "Ťahajte pero od jedného bodu k ďalšiemu a zdvihnite ho. Ak chcete pokračovať, začnite na konci krivky."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles."
+msgstr "Ťahajte pero od jedného bodu k ďalšiemu a zdvihnite ho. Ak chcete pokračovať, začnite na konci krivky. Ťuknutím na bod zobrazíte jeho úchyty."
 
 #: crates/ui-egui/src/workspace/tour.rs
 msgid "Save at least two views first"

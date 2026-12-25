@@ -63,7 +63,7 @@ pub fn write_dxf(entities: &[(SketchEntity, bool)]) -> String {
                     .collect();
                 polyline(&mut out, &pts, true);
             }
-            SketchEntity::Spline { points, handles } => polyline(&mut out, &spline_points(points, handles, 16), false),
+            SketchEntity::Spline { points, handles, closed } => polyline(&mut out, &spline_points(points, handles, *closed, 16), false),
             SketchEntity::ControlSpline { poles } => polyline(&mut out, &bspline_points(poles, 16), false),
             SketchEntity::Text { .. } => {}
         }
@@ -116,7 +116,7 @@ pub fn write_dwg(entities: &[(SketchEntity, bool)]) -> std::result::Result<Vec<u
                     .collect();
                 poly(&pts, true)
             }
-            SketchEntity::Spline { points, handles } => poly(&spline_points(points, handles, 16), false),
+            SketchEntity::Spline { points, handles, closed } => poly(&spline_points(points, handles, *closed, 16), false),
             SketchEntity::ControlSpline { poles } => poly(&bspline_points(poles, 16), false),
             SketchEntity::Text { .. } => continue,
         };
@@ -224,7 +224,7 @@ fn flatten(e: &SketchEntity, step: f64) -> Vec<Flat> {
             let at = |t: f64| *center + rot.rotate(DVec2::new(rx * t.cos(), ry * t.sin()));
             vec![Flat { pts: steps(0.0, std::f64::consts::TAU, step, true, at), closed: true }]
         }
-        SketchEntity::Spline { points, handles } => open(thin(&spline_points(points, handles, 256), step)),
+        SketchEntity::Spline { points, handles, closed } => open(thin(&spline_points(points, handles, *closed, 256), step)),
         SketchEntity::ControlSpline { poles } => open(thin(&bspline_points(poles, 256), step)),
         // Text as its letters' outlines, one closed shape per contour (cut or engraved like any other shape).
         SketchEntity::Text { .. } => e
@@ -369,8 +369,8 @@ fn bspline_segs(deg: usize, poles: &[DVec2], knots: &[f64]) -> Option<Vec<Seg>> 
 /// A spline element as exact Bézier segments; `None` when it can't be built.
 fn spline_piece(e: &SketchEntity, order: usize) -> Option<Piece> {
     let (deg, poles, knots) = match e {
-        SketchEntity::Spline { points, handles } => {
-            let f = shapecraft_doc::spline_fit(points, handles)?;
+        SketchEntity::Spline { points, handles, closed } => {
+            let f = shapecraft_doc::spline_fit(points, handles, *closed)?;
             (f.degree, f.poles.iter().map(|p| p.truncate()).collect::<Vec<_>>(), f.knots)
         }
         SketchEntity::ControlSpline { poles } => {
@@ -619,9 +619,9 @@ pub fn entity_in_frame(e: &SketchEntity, m: &glam::DAffine2) -> Vec<SketchEntity
                 let ax = m.transform_vector2(DVec2::from_angle(*angle));
                 return vec![SketchEntity::Ellipse { center: p(*center), rx: *rx, ry: *ry, angle: ax.y.atan2(ax.x) }];
             }
-            SketchEntity::Spline { points, handles } => {
+            SketchEntity::Spline { points, handles, closed } => {
                 let handles = handles.iter().map(|h| h.map(|h| m.transform_vector2(h))).collect();
-                return vec![SketchEntity::Spline { points: points.iter().map(|v| p(*v)).collect(), handles }];
+                return vec![SketchEntity::Spline { points: points.iter().map(|v| p(*v)).collect(), handles, closed: *closed }];
             }
             SketchEntity::ControlSpline { poles } => {
                 return vec![SketchEntity::ControlSpline { poles: poles.iter().map(|v| p(*v)).collect() }];
@@ -746,7 +746,7 @@ mod tests {
         let fit = shapecraft_kernel::spline::fit(&flat).unwrap();
         let mut spans: Vec<f64> = fit.knots.clone();
         spans.dedup();
-        let p = spline_piece(&SketchEntity::Spline { points: points.clone(), handles: Vec::new() }, 0).unwrap();
+        let p = spline_piece(&SketchEntity::Spline { points: points.clone(), handles: Vec::new(), closed: false }, 0).unwrap();
         assert_eq!(p.segs.len(), spans.len() - 1);
         let mut from = p.start;
         for (s, w) in p.segs.iter().zip(spans.windows(2)) {
@@ -769,7 +769,8 @@ mod tests {
             from = to;
         }
         assert!(from.distance(points[4]) < 1e-9);
-        let svg = write_svg(&[(SketchEntity::Spline { points, handles: Vec::new() }, false)], &SvgOptions::default()).unwrap();
+        let svg =
+            write_svg(&[(SketchEntity::Spline { points, handles: Vec::new(), closed: false }, false)], &SvgOptions::default()).unwrap();
         assert!(svg.contains("<path d=\"M") && svg.contains(" C"), "{svg}");
     }
 

@@ -1747,6 +1747,26 @@ msgstr "No se pudo abrir «{}»: {}"
 msgid "Device"
 msgstr "Dispositivo"
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw a bend through three points of the circle in one stroke, or tap the three points."
+msgstr "Dibuja de un solo trazo una curva por tres puntos del círculo, o toca los tres puntos."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw along the middle of the slot, turn sharply out to its side, then lift the pen."
+msgstr "Dibuja por el centro de la ranura, gira en seco hacia su lado y levanta el lápiz."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw one axis from the center in one stroke. The other one gets half as long."
+msgstr "Dibuja un eje de un solo trazo desde el centro. El otro mide la mitad."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw the arc in one stroke: it bends the way the pen goes."
+msgstr "Dibuja el arco de un solo trazo: se curva como va el lápiz."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw two sides in one stroke, with a corner between them, then lift the pen."
+msgstr "Dibuja dos lados de un solo trazo, con una esquina entre ellos, y levanta el lápiz."
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Invert Pan"
 msgstr "Invertir desplazamiento"
@@ -1790,6 +1810,14 @@ msgstr "No se encontró ningún SpaceMouse"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Play Saved Views"
 msgstr "Reproducir vistas guardadas"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on."
+msgstr "Lleva el lápiz de un punto al siguiente y levántalo. Empieza en un extremo de la curva para continuarla."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles."
+msgstr "Lleva el lápiz de un punto al siguiente y levántalo. Empieza en un extremo de la curva para continuarla. Toca un punto para ver sus tiradores."
 
 #: crates/ui-egui/src/workspace/tour.rs
 msgid "Save at least two views first"

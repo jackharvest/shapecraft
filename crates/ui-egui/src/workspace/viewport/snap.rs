@@ -552,8 +552,11 @@ impl Workspace {
             && entities.len() <= 5000
         {
             let mut on: Option<(f64, DVec2, u32)> = None;
+            // (Nor on the curve the pen is making longer, which doesn't show as it was.)
+            let longer = self.longer_curve();
             for (i, e) in entities.iter().enumerate() {
-                if let Some(q) = nearest_on(e, local)
+                if longer.is_none_or(|l| orig.get(i).is_none_or(|k| *k as u32 != l))
+                    && let Some(q) = nearest_on(e, local)
                     && let Some(dpx) = screen_dist(q)
                     && dpx < snap_px * 0.8
                     && on.is_none_or(|(b, ..)| dpx < b)
@@ -695,8 +698,9 @@ impl Workspace {
                     }
                     _ => true,
                 };
-                // The bulge is opposite the center.
-                (cursor, if left { -1.0 } else { 1.0 })
+                // The bulge is opposite the center. (One the pen draws goes on bending as the stroke does.)
+                let bent = self.pen_stroke.arc.map_or(0.0, |dir| dir.dot(n));
+                (cursor, if bent < -1e-6 || left && bent < 1e-6 { -1.0 } else { 1.0 })
             }
             Some(b) => {
                 if typed.is_none() {

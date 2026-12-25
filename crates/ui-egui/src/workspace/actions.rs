@@ -37,6 +37,10 @@ impl Workspace {
                 // result mustn't stay drawn over the step taken back.
                 // A drawing tool stays armed, and a half-drawn shape has nothing to take back yet.
                 if matches!(id, "undo" | "redo") {
+                    // What the pen is drawing goes first.
+                    if self.drop_pen_stroke() {
+                        return;
+                    }
                     // A Mirror step's field being edited: what was picked for it is what goes.
                     if self.edits_mirror_step() {
                         super::step_card::mirror_edit_end(self, false);
@@ -618,7 +622,7 @@ impl Workspace {
             }
             return;
         }
-        if self.wheel.take().is_some() {
+        if self.drop_pen_stroke() || self.wheel.take().is_some() {
             return;
         }
         // An open context menu closes first (as observed).

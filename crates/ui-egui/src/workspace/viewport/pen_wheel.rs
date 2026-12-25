@@ -217,14 +217,21 @@ impl Workspace {
         resp
     }
 
-    /// The picked spline that the pen, held still at `tip` with no tool on, puts a new point on (as in the reference:
-    /// tap the curve, then hold the pen on it).
+    /// The picked spline that the pen, held still at `tip` with no tool or a drawing tool on, puts a new point on (as in
+    /// the reference: tap the curve, then hold the pen on it).
     fn held_spline(&self, tip: Pos2) -> Option<u32> {
-        if !matches!(self.tool, Tool::Idle) || self.measuring {
+        if !self.shows_picked() || self.measuring {
             return None;
         }
         let under = self.pick_at(tip).map(|(p, _)| p).filter(|p| self.session.selection.contains(p));
-        self.open_spline(under)
+        let spline = self.open_spline(under)?;
+        // At one of its points a pen with a tool on is about to draw from there.
+        let near = |sk: &shapecraft_doc::Sketch| {
+            let points = sk.entities.get(spline as usize).map(shapecraft_doc::constraints::points).unwrap_or_default();
+            points.iter().filter_map(|p| self.to_screen(sk.plane.to_world(*p))).any(|p| p.distance(tip) < super::pen_lift::SAME_POINT)
+        };
+        let draws = !matches!(self.tool, Tool::Idle) && self.session.active_sketch().is_some_and(near);
+        (!draws).then_some(spline)
     }
 
     fn wheel_step(&mut self, ui: &Ui, mut w: Wheel, mut resp: Response) -> Response {
@@ -339,7 +346,7 @@ impl Workspace {
     }
 
     /// Whether the pen at `p` is on something it can pull: that's what holding it there is for.
-    fn pen_on_handle(&self, p: Pos2) -> bool {
+    pub(super) fn pen_on_handle(&self, p: Pos2) -> bool {
         let near = |at: Option<Pos2>| at.is_some_and(|a| a.distance(p) < 14.0);
         self.single_arrow_hit(p)
             || match &self.tool {
@@ -356,6 +363,7 @@ impl Workspace {
                 Tool::EdgePlane(t) => near(self.edge_plane_handle(t)),
                 Tool::BodyEdgeOffset(t) => self.body_edge_arrows(t).iter().any(|(at, _)| near(Some(*at))),
                 Tool::Text { .. } => true,
+                t if t.is_sketch_tool() => self.spline_handle_at(p).is_some(),
                 _ => false,
             }
     }
@@ -811,6 +819,34 @@ mod tests {
         pen.slide(&mut ws, from, to);
         assert!(ws.area.is_some());
         pen.lift(&mut ws, to);
+        // With a drawing tool in hand it's the same, and the tool stays on.
+        ws.tool = super::super::pen_lift::tests::CURVE;
+        let at = on_spline(&ws, false);
+        pen.frame(&mut ws, Some((PointerPhase::Hover, at)));
+        pen.frame(&mut ws, Some((PointerPhase::Down, at)));
+        pen.lift(&mut ws, at);
+        assert!(matches!(ws.session.selection[..], [Pick::SketchEntity { entity: 0, .. }]), "{:?}", ws.session.selection);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        pen.hold(&mut ws, at);
+        pen.lift(&mut ws, at);
+        assert!(points(&ws) == 6 && elements(&ws) == 1 && ws.wheel.is_none());
+        assert!(matches!(ws.session.selection[..], [Pick::SketchPoint { entity: 0, .. }]), "{:?}", ws.session.selection);
+        assert!(matches!(&ws.tool, Tool::Spline { points, .. } if points.is_empty()), "{:?}", ws.tool);
+        // But a pen that rests on its end before it draws on from there does draw on, out of the wheel or without it.
+        let sketch = ws.session.active_sketch.unwrap();
+        for (on, n) in [(false, 7), (true, 8)] {
+            ws.settings.pen_wheel = on;
+            ws.session.selection = vec![Pick::SketchEntity { sketch, entity: 0 }];
+            let line: Vec<Pos2> = ws.session.active_sketch().unwrap().entities[0].outline().iter().map(|p| screen(&ws, *p)).collect();
+            let from = *line.iter().rev().find(|p| p.distance(line[line.len() - 1]) > 10.0).unwrap();
+            assert!(ws.open_spline(ws.pick_at(from).map(|(p, _)| p)).is_some(), "a little way from its end, on the curve");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            pen.hold(&mut ws, from);
+            assert_eq!((points(&ws), ws.wheel.is_some()), (n - 1, on));
+            pen.slide(&mut ws, from, from + vec2(20.0, -170.0));
+            pen.lift(&mut ws, from + vec2(20.0, -170.0));
+            assert_eq!((points(&ws), elements(&ws), ws.wheel.is_some()), (n, 1, false));
+        }
     }
 
     #[test]
@@ -1021,13 +1057,14 @@ mod tests {
     fn quick_taps_of_a_drawing_tool_stay_points() {
         let (mut ws, ctx) = sketch_with(&[]);
         ws.settings.show_grid = false;
-        // (Line is drawn in one stroke: its taps are nothing, `pen_lift`.)
-        ws.tool = Tool::Arc { a: None, b: None };
+        // (The one tool whose points the pen taps: the others draw in one stroke, `pen_shapes`.)
+        ws.tool = Tool::ByPoints { shape: crate::workspace::tools::PointShape::Circle3, pts: Vec::new() };
+        (ws.snap_opts.grid, ws.snap_opts.guide_lines, ws.snap_opts.guide_points) = (false, false, false);
         ws.pen_input = true;
         let (a, b) = (screen(&ws, DVec2::ZERO), screen(&ws, DVec2::ZERO) + vec2(12.0, 0.0));
-        for at in [a, b] {
+        for (k, at) in [a, b].into_iter().enumerate() {
             tap(&ctx, &mut ws, at);
-            assert!(matches!(ws.tool, Tool::Arc { a: Some(_), .. }) && ws.pen_tap.is_none(), "{:?}", ws.tool);
+            assert!(ws.tool.placed().len() == k + 1 && ws.pen_tap.is_none(), "{k}: {:?} {:?}", ws.tool, ws.pen_tap);
         }
     }
 

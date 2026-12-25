@@ -19,7 +19,7 @@ pub mod text;
 pub use constraints::{Along, AngleSpot, Constraint, EdgeShape, Element, LineSpot, OffsetPair, OffsetSpot, PlacedDimension, RoundSpot};
 pub use expr::{VarKind, Variable};
 pub use sketch::{
-    FaceAxes, RectFrame, Region, Sketch, SketchEntity, SketchPattern, SketchPlane, arc_points, bspline_points, circle_through,
+    FaceAxes, RectFrame, Region, Sketch, SketchEntity, SketchPattern, SketchPlane, arc_points, bspline_points, circle_through, is_loop,
     rectangle_centers, rectangle_frame, rectangle_loop, region_nesting, spline_fit, spline_points,
 };
 

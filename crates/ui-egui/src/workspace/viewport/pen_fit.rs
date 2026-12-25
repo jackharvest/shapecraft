@@ -80,10 +80,12 @@ fn circle(pts: &[DVec2], px: f64, turned: f64, was: bool) -> Option<Shape> {
         return None;
     }
     let (center, radius) = through(pts)?;
-    let gap = pts.first()?.distance(*pts.last()?);
-    let closed = was || gap < (0.45 * radius).max(12.0 * px) || turned.abs() > 5.76;
+    // Come round to where it began it can't be anything else, so it may be quite an egg: a circle as it looks on screen,
+    // drawn in a tilted view, is one in the sketch.
+    let round = was || pts.first()?.distance(*pts.last()?) < (0.45 * radius).max(12.0 * px);
     let off = rms(pts.iter().map(|p| p.distance(center) - radius));
-    (closed && radius > 6.0 * px && off < if was { 0.3 } else { 0.22 } * radius).then_some(Shape::Circle { center, radius })
+    let closed = round || turned.abs() > 5.76;
+    (closed && radius > 6.0 * px && off < if round { 0.3 } else { 0.22 } * radius).then_some(Shape::Circle { center, radius })
 }
 
 /// The circle nearest these points (least squares, Kåsa's).
@@ -110,8 +112,18 @@ fn through(pts: &[DVec2]) -> Option<(DVec2, f64)> {
     (c.is_finite() && r.is_finite()).then_some((middle + c, r))
 }
 
-/// Half the sweep of the arc from the stroke's start to its end that bends as the stroke does.
-fn arc(pts: &[DVec2], px: f64, len: f64, turned: f64, was: bool) -> Option<f64> {
+/// Half the sweep of the arc from the stroke's start to its end that bends as the stroke does; `None` where that is as
+/// good as straight.
+pub(super) fn bend(pts: &[DVec2], px: f64) -> Option<f64> {
+    let len: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let turned: f64 = turns(pts, (len / 40.0).max(6.0 * px)).iter().map(|t| t.1).sum();
+    let half = half_sweep(pts, px, len, turned)?.clamp(-3.0, 3.0);
+    let across = pts.first()?.distance(*pts.last()?);
+    (across / 2.0 * (half.abs() / 2.0).tan() >= 2.5 * px).then_some(half)
+}
+
+/// Half the sweep of that arc for a stroke `len` long that turns by `turned`.
+fn half_sweep(pts: &[DVec2], px: f64, len: f64, turned: f64) -> Option<f64> {
     let (a, b) = (*pts.first()?, *pts.last()?);
     // From any point of an arc, the way to its end is turned from the way out of its start by half its sweep.
     let (mut sum, mut weight, mut along, mut last) = (0.0, 0.0, 0.0, a);
@@ -128,9 +140,15 @@ fn arc(pts: &[DVec2], px: f64, len: f64, turned: f64, was: bool) -> Option<f64> 
         sum += w * (half + TAU * ((turned / 2.0 - half) / TAU).round());
         weight += w;
     }
-    let half = sum / weight;
+    Some(sum / weight).filter(|half: &f64| half.is_finite())
+}
+
+/// The same, for a stroke that is an arc and nothing else.
+fn arc(pts: &[DVec2], px: f64, len: f64, turned: f64, was: bool) -> Option<f64> {
+    let (a, b) = (*pts.first()?, *pts.last()?);
+    let half = half_sweep(pts, px, len, turned)?;
     let (least, bulge) = if was { (0.13, 3.0) } else { (0.2, 5.0) };
-    if !half.is_finite() || half.abs() < least || half.abs() > 3.0 || half * turned < 0.0 {
+    if half.abs() < least || half.abs() > 3.0 || half * turned < 0.0 {
         return None;
     }
     let chord = b - a;
@@ -223,8 +241,10 @@ mod tests {
             }
         }
         // An egg is a circle too.
-        let egg: Vec<DVec2> = round(80.0, 360.0).into_iter().map(|p| p * dvec2(1.0, 0.75)).collect();
-        assert!(matches!(drawn(&egg).last(), Some(Shape::Circle { .. })));
+        for flat in [0.75, 0.4] {
+            let egg: Vec<DVec2> = round(80.0, 360.0).into_iter().map(|p| p * dvec2(1.0, flat)).collect();
+            assert!(matches!(drawn(&egg).last(), Some(Shape::Circle { .. })), "{flat}");
+        }
     }
 
     #[test]

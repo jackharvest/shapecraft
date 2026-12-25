@@ -95,7 +95,7 @@ impl CurveDrag {
         }
         let Some(e) = self.base.get(self.entity as usize) else { return Vec::new() };
         match (self.grab, e) {
-            (Grab::Handle(index, side), SketchEntity::Spline { points, handles }) => {
+            (Grab::Handle(index, side), SketchEntity::Spline { points, handles, closed }) => {
                 let Some(point) = points.get(index as usize) else { return Vec::new() };
                 let by = (at - self.start - *point) * side;
                 if !by.is_finite() || by.length() < 1e-6 {
@@ -104,7 +104,7 @@ impl CurveDrag {
                 let mut handles = handles.clone();
                 handles.resize(points.len(), None);
                 handles[index as usize] = Some(by);
-                vec![json!([self.entity, SketchEntity::Spline { points: points.clone(), handles }])]
+                vec![json!([self.entity, SketchEntity::Spline { points: points.clone(), handles, closed: *closed }])]
             }
             (Grab::Side, SketchEntity::Line { a, b }) => {
                 let n = (*b - *a).normalize_or_zero().perp();
@@ -503,11 +503,12 @@ impl Workspace {
         }
         if self.curve_drag.is_none()
             && resp.drag_started_by(egui::PointerButton::Primary)
-            && matches!(self.tool, Tool::Idle)
             && !self.visualizing
             && self.drawings.is_none()
             && !self.touch_drag
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            // (The pen pulls a handle with a drawing tool in hand, too.)
+            && (matches!(self.tool, Tool::Idle) || self.spline_handle_at(origin).is_some())
             && let Some(mut drag) = self.grab_curve(origin)
         {
             if self.session.active_sketch().is_some_and(|sk| drag.grabs_locked_point(sk)) {
@@ -528,6 +529,7 @@ impl Workspace {
                 self.session.selection = vec![drag.pick()];
             }
             self.held_note = None;
+            self.pen_stroke.pull = None;
             self.curve_drag = Some(drag);
         }
         let Some(drag) = self.curve_drag.clone() else { return false };
@@ -560,7 +562,15 @@ impl Workspace {
                 params["hold"] = json!([entity, index]);
                 params["far"] = json!(self.snap_opts.distant_edges);
             }
+            // (That is no result of the tool's, with Cancel and Done.)
+            let drawing = !matches!(self.tool, Tool::Idle);
+            if drawing {
+                self.live_step = self.pen_stroke.pull;
+            }
             self.run_live("set_entity", params, nothing);
+            if drawing {
+                self.pen_stroke.pull = self.live_step.take();
+            }
             let held = !nothing && self.session.doc.sketch(drag.sketch).is_none_or(|sk| unmoved(&drag.base, &sk.entities));
             self.held_note = held.then_some(self.session.revision);
             if drag.grab != Grab::Group && !handle {

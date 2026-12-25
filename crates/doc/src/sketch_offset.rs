@@ -20,7 +20,7 @@ const GENTLY: f64 = 0.35;
 /// corners where the curve bends tighter than `d`. `None` when nothing is left of it.
 pub fn offset_exact(e: &SketchEntity, d: f64) -> Option<Vec<SketchEntity>> {
     let own = match e {
-        SketchEntity::Spline { points, handles } => spline_fit(points, handles)?.params,
+        SketchEntity::Spline { points, handles, closed } => spline_fit(points, handles, *closed)?.params,
         SketchEntity::ControlSpline { poles } => (0..poles.len()).map(|i| i as f64 / (poles.len().max(2) - 1) as f64).collect(),
         _ => return offset(e, d).map(|e| vec![e]),
     };
@@ -37,8 +37,8 @@ pub fn offset_exact(e: &SketchEntity, d: f64) -> Option<Vec<SketchEntity>> {
     {
         return Some(vec![same]);
     }
-    let made: Vec<SketchEntity> =
-        runs.iter().filter_map(|r| side.follow(r, &[])).map(|points| SketchEntity::Spline { points, handles: Vec::new() }).collect();
+    let through = |points| SketchEntity::Spline { points, handles: Vec::new(), closed: false };
+    let made: Vec<SketchEntity> = runs.iter().filter_map(|r| side.follow(r, &[])).map(through).collect();
     (!made.is_empty()).then_some(made)
 }
 
@@ -153,7 +153,9 @@ impl Side {
                 (runs[k - 1].to, runs[k].from) = ((s, corner), (t, corner));
             }
         }
-        runs.retain(|r| r.to.0 - r.from.0 > 1e-6 && r.from.1.distance(r.to.1) > 1e-6);
+        // (The whole of a closed curve's ends where it starts.)
+        let round = self.curve.comes_round();
+        runs.retain(|r| r.to.0 - r.from.0 > 1e-6 && (r.from.1.distance(r.to.1) > 1e-6 || round && r.whole()));
         runs
     }
 
@@ -277,7 +279,7 @@ impl Side {
                 }
             };
             let points: Vec<DVec2> = at.iter().enumerate().map(|(i, &u)| end(i, u)).collect();
-            let Some(fit) = spline_fit(&points, &[]) else { break };
+            let Some(fit) = spline_fit(&points, &[], false) else { break };
             let theirs = fit.params.clone();
             let worst = self.strays(&Curve::Fit(Box::new(fit)), &at, &theirs).into_iter().fold(0.0, f64::max);
             if best.as_ref().is_none_or(|b| worst < b.0) {
@@ -306,11 +308,11 @@ fn take_in(at: &mut [f64], through: &[f64]) -> bool {
     })
 }
 
-/// A spline whose tangent handles are set as one without any, through more points: the points, and which of them each
-/// old one is. `None` for a curve there is nothing to fit.
-pub(crate) fn without_handles(points: &[DVec2], handles: &[Option<DVec2>]) -> Option<(Vec<DVec2>, Vec<u32>)> {
-    let e = SketchEntity::Spline { points: points.to_vec(), handles: handles.to_vec() };
-    let own = spline_fit(points, handles)?.params;
+/// A spline whose tangent handles are set, or that is closed, as one that is neither, through more points: the points, and
+/// which of them each old one is. `None` for a curve there is nothing to fit.
+pub(crate) fn without_handles(points: &[DVec2], handles: &[Option<DVec2>], closed: bool) -> Option<(Vec<DVec2>, Vec<u32>)> {
+    let e = SketchEntity::Spline { points: points.to_vec(), handles: handles.to_vec(), closed };
+    let own = spline_fit(points, handles, closed)?.params;
     let inner = own.get(1..own.len().checked_sub(1)?)?;
     let side = Side::new(Curve::of(&e)?, 0.0, own.len());
     let run = Run { from: (0.0, *points.first()?), to: (1.0, *points.last()?) };
@@ -349,7 +351,7 @@ mod tests {
     }
 
     fn spline(points: &[(f64, f64)], handles: Vec<Option<DVec2>>) -> SketchEntity {
-        SketchEntity::Spline { points: points.iter().map(|p| v(p.0, p.1)).collect(), handles }
+        SketchEntity::Spline { points: points.iter().map(|p| v(p.0, p.1)).collect(), handles, closed: false }
     }
 
     fn curves() -> Vec<SketchEntity> {
@@ -382,18 +384,18 @@ mod tests {
     #[test]
     fn a_spline_goes_on_without_its_handles() {
         for e in curves() {
-            let SketchEntity::Spline { points, handles } = &e else { continue };
+            let SketchEntity::Spline { points, handles, .. } = &e else { continue };
             if handles.is_empty() {
                 continue;
             }
-            let (new, places) = without_handles(points, handles).unwrap();
+            let (new, places) = without_handles(points, handles, false).unwrap();
             assert_eq!(places.iter().map(|k| new[*k as usize]).collect::<Vec<_>>(), *points, "its own points are among them");
             assert!(places.windows(2).all(|w| w[0] < w[1]) && new.len() < MOST);
-            let plain = SketchEntity::Spline { points: new, handles: Vec::new() };
+            let plain = SketchEntity::Spline { points: new, handles: Vec::new(), closed: false };
             let far = spread(&e, std::slice::from_ref(&plain)).1.max(spread(&plain, std::slice::from_ref(&e)).1);
             assert!(far < 0.004, "{far} off for {points:?}");
         }
-        assert!(without_handles(&[DVec2::ZERO], &[]).is_none());
+        assert!(without_handles(&[DVec2::ZERO], &[], false).is_none());
     }
 
     #[test]

@@ -148,6 +148,193 @@ fn a_closed_spline_stays_closed_without_its_first_point() {
 }
 
 #[test]
+fn a_spline_goes_on_from_its_ends_until_it_closes() {
+    use shapecraft_doc::{Constraint, Element, SketchEntity as E};
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("spline", &json!({"points": [[1, 1], [30, 5]], "handles": [[3, -4], null]})).unwrap();
+    s.execute("line", &json!({"a": [30, 5], "b": [60, 5]})).unwrap();
+    let ends = json!([{"kind": "point", "entity": 0, "index": 1}, {"kind": "point", "entity": 1, "index": 0}]);
+    s.execute("constrain", &json!({"kind": "coincident", "elements": ends})).unwrap();
+    let curve = |s: &Session| s.active_sketch().unwrap().entities[0].clone();
+    let is = |s: &Session, want: &[[i32; 2]], loops: bool| {
+        let E::Spline { points, handles, closed } = curve(s) else { panic!() };
+        assert_eq!(points, want.iter().map(|p| glam::dvec2(p[0].into(), p[1].into())).collect::<Vec<_>>());
+        assert!(handles.is_empty() && closed == loops, "{handles:?} {closed}");
+    };
+    let held = |s: &Session, index| {
+        let el = |entity, index| Element::Point { entity, index };
+        let cs = &s.active_sketch().unwrap().constraints;
+        cs.iter().any(|c| matches!(c, Constraint::Coincident { a, b } if [*a, *b].contains(&el(0, index)) && [*a, *b].contains(&el(1, 0))))
+    };
+    assert!(matches!(curve(&s), E::Spline { handles, .. } if handles == [Some(glam::dvec2(3.0, -4.0)), None]));
+    let on = |s: &mut Session, end: &str, at: [i32; 2]| s.execute("add_spline_point", &json!({"entity": 0, "at": at, "end": end}));
+    // Two points can't close; nor can it go on to where it ends, from nowhere, or from a line.
+    assert!(on(&mut s, "last", [1, 1]).is_err() && on(&mut s, "last", [30, 5]).is_err() && on(&mut s, "middle", [9, 9]).is_err());
+    assert!(s.execute("add_spline_point", &json!({"entity": 1, "at": [9, 9], "end": "last"})).is_err());
+    assert!(s.execute("add_spline_point", &json!({"entity": 0, "at": [9, 9], "end": 1})).is_err());
+    // On from its end: the handle set lets go, and what was tied to the point it had there stays so.
+    on(&mut s, "last", [34, 30]).unwrap();
+    is(&s, &[[1, 1], [30, 5], [34, 30]], false);
+    assert!(held(&s, 1) && s.selection.is_empty());
+    // And from its start.
+    on(&mut s, "first", [-4, 26]).unwrap();
+    is(&s, &[[-4, 26], [1, 1], [30, 5], [34, 30]], false);
+    assert!(held(&s, 2));
+    s.execute("undo", &json!({})).unwrap();
+    is(&s, &[[1, 1], [30, 5], [34, 30]], false);
+    assert!(held(&s, 1));
+    s.execute("redo", &json!({})).unwrap();
+    assert!(s.active_sketch().unwrap().regions().is_empty());
+    // Round to its other end it closes, without a corner, and bounds a region.
+    on(&mut s, "first", [34, 30]).unwrap();
+    is(&s, &[[34, 30], [-4, 26], [1, 1], [30, 5], [34, 30]], true);
+    let E::Spline { points, handles, closed } = curve(&s) else { panic!() };
+    let fit = shapecraft_doc::spline_fit(&points, &handles, closed).unwrap();
+    assert!(fit.closed && fit.derivative(0.0).distance(fit.derivative(1.0)) < 1e-6);
+    assert!(on(&mut s, "last", [50, 50]).is_err(), "it has no end to go on from");
+    // A point more or less, and it's still closed.
+    s.execute("add_spline_point", &json!({"entity": 0, "at": [16, -3]})).unwrap();
+    let E::Spline { points, closed, .. } = curve(&s) else { panic!() };
+    assert!(points.len() == 6 && shapecraft_doc::is_loop(&points, closed));
+    s.execute("delete", &json!({})).unwrap();
+    pick_points(&mut s, &[0]);
+    s.execute("delete", &json!({})).unwrap();
+    is(&s, &[[-4, 26], [1, 1], [30, 5], [-4, 26]], true);
+    s.execute("undo", &json!({})).unwrap();
+    // The body on it has the area the curve goes round, also when the sketch is rebuilt, and in a copy for older versions.
+
+    s.execute("extrude", &json!({"sketch": 1, "region": 0, "distance": 4})).unwrap();
+    let four = volume(&mut s);
+    let E::Spline { points, handles, closed } = s.doc.sketches[0].entities[0].clone() else { panic!() };
+    let line = shapecraft_doc::spline_points(&points, &handles, closed, 2000);
+    let area = line.windows(2).map(|w| w[0].perp_dot(w[1]) / 2.0).sum::<f64>().abs();
+    assert!((four - 4.0 * area).abs() < 1e-3 * four, "{four} for {area}");
+    let step = s.all_steps().len() - 1;
+    s.execute("edit_step", &json!({"step": step, "params": {"distance": 8}})).unwrap();
+    assert!((volume(&mut s) - 2.0 * four).abs() < 1e-6 && s.doc.history.iter().all(|h| h.error.is_none()));
+    let root = std::env::temp_dir().join(format!("shapecraft-closed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    s.execute("save", &json!({"path": root.join("Part")})).unwrap();
+    let again = shapecraft_doc::project::load(s.kernel.as_ref(), &root.join("Part")).unwrap();
+    assert_eq!(again.sketches[0].entities, s.doc.sketches[0].entities);
+    let made = s.execute("save_older_copy", &json!({})).unwrap().value;
+    assert_eq!(made["splines"], json!(1));
+    let old = shapecraft_doc::project::load(s.kernel.as_ref(), std::path::Path::new(made["path"].as_str().unwrap())).unwrap();
+    let E::Spline { points, handles, closed } = &old.sketches[0].entities[0] else { panic!() };
+    let line = shapecraft_doc::spline_points(points, handles, *closed, 2000);
+    let was = line.windows(2).map(|w| w[0].perp_dot(w[1]) / 2.0).sum::<f64>().abs();
+    assert!(!closed && (was - area).abs() < 1e-4 * area, "{was} for {area}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A break makes a closed curve start and end where it is, still one curve; what is tied to its points and the handles set
+/// at the others go along.
+#[test]
+fn a_closed_spline_opens_where_it_is_broken() {
+    use shapecraft_doc::{Constraint, Element, SketchEntity as E};
+    let corners = [[1, 1], [30, 5], [34, 30], [-4, 26]];
+    let drawn = || {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        let points = [&corners[..], &corners[..1]].concat();
+        s.execute("spline", &json!({"points": points, "closed": true, "handles": [[3, -4], null, [2, 6], null, null]})).unwrap();
+        s.execute("line", &json!({"a": [34, 30], "b": [60, 40]})).unwrap();
+        let ends = json!([{"kind": "point", "entity": 0, "index": 2}, {"kind": "point", "entity": 1, "index": 0}]);
+        s.execute("constrain", &json!({"kind": "coincident", "elements": ends})).unwrap();
+        s
+    };
+    let curve = |s: &Session| match &s.active_sketch().unwrap().entities[..] {
+        [E::Spline { points, handles, closed }, E::Line { .. }] => (points.clone(), handles.clone(), *closed),
+        other => panic!("{other:?}"),
+    };
+    let tied = |s: &Session| {
+        let at = |c: &Constraint| match c {
+            Constraint::Coincident { a: Element::Point { entity: 0, index }, b: Element::Point { entity: 1, index: 0 } }
+            | Constraint::Coincident { a: Element::Point { entity: 1, index: 0 }, b: Element::Point { entity: 0, index } } => Some(*index),
+            _ => None,
+        };
+        s.active_sketch().unwrap().constraints.iter().filter_map(at).collect::<Vec<_>>()
+    };
+    let (points, handles, closed) = curve(&drawn());
+    assert!(closed && handles.iter().flatten().count() == 2 && tied(&drawn()) == [2]);
+    let slope = |points: &[glam::DVec2], handles: &[Option<glam::DVec2>], closed, i: usize| {
+        let of = handles.get(i).copied().flatten().unwrap();
+        of * shapecraft_kernel::spline::handle_scale(points.len(), closed)
+    };
+    // At each of its points, and between two.
+    for (k, at) in corners.iter().enumerate() {
+        let mut s = drawn();
+        let done = s.execute("break_curve", &json!({"entity": 0, "at": at})).unwrap().value;
+        assert_eq!(done["entities"], json!([0]));
+        let (p, h, c) = curve(&s);
+        let round: Vec<_> = (0..=4).map(|i| points[(k + i) % 4]).collect();
+        assert!(!c && p == round, "at {at:?}: {p:?}");
+        // The third point's place in it now, and its line still on it; its slope stays, but at the break.
+        let third = (4 + 2 - k) % 4;
+        assert!(tied(&s).iter().all(|i| p[*i as usize] == points[2]) && tied(&s).len() == 1, "{:?}", tied(&s));
+        let set: Vec<usize> = (0..h.len()).filter(|i| h[*i].is_some()).collect();
+        let want: Vec<usize> = [(4 - k) % 4, third].into_iter().filter(|i| *i > 0).collect();
+        assert_eq!(set.iter().collect::<std::collections::BTreeSet<_>>(), want.iter().collect(), "at {at:?}");
+        if k != 2 {
+            assert!(slope(&p, &h, false, third).distance(slope(&points, &handles, true, 2)) < 1e-9);
+        }
+        // It still goes round the same place, with a corner at the break.
+        assert_eq!(s.active_sketch().unwrap().regions().len(), 1, "at {at:?}");
+        let fit = shapecraft_doc::spline_fit(&p, &h, c).unwrap();
+        assert!(fit.derivative(0.0).normalize().distance(fit.derivative(1.0).normalize()) > 0.05, "at {at:?}");
+        s.execute("undo", &json!({})).unwrap();
+        assert_eq!(curve(&s), (points.clone(), handles.clone(), true));
+        assert_eq!(tied(&s), [2]);
+    }
+    let mut s = drawn();
+    s.execute("break_curve", &json!({"entity": 0, "at": [32, 18]})).unwrap();
+    let (p, h, c) = curve(&s);
+    assert!(!c && p.len() == 6 && p[0] == p[5] && p[0].distance(glam::dvec2(32.0, 18.0)) < 0.5, "{p:?}");
+    assert_eq!(p[1..5], [points[2], points[3], points[0], points[1]]);
+    assert!(h[1].is_some() && h[3].is_some() && h.iter().flatten().count() == 2 && tied(&s) == [1], "{h:?}");
+    // Broken once more it's two curves, as an open one is.
+    s.execute("break_curve", &json!({"entity": 0, "at": corners[3]})).unwrap();
+    assert_eq!(s.active_sketch().unwrap().entities.len(), 3);
+}
+
+#[test]
+fn a_control_spline_goes_on_from_its_ends_too() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("spline", &json!({"points": [[1, 1], [30, 5]], "control": true})).unwrap();
+    for (end, at) in [("last", [34, 30]), ("first", [-4, 26]), ("last", [-4, 26])] {
+        s.execute("add_spline_point", &json!({"entity": 0, "at": at, "end": end})).unwrap();
+    }
+    let p = spline_points(&s);
+    assert_eq!((p.len(), p[0], p[1]), (5, p[4], glam::dvec2(1.0, 1.0)));
+    assert_eq!(s.active_sketch().unwrap().regions().len(), 1);
+    // Drawn onto the origin it is held there, unless that is turned off.
+    for (anchor, held) in [(false, 0), (true, 1)] {
+        s.execute("spline", &json!({"points": [[60, 1], [40, 5]]})).unwrap();
+        let entity = s.active_sketch().unwrap().entities.len() - 1;
+        s.execute("add_spline_point", &json!({"entity": entity, "at": [0, 0], "end": "last", "anchor": anchor})).unwrap();
+        assert_eq!(s.active_sketch().unwrap().constraints.len(), held);
+        s.execute("undo", &json!({})).unwrap();
+        s.execute("undo", &json!({})).unwrap();
+    }
+    // Bad handles are refused, and a curve that doesn't come round isn't closed.
+    for handles in [json!([[0, 0]]), json!([[1, 0], [1, 0], [1, 0]]), json!([[1e9, 0]]), json!("x")] {
+        assert!(s.execute("spline", &json!({"points": [[50, 1], [80, 5]], "handles": handles})).is_err(), "{handles}");
+    }
+    s.execute("spline", &json!({"points": [[50, 1], [80, 5], [70, 20]], "closed": true})).unwrap();
+    s.execute("spline", &json!({"points": [[50, 51], [80, 55], [70, 70], [50, 51]], "closed": true})).unwrap();
+    let closed: Vec<bool> = s
+        .active_sketch()
+        .unwrap()
+        .entities
+        .iter()
+        .filter_map(|e| if let shapecraft_doc::SketchEntity::Spline { closed, .. } = e { Some(*closed) } else { None })
+        .collect();
+    assert_eq!(closed, [false, true]);
+}
+
+#[test]
 fn spline_points_survive_a_rebuild_and_bad_ones_are_refused() {
     let mut s = session();
     s.execute("sketch", &json!({"plane": "xy"})).unwrap();
@@ -353,8 +540,8 @@ fn a_copy_for_older_versions_opens_in_them() {
     // The curves close the same area. (Measured along them: a body's volume is a percent off where a curve goes
     // through many points.)
     let under = |doc: &shapecraft_doc::Document| {
-        let shapecraft_doc::SketchEntity::Spline { points, handles } = &doc.sketches[0].entities[0] else { return 0.0 };
-        let line = shapecraft_doc::spline_points(points, handles, 2000);
+        let shapecraft_doc::SketchEntity::Spline { points, handles, closed } = &doc.sketches[0].entities[0] else { return 0.0 };
+        let line = shapecraft_doc::spline_points(points, handles, *closed, 2000);
         line.windows(2).map(|w| (w[1].x - w[0].x) * (w[0].y + w[1].y - 2.0) / 2.0).sum::<f64>()
     };
     let (was, is) = (under(&s.doc), under(&old.doc));
@@ -2546,7 +2733,7 @@ mod offset_dimension {
         let es = &s.active_sketch().unwrap().entities;
         let fine = |e: &SketchEntity| -> Vec<DVec2> {
             let o = match e {
-                SketchEntity::Spline { points, handles } => shapecraft_doc::spline_points(points, handles, 60),
+                SketchEntity::Spline { points, handles, closed } => shapecraft_doc::spline_points(points, handles, *closed, 60),
                 e => e.outline(),
             };
             o.windows(2).flat_map(|w| (0..8).map(|k| w[0].lerp(w[1], f64::from(k) / 8.0)).collect::<Vec<_>>()).collect()

@@ -24,6 +24,30 @@ pub struct ViewportGpu {
     pub detail: shapecraft_render::Detail,
 }
 
+#[cfg(not(test))]
+fn spare() -> Option<Renderer> {
+    None
+}
+
+/// The renderer of a test's window that is gone, for the next one: a test program opens hundreds, and some graphics drivers
+/// take two seconds to start one. (The app goes on with its own from project to project, too.)
+#[cfg(test)]
+fn spare() -> Option<Renderer> {
+    SPARE.lock().ok()?.pop()
+}
+
+#[cfg(test)]
+static SPARE: std::sync::Mutex<Vec<Renderer>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+impl Drop for ViewportGpu {
+    fn drop(&mut self) {
+        if let (Some(r), Ok(mut spare)) = (self.renderer.take(), SPARE.lock()) {
+            spare.push(r);
+        }
+    }
+}
+
 impl ViewportGpu {
     pub fn draw(
         &mut self,
@@ -36,7 +60,7 @@ impl ViewportGpu {
         if self.renderer.is_none() {
             self.renderer = match render_state {
                 Some(rs) => Some(Renderer::new(rs.device.clone(), rs.queue.clone(), &rs.adapter)),
-                None => match Renderer::headless() {
+                None => match spare().map_or_else(Renderer::headless, Ok) {
                     Ok(r) => Some(r),
                     Err(e) => {
                         self.error = Some(e.to_string());

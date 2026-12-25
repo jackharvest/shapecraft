@@ -638,7 +638,7 @@ fn curves_as_sketches(s: &mut Session, name: &str, curves: &[shapecraft_kernel::
                 E::Arc { a, mid, b } => SketchEntity::Arc { a: at(*a), mid: at(*mid), b: at(*b) },
                 E::Circle { center, radius, .. } => SketchEntity::Circle { center: at(*center), radius: *radius },
                 E::Other { points } => {
-                    SketchEntity::Spline { points: points.iter().step_by(2).map(|p| at(*p)).collect(), handles: Vec::new() }
+                    SketchEntity::Spline { points: points.iter().step_by(2).map(|p| at(*p)).collect(), handles: Vec::new(), closed: false }
                 }
             })
             .collect();

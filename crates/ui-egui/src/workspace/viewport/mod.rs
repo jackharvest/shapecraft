@@ -48,6 +48,7 @@ mod pattern_copies;
 mod pen_arc;
 mod pen_fit;
 mod pen_lift;
+mod pen_shapes;
 mod pen_wheel;
 mod picking;
 mod presses;
@@ -482,8 +483,9 @@ impl Workspace {
             }
         }
         // A touch screen has no Escape key: an unfinished line, rectangle or other shape gets Cancel at the bottom,
-        // which drops just that shape and keeps the tool armed (#14).
+        // which drops just that shape and keeps the tool armed (#14). Not while the pen draws: lifting it ends the shape.
         if self.by_hand()
+            && self.pen_stroke.begun.is_none()
             && let Some(fresh) = self.tool.without_pending()
             && self.bottom_actions(ui, false).is_some()
         {

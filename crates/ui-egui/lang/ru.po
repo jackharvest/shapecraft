@@ -1747,6 +1747,26 @@ msgstr "Не удалось открыть «{}»: {}"
 msgid "Device"
 msgstr "Устройство"
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw a bend through three points of the circle in one stroke, or tap the three points."
+msgstr "Проведите одним движением изгиб через три точки окружности или коснитесь этих трёх точек."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw along the middle of the slot, turn sharply out to its side, then lift the pen."
+msgstr "Ведите вдоль середины паза, резко поверните к его стороне и поднимите перо."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw one axis from the center in one stroke. The other one gets half as long."
+msgstr "Проведите одну ось от центра одним движением. Другая будет вдвое короче."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw the arc in one stroke: it bends the way the pen goes."
+msgstr "Нарисуйте дугу одним движением: она изгибается вслед за пером."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw two sides in one stroke, with a corner between them, then lift the pen."
+msgstr "Нарисуйте две стороны одним движением, с углом между ними, и поднимите перо."
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Invert Pan"
 msgstr "Инвертировать сдвиг"
@@ -1790,6 +1810,14 @@ msgstr "SpaceMouse не найдена"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Play Saved Views"
 msgstr "Показать сохранённые виды"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on."
+msgstr "Ведите перо от точки к следующей и поднимите его. Начните с конца кривой, чтобы продолжить её."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles."
+msgstr "Ведите перо от точки к следующей и поднимите его. Начните с конца кривой, чтобы продолжить её. Коснитесь точки, чтобы увидеть её маркеры."
 
 #: crates/ui-egui/src/workspace/tour.rs
 msgid "Save at least two views first"

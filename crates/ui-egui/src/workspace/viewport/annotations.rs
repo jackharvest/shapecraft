@@ -12,7 +12,7 @@ use super::paint::{
     lead_drop, link_pill, mirror_badge, padlock, paint_arrow, paint_span, pill, plane_badge, sketch_dimension, target_badge,
     typed_at_start, value_box, value_field,
 };
-use super::snap::{ellipse_minor, seg_dist, slot_end, slot_ends, slot_radius, to_d};
+use super::snap::{seg_dist, slot_end, slot_ends, slot_radius, to_d};
 use crate::theme::{self, Tokens, radius};
 use crate::workspace::Workspace;
 use crate::workspace::tools::{FilletTool, Handle, Tool, TurnField};
@@ -42,7 +42,7 @@ impl Workspace {
         let units = self.session.doc.units;
         let typed = self.numeric.as_deref();
         let plane = self.sketch_plane();
-        let cursor = self.sketch_cursor();
+        let cursor = self.sketch_cursor().filter(|_| !self.pen_lifted());
         let measure = |plane, ends: [DVec2; 2], style, text: String, typed, live| {
             if let Some(span) = PlaneSpan::new(self, plane, ends, style, text.chars().count()) {
                 paint_span(self, &painter, span, &text, typed, live);
@@ -122,9 +122,9 @@ impl Workspace {
                 measure(pl, [*ctr, c], SpanStyle::Radius, text, typed, true);
             }
             (Tool::Ellipse { center: Some(ctr), major }, Some(pl), Some(c)) => {
-                match major {
+                match self.ellipse_axes(*ctr, *major, c) {
                     // The first axis: a dimension beside the line, the live field.
-                    None => {
+                    (_, None) => {
                         if let Some(projection) = PlaneProjection::new(self, pl, ctr.midpoint(c)) {
                             let ends = [*ctr, c];
                             if let Some(line) = projection.side(ends, 45.0, false).and_then(|off| projection.linear_ends(ends, off)) {
@@ -134,15 +134,15 @@ impl Workspace {
                             }
                         }
                     }
-                    // Then both half-axes as radii; the second one is live.
-                    Some(m) => {
-                        let ry = ellipse_minor(*ctr, *m, c);
-                        let v = (*m - *ctr).normalize_or_zero().perp();
+                    // Then both half-axes as radii; the second one is live (the first, while the pen draws both).
+                    (m, Some(ry)) => {
+                        let first = major.is_none();
+                        let v = (m - *ctr).normalize_or_zero().perp();
                         let rim = *ctr + v * ry * if (c - *ctr).dot(v) < 0.0 { -1.0 } else { 1.0 };
-                        let major_text = format!("R {}", format_length(ctr.distance(*m), units));
-                        measure(pl, [*ctr, *m], SpanStyle::Radius, major_text, None, false);
+                        let major_text = format!("R {}", format_length(ctr.distance(m), units));
+                        measure(pl, [*ctr, m], SpanStyle::Radius, major_text, typed.filter(|_| first), first);
                         let text = format!("R {}", format_length(ry, units));
-                        measure(pl, [*ctr, rim], SpanStyle::Radius, text, typed, true);
+                        measure(pl, [*ctr, rim], SpanStyle::Radius, text, typed.filter(|_| !first), !first);
                     }
                 }
             }

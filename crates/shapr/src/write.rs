@@ -1072,7 +1072,7 @@ impl Writer {
                 SketchCurve::Spline { points, slopes, construction, .. } => {
                     let space = |p: &[f64; 2]| glam::DVec3::new(p[0], p[1], 0.0);
                     let flat: Vec<glam::DVec3> = points.iter().map(space).collect();
-                    let k = shapecraft_kernel::spline::handle_scale(points.len());
+                    let k = shapecraft_kernel::spline::handle_scale(points.len(), false);
                     let handles: Vec<Option<glam::DVec3>> = slopes.iter().map(|s| s.as_ref().map(|s| space(s) / k)).collect();
                     let Some(f) = shapecraft_kernel::spline::fit_handles(&flat, &handles) else { continue };
                     let last = points.len() - 1;

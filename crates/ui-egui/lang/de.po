@@ -1747,6 +1747,26 @@ msgstr "„{}“ konnte nicht geöffnet werden: {}"
 msgid "Device"
 msgstr "Gerät"
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw a bend through three points of the circle in one stroke, or tap the three points."
+msgstr "Zeichne in einem Strich eine Biegung durch drei Punkte des Kreises oder tippe die drei Punkte an."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw along the middle of the slot, turn sharply out to its side, then lift the pen."
+msgstr "Zeichne an der Mitte des Langlochs entlang, bieg scharf zur Seite ab und heb den Stift ab."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw one axis from the center in one stroke. The other one gets half as long."
+msgstr "Zieh eine Achse in einem Strich von der Mitte aus. Die andere wird halb so lang."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw the arc in one stroke: it bends the way the pen goes."
+msgstr "Zeichne den Bogen in einem Strich: Er biegt sich, wie der Stift läuft."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw two sides in one stroke, with a corner between them, then lift the pen."
+msgstr "Zeichne zwei Seiten in einem Strich, mit einer Ecke dazwischen, und heb den Stift ab."
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Invert Pan"
 msgstr "Verschieben umkehren"
@@ -1790,6 +1810,14 @@ msgstr "Keine SpaceMouse gefunden"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Play Saved Views"
 msgstr "Gesicherte Ansichten abspielen"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on."
+msgstr "Zieh den Stift von einem Punkt zum nächsten und heb ihn ab. Setz an einem Ende der Kurve an, um sie fortzusetzen."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles."
+msgstr "Zieh den Stift von einem Punkt zum nächsten und heb ihn ab. Setz an einem Ende der Kurve an, um sie fortzusetzen. Tippe einen Punkt an, um seine Griffe zu sehen."
 
 #: crates/ui-egui/src/workspace/tour.rs
 msgid "Save at least two views first"

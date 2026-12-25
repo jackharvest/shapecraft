@@ -10,9 +10,6 @@ use shapecraft_doc::{ItemId, Pick, Sketch, SketchEntity};
 use super::sketch::target_sketch;
 use crate::{EngineError, Params, Result, Session};
 
-/// As many points as a spline can have.
-const MOST: usize = 1000;
-
 /// A pattern's copies are remade from the curve they copy, so their own points can't change.
 fn refuse_copy(sketch: &Sketch, entity: u32) -> Result<()> {
     if sketch.patterns.iter().any(|p| p.copies.iter().flatten().any(|c| *c == entity)) {
@@ -21,8 +18,13 @@ fn refuse_copy(sketch: &Sketch, entity: u32) -> Result<()> {
     Ok(())
 }
 
+fn full(n: usize) -> Result<()> {
+    if n < SketchEntity::MAX_POINTS { Ok(()) } else { Err(EngineError::NotAvailable("This spline has as many points as it can.".into())) }
+}
+
 /// Gives a spline one more point, as observed in the reference. A fit-point one gets it on the curve where it's nearest
-/// to `at`, picked. A control-point one keeps its shape, gets one more control point, and nothing is picked.
+/// to `at`, picked. A control-point one keeps its shape, gets one more control point, and nothing is picked. With `end`
+/// it goes on from there instead ([`Sketch::spline_goes_on`]).
 pub(super) fn add(s: &mut Session, p: &Params) -> Result<Value> {
     let id = target_sketch(s, p)?;
     let (index, at) = (p.f64("entity")?, p.vec2("at")?);
@@ -31,13 +33,20 @@ pub(super) fn add(s: &mut Session, p: &Params) -> Result<Value> {
         .then_some(index as u32)
         .ok_or_else(|| EngineError::BadParams("no such curve".into()))?;
     refuse_copy(sketch, entity)?;
-    let full = |n: usize| {
-        if n < MOST { Ok(()) } else { Err(EngineError::NotAvailable("This spline has as many points as it can.".into())) }
-    };
+    if p.has("end") {
+        let first = match p.str("end")? {
+            "first" => true,
+            "last" => false,
+            _ => return Err(EngineError::BadParams("'end' must be \"first\" or \"last\"".into())),
+        };
+        sketch.spline_goes_on(entity, at, first, p.bool_or("anchor", true)).map_err(|why| EngineError::NotAvailable(why.into()))?;
+        s.selection.clear();
+        return Ok(json!({ "sketch": id.0, "entity": entity }));
+    }
     match sketch.entities.get(entity as usize).cloned() {
-        Some(SketchEntity::Spline { mut points, handles }) => {
+        Some(SketchEntity::Spline { mut points, handles, closed }) => {
             full(points.len() + handles.iter().flatten().count())?;
-            let (place, spot) = spline_spot(&points, &handles, at)
+            let (place, spot) = spline_spot(&points, &handles, closed, at)
                 .ok_or_else(|| EngineError::NotAvailable("The spline already has a point there.".into()))?;
             points.insert(place, spot);
             let new = place as u32;
