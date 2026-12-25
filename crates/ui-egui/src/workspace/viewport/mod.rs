@@ -189,8 +189,8 @@ impl Workspace {
             None
         } else {
             // Nor what Align fills purple or is dragging a point over.
-            // (While an opened step's picks are edited with its tool up, what is under the pointer is on the model from before the step:
-            // the overlays light it.)
+            // (While an opened step's picks are edited with its tool up, what is under the pointer is on the model from
+            // before the step: the overlays light it.)
             let under = self.hover.filter(|p| p.body().is_none() || self.edited_before().is_none());
             let hover = self.menu_hover.or(under).or(self.items_hover);
             hover.filter(|p| !p.body().is_some_and(super::print::is_plate) && !self.align_shows(p))

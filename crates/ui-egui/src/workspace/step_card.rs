@@ -9734,19 +9734,18 @@ mod cut_tests {
 
     #[test]
     fn a_round_offset_step_outlines_its_old_wall() {
-        for hole in [false, true] {
-            // Pulled out of the part: a rod grows, a hole shrinks.
-            let r: f64 = if hole { 4.0 } else { 6.0 };
+        // Pulled out of the part a rod grows and a hole shrinks, pushed in the other way round.
+        for (hole, r) in [(false, 6.0_f64), (true, 4.0), (false, 4.0), (true, 6.0)] {
             let (mut ws, step) = opened_round(hole, Some("diameter"), json!(2.0 * r));
             let look = step_look_of(&mut ws, step, false);
             let radius = |p: &glam::DVec3| p.truncate().length();
             let (lo, hi) = span(look.made.iter().flatten());
-            assert!(lo.z.abs() < 1e-4 && (hi.z - 20.0).abs() < 1e-4, "hole {hole}: the whole body: {lo} {hi}");
-            assert!(look.made.iter().flatten().any(|p| (radius(p) - r).abs() < 1e-3), "hole {hole}: the new wall");
-            assert!(!look.outline.is_empty());
+            assert!(lo.z.abs() < 1e-4 && (hi.z - 20.0).abs() < 1e-4, "hole {hole}, {r}: the whole body: {lo} {hi}");
+            assert!(look.made.iter().flatten().any(|p| (radius(p) - r).abs() < 1e-3), "hole {hole}, {r}: the new wall");
+            assert!(!look.outline.is_empty() && look.gone.is_empty(), "hole {hole}, {r}");
             for p in look.outline.iter().flatten() {
-                assert!((radius(p) - 5.0).abs() < 1e-3, "hole {hole}: {p}");
-                assert!(p.z.abs() < 1e-4 || (p.z - 20.0).abs() < 1e-4, "hole {hole}: {p}");
+                assert!((radius(p) - 5.0).abs() < 1e-3, "hole {hole}, {r}: {p}");
+                assert!(p.z.abs() < 1e-4 || (p.z - 20.0).abs() < 1e-4, "hole {hole}, {r}: {p}");
             }
             // The rims only: no line up the wall.
             assert!(look.outline.iter().all(|[a, b]| (a.z - b.z).abs() < 1e-4), "hole {hole}");
