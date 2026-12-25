@@ -1039,6 +1039,7 @@ impl OffsetFaceTool {
                 _ => (fp.origin, fp.normal),
             },
             None if let Some(hit) = at.and_then(|p| curved_normal_at(&b.mesh, first, p).map(|n| (p, n))) => hit,
+            None if let Some(middle) = round_middle(s, b, first) => middle,
             None => {
                 // Curved: the face's center and its average normal from the display mesh.
                 let (_, center) = s.kernel.measure(&b.shape, shapecraft_kernel::SubShape::Face(first)).ok()?;
@@ -1068,9 +1069,9 @@ impl OffsetFaceTool {
             s.kernel.axis_of(&b.shape, shapecraft_kernel::SubShape::Face(first)).ok().flatten().and_then(|axis| {
                 let dir = axis.dir.try_normalize()?;
                 let foot = axis.origin + dir * (anchor - axis.origin).dot(dir);
-                // The click lands on a flat mesh facet, a little inside the true surface: read the radius off the
-                // face's mesh points instead (they lie on it), so a 5 mm cylinder reads 5, not 4.9907.
-                let r = surface_radius(&b.mesh, first, axis.origin, dir, anchor).unwrap_or_else(|| anchor.distance(foot));
+                // The click lands on a flat mesh facet, a little inside the true surface: the radius is the surface's
+                // own, the one the command measures from, so a 5 mm cylinder reads 5, not 4.9907.
+                let (r, _) = shapecraft_engine::cmd::round_size(s, b, first)?;
                 (r > 1e-6).then_some((r, foot))
             })
         };
@@ -1103,6 +1104,7 @@ impl OffsetFaceTool {
             thickness,
             opposite,
             total: true,
+            round: OffsetKind::Diameter,
             radius,
             fillet,
             kinds,
@@ -1117,43 +1119,69 @@ impl OffsetFaceTool {
         if self.dir.dot(self.anchor - foot) >= 0.0 { 1.0 } else { -1.0 }
     }
 
+    /// The Distance Type its value is shown in and its step keeps.
+    pub fn kind(&self) -> OffsetKind {
+        if !self.kinds {
+            OffsetKind::Offset
+        } else if self.radius.is_some() {
+            self.round
+        } else if self.total_from().is_some() {
+            OffsetKind::Total
+        } else {
+            OffsetKind::Offset
+        }
+    }
+
+    /// Asks for a Distance Type; [`Self::kind`] stays what the face allows.
+    pub fn set_kind(&mut self, kind: OffsetKind) {
+        self.total = kind == OffsetKind::Total;
+        if kind != OffsetKind::Total {
+            self.round = kind;
+        }
+    }
+
     /// The value shown and typed for a distance type: the offset itself, the part's whole thickness after it
     /// (Total), or a turned face's radius or diameter after it.
     pub fn shown(&self, kind: OffsetKind) -> f64 {
-        if let Some(f) = &self.fillet {
-            return f.radius_after(self.distance);
+        match &self.fillet {
+            Some(f) => f.radius_after(self.distance),
+            None => self.reads(kind, self.distance),
         }
+    }
+
+    /// What an offset of `distance` measures as this type.
+    fn reads(&self, kind: OffsetKind, distance: f64) -> f64 {
         if let Some((r, foot)) = self.radius {
-            let after = r + self.radius_sign(foot) * self.distance;
+            let after = r + self.radius_sign(foot) * distance;
             return match kind {
                 OffsetKind::Radius => after,
                 OffsetKind::Diameter => 2.0 * after,
-                _ => self.distance,
+                _ => distance,
             };
         }
         match self.thickness {
-            Some(t) if kind == OffsetKind::Total => t + self.distance,
-            _ => self.distance,
+            Some(t) if kind == OffsetKind::Total => t + distance,
+            _ => distance,
         }
     }
 
     pub fn set_shown(&mut self, kind: OffsetKind, v: f64) {
-        // A typed radius for a fillet's face.
-        if let Some(f) = &self.fillet {
-            self.distance = if f.convex { f.radius - v } else { v - f.radius };
-            return;
-        }
-        if let Some((r, foot)) = self.radius {
-            match kind {
-                OffsetKind::Radius => return self.distance = (v - r) * self.radius_sign(foot),
-                OffsetKind::Diameter => return self.distance = (v / 2.0 - r) * self.radius_sign(foot),
-                _ => {}
-            }
-        }
-        self.distance = match self.thickness {
-            Some(t) if kind == OffsetKind::Total => v - t,
-            _ => v,
+        self.distance = match &self.fillet {
+            // A typed radius for a fillet's face.
+            Some(f) if f.convex => f.radius - v,
+            Some(f) => v - f.radius,
+            None => self.offset_for(kind, v),
         };
+    }
+
+    /// The offset that measures `v` as this type.
+    pub fn offset_for(&self, kind: OffsetKind, v: f64) -> f64 {
+        match (self.radius, self.thickness, kind) {
+            (Some((r, foot)), _, OffsetKind::Radius) => (v - r) * self.radius_sign(foot),
+            (Some((r, foot)), _, OffsetKind::Diameter) => (v / 2.0 - r) * self.radius_sign(foot),
+            (None, Some(t), OffsetKind::Total) => v - t,
+            _ => v,
+        }
     }
 
     /// Under Total, the opposite face and how far it is from where the face was.
@@ -1161,9 +1189,18 @@ impl OffsetFaceTool {
         self.opposite.zip(self.thickness).filter(|_| self.kinds && self.total && self.radius.is_none())
     }
 
-    /// The distance an Offset Face step keeps for an offset of `distance`: the total under Total, else the offset.
+    /// The distance an Offset Face step keeps for an offset of `distance`, in the tool's Distance Type.
     pub fn measured(&self, distance: f64) -> f64 {
-        distance + self.total_from().map_or(0.0, |(_, thickness)| thickness)
+        self.reads(self.kind(), distance)
+    }
+
+    /// What an Offset Face step keeps of an offset of `distance`: the number, its type and a total's opposite face.
+    pub fn step_params(&self, distance: f64) -> serde_json::Value {
+        let mut v = json!({ "distance": self.measured(distance), "distance_type": self.kind().param() });
+        if let Some((opposite, _)) = self.total_from() {
+            v["opposite"] = json!({ "body": self.body.0, "face": opposite });
+        }
+        v
     }
 
     pub fn request(&self, distance: f64) -> (&'static str, serde_json::Value) {
@@ -1171,14 +1208,15 @@ impl OffsetFaceTool {
             Some(f) if f.radius_after(distance) <= 1e-6 => ("delete_step", json!({ "step": f.step })),
             Some(f) => ("edit_step", json!({ "step": f.step, "params": { "radius": f.radius_after(distance) } })),
             None => {
-                let mut v = json!({ "body": self.body.0, "faces": self.faces, "distance": distance });
+                let mut v = self.step_params(distance);
+                // (A plain offset is what the command does with no type.)
+                if self.kind() == OffsetKind::Offset {
+                    v = json!({ "distance": distance });
+                }
+                v["body"] = json!(self.body.0);
+                v["faces"] = json!(self.faces);
                 if !self.more.is_empty() {
                     v["more"] = more_json(&self.more);
-                }
-                if let Some((opposite, _)) = self.total_from() {
-                    v["distance_type"] = json!("total");
-                    v["distance"] = json!(self.measured(distance));
-                    v["opposite"] = json!({ "body": self.body.0, "face": opposite });
                 }
                 ("offset_face", v)
             }
@@ -1950,34 +1988,20 @@ fn nearest_on(curves: &[shapecraft_doc::SketchEntity], p: DVec2) -> Option<DVec2
         .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
 }
 
-/// A turned face's radius level with `at`, read off its mesh points (which lie on the true surface): the two rings
-/// of points nearest `at` along the axis, interpolated (exact for cylinders and cones).
-fn surface_radius(m: &shapecraft_kernel::Mesh, face: u32, origin: DVec3, dir: DVec3, at: DVec3) -> Option<f64> {
-    let h = (at - origin).dot(dir);
-    // (height along the axis, radius) of the nearest mesh point at or below `at`, and at or above it.
-    let mut below: Option<(f64, f64)> = None;
-    let mut above: Option<(f64, f64)> = None;
-    for (t, f) in m.triangle_faces.iter().enumerate() {
-        if *f != face {
-            continue;
-        }
-        for k in 0..3 {
-            let Some(p) = m.indices.get(t * 3 + k).and_then(|i| m.positions.get(*i as usize)) else { continue };
-            let p = DVec3::from(p.map(f64::from)) - origin;
-            let (ph, pr) = (p.dot(dir), p.reject_from_normalized(dir).length());
-            if ph <= h && below.is_none_or(|(bh, _)| ph > bh) {
-                below = Some((ph, pr));
-            }
-            if ph >= h && above.is_none_or(|(ah, _)| ph < ah) {
-                above = Some((ph, pr));
-            }
-        }
-    }
-    match (below, above) {
-        (Some((h0, r0)), Some((h1, r1))) if h1 - h0 > 1e-9 => Some(r0 + (r1 - r0) * (h - h0) / (h1 - h0)),
-        (Some((_, r)), _) | (_, Some((_, r))) => Some(r),
-        _ => None,
-    }
+/// Where the arrow of a cylinder's wall stands with no click on it, and its way out of the part: halfway along the wall,
+/// in the middle of a wall that goes only part of the way round.
+fn round_middle(s: &Session, b: &shapecraft_doc::Body, face: u32) -> Option<(DVec3, DVec3)> {
+    s.face_radius(b.id, face)?;
+    let (r, outside) = shapecraft_engine::cmd::round_size(s, b, face)?;
+    let axis = s.kernel.axis_of(&b.shape, shapecraft_kernel::SubShape::Face(face)).ok()??;
+    let dir = axis.dir.try_normalize()?;
+    let (_, center) = s.kernel.measure(&b.shape, shapecraft_kernel::SubShape::Face(face)).ok()?;
+    let foot = axis.origin + dir * (center - axis.origin).dot(dir);
+    // (The center of a wall all the way round is on its axis.)
+    let off = Some(center - foot).filter(|v| v.length() > 1e-3 * r);
+    let side = if dir.x.abs() < 0.9 { DVec3::X } else { DVec3::Y };
+    let out = off.unwrap_or_else(|| side.reject_from_normalized(dir)).try_normalize()?;
+    Some((foot + out * r, if outside { out } else { -out }))
 }
 
 #[cfg(test)]
@@ -1996,6 +2020,7 @@ mod tests {
             thickness: None,
             opposite: None,
             total: true,
+            round: OffsetKind::Diameter,
             radius: Some((5.0, DVec3::ZERO)),
             fillet: None,
             kinds: true,

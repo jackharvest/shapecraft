@@ -2225,7 +2225,7 @@ impl Workspace {
                     }
                     Tool::Move(_) => crate::workspace::tools::MoveTool::from_selection(&self.session).map(Tool::Move).unwrap_or(Tool::Idle),
                     Tool::OffsetFace(_) => crate::workspace::tools::OffsetFaceTool::from_selection(&self.session, self.last_hit)
-                        .map(Tool::OffsetFace)
+                        .map(|t| Tool::OffsetFace(crate::workspace::tools::OffsetFaceTool { round: self.offset_round, ..t }))
                         .unwrap_or(Tool::Idle),
                     Tool::Scale(t) => {
                         crate::workspace::tools::ScaleTool::from_selection(&self.session, t.uniform).map(Tool::Scale).unwrap_or(Tool::Idle)

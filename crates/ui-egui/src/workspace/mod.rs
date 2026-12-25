@@ -393,7 +393,7 @@ pub struct Workspace {
     pub wants_capture: bool,
     /// Insert ▸ Image was asked for (the app shows the open dialog).
     pub wants_image: bool,
-    /// A round face's Distance Type (Offset / Radius / Diameter); Diameter until another is picked.
+    /// The Distance Type Offset Face starts a round face with: the one picked last, Diameter until then.
     pub(crate) offset_round: tools::OffsetKind,
     /// Linear Pattern's Distance Type: Total (true) or Spacing; kept between uses.
     pub(crate) pattern_total: bool,
@@ -938,17 +938,6 @@ impl Workspace {
     /// A body made of a single face (a sphere, a closed free-form shape).
     pub(crate) fn one_face_body(&self, body: shapecraft_doc::ItemId) -> bool {
         self.session.doc.body(body).is_some_and(|b| self.session.kernel.face_count(&b.shape).is_ok_and(|n| n == 1))
-    }
-
-    pub(crate) fn offset_kind(&self, t: &tools::OffsetFaceTool) -> tools::OffsetKind {
-        if !t.kinds {
-            return tools::OffsetKind::Offset;
-        }
-        match (t.radius.is_some(), t.total_from().is_some()) {
-            (true, _) => self.offset_round,
-            (false, true) => tools::OffsetKind::Total,
-            (false, false) => tools::OffsetKind::Offset,
-        }
     }
 
     pub fn new(session: Session, settings: crate::settings::Settings) -> Self {

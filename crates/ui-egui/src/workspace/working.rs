@@ -13,6 +13,7 @@ use serde_json::Value;
 use shapecraft_doc::Document;
 use shapecraft_engine::{EngineError, Outcome, Session};
 
+use super::tools::OffsetKind;
 use super::{Preview, Workspace};
 use crate::theme::{self, Tokens, radius};
 
@@ -73,17 +74,28 @@ fn working_value(s: &mut Session, id: &str, params: &Value, amend: bool) -> Opti
         "shell" => "thickness",
         "fillet" if params.get("radius2").is_none_or(Value::is_null) => "radius",
         "chamfer" if params.get("distance2").is_none_or(Value::is_null) => "distance",
-        "offset_face" if params.get("distance_type").and_then(Value::as_str).is_none_or(|t| matches!(t, "offset" | "total")) => "distance",
+        "offset_face" if params.get("distance_type").and_then(Value::as_str).is_none_or(|t| OffsetKind::from_param(t).is_some()) => {
+            "distance"
+        }
         _ => return None,
     };
-    // What changes nothing: 0, or for a total how far apart its faces are now.
-    let start = if params.get("distance_type").and_then(Value::as_str) == Some("total") {
-        let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
-        let body = s.doc.body(shapecraft_doc::ItemId(params.get("body")?.as_u64()?))?;
-        let (face, opposite) = (number(params.get("faces")?.get(0)?)?, number(params.get("opposite")?.get("face")?)?);
-        shapecraft_engine::cmd::face_gap(s.kernel.as_ref(), body, face, opposite).ok()?
-    } else {
-        0.0
+    // What changes nothing: 0, for a total how far apart its faces are now, for a round face the size it has.
+    let kind = params.get("distance_type").and_then(Value::as_str).filter(|_| id == "offset_face").and_then(OffsetKind::from_param);
+    let start = match kind {
+        None | Some(OffsetKind::Offset) => 0.0,
+        Some(kind) => {
+            let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+            let body = s.doc.body(shapecraft_doc::ItemId(params.get("body")?.as_u64()?))?;
+            let face = number(params.get("faces")?.get(0)?)?;
+            match kind {
+                OffsetKind::Total => {
+                    let opposite = number(params.get("opposite")?.get("face")?)?;
+                    shapecraft_engine::cmd::face_gap(s.kernel.as_ref(), body, face, opposite).ok()?
+                }
+                OffsetKind::Diameter => 2.0 * shapecraft_engine::cmd::round_size(s, body, face)?.0,
+                _ => shapecraft_engine::cmd::round_size(s, body, face)?.0,
+            }
+        }
     };
     let asked = params.get(key)?.as_f64().filter(|v| v.is_finite() && v.abs() > 1e-6)?;
     let units = s.doc.units;
@@ -109,11 +121,12 @@ fn working_value(s: &mut Session, id: &str, params: &Value, amend: bool) -> Opti
             None => break,
         }
     }
-    // Two figures in the project's unit, away from what didn't work.
-    let shown = good / units.scale();
-    if shown == 0.0 {
+    // Nothing on the way worked: the value that changes nothing is no advice.
+    if good == start {
         return None;
     }
+    // Two figures in the project's unit, away from what didn't work.
+    let shown = good / units.scale();
     let step = 10f64.powf(shown.abs().log10().floor() - 1.0);
     let rounded = if asked < start { (shown / step).ceil() } else { (shown / step).floor() } * step * units.scale();
     works(rounded)?.then(|| shapecraft_doc::format_length(rounded, units))
@@ -205,7 +218,10 @@ impl Workspace {
     /// Cancel: the kernel stops at its next check, and whatever the step still sends back is dropped.
     pub(super) fn cancel_working(&mut self) {
         if let Some(w) = self.working.take() {
-            self.session.kernel.cancel(true);
+            // (Every kernel in the process hears it: in tests it would stop the steps of the ones running beside.)
+            if !cfg!(test) {
+                self.session.kernel.cancel(true);
+            }
             log::info!("{}: canceled after {:.1} s", w.label, w.started.elapsed().as_secs_f32());
             self.toast(format!("{} canceled", w.label));
             self.preview = None;
@@ -383,6 +399,47 @@ mod tests {
         assert!(v > 8.0 && v < 20.0, "{said}");
         p["distance"] = json!(v);
         assert!(ws.run_live("offset_face", p, false), "{v} works");
+    }
+
+    /// A 20 mm block with a 10 mm hole through it, and the hole's wall.
+    fn holed_block() -> (Workspace, u64, u32) {
+        let mut s = Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Heavy");
+        s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+        let block = s.doc.bodies[0].id;
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 10, "height": 20})).unwrap();
+        let rod = s.doc.bodies.iter().find(|b| b.id != block).unwrap().id;
+        s.execute("subtract", &json!({"target": block.0, "tools": [rod.0]})).unwrap();
+        s.selection.clear();
+        let faces = s.kernel.face_count(&s.doc.bodies[0].shape).unwrap();
+        let wall = (0..faces).find(|&f| s.face_radius(block, f).is_some()).unwrap();
+        (Workspace::new(s, crate::settings::Settings::default()), block.0, wall)
+    }
+
+    /// A diameter or a radius that doesn't work says one that does, between it and the size the face has.
+    #[test]
+    fn a_failed_diameter_says_one_that_works() {
+        for (kind, per_mm) in [("diameter", 2.0), ("radius", 1.0)] {
+            let (mut ws, body, wall) = holed_block();
+            ws.heavy_wait = Duration::from_secs(20);
+            // Wider than the block.
+            let mut p = json!({"body": body, "faces": [wall], "distance": 20.0 * per_mm, "distance_type": kind});
+            assert!(!ws.run_live("offset_face", p.clone(), false), "past the block's sides");
+            let said = ws.toasts.last().map(|t| t.text.clone()).unwrap_or_default();
+            let v: f64 = said.rsplit_once("Try ").and_then(|(_, t)| t.split(' ').next()?.parse().ok()).unwrap_or_else(|| panic!("{said}"));
+            assert!(v > 5.0 * per_mm && v < 20.0 * per_mm, "{said}");
+            p["distance"] = json!(v);
+            assert!(ws.run_live("offset_face", p, false), "{v} works");
+        }
+    }
+
+    /// With nothing found on the way, the size the hole already has isn't offered.
+    #[test]
+    fn no_advice_is_the_value_there_is_now() {
+        let (ws, body, wall) = holed_block();
+        let mut s = ws.session;
+        // No radius on the way to a wall this far out works either.
+        let p = json!({"body": body, "faces": [wall], "distance": 1e9, "distance_type": "radius"});
+        assert_eq!(working_value(&mut s, "offset_face", &p, false), None);
     }
 
     /// A step that works says nothing.
