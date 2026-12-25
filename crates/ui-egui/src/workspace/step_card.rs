@@ -11229,6 +11229,28 @@ mod cut_tests {
     }
 
     #[test]
+    fn an_opposite_face_clicked_while_the_step_still_changes_is_left_out() {
+        let (mut ws, step) = notched(json!(22));
+        let (high, body) = (flat_at(before(&ws), glam::DVec3::NEG_Z, -5.0), before(&ws).doc.bodies[0].id);
+        offset_face::edit(&mut ws, OffsetField::Opposite);
+        let opposite = offset_tool(&ws).opposite;
+        hold_offset(&mut ws, 5.0);
+        ws.heavy_wait = std::time::Duration::ZERO;
+        ws.tool = Tool::OffsetFace(super::super::tools::OffsetFaceTool { dragging: None, ..offset_tool(&ws) });
+        ws.commit_tool();
+        assert!(ws.working.is_some(), "it goes on in the background");
+        offset_face::edit_click(&mut ws, Some(Pick::Face { body, face: high }));
+        assert!((top(&ws.shown_doc()) - 25.0).abs() < 1e-4, "the pull still shows: {}", top(&ws.shown_doc()));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while ws.poll_working(&egui::Context::default()) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).opposite, offset_shown(&ws).round()), (opposite, 25.0));
+    }
+
+    #[test]
     fn the_offset_cards_rows_and_chips_edit_on_the_canvas() {
         let (mut ws, step) = notched(json!(22));
         let was = step_params(&ws, step);

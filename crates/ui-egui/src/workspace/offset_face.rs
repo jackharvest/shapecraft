@@ -373,6 +373,10 @@ fn repick(ws: &mut Workspace, picks: Vec<Pick>) {
 
 /// Has the opened step measure its total from `opposite`; the moved face stays where it is.
 fn repick_opposite(ws: &mut Workspace, opposite: Pick) {
+    // (The step still changing takes nothing else.)
+    if ws.working.is_some() {
+        return;
+    }
     let (Tool::OffsetFace(t), Some(before)) = (&ws.tool, ws.card.tool_before.as_ref()) else { return };
     let Some((step, _)) = t.step else { return };
     let all = ws.session.all_steps();
