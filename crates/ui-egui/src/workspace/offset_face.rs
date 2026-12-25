@@ -130,15 +130,30 @@ pub(super) fn step_faces(h: &HistoryStep) -> Vec<Pick> {
     step_picks::picks(h, slot).into_iter().chain(more.into_iter().flatten().flat_map(step_picks::entry)).collect()
 }
 
-/// The faces drawn teal where they were before the offset: the moved ones, or the opposite one while that is edited.
-/// None while the arrow is held.
-pub(super) fn lit(t: &OffsetFaceTool) -> Vec<Pick> {
+/// The faces moved in what shows while a field of an opened step is edited: the tool's, but the step's own until the
+/// step has changed to the ones just picked.
+pub(super) fn shown_faces(ws: &Workspace, t: &OffsetFaceTool) -> Vec<Pick> {
+    let step = t.step.filter(|_| ws.working.is_some()).and_then(|(i, _)| ws.session.doc.history.get(i));
+    step.map_or_else(|| t.picks(), step_faces)
+}
+
+/// The tool of an opened step whose faces are edited is put up again when the model changed since, so that the view never
+/// draws the model from before that.
+pub(super) fn follow_model(ws: &mut Workspace) {
+    if matches!(&ws.tool, Tool::OffsetFace(t) if t.editing.is_some()) {
+        step_card::step_tool(ws);
+    }
+}
+
+/// Which of the `moved` faces are drawn teal where they were before the offset: all, or the opposite one instead while
+/// that is edited. None while the arrow is held.
+pub(super) fn lit(t: &OffsetFaceTool, moved: Vec<Pick>) -> Vec<Pick> {
     if t.dragging.is_some() {
         Vec::new()
     } else if t.editing == Some(OffsetField::Opposite) {
         t.opposite.map(|face| Pick::Face { body: t.body, face }).into_iter().collect()
     } else {
-        t.picks()
+        moved
     }
 }
 
@@ -391,7 +406,7 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
     let mut after = ws.session.model_before_rebuilt(i + 1).unwrap_or_else(|| ws.session.doc.clone());
     step_card::shown_as_now(&mut after, &ws.session.doc);
     ws.card.tool_before = Some(base);
-    ws.card.tool_after = Some(after);
+    ws.card.tool_after = Some((ws.session.content_revision, after));
     Some(t)
 }
 

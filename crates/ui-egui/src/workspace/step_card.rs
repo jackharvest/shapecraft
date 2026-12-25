@@ -53,7 +53,8 @@ pub struct CardUi {
     /// The model from before the opened Rotate Around Axis or Offset Face step, which its picks belong to.
     pub(super) tool_before: Option<shapecraft_engine::Session>,
     /// The model right after the opened Offset Face step, without the later ones: what shows while its faces are edited.
-    pub(super) tool_after: Option<shapecraft_doc::Document>,
+    /// With the content revision it was made from.
+    pub(super) tool_after: Option<(u64, shapecraft_doc::Document)>,
     /// What the opened tool last asked that step to change to. Asked for and still not so, the step can't be that.
     pub(super) rotate_asked: Option<Value>,
     /// A face or edge just clicked for that step goes into it at this time ([`super::Workspace::now`]), unless a second
@@ -11542,5 +11543,89 @@ mod cut_tests {
         let mut before = doc(true);
         shown_as_now(&mut before, &doc(false));
         assert!(!before.images[0].visible);
+    }
+
+    /// What the view draws in a frame, up to where the opened step's card comes after it.
+    fn view_frame(ctx: &egui::Context, ws: &mut Workspace) {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0));
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(ws.now + 0.1), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            ws.now += 0.1;
+            ws.view_rect = screen;
+            ws.poll_working(ctx);
+            ws.update_preview();
+            ws.viewport(ui, None);
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_slow_pull_shows_no_old_size_when_it_lands() {
+        let (mut ws, _) = opened_offset(false);
+        let ctx = egui::Context::default();
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        hold_offset(&mut ws, 5.0);
+        ws.heavy_wait = std::time::Duration::ZERO;
+        ws.tool = Tool::OffsetFace(super::super::tools::OffsetFaceTool { dragging: None, ..offset_tool(&ws) });
+        ws.commit_tool();
+        assert!(ws.working.is_some(), "it goes on in the background");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            view_frame(&ctx, &mut ws);
+            assert!((top(&ws.shown_doc()) - 25.0).abs() < 1e-4, "{}, landed: {}", top(&ws.shown_doc()), ws.working.is_none());
+            assert_see_through(&ws);
+            if ws.working.is_none() {
+                break;
+            }
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // An undo from outside the view.
+        ws.heavy_wait = std::time::Duration::from_secs(20);
+        ws.run("undo", json!({})).unwrap();
+        assert!((top(&ws.shown_doc()) - 22.0).abs() < 1e-4, "not even before the tool follows: {}", top(&ws.shown_doc()));
+        view_frame(&ctx, &mut ws);
+        assert_eq!(ws.card.tool_after.as_ref().map(|(made_from, _)| *made_from), Some(ws.session.content_revision));
+        assert!((top(&ws.shown_doc()) - 22.0).abs() < 1e-4, "{}", top(&ws.shown_doc()));
+        assert_eq!(offset_tool(&ws).editing, Some(OffsetField::Faces));
+    }
+
+    #[test]
+    fn faces_picked_again_show_once_the_step_has_them() {
+        for from_none in [false, true] {
+            let (mut ws, _) =
+                opened_offset_of(|s| json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": 2}));
+            let ctx = egui::Context::default();
+            let [body, other] = [0, 1].map(|k| ws.session.doc.bodies[k].id);
+            let up = flat(before(&ws), glam::DVec3::Z);
+            offset_face::edit(&mut ws, OffsetField::Faces);
+            if from_none {
+                edit_faces(&mut ws, &[up]);
+            }
+            let cylinder = before(&ws).doc.body(other).unwrap().shape.clone();
+            let its_top = (0..3).find(|&f| ws.session.kernel.face_plane(&cylinder, f).unwrap().is_some_and(|p| p.normal.z > 0.99)).unwrap();
+            // The body that shows changed, the teal and the stand-in are those of one step.
+            let shows = |ws: &Workspace, changed: ItemId, x: std::ops::Range<f64>| {
+                let shown = ws.shown_doc();
+                let high = |b: ItemId| shown.body(b).unwrap().mesh.positions.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+                for b in [body, other] {
+                    assert_eq!(shown.body(Workspace::before_id(b)).is_some(), b == changed, "{b:?}");
+                    assert!((high(b) - if b == changed { 22.0 } else { 20.0 }).abs() < 1e-4, "{b:?}: {}", high(b));
+                }
+                assert_eq!(ws.split_tints().iter().map(|t| t.0).collect::<Vec<_>>(), [changed]);
+                let teal = teal(ws, false);
+                assert!(!teal.is_empty() && teal.iter().flatten().all(|p| x.contains(&p.x)));
+            };
+            ws.heavy_wait = std::time::Duration::ZERO;
+            offset_face::edit_click(&mut ws, Some(Pick::Face { body: other, face: its_top }));
+            assert!(ws.working.is_some(), "it goes on in the background");
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while ws.working.is_some() {
+                shows(&ws, body, -11.0..11.0);
+                assert!(std::time::Instant::now() < until);
+                view_frame(&ctx, &mut ws);
+            }
+            shows(&ws, other, 49.0..71.0);
+        }
     }
 }

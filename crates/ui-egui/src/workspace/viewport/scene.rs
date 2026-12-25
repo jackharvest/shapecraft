@@ -931,9 +931,10 @@ impl Workspace {
         // A new Offset Face let go, or an opened step's faces being edited: the moved faces teal where they were (or the
         // opposite face, while that is edited).
         if let Tool::OffsetFace(t) = &self.tool
-            && let Some((before, _)) = self.growing()
+            && let Some((before, moved)) = self.growing()
         {
-            let lit = crate::workspace::offset_face::lit(t).into_iter().filter(|p| p.body().is_some_and(|b| self.shows_in(before, b)));
+            let lit =
+                crate::workspace::offset_face::lit(t, moved).into_iter().filter(|p| p.body().is_some_and(|b| self.shows_in(before, b)));
             out.extend(lit.flat_map(|p| pick_overlays(before, p, ALIGN_TINT)));
         }
         self.pattern_copy_overlays(&mut out);

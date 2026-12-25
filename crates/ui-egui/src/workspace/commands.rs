@@ -348,7 +348,7 @@ impl Workspace {
         match &self.tool {
             Tool::OffsetFace(t) if t.editing.is_some() => {
                 let before = self.edited_before().filter(|_| !t.faces.is_empty())?;
-                Some((&before.doc, t.picks()))
+                Some((&before.doc, super::offset_face::shown_faces(self, t)))
             }
             Tool::OffsetFace(t) if applied && t.fillet.is_none() && t.step.is_none() && t.distance.abs() > 1e-9 => {
                 let before = if self.is_live() { self.session.before_last_step()? } else { &self.session.doc };
@@ -463,7 +463,10 @@ impl Workspace {
             // An opened Offset Face step's faces being edited: the model as the step leaves it, without the later ones (a
             // pull's preview has none either). With no face picked, as it was before the step.
             Tool::OffsetFace(t) if t.editing.is_some() && t.faces.is_empty() => before,
-            Tool::OffsetFace(t) if t.editing.is_some() => preview.or(self.card.tool_after.as_ref()),
+            Tool::OffsetFace(t) if t.editing.is_some() => {
+                let after = self.card.tool_after.as_ref().filter(|(made_from, _)| *made_from == self.session.content_revision);
+                preview.or(after.map(|(_, d)| d))
+            }
             _ => None,
         };
         let base = edited.or(preview).unwrap_or(&self.session.doc);

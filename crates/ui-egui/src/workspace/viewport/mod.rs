@@ -307,6 +307,8 @@ impl Workspace {
             self.align_let_go = false;
         }
 
+        // (After the clicks and drags, which may have changed the model too.)
+        super::offset_face::follow_model(self);
         let ppp = ui.ctx().pixels_per_point();
         self.ppp = ppp;
         let px = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
