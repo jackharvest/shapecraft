@@ -413,10 +413,15 @@ impl Workspace {
         self.doc_as_shown(false)
     }
 
-    /// The model from before the opened Rotate Around Axis step, while one of the step's fields is edited: what clicks
-    /// pick from.
+    /// The model from before the opened Rotate Around Axis or Offset Face step, while one of the step's fields is edited:
+    /// what clicks pick from.
     pub(crate) fn edited_before(&self) -> Option<&shapecraft_engine::Session> {
-        self.card.rotate_before.as_ref().filter(|_| matches!(&self.tool, Tool::RotateAxis(t) if t.editing.is_some()))
+        let editing = match &self.tool {
+            Tool::RotateAxis(t) => t.editing.is_some(),
+            Tool::OffsetFace(t) => t.editing.is_some(),
+            _ => false,
+        };
+        self.card.tool_before.as_ref().filter(|_| editing)
     }
 
     fn doc_as_shown(&self, show_uncut: bool) -> std::borrow::Cow<'_, shapecraft_doc::Document> {

@@ -8,9 +8,10 @@ use shapecraft_engine::{Session, history};
 use shapecraft_kernel::{Kernel, SubShape};
 
 use super::Workspace;
+use super::step_card;
 use super::step_picks::{self, Held, Slot};
 use super::toolbar::ToolKind;
-use super::tools::{OffsetFaceTool, OffsetKind, Tool};
+use super::tools::{OffsetFaceTool, OffsetField, OffsetKind, Tool, more_json};
 
 /// How far the nearer pill's edge stays from the arrow when the pills sit past it, and the gap between the two.
 const PAST_ARROW: f32 = 28.0;
@@ -173,28 +174,173 @@ pub(super) fn repicked(ws: &Workspace, step: usize, slot: &Slot, picks: &[Pick])
         if step_picks::picks(h, slot) == picks {
             return None;
         }
-        let on = |picks: Vec<Pick>| {
-            let mut base = s.fork();
-            base.selection = picks;
-            let mut t = OffsetFaceTool::from_selection(&base, None)?;
-            t.set_kind(kind);
-            Some(t)
-        };
         let offset = if kind == OffsetKind::Total {
             let was = step_picks::entry(h.entries.first()?.params.get("opposite")?).first().copied()?;
             step_distance(ws, h)? - gap_to(s, h, was)?
         } else {
-            on(step_faces(h))?.offset_for(kind, step_distance(ws, h)?)
+            tool_on(s, step_faces(h), kind)?.offset_for(kind, step_distance(ws, h)?)
         };
         if slot.held == Held::Opposite {
             return Some(json!({ "distance": offset + gap_to(s, h, *picks.first()?)? }));
         }
-        Some(on(picks.to_vec())?.step_params(offset))
+        Some(tool_on(s, picks.to_vec(), kind)?.step_params(offset))
     };
     match changes() {
         Some(Value::Object(m)) => m,
         _ => Map::new(),
     }
+}
+
+/// The tool an Offset Face step of this type has on `picks`, in the model of `s`: an Offset where they don't offer it.
+fn tool_on(s: &Session, picks: Vec<Pick>, kind: OffsetKind) -> Option<OffsetFaceTool> {
+    let mut base = s.fork();
+    base.selection = picks;
+    let mut t = OffsetFaceTool::from_selection(&base, None)?;
+    // The step is an offset of its faces, also of a fillet's.
+    t.fillet = None;
+    t.set_kind(kind);
+    if t.kind() != kind {
+        t.set_kind(OffsetKind::Offset);
+    }
+    Some(t)
+}
+
+/// Whether these are the same faces, in any order.
+fn same_faces(a: &[Pick], b: &[Pick]) -> bool {
+    a.len() == b.len() && a.iter().all(|p| b.contains(p))
+}
+
+/// Whether the opened step's tool `t` stands on the faces the step moves.
+pub(super) fn has_step_faces(ws: &Workspace, t: &OffsetFaceTool) -> bool {
+    let doc = &ws.session.doc;
+    t.step.and_then(|(i, _)| doc.history.iter().chain(&doc.future).nth(i)).is_some_and(|h| same_faces(&t.picks(), &step_faces(h)))
+}
+
+/// Edit... on a field of an opened Offset Face step: canvas clicks pick for it, the tool staying up; on the one being
+/// edited (its Done), that ends.
+pub(super) fn edit(ws: &mut Workspace, field: OffsetField) {
+    let Tool::OffsetFace(OffsetFaceTool { step: Some(_), editing: was, .. }) = ws.tool else { return };
+    if was.is_some() {
+        edit_end(ws);
+    }
+    if was != Some(field) {
+        start_editing(ws, field);
+    }
+}
+
+fn start_editing(ws: &mut Workspace, field: OffsetField) {
+    let Tool::OffsetFace(t) = &mut ws.tool else { return };
+    t.editing = Some(field);
+    ws.session.selection.clear();
+    ws.history.focused = false;
+}
+
+/// The editing of an opened Offset Face step's field ends, the step staying open. With no face picked, the step's own
+/// come back.
+pub(super) fn edit_end(ws: &mut Workspace) {
+    let Tool::OffsetFace(t) = &mut ws.tool else { return };
+    t.editing = None;
+    if t.faces.is_empty() {
+        ws.tool = Tool::Idle;
+        ws.card.step_tool_for = None;
+        step_card::step_tool(ws);
+    }
+}
+
+/// A click while a field of an opened Offset Face step is edited, on `hit` in the model from before the step: the step
+/// changes at once. Anything but a face does nothing.
+pub(super) fn edit_click(ws: &mut Workspace, hit: Option<Pick>) {
+    let (Tool::OffsetFace(t), Some(face @ Pick::Face { .. })) = (&ws.tool, hit) else { return };
+    match t.editing {
+        Some(OffsetField::Faces) => {
+            let mut picks = t.picks();
+            if let Some(k) = picks.iter().position(|p| *p == face) {
+                picks.remove(k);
+            } else {
+                // A face of a body with none picked starts over there.
+                if !picks.iter().any(|p| p.body() == face.body()) {
+                    picks.clear();
+                }
+                picks.push(face);
+            }
+            repick(ws, picks);
+        }
+        Some(OffsetField::Opposite) => repick_opposite(ws, face),
+        None => {}
+    }
+}
+
+/// The × on an opened Offset Face step's `k`th Face chip: the step goes on without that face (without any past the last
+/// chip). The last one gone, its faces are picked again.
+pub(super) fn drop_face(ws: &mut Workspace, k: usize) {
+    let Tool::OffsetFace(t) = &ws.tool else { return };
+    let mut picks = t.picks();
+    if k < picks.len() {
+        picks.remove(k);
+    } else {
+        picks.clear();
+    }
+    repick(ws, picks);
+    if matches!(&ws.tool, Tool::OffsetFace(t) if t.faces.is_empty()) {
+        start_editing(ws, OffsetField::Faces);
+    }
+}
+
+/// Has the opened step move `picks` instead, as far as before; with none it stays as it is and the tool waits for one.
+fn repick(ws: &mut Workspace, picks: Vec<Pick>) {
+    // (The step still changing takes nothing else.)
+    if ws.working.is_some() {
+        return;
+    }
+    let (Tool::OffsetFace(t), Some(before)) = (&mut ws.tool, ws.card.tool_before.as_ref()) else { return };
+    let Some((step, _)) = t.step else { return };
+    ws.numeric = None;
+    ws.preview = None;
+    if picks.is_empty() {
+        t.faces.clear();
+        t.more.clear();
+        return;
+    }
+    let was = t.kind();
+    let Some(new) = tool_on(before, picks, was) else { return };
+    *t = OffsetFaceTool { distance: t.distance, step: t.step, editing: t.editing, ..new };
+    let mut params = json!({
+        "body": t.body.0,
+        "faces": t.faces,
+        "more": if t.more.is_empty() { Value::Null } else { more_json(&t.more) },
+    });
+    // (A plain offset keeps its number as it was typed.)
+    if was != OffsetKind::Offset || t.kind() != OffsetKind::Offset {
+        params["opposite"] = Value::Null;
+        if let (Value::Object(all), Value::Object(measured)) = (&mut params, t.step_params(t.distance)) {
+            all.extend(measured);
+        }
+    }
+    if matches!(&ws.tool, Tool::OffsetFace(t) if has_step_faces(ws, t)) {
+        // The step's own again: the tool is put up from the step.
+        ws.card.step_tool_for = None;
+        return;
+    }
+    let _ = ws.run("edit_step", json!({ "step": step, "params": params }));
+}
+
+/// Has the opened step measure its total from `opposite`; the moved face stays where it is.
+fn repick_opposite(ws: &mut Workspace, opposite: Pick) {
+    let (Tool::OffsetFace(t), Some(before)) = (&ws.tool, ws.card.tool_before.as_ref()) else { return };
+    let Some((step, _)) = t.step else { return };
+    let all = ws.session.all_steps();
+    let Some(gap) = all.get(step).and_then(|h| gap_to(before, h, opposite)) else {
+        ws.toast(NOT_OPPOSITE);
+        return;
+    };
+    let Pick::Face { face, .. } = opposite else { return };
+    if t.opposite == Some(face) {
+        return;
+    }
+    let params = json!({ "opposite": step_picks::pick_json(&opposite), "distance": t.distance + gap });
+    ws.numeric = None;
+    ws.preview = None;
+    let _ = ws.run("edit_step", json!({ "step": step, "params": params }));
 }
 
 /// How far the opened step moves the face its tool `t` stands on.
@@ -213,6 +359,7 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
     let kind = step_kind(h)?;
     let mut base = ws.session.fork();
     base.doc = doc;
+    step_card::shown_as_now(&mut base.doc, &ws.session.doc);
     base.selection = step_faces(h);
     let mut t = OffsetFaceTool::from_selection(&base, None)?;
     // The step is an offset of its faces, also of a fillet's.
@@ -233,6 +380,7 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
     // Cancel goes back to when the step was opened, also when the tool is put up again.
     let opened = ws.history.open_depth.filter(|(step, _)| *step == i).map(|(_, depth)| depth);
     t.step = Some((i, opened.unwrap_or_else(|| ws.session.undo_depth())));
+    ws.card.tool_before = Some(base);
     Some(t)
 }
 

@@ -17,7 +17,7 @@ mod commit;
 mod setup;
 
 pub use body_mirror::{BodyMirrorTool, MirrorField, MirrorHit, MirrorPlane};
-pub(crate) use setup::{first_scale_handle, on_curve, picked_faces};
+pub(crate) use setup::{first_scale_handle, more_json, on_curve, picked_faces};
 use setup::{selected_items_bounds, v3, with_items};
 
 /// What a [`Tool::ByPoints`] draws.
@@ -958,6 +958,17 @@ pub struct OffsetFaceTool {
     pub step: Option<(usize, usize)>,
     /// The next click on the model takes the opposite face (the card's Opposite Face ▸ Edit...).
     pub picking_opposite: bool,
+    /// The field of the opened step being edited: clicks pick for it, on the model from before the step.
+    pub editing: Option<OffsetField>,
+}
+
+/// A field of an Offset Face step that is picked on the canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OffsetField {
+    /// Face: the faces it moves.
+    Faces,
+    /// Opposite Face, which a total is measured from.
+    Opposite,
 }
 
 #[derive(Clone, Debug)]
@@ -2368,7 +2379,9 @@ impl Tool {
             Tool::BodyEdgeOffset(_) => true,
             Tool::Midplane | Tool::MidplanePick => false,
             Tool::Boolean(_) => false,
-            Tool::OffsetFace(_) | Tool::Scale(_) | Tool::OffsetEdge(_) | Tool::OffsetPlane(_) => true,
+            // (An opened step has none while its faces are picked anew.)
+            Tool::OffsetFace(t) => !t.faces.is_empty(),
+            Tool::Scale(_) | Tool::OffsetEdge(_) | Tool::OffsetPlane(_) => true,
             Tool::Thread(_) => true,
             // A typed radius, once there's a corner to round (#125).
             Tool::SketchFillet { corners, .. } => !corners.is_empty(),

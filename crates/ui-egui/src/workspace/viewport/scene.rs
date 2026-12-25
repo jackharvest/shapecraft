@@ -151,12 +151,12 @@ impl Workspace {
             let parts = t.selection().into_iter().filter(|p| !matches!(p, Pick::Body { .. }));
             out.extend(parts.flat_map(|p| pick_overlays(was, p, turned_tint(t).with_alpha(TURNED_ALPHA))));
         }
-        // An opened Rotate Around Axis step's picks being edited: what turns see-through teal where it was before the
+        // An opened step's picks being edited: what a Rotate Around Axis turns see-through teal where it was before the
         // step, and what is under the pointer there fainter.
-        if let Some(before) = self.edited_before()
-            && let Tool::RotateAxis(t) = &self.tool
-        {
-            if t.editing == Some(TurnField::Turned) {
+        if let Some(before) = self.edited_before() {
+            if let Tool::RotateAxis(t) = &self.tool
+                && t.editing == Some(TurnField::Turned)
+            {
                 out.extend(t.selection().into_iter().flat_map(|p| pick_overlays(&before.doc, p, ALIGN_TINT)));
             }
             if let Some(p) = self.hover {

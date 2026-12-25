@@ -1111,6 +1111,7 @@ impl OffsetFaceTool {
             whole: false,
             step: None,
             picking_opposite: false,
+            editing: None,
         })
     }
 
@@ -2034,6 +2035,7 @@ mod tests {
             whole: false,
             step: None,
             picking_opposite: false,
+            editing: None,
         }
     }
 

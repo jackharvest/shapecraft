@@ -13,7 +13,9 @@ use super::handles::SECTION_FLIP;
 use super::snap::{ellipse_minor, slot_end, slot_radius};
 use crate::workspace::ToolKind;
 use crate::workspace::Workspace;
-use crate::workspace::tools::{AXES, AlignLive, AxisPick, OffsetPlaneTool, RotateAxisTool, Tool, TurnField, align_from, badge_spot};
+use crate::workspace::tools::{
+    AXES, AlignLive, AxisPick, OffsetField, OffsetPlaneTool, RotateAxisTool, Tool, TurnField, align_from, badge_spot,
+};
 
 /// How long after a click a second one may still make it a double-click, in seconds (egui waits 0.3).
 const DOUBLE_CLICK: f64 = 0.35;
@@ -44,9 +46,9 @@ impl Workspace {
         if resp.secondary_clicked()
             && let Some(c) = self.cursor
         {
-            // While an opened turn's picks are edited, clicks find the model from before the step; the menu's commands
+            // While an opened step's picks are edited, clicks find the model from before the step; the menu's commands
             // work on the one there is now.
-            let under = if self.edited_field().is_some() { None } else { self.pick_at(c).map(|(p, _)| p) };
+            let under = if self.edited_before().is_some() { None } else { self.pick_at(c).map(|(p, _)| p) };
             self.context_menu = Some((c, under, self.now));
             return;
         }
@@ -204,7 +206,9 @@ impl Workspace {
             self.open_history_step(step);
             return;
         }
+        // (Not where it was before its last face was let go.)
         if matches!(self.tool, Tool::OffsetFace(_))
+            && self.arrow_handle().is_some()
             && let Some(pr) = ui.ctx().data(|d| d.get_temp::<Rect>(ui.scope_id().with("offset-kind-pill")))
             && pr.contains(c)
         {
@@ -610,7 +614,7 @@ impl Workspace {
         if let Some(field) = self.edited_field() {
             if field == TurnField::Turned
                 && let Some((Pick::Face { body, .. } | Pick::Edge { body, .. }, at)) = self.pick_at(c)
-                && let Some(before) = self.card.rotate_before.as_ref()
+                && let Some(before) = self.card.tool_before.as_ref()
                 && let Tool::RotateAxis(t) = &mut self.tool
             {
                 t.take_body(before, body, badge_spot(before, Pick::Body { body }).unwrap_or(at));
@@ -702,7 +706,7 @@ impl Workspace {
             self.start_tool(kind);
             return true;
         }
-        if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
+        if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite || t.editing.is_some()) {
             return true;
         }
         // Only over what the first click started (a predicted tool waiting for a drag), never a tool in use.
@@ -1035,7 +1039,7 @@ impl Workspace {
     fn edit_turned_at(&mut self, c: Pos2) {
         let badge = self.rotate_badge_at(c).flatten();
         let hit = if badge.is_none() { self.pick_at(c) } else { None };
-        let (Some(before), Tool::RotateAxis(t)) = (self.card.rotate_before.as_ref(), &mut self.tool) else { return };
+        let (Some(before), Tool::RotateAxis(t)) = (self.card.tool_before.as_ref(), &mut self.tool) else { return };
         if let Some(k) = badge {
             t.picks.remove(k);
             t.measure(before);
@@ -1088,6 +1092,17 @@ impl Workspace {
             Some(TurnField::Turned) => return self.edit_turned_at(c),
             Some(TurnField::Axis) => return self.edit_axis_at(c),
             None => {}
+        }
+        // The same for a field of an opened Offset Face step.
+        if let Tool::OffsetFace(t) = &self.tool
+            && let Some(field) = t.editing
+        {
+            let hit = match field {
+                OffsetField::Faces => self.pick_at(c).map(|(p, _)| p),
+                OffsetField::Opposite => self.opposite_under(c),
+            };
+            crate::workspace::offset_face::edit_click(self, hit);
+            return;
         }
         // A Rotate Around Axis badge lets go of its half before anything under it is picked; a turn already applied
         // stays as its own step.
@@ -6667,6 +6682,32 @@ mod align_stage_tests {
         assert!(matches!(&ws.tool, Tool::OffsetFace(t) if t.step.is_none()), "{:?}", ws.tool.hint());
         assert!(ws.history.focused, "History still has the focus");
         assert!(ws.value_has_edge(), "a new offset");
+    }
+
+    #[test]
+    fn the_second_click_of_two_keeps_an_edited_offsets_face() {
+        let (mut ws, ids) = cubes(&[[0.0, 0.0, 0.0]]);
+        let body = ids[0];
+        let top = face(&ws, body, DVec3::Z);
+        ws.session.execute("offset_face", &serde_json::json!({"body": body.0, "faces": [top], "distance": 2})).unwrap();
+        ws.session.selection.clear();
+        let step = ws.session.all_steps().len() - 1;
+        let ctx = egui::Context::default();
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
+        crate::workspace::offset_face::edit(&mut ws, crate::workspace::tools::OffsetField::Faces);
+        let at = (0..1400 * 9)
+            .map(|k| egui::pos2((k % 140) as f32 * 10.0, (k / 140) as f32 * 10.0))
+            .find(|p| matches!(ws.pick_at(*p), Some((Pick::Face { face, .. }, _)) if face != top))
+            .unwrap();
+        ws.click_at(at, false);
+        let changed = ws.session.doc.history[step].entries[0].params["faces"].clone();
+        assert_eq!(changed.as_array().unwrap().len(), 2);
+        assert!(ws.double_click(at));
+        frame(&ctx, &mut ws, Vec::new());
+        assert_eq!(ws.session.doc.history[step].entries[0].params["faces"], changed);
+        assert!(matches!(&ws.tool, Tool::OffsetFace(t) if t.faces.len() == 2 && t.editing.is_some()), "{:?}", ws.tool.hint());
+        assert!(ws.session.selection.is_empty());
     }
 
     /// Cubes as [`cubes`], Align started with the first one chosen, and the window the pointer events go to.

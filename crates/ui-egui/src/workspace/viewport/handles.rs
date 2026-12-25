@@ -834,6 +834,8 @@ impl Workspace {
                 (t.anchor + t.dir * v, t.dir, v, 1.0)
             }
             Tool::Shell(t) => (t.anchor + t.dir * t.thickness, t.dir, t.thickness, 1.0),
+            // (No arrow while an opened step's faces are picked anew.)
+            Tool::OffsetFace(t) if t.faces.is_empty() => return None,
             Tool::OffsetFace(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
             Tool::OffsetEdge(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),
             Tool::OffsetPlane(t) => (t.anchor + t.dir * t.distance, t.dir, t.distance, 1.0),

@@ -11,8 +11,8 @@ use shapecraft_engine::history::{self, BREAKPOINT, FieldKind};
 use super::Workspace;
 use super::step_picks::{self, Slot};
 use super::tools::{
-    BodyMirrorTool, DRAFT_MAX, ExtrudeTool, FilletTool, LinearDir, MirrorField, MirrorPlane, OffsetFaceTool, OffsetKind, Target,
-    ThreadTool, Tool, TurnField,
+    BodyMirrorTool, DRAFT_MAX, ExtrudeTool, FilletTool, LinearDir, MirrorField, MirrorPlane, OffsetFaceTool, OffsetField, OffsetKind,
+    Target, ThreadTool, Tool, TurnField,
 };
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
@@ -39,7 +39,7 @@ pub struct CardUi {
     /// The tool the card last saw, so Show on Tool Start opens it once per tool.
     seen_tool: Option<&'static str>,
     /// The opened step (and model) the canvas tool was last set up for, so letting it go doesn't bring it back.
-    step_tool_for: Option<(usize, u64)>,
+    pub(super) step_tool_for: Option<(usize, u64)>,
     /// The opened Offset Face step whose face can be measured in several ways, and the types its card offers.
     offset_types: Option<(usize, Choices)>,
     /// An opened circular pattern step: its parameters when its canvas tool was last built from them, and what the
@@ -50,8 +50,8 @@ pub struct CardUi {
     /// The same for an opened Rotate Around Axis step, with the model's revision then: what its picks belong to changes
     /// with the steps before it and with what is hidden.
     rotate_base: Option<(usize, u64, Value, Value)>,
-    /// The model from before the opened Rotate Around Axis step, which its picks belong to.
-    pub(super) rotate_before: Option<shapecraft_engine::Session>,
+    /// The model from before the opened Rotate Around Axis or Offset Face step, which its picks belong to.
+    pub(super) tool_before: Option<shapecraft_engine::Session>,
     /// What the opened tool last asked that step to change to. Asked for and still not so, the step can't be that.
     pub(super) rotate_asked: Option<Value>,
     /// A face or edge just clicked for that step goes into it at this time ([`super::Workspace::now`]), unless a second
@@ -666,7 +666,11 @@ fn step_offset_rows(ws: &Workspace, i: usize, step: &shapecraft_doc::HistoryStep
         _ if kind == OffsetKind::Total => OFFSET_TYPES,
         _ => &[],
     };
-    let faces = step_picks::picks(step, &step_picks::slots("offset_face")[0]).len();
+    let faces = match &ws.tool {
+        // On every body, and as they are being picked.
+        Tool::OffsetFace(t) if t.step.is_some_and(|(s, _)| s == i) => t.picks().len(),
+        _ => step_picks::picks(step, &step_picks::slots("offset_face")[0]).len(),
+    };
     Some(offset_rows(faces, kind, types, value, expr))
 }
 
@@ -1684,8 +1688,12 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
                     if axis_editing || plane_editing {
                         beating_dot(ui, &p, pos2(rx - 6.0, y + 48.0));
                     }
+                    let offset_editing = matches!(source, Source::Step(_))
+                        && matches!(&ws.tool, Tool::OffsetFace(t)
+                            if t.editing.is_some() && t.editing == slot.map(|(_, s)| offset_field(&s)));
                     let slot_editing = axis_editing
                         || plane_editing
+                        || offset_editing
                         || slot.is_some_and(|(i, s)| ws.pick_edit.as_ref().is_some_and(|e| e.step == i && e.slot == s));
                     // Extrude's To Object and Start Plane: a chip clicked picks again, and a dot beats while picking.
                     let extrude_row = matches!(*label, "To Object" | "Start Plane");
@@ -2248,6 +2256,8 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
             rotate_step_axis_off(ws);
         } else if mirror_step_at(ws, i) {
             mirror_step_drop(ws, i, None);
+        } else if offset_open(ws, i) {
+            offset_step_drop(ws, &slot, k);
         } else {
             step_picks::drop_one(ws, i, slot, k);
         }
@@ -2357,6 +2367,8 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
             rotate_edit(ws, if slot.label == "Axis" { TurnField::Axis } else { TurnField::Turned });
         } else if mirror_step_at(ws, i) {
             mirror_edit(ws, i, if slot.label == "Mirror Plane" { MirrorField::Plane } else { MirrorField::Items });
+        } else if offset_open(ws, i) {
+            super::offset_face::edit(ws, offset_field(&slot));
         } else if ws.pick_edit.as_ref().is_some_and(|e| e.step == i && e.slot == slot) {
             step_picks::end(ws, true);
         } else if ws.pick_edit.is_none() {
@@ -2783,6 +2795,25 @@ fn rotate_open(ws: &Workspace, i: usize) -> bool {
     matches!(&ws.tool, Tool::RotateAxis(t) if t.step.is_some_and(|(s, _)| s == i))
 }
 
+/// Whether step `i` is an Offset Face one with its tool up on the canvas.
+fn offset_open(ws: &Workspace, i: usize) -> bool {
+    matches!(&ws.tool, Tool::OffsetFace(t) if t.step.is_some_and(|(s, _)| s == i))
+}
+
+/// The × on a chip of an opened Offset Face step's card: that face lets go, or another opposite face is picked.
+fn offset_step_drop(ws: &mut Workspace, slot: &Slot, k: usize) {
+    if offset_field(slot) == OffsetField::Faces {
+        super::offset_face::drop_face(ws, k);
+    } else if !matches!(&ws.tool, Tool::OffsetFace(t) if t.editing == Some(OffsetField::Opposite)) {
+        super::offset_face::edit(ws, OffsetField::Opposite);
+    }
+}
+
+/// The field of an Offset Face step its card's `slot` picks.
+fn offset_field(slot: &Slot) -> OffsetField {
+    if slot.held == step_picks::Held::Opposite { OffsetField::Opposite } else { OffsetField::Faces }
+}
+
 /// Edit... on a field of an opened Rotate Around Axis step: canvas clicks pick for it, the tool staying up; on the one
 /// being edited (its Done), that ends.
 pub(super) fn rotate_edit(ws: &mut Workspace, field: TurnField) {
@@ -2819,7 +2850,7 @@ pub(super) fn rotate_edit_end(ws: &mut Workspace) {
 /// what turns is picked again.
 pub(super) fn rotate_step_drop(ws: &mut Workspace, i: usize, slot: Slot, pick: Pick) {
     if rotate_open(ws, i) {
-        let (Some(before), Tool::RotateAxis(t)) = (ws.card.rotate_before.as_ref(), &mut ws.tool) else { return };
+        let (Some(before), Tool::RotateAxis(t)) = (ws.card.tool_before.as_ref(), &mut ws.tool) else { return };
         t.picks.retain(|(p, _)| *p != pick);
         t.measure(before);
         if !t.has_picks() {
@@ -3552,7 +3583,7 @@ pub(super) fn edge_end(ws: &mut Workspace, apply: bool) {
 /// An Extrude step opened from History comes up on the canvas as the tool, its arrow on the profile (as observed): a
 /// pull or a typed value changes the step, Done keeps that, Cancel takes it back. Steps made from a face, or reaching
 /// Through All or To an Object, keep to the card.
-fn step_tool(ws: &mut Workspace) {
+pub(super) fn step_tool(ws: &mut Workspace) {
     if let Some((i, _)) = ws.tool.opened_step()
         && ws.history.open != Some(i)
     {
@@ -3624,13 +3655,18 @@ fn step_tool(ws: &mut Workspace) {
     }
     // An opened Offset Face is put up again from its step once the model or the step's distance isn't the one its arrow
     // was made for: after the card's edit, an undo, a change of the step's faces or of a step before it.
+    // The field being edited stays edited; with no face picked yet the tool waits for one.
+    let mut offset_editing = None;
     if ws.working.is_none()
         && let Tool::OffsetFace(t) = &ws.tool
         && let Some((i, _)) = t.step
         && t.dragging.is_none()
         && (ws.card.step_tool_for != Some((i, ws.session.revision))
-            || super::offset_face::step_offset(ws, t).is_none_or(|d| (d - t.distance).abs() > 1e-9))
+            || !t.faces.is_empty()
+                && (!super::offset_face::has_step_faces(ws, t)
+                    || super::offset_face::step_offset(ws, t).is_none_or(|d| (d - t.distance).abs() > 1e-9)))
     {
+        offset_editing = t.editing;
         ws.tool = Tool::Idle;
         ws.card.step_tool_for = None;
     }
@@ -3683,7 +3719,9 @@ fn step_tool(ws: &mut Workspace) {
     if h.kind == "offset_face" {
         let made = super::offset_face::step_tool(ws, i);
         ws.card.offset_types = made.as_ref().map(|t| (i, offset_types(t)));
-        if let Some(t) = made {
+        if let Some(mut t) = made {
+            // (Only a total has an Opposite Face.)
+            t.editing = offset_editing.filter(|f| *f == OffsetField::Faces || t.kind() == OffsetKind::Total);
             ws.predicted = false;
             ws.tool = Tool::OffsetFace(t);
         }
@@ -4103,13 +4141,13 @@ fn rotate_step_tool(ws: &mut Workspace, i: usize, params: &Value) {
     t.step = Some((i, ws.session.undo_depth()));
     ws.predicted = false;
     ws.tool = Tool::RotateAxis(t);
-    ws.card.rotate_before = Some(base);
+    ws.card.tool_before = Some(base);
     rotate_base(ws, i);
 }
 
 /// Hides and shows what is in `before` as `now` does: only what is on screen can be picked. What `now` hasn't got stays
 /// as it was.
-fn shown_as_now(before: &mut shapecraft_doc::Document, now: &shapecraft_doc::Document) {
+pub(super) fn shown_as_now(before: &mut shapecraft_doc::Document, now: &shapecraft_doc::Document) {
     before.folders.clone_from(&now.folders);
     for b in &mut before.bodies {
         b.visible = now.body(b.id).map_or(b.visible, |n| n.visible);
@@ -4199,7 +4237,7 @@ pub(super) fn sync_rotate_step(ws: &mut Workspace) {
         let kept =
             (waiting && ["items", "faces", "edges"].iter().all(|k| same_rotate(k, seen.get(*k), now.get(*k)))).then(|| t.picks.clone());
         rotate_refresh(ws, i);
-        if let (Some(picks), Tool::RotateAxis(t), Some(before)) = (kept, &mut ws.tool, ws.card.rotate_before.as_ref()) {
+        if let (Some(picks), Tool::RotateAxis(t), Some(before)) = (kept, &mut ws.tool, ws.card.tool_before.as_ref()) {
             t.picks = picks;
             t.measure(before);
         }
@@ -4360,6 +4398,7 @@ fn profile_edit(ws: &mut Workspace, step: usize) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod cut_tests {
+    use super::super::offset_face;
     use super::*;
     use shapecraft_doc::ItemId;
     use std::sync::Arc;
@@ -10666,5 +10705,556 @@ mod cut_tests {
         assert_eq!(labels(&ws, step).1, ["Face", "Distance Type", "Total Distance", "Opposite Face"]);
         ws.session.doc.history[step].error = Some("the opposite face is gone".into());
         assert_eq!(labels(&ws, step).1, ["Face", "Total Distance", "Opposite Face"]);
+    }
+
+    fn before(ws: &Workspace) -> &shapecraft_engine::Session {
+        ws.card.tool_before.as_ref().unwrap()
+    }
+
+    /// A click on each of these faces of the first body, as it was before the opened step, while the step's Face is edited.
+    fn edit_faces(ws: &mut Workspace, faces: &[u32]) {
+        if offset_tool(ws).editing != Some(OffsetField::Faces) {
+            offset_face::edit(ws, OffsetField::Faces);
+        }
+        let body = before(ws).doc.bodies[0].id;
+        for &face in faces {
+            offset_face::edit_click(ws, Some(Pick::Face { body, face }));
+            step_tool(ws);
+        }
+    }
+
+    fn face_count(ws: &Workspace, step: usize) -> usize {
+        let (_, rows, _) = step_rows(ws, step).unwrap();
+        rows.iter().find_map(|r| if let Row::Picks("Face", _, n) = r { Some(*n) } else { None }).unwrap()
+    }
+
+    /// The arrow, the card and the step have the same faces and the same number.
+    fn agrees(ws: &Workspace, step: usize) {
+        let faces = offset_face::step_faces(&ws.session.all_steps()[step]);
+        let picks = offset_tool(ws).picks();
+        assert!(picks.len() == faces.len() && picks.iter().all(|p| faces.contains(p)), "{picks:?}, the step {faces:?}");
+        let reads = card_value(ws, step, "distance").unwrap();
+        assert!((offset_shown(ws) - reads).abs() < 1e-6, "{} on the arrow, {reads} in the step", offset_shown(ws));
+        assert_eq!(face_count(ws, step), faces.len());
+        assert!(ws.arrow_handle().is_some() && ws.tool.takes_numbers());
+    }
+
+    /// The highest point of the first body along `dir`.
+    fn reach(ws: &Workspace, dir: glam::DVec3) -> f64 {
+        let points = &ws.session.doc.bodies[0].mesh.positions;
+        points.iter().map(|p| glam::Vec3::from(*p).as_dvec3().dot(dir)).fold(f64::MIN, f64::max)
+    }
+
+    #[test]
+    fn editing_face_keeps_the_arrow_and_follows_each_click() {
+        let (mut ws, step) = opened_offset(true);
+        let depth = ws.session.undo_depth();
+        let (top, side) = (flat(before(&ws), glam::DVec3::Z), flat(before(&ws), glam::DVec3::X));
+        ws.session.selection = vec![Pick::Body { body: ws.session.doc.bodies[0].id }];
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        assert_eq!(offset_tool(&ws).editing, Some(OffsetField::Faces));
+        assert!(ws.pick_edit.is_none() && ws.arrow_handle().is_some());
+        assert!(ws.session.selection.is_empty() && ws.value_has_edge());
+        edit_faces(&mut ws, &[side]);
+        agrees(&ws, step);
+        assert_eq!(offset_tool(&ws).picks().len(), 2);
+        assert_eq!(offset_tool(&ws).kind(), OffsetKind::Offset, "two faces have no total");
+        assert!((reach(&ws, glam::DVec3::Z) - 22.0).abs() < 1e-4 && (reach(&ws, glam::DVec3::X) - 22.0).abs() < 1e-4);
+        edit_faces(&mut ws, &[top]);
+        agrees(&ws, step);
+        assert_eq!(offset_tool(&ws).faces, [side]);
+        assert!((reach(&ws, glam::DVec3::Z) - 20.0).abs() < 1e-4 && (reach(&ws, glam::DVec3::X) - 22.0).abs() < 1e-4);
+        assert_eq!(ws.session.undo_depth(), depth + 2);
+        assert!((offset_tool(&ws).distance - 2.0).abs() < 1e-6 && offset_tool(&ws).editing.is_some());
+        assert!(ws.session.selection.is_empty());
+        // Done on the row ends it, the step staying open.
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        step_tool(&mut ws);
+        assert_eq!((offset_tool(&ws).editing, ws.history.open), (None, Some(step)));
+        agrees(&ws, step);
+    }
+
+    #[test]
+    fn a_total_finds_the_opposite_face_of_another_face() {
+        let (mut ws, step) = opened_offset(true);
+        let (top, side) = (flat(before(&ws), glam::DVec3::Z), flat(before(&ws), glam::DVec3::X));
+        let far = flat(before(&ws), glam::DVec3::NEG_X);
+        edit_faces(&mut ws, &[top, side]);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).kind(), offset_tool(&ws).opposite), (OffsetKind::Total, Some(far)));
+        assert_eq!(step_params(&ws, step)["opposite"]["face"].as_u64(), Some(u64::from(far)));
+        assert!((offset_tool(&ws).distance - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn with_no_face_picked_the_step_waits() {
+        let (mut ws, step) = opened_offset(true);
+        let (top, side) = (flat(before(&ws), glam::DVec3::Z), flat(before(&ws), glam::DVec3::X));
+        let (was, depth) = (step_params(&ws, step), ws.session.undo_depth());
+        let waits = |ws: &Workspace| {
+            assert!(offset_tool(ws).picks().is_empty() && ws.arrow_handle().is_none() && !ws.tool.takes_numbers());
+            assert_eq!(offset_tool(ws).editing, Some(OffsetField::Faces));
+            assert_eq!((face_count(ws, step), step_params(ws, step), ws.session.undo_depth()), (0, was.clone(), depth));
+        };
+        edit_faces(&mut ws, &[top]);
+        waits(&ws);
+        // Typing does nothing, whichever way.
+        let ctx = egui::Context::default();
+        drawn(&ctx, &mut ws, 0.0, vec![]);
+        drawn(&ctx, &mut ws, 0.01, vec![egui::Event::Text("7".into())]);
+        assert_eq!(ws.numeric, None);
+        waits(&ws);
+        // Nor does a click on anything but a face.
+        let body = before(&ws).doc.bodies[0].id;
+        for hit in [None, Some(Pick::Edge { body, edge: 0 }), Some(Pick::Body { body })] {
+            offset_face::edit_click(&mut ws, hit);
+            step_tool(&mut ws);
+            waits(&ws);
+        }
+        offset_face::edit_end(&mut ws);
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).editing, step_params(&ws, step)), (None, was.clone()));
+
+        edit_faces(&mut ws, &[top]);
+        waits(&ws);
+        edit_faces(&mut ws, &[side]);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).faces, offset_tool(&ws).distance.round()), (vec![side], 2.0));
+        assert!((reach(&ws, glam::DVec3::X) - 22.0).abs() < 1e-4 && (reach(&ws, glam::DVec3::Z) - 20.0).abs() < 1e-4);
+        assert_eq!(ws.session.undo_depth(), depth + 1);
+    }
+
+    #[test]
+    fn a_number_being_typed_goes_with_the_last_face() {
+        let (mut ws, step) = opened_offset(false);
+        let was = step_params(&ws, step);
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        ws.numeric = Some("7".into());
+        let top = flat(before(&ws), glam::DVec3::Z);
+        edit_faces(&mut ws, &[top]);
+        ws.press_done();
+        assert_eq!((step_params(&ws, step), ws.history.open), (was, None));
+    }
+
+    #[test]
+    fn the_same_face_picked_again_changes_nothing() {
+        // Its opposite face isn't the one found by itself.
+        for at in [0.0, -5.0] {
+            let (mut ws, step) = notched(json!("20 + 2"));
+            offset_face::edit(&mut ws, OffsetField::Opposite);
+            let (body, opposite) = (before(&ws).doc.bodies[0].id, flat_at(before(&ws), glam::DVec3::NEG_Z, at));
+            for _ in 0..2 {
+                offset_face::edit_click(&mut ws, Some(Pick::Face { body, face: opposite }));
+                step_tool(&mut ws);
+            }
+            if at == 0.0 {
+                assert_eq!(step_params(&ws, step)["distance"], json!("20 + 2"), "it was the opposite face already");
+            }
+            let (was, depth) = (step_params(&ws, step), ws.session.undo_depth());
+            let top = flat(before(&ws), glam::DVec3::Z);
+            edit_faces(&mut ws, &[top, top]);
+            agrees(&ws, step);
+            assert_eq!((step_params(&ws, step), ws.session.undo_depth()), (was, depth));
+            let t = offset_tool(&ws);
+            assert_eq!((t.opposite, t.distance.round(), t.editing), (Some(opposite), 2.0, Some(OffsetField::Faces)));
+        }
+    }
+
+    #[test]
+    fn a_typed_offset_stays_when_the_face_changes() {
+        let (mut ws, step) = opened_offset(false);
+        apply(&mut ws, Source::Step(step), "distance", json!("4 + 3"));
+        step_tool(&mut ws);
+        let (top, side) = (flat(before(&ws), glam::DVec3::Z), flat(before(&ws), glam::DVec3::X));
+        edit_faces(&mut ws, &[side, top]);
+        let p = step_params(&ws, step);
+        assert_eq!((p["distance"].as_str(), p.get("distance_type"), &p["faces"]), (Some("4 + 3"), None, &json!([side])));
+        agrees(&ws, step);
+        assert!((reach(&ws, glam::DVec3::X) - 27.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_round_steps_faces_can_be_flat_ones() {
+        let (mut ws, step) = opened_round(false, Some("diameter"), json!(12));
+        let (wall, top) = (its_wall(before(&ws))[0], flat(before(&ws), glam::DVec3::Z));
+        let kept = |ws: &Workspace| {
+            let p = step_params(ws, step);
+            (p["distance_type"].as_str().map(str::to_string), p["distance"].as_f64().map(|d| (d * 1e6).round() / 1e6))
+        };
+        edit_faces(&mut ws, &[wall, top]);
+        agrees(&ws, step);
+        assert_eq!(kept(&ws), (Some("offset".into()), Some(1.0)));
+        assert!((reach(&ws, glam::DVec3::Z) - 21.0).abs() < 1e-4);
+        edit_faces(&mut ws, &[wall, top]);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).faces, kept(&ws).1), (vec![wall], Some(1.0)));
+        assert_eq!(wall_radius(&ws.session.doc, &ws), 6.0);
+    }
+
+    #[test]
+    fn a_total_steps_face_can_be_a_round_one() {
+        let (mut ws, step) = offset_on(|s| {
+            a_cylinder(s);
+            total_params(s, flat(s, glam::DVec3::Z), flat(s, glam::DVec3::NEG_Z), json!(22))
+        });
+        let (top, wall) = (flat(before(&ws), glam::DVec3::Z), its_wall(before(&ws))[0]);
+        edit_faces(&mut ws, &[top, wall]);
+        agrees(&ws, step);
+        let p = step_params(&ws, step);
+        assert_eq!((p["distance_type"].as_str(), p.get("opposite")), (Some("offset"), None), "a round face has no total");
+        assert!((offset_tool(&ws).distance - 2.0).abs() < 1e-6);
+        assert_eq!(wall_radius(&ws.session.doc, &ws), 7.0);
+    }
+
+    #[test]
+    fn faces_an_offset_cant_take_go_back() {
+        // The top can move 25 mm in, the sides can't.
+        let (mut ws, step) = offset_on(|s| {
+            s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 40})).unwrap();
+            json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": -25})
+        });
+        let (top, side) = (flat(before(&ws), glam::DVec3::Z), flat(before(&ws), glam::DVec3::X));
+        let (was, depth) = (step_params(&ws, step), ws.session.undo_depth());
+        for clicks in [&[side][..], &[top, side]] {
+            ws.toasts.clear();
+            edit_faces(&mut ws, clicks);
+            assert_eq!(ws.toasts.len(), 1, "says why");
+            agrees(&ws, step);
+            assert_eq!((step_params(&ws, step), ws.session.undo_depth()), (was.clone(), depth));
+            assert_eq!((offset_tool(&ws).faces, offset_tool(&ws).editing), (vec![top], Some(OffsetField::Faces)));
+        }
+    }
+
+    /// An opened offset with its side face picked too, still editing; the step as it was opened.
+    fn edited_offset() -> (Workspace, usize, Value) {
+        let (mut ws, step) = opened_offset(false);
+        let was = step_params(&ws, step);
+        let side = flat(before(&ws), glam::DVec3::X);
+        edit_faces(&mut ws, &[side]);
+        assert_ne!(step_params(&ws, step), was);
+        (ws, step, was)
+    }
+
+    #[test]
+    fn undo_while_face_is_edited_moves_the_arrow_or_closes_the_tool() {
+        let undo = |ws: &mut Workspace| {
+            ws.act(crate::workspace::toolbar::Action::Command("undo"), "undo");
+            step_tool(ws);
+        };
+        let (mut ws, step, was) = edited_offset();
+        undo(&mut ws);
+        agrees(&ws, step);
+        assert_eq!((step_params(&ws, step), offset_tool(&ws).editing), (was.clone(), Some(OffsetField::Faces)));
+        // Back past the edit: the fillet after the step goes, then the step itself.
+        undo(&mut ws);
+        agrees(&ws, step);
+        assert_eq!(ws.session.all_steps().len(), step + 1);
+        undo(&mut ws);
+        assert_eq!(ws.session.all_steps().len(), step);
+        assert!(matches!(ws.tool, Tool::Idle), "{:?}", ws.tool);
+
+        // With no face picked, the step's own come back.
+        let (mut ws, step, was) = edited_offset();
+        let faces = offset_tool(&ws).faces;
+        edit_faces(&mut ws, &faces);
+        assert!(offset_tool(&ws).faces.is_empty());
+        for _ in faces {
+            undo(&mut ws);
+        }
+        agrees(&ws, step);
+        assert_eq!(offset_tool(&ws).editing, Some(OffsetField::Faces));
+        assert!(ws.session.all_steps().len() == step + 1 || step_params(&ws, step) == was);
+    }
+
+    #[test]
+    fn escape_cancel_and_done_leave_an_edited_offset_as_they_should() {
+        let (mut ws, step, was) = edited_offset();
+        let changed = step_params(&ws, step);
+        ws.escape();
+        step_tool(&mut ws);
+        assert_eq!((offset_tool(&ws).editing, ws.history.open), (None, Some(step)), "only the editing ends");
+        assert_eq!(step_params(&ws, step), changed);
+        agrees(&ws, step);
+        ws.escape();
+        assert_eq!((step_params(&ws, step), ws.history.open), (was, None));
+
+        for (how, keeps) in [("cancel", false), ("done", true)] {
+            for waiting in [false, true] {
+                let (mut ws, step, was) = edited_offset();
+                let mut kept = step_params(&ws, step);
+                if waiting {
+                    for face in offset_tool(&ws).faces {
+                        edit_faces(&mut ws, &[face]);
+                    }
+                    kept = step_params(&ws, step);
+                    assert!(offset_tool(&ws).faces.is_empty());
+                }
+                if how == "cancel" {
+                    ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel)
+                } else {
+                    ws.press_done()
+                }
+                assert!(matches!(ws.tool, Tool::Idle) && ws.history.open.is_none(), "{how}");
+                assert_eq!(step_params(&ws, step), if keeps { kept } else { was }, "{how}, no face: {waiting}");
+            }
+        }
+    }
+
+    #[test]
+    fn editing_the_opposite_face_keeps_the_shape() {
+        let (mut ws, step) = notched(json!(22));
+        let high = flat_at(before(&ws), glam::DVec3::NEG_Z, -5.0);
+        let (side, moved) = (flat(before(&ws), glam::DVec3::NEG_X), flat(before(&ws), glam::DVec3::Z));
+        let body = before(&ws).doc.bodies[0].id;
+        offset_face::edit(&mut ws, OffsetField::Opposite);
+        offset_face::edit_click(&mut ws, Some(Pick::Face { body, face: high }));
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        let p = step_params(&ws, step);
+        assert_eq!((p["opposite"]["face"].as_u64(), offset_tool(&ws).opposite), (Some(u64::from(high)), Some(high)));
+        assert!((p["distance"].as_f64().unwrap() - 17.0).abs() < 1e-6 && (top(&ws.session.doc) - 22.0).abs() < 1e-4);
+        assert_eq!(offset_tool(&ws).editing, Some(OffsetField::Opposite));
+        let depth = ws.session.undo_depth();
+        for face in [side, moved] {
+            ws.toasts.clear();
+            offset_face::edit_click(&mut ws, Some(Pick::Face { body, face }));
+            step_tool(&mut ws);
+            assert_eq!(ws.toasts.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), [offset_face::NOT_OPPOSITE]);
+            assert_eq!((step_params(&ws, step), ws.session.undo_depth()), (p.clone(), depth));
+            agrees(&ws, step);
+        }
+        // Its Face next, and back with no face picked.
+        edit_faces(&mut ws, &[moved]);
+        assert!(offset_tool(&ws).faces.is_empty());
+        offset_face::edit(&mut ws, OffsetField::Opposite);
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).editing, step_params(&ws, step)), (Some(OffsetField::Opposite), p));
+    }
+
+    #[test]
+    fn a_type_picked_while_the_opposite_face_is_edited_ends_that() {
+        let (mut ws, step) = opened_offset(true);
+        offset_face::edit(&mut ws, OffsetField::Opposite);
+        apply(&mut ws, Source::Step(step), "distance_type", json!("offset"));
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).editing, offset_shown(&ws)), (None, 2.0), "an offset has no opposite face");
+        // Face goes on being edited.
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        apply(&mut ws, Source::Step(step), "distance_type", json!("total"));
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).editing, offset_shown(&ws)), (Some(OffsetField::Faces), 22.0));
+    }
+
+    #[test]
+    fn faces_of_several_bodies_stay_when_one_is_dropped() {
+        let up = |s: &shapecraft_engine::Session, k: usize, dir: glam::DVec3| {
+            let b = &s.doc.bodies[k];
+            let looks = |f: &u32| s.kernel.face_plane(&b.shape, *f).unwrap().is_some_and(|p| p.normal.dot(dir) > 0.99);
+            Pick::Face { body: b.id, face: (0..s.kernel.face_count(&b.shape).unwrap()).find(looks).unwrap() }
+        };
+        let (mut ws, step) = offset_on(|s| {
+            for x in [0, 40, 80] {
+                s.execute("primitive", &json!({"kind": "box", "at": [x, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+            }
+            let [Pick::Face { body: a, face: fa }, Pick::Face { body: b, face: fb }] = [0, 1].map(|k| up(s, k, glam::DVec3::Z)) else {
+                panic!("faces")
+            };
+            json!({"body": a.0, "faces": [fa], "more": [{"body": b.0, "faces": [fb]}], "distance": 2})
+        });
+        let [a, b, c] = [0, 1, 2].map(|k| up(before(&ws), k, glam::DVec3::Z));
+        let side = up(before(&ws), 1, glam::DVec3::X);
+        agrees(&ws, step);
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        let mut click = |face: Pick| {
+            offset_face::edit_click(&mut ws, Some(face));
+            step_tool(&mut ws);
+            agrees(&ws, step);
+            (offset_tool(&ws).picks(), step_params(&ws, step))
+        };
+        assert_eq!(click(side).0, [a, b, side]);
+        assert_eq!(click(b).0, [a, side]);
+        let (picks, p) = click(a);
+        assert_eq!((picks, p["body"].as_u64(), p.get("more")), (vec![side], side.body().map(|b| b.0), None));
+        assert_eq!(click(a).0, [a], "none of its faces was picked");
+        let (picks, p) = click(c);
+        assert_eq!((picks, p["body"].as_u64(), p.get("more")), (vec![c], c.body().map(|b| b.0), None));
+        // From two bodies at once to a third.
+        for _ in 0..4 {
+            ws.run("undo", json!({})).unwrap();
+        }
+        step_tool(&mut ws);
+        assert_eq!(offset_tool(&ws).picks(), [a, b, side]);
+        offset_face::edit_click(&mut ws, Some(c));
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).picks(), step_params(&ws, step).get("more")), (vec![c], None));
+    }
+
+    #[test]
+    fn a_click_while_the_step_still_changes_is_left_out() {
+        let (mut ws, step) = opened_offset(false);
+        let (top, side, front) =
+            (flat(before(&ws), glam::DVec3::Z), flat(before(&ws), glam::DVec3::X), flat(before(&ws), glam::DVec3::NEG_Y));
+        ws.heavy_wait = std::time::Duration::ZERO;
+        edit_faces(&mut ws, &[side]);
+        assert!(ws.working.is_some(), "it goes on in the background");
+        assert_eq!(offset_tool(&ws).faces, [top, side], "shown meanwhile");
+        edit_faces(&mut ws, &[front]);
+        assert_eq!(offset_tool(&ws).faces, [top, side]);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while ws.poll_working(&egui::Context::default()) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).faces, offset_tool(&ws).editing), (vec![top, side], Some(OffsetField::Faces)));
+    }
+
+    #[test]
+    fn the_offset_cards_rows_and_chips_edit_on_the_canvas() {
+        let (mut ws, step) = notched(json!(22));
+        let was = step_params(&ws, step);
+        let side = flat(before(&ws), glam::DVec3::NEG_X);
+        let editing = |ws: &Workspace| (offset_tool(ws).editing, ws.pick_edit.is_some());
+        click_text(&mut ws, "Edit...", 0);
+        assert_eq!(editing(&ws), (Some(OffsetField::Faces), false));
+        // Face reads Done now, and Opposite Face has the only Edit...
+        click_text(&mut ws, "Edit...", 0);
+        assert_eq!(editing(&ws), (Some(OffsetField::Opposite), false));
+        click_text(&mut ws, "Edit...", 0);
+        assert_eq!(editing(&ws), (Some(OffsetField::Faces), false));
+        edit_faces(&mut ws, &[side]);
+        agrees(&ws, step);
+        offset_face::edit_end(&mut ws);
+        // One of two faces, then the last.
+        click_text(&mut ws, "×", 0);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).faces, editing(&ws)), (vec![side], (None, false)));
+        let one = step_params(&ws, step);
+        click_text(&mut ws, "×", 0);
+        assert!(offset_tool(&ws).faces.is_empty());
+        assert_eq!((editing(&ws), step_params(&ws, step)), ((Some(OffsetField::Faces), false), one));
+        ws.ui_action(crate::workspace::toolbar::UiAction::ToolCancel);
+        assert_eq!(step_params(&ws, step), was);
+
+        // Opposite Face's × has another one picked, also when it is being picked already.
+        ws.open_history_step(step);
+        step_tool(&mut ws);
+        for _ in 0..2 {
+            click_text(&mut ws, "×", 1);
+            assert_eq!((editing(&ws), step_params(&ws, step)), ((Some(OffsetField::Opposite), false), was.clone()));
+        }
+    }
+
+    #[test]
+    fn clicks_in_the_view_pick_for_the_edited_offset_field() {
+        let (mut ws, step) = notched(json!(22));
+        let high = flat_at(before(&ws), glam::DVec3::NEG_Z, -5.0);
+        offset_face::edit(&mut ws, OffsetField::Opposite);
+        click_from_below(&mut ws, glam::DVec3::NEG_Z, -5.0);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).opposite, offset_tool(&ws).editing), (Some(high), Some(OffsetField::Opposite)));
+
+        let (mut ws, step) = opened_offset(false);
+        let [top, bottom] = [glam::DVec3::Z, glam::DVec3::NEG_Z].map(|dir| flat(before(&ws), dir));
+        edit_faces(&mut ws, &[top]);
+        click_from_below(&mut ws, glam::DVec3::NEG_Z, 0.0);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).faces, offset_tool(&ws).editing), (vec![bottom], Some(OffsetField::Faces)));
+        // A drag over nothing draws no box.
+        assert!(!ws.area_open());
+        offset_face::edit_end(&mut ws);
+        assert!(ws.area_open());
+    }
+
+    #[test]
+    fn the_type_pill_is_gone_with_the_last_face() {
+        let (mut ws, _) = opened_offset(true);
+        ws.card.hidden = true;
+        let ctx = egui::Context::default();
+        drawn(&ctx, &mut ws, 0.0, vec![]);
+        let shapes = drawn(&ctx, &mut ws, 0.1, vec![]);
+        let at = texts(&shapes).into_iter().find(|(t, _)| t.starts_with("Total")).unwrap().1;
+        let top = flat(before(&ws), glam::DVec3::Z);
+        edit_faces(&mut ws, &[top]);
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            drawn(&ctx, &mut ws, 0.1, vec![event]);
+        }
+        assert!(ws.distance_menu.is_none());
+    }
+
+    #[test]
+    fn the_pointer_finds_the_model_from_before_an_edited_offset() {
+        let (mut ws, _) = opened_offset(false);
+        let ctx = egui::Context::default();
+        drawn(&ctx, &mut ws, 0.0, vec![]);
+        let side = flat(before(&ws), glam::DVec3::X);
+        let hover = Pick::Face { body: before(&ws).doc.bodies[0].id, face: side };
+        let lit = |ws: &mut Workspace| {
+            ws.hover = None;
+            let without = ws.overlays().len();
+            ws.hover = Some(hover);
+            ws.overlays().len() > without
+        };
+        assert!(!lit(&mut ws), "the scene lights it");
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        assert!(lit(&mut ws));
+        assert_eq!(ws.scene_hover(), None, "its number is another face's now");
+        // The menu's commands work on the model there is now, so it takes no pick.
+        let at = (0..1400 * 9).map(|k| pos2((k % 140) as f32 * 10.0, (k / 140) as f32 * 10.0)).find(|p| ws.pick_at(*p).is_some()).unwrap();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            drawn(&ctx, &mut ws, 0.01, vec![event]);
+        }
+        assert!(matches!(ws.context_menu, Some((_, None, _))), "{:?}", ws.context_menu);
+    }
+
+    #[test]
+    fn a_total_keeps_its_own_opposite_face_of_two_in_one_plane() {
+        // A slot along the bottom leaves two faces level with each other.
+        for k in 0..2 {
+            let (mut ws, step) = offset_on(|s| {
+                s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+                s.execute(
+                    "primitive",
+                    &json!({"kind": "box", "at": [6, 0, 0], "length": 4, "width": 40, "height": 5, "result": "subtract"}),
+                )
+                .unwrap();
+                let b = &s.doc.bodies[0].shape;
+                let level = |f: &u32| s.kernel.face_plane(b, *f).unwrap().is_some_and(|p| p.normal.z < -0.99 && p.origin.z.abs() < 1e-6);
+                let bottoms: Vec<u32> = (0..s.kernel.face_count(b).unwrap()).filter(level).collect();
+                assert_eq!(bottoms.len(), 2);
+                total_params(s, flat(s, glam::DVec3::Z), bottoms[k], json!(22))
+            });
+            let own = offset_tool(&ws).opposite;
+            let top = flat(before(&ws), glam::DVec3::Z);
+            edit_faces(&mut ws, &[top, top]);
+            agrees(&ws, step);
+            assert_eq!(offset_tool(&ws).opposite, own);
+        }
+    }
+
+    #[test]
+    fn what_is_hidden_now_cant_be_picked_for_an_offset() {
+        let (mut ws, step) = opened_offset_of(|s| json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": 2}));
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        assert!(ws.pick_doc().bodies[1].visible);
+        let other = ws.session.doc.bodies[1].id.0;
+        ws.run("show_hide", json!({"items": [other]})).unwrap();
+        step_tool(&mut ws);
+        assert!(!ws.pick_doc().bodies[1].visible);
+        agrees(&ws, step);
+        assert_eq!(offset_tool(&ws).editing, Some(OffsetField::Faces));
     }
 }
