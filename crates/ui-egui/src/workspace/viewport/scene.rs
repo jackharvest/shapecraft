@@ -1,17 +1,20 @@
 //! What the renderer draws besides the model: tool and selection overlays, and the bodies a tool tints.
 
 use crate::workspace::tools::PointShape;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::theme;
 use glam::{DVec2, DVec3};
 use shapecraft_doc::{Document, Pick, SketchEntity};
+use shapecraft_kernel::Mesh;
 use shapecraft_render::{Overlay, Rgba, SceneColors};
 
 use super::picking::SPLIT_PICKED;
 use super::snap::{ellipse_minor, slot_end, slot_ends, slot_radius};
 use crate::workspace::Workspace;
-use crate::workspace::history::{all_edges, face_edges, triangles};
+use crate::workspace::history::{all_edges, borders, triangles};
+use crate::workspace::offset_face;
 use crate::workspace::tools::{MirrorField, MirrorPlane, Tool, TurnField};
 
 /// Undo / Redo's flash: how long, how far toward its colour at the brightest, and the colour.
@@ -51,20 +54,33 @@ fn pick_overlays(doc: &Document, p: Pick, color: Rgba) -> Vec<Overlay> {
             let edges = all_edges(std::slice::from_ref(m)).into_iter().map(|[a, b]| line(a, b, 1.0));
             std::iter::once(Overlay::Fill { tris, color }).chain(edges).collect()
         }
-        Pick::Face { face, .. } => {
-            // The face's own triangles are found first: most of a body's are other faces'.
-            let own = m.triangle_faces.iter().zip(m.indices.as_chunks::<3>().0).filter(|(f, _)| **f == face);
-            let v = |i: u32| m.positions.get(i as usize).map(at);
-            let tris = own.filter_map(|(_, t)| Some([v(t[0])?, v(t[1])?, v(t[2])?])).collect();
-            let border = face_edges(m, face).into_iter().map(|[a, b]| line(a, b, 1.0));
-            std::iter::once(Overlay::Fill { tris, color }).chain(border).collect()
-        }
+        Pick::Face { face, .. } => face_overlays(m, &HashSet::from([face]), color),
         Pick::Edge { edge, .. } => {
             let points = m.edge_ids.iter().position(|e| *e == edge).and_then(|k| m.edges.get(k));
             points.into_iter().flat_map(|l| l.windows(2)).map(|w| line(at(&w[0]), at(&w[1]), 3.0)).collect()
         }
         _ => Vec::new(),
     }
+}
+
+/// These faces of a body drawn over everything in `color`, with their edges.
+fn face_overlays(m: &Mesh, faces: &HashSet<u32>, color: Rgba) -> Vec<Overlay> {
+    let at = |q: &[f32; 3]| DVec3::from_array(q.map(f64::from));
+    // The faces' own triangles are found first: most of a body's can be other faces'.
+    // (A face's triangles come one after another: it is looked up once for all of them.)
+    let mut last = (u32::MAX, false);
+    let mut lit = |f: u32| {
+        if f != last.0 {
+            last = (f, faces.contains(&f));
+        }
+        last.1
+    };
+    let own = m.triangle_faces.iter().zip(m.indices.as_chunks::<3>().0).filter(|(f, _)| lit(**f));
+    let v = |i: u32| m.positions.get(i as usize).map(at);
+    let tris = own.filter_map(|(_, t)| Some([v(t[0])?, v(t[1])?, v(t[2])?])).collect();
+    let line = |w: &[[f32; 3]]| Overlay::Line { a: at(&w[0]), b: at(&w[1]), color: color.with_alpha(255), width: 1.0 };
+    let border = borders(m, faces).flat_map(|(l, _)| l.windows(2)).map(line);
+    std::iter::once(Overlay::Fill { tris, color }).chain(border).collect()
 }
 
 /// What Align picks lights up in this, and more faintly what a click would pick.
@@ -939,9 +955,11 @@ impl Workspace {
         if let Tool::OffsetFace(t) = &self.tool
             && let Some((before, moved)) = self.growing()
         {
-            let lit =
-                crate::workspace::offset_face::lit(t, moved).into_iter().filter(|p| p.body().is_some_and(|b| self.shows_in(before, b)));
-            out.extend(lit.flat_map(|p| pick_overlays(before, p, ALIGN_TINT)));
+            for (body, faces) in offset_face::by_body(offset_face::lit(t, moved)) {
+                if let Some(b) = before.body(body).filter(|_| self.shows_in(before, body)) {
+                    out.extend(face_overlays(&b.mesh, &faces, ALIGN_TINT));
+                }
+            }
         }
         self.pattern_copy_overlays(&mut out);
         self.section_cap_overlays(&mut out, self.camera.world_per_pixel(self.size().y));

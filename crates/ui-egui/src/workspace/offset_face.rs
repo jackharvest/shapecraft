@@ -1,9 +1,11 @@
 //! Offset Face on the canvas: its Distance Type and where its value and type pills go.
 
+use std::collections::{BTreeMap, HashSet};
+
 use egui::{Pos2, Vec2};
 
 use serde_json::{Map, Value, json};
-use shapecraft_doc::{Body, HistoryStep, Pick};
+use shapecraft_doc::{Body, HistoryStep, ItemId, Pick};
 use shapecraft_engine::{Session, history};
 use shapecraft_kernel::{Kernel, SubShape};
 
@@ -128,6 +130,17 @@ pub(super) fn step_faces(h: &HistoryStep) -> Vec<Pick> {
     let slot = &step_picks::slots("offset_face")[0];
     let more = h.entries.first().and_then(|e| e.params.get("more")).and_then(Value::as_array);
     step_picks::picks(h, slot).into_iter().chain(more.into_iter().flatten().flat_map(step_picks::entry)).collect()
+}
+
+/// The faces among `picks`, by body.
+pub(super) fn by_body(picks: Vec<Pick>) -> BTreeMap<ItemId, HashSet<u32>> {
+    let mut all: BTreeMap<ItemId, HashSet<u32>> = BTreeMap::new();
+    for p in picks {
+        if let Pick::Face { body, face } = p {
+            all.entry(body).or_default().insert(face);
+        }
+    }
+    all
 }
 
 /// The faces moved in what shows while a field of an opened step is edited: the tool's, but the step's own until the

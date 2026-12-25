@@ -3,7 +3,10 @@
 //! inline, and changing one rebuilds the model. A breakpoint is a grey row the steps after it wait behind; failing
 //! steps carry a red ⚠ (observed s14).
 
+use std::collections::{HashMap, HashSet};
+
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use glam::Vec3;
 use serde_json::json;
 use shapecraft_doc::{HistoryStep, format_length};
 use shapecraft_engine::history::{self, BREAKPOINT, FieldKind};
@@ -129,35 +132,52 @@ pub(in crate::workspace) fn all_edges(ms: &Meshes) -> Vec<[glam::DVec3; 2]> {
     ms.iter().flat_map(|m| m.edges.iter()).flat_map(|e| e.windows(2).map(|w| [at(&w[0]), at(&w[1])])).collect()
 }
 
-/// The lines around a face and the two faces beside each. A line with the face on both sides (a round wall's seam) isn't
-/// one of them.
-fn border(m: &shapecraft_kernel::Mesh, face: u32) -> impl Iterator<Item = (&Vec<[f32; 3]>, &[u32; 2])> {
-    m.edges.iter().zip(&m.edge_faces).filter(move |(_, f)| f.contains(&face) && **f != [face, face])
+/// The lines around `faces` and the two faces beside each: a line between two of them comes twice, once for each. A line
+/// with the same face on both sides (a round wall's seam) isn't one of them.
+pub(in crate::workspace) fn borders<'a>(
+    m: &'a shapecraft_kernel::Mesh,
+    faces: &'a HashSet<u32>,
+) -> impl Iterator<Item = (&'a [[f32; 3]], [u32; 2])> {
+    let apart = m.edges.iter().zip(&m.edge_faces).filter(|(_, [f, g])| f != g);
+    apart.flat_map(|(l, sides)| sides.iter().filter(|f| faces.contains(f)).map(move |_| (l.as_slice(), *sides)))
 }
 
-/// The straight pieces of a face's border.
-pub(in crate::workspace) fn face_edges(m: &shapecraft_kernel::Mesh, face: u32) -> Vec<[glam::DVec3; 2]> {
-    let at = |p: &[f32; 3]| glam::DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
-    border(m, face).flat_map(|(l, _)| l.windows(2).map(|w| [at(&w[0]), at(&w[1])])).collect()
-}
-
-/// For each of [`face_edges`], the ways the triangles on its two sides look (zero where the mesh has none).
-fn beside_edges(m: &shapecraft_kernel::Mesh, face: u32) -> Vec<[glam::DVec3; 2]> {
-    // (A round edge's last point can be a hair off its first, the one the triangles have.)
-    let key = |p: glam::DVec3| p.to_array().map(|v| (v * 1e6).round() as i64);
-    let near: std::collections::HashSet<u32> = border(m, face).flat_map(|(_, f)| *f).collect();
-    let mut looks = std::collections::HashMap::new();
-    for (t, [a, b, c]) in triangles(m) {
-        if let Some(f) = m.triangle_faces.get(t).filter(|f| near.contains(f)) {
-            let n = (b - a).cross(c - a);
-            for (p, q) in [(a, b), (b, c), (c, a)] {
-                looks.extend([((*f, key(p), key(q)), n), ((*f, key(q), key(p)), n)]);
-            }
-        }
+/// The straight pieces of the lines around `faces`, and for each the ways the surfaces on its two sides look (zero where
+/// there is none).
+fn face_edges(m: &shapecraft_kernel::Mesh, faces: &HashSet<u32>) -> (Vec<[glam::DVec3; 2]>, Vec<[glam::DVec3; 2]>) {
+    let near: HashSet<u32> = borders(m, faces).flat_map(|(_, sides)| sides).collect();
+    let mut corners: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (f, t) in m.triangle_faces.iter().zip(m.indices.as_chunks::<3>().0).filter(|(f, _)| near.contains(f)) {
+        corners.entry(*f).or_default().extend(t);
     }
-    let sides = border(m, face).flat_map(|(l, f)| l.windows(2).map(move |_| *f));
-    let look = |f, [a, b]: [glam::DVec3; 2]| looks.get(&(f, key(a), key(b))).copied().unwrap_or_default();
-    face_edges(m, face).into_iter().zip(sides).map(|(e, f)| f.map(|f| look(f, e))).collect()
+    let points = |mut own: Vec<u32>| -> Vec<(Vec3, Vec3)> {
+        own.sort_unstable();
+        own.dedup();
+        let point = |i: u32| Some((Vec3::from(*m.positions.get(i as usize)?), Vec3::from(*m.normals.get(i as usize)?)));
+        own.into_iter().filter_map(point).collect()
+    };
+    let points: HashMap<u32, Vec<(Vec3, Vec3)>> = corners.into_iter().map(|(f, own)| (f, points(own))).collect();
+    // The way a face looks at each point of a line: as at its own point nearest to that. The triangles can be split at
+    // other places along a round edge than the line.
+    let ways = |face: u32, line: &[[f32; 3]]| -> Vec<Vec3> {
+        let (lo, hi) = line.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(Vec3::from(*p)), h.max(Vec3::from(*p))));
+        let room = Vec3::splat(lo.distance(hi) * 0.1);
+        let (lo, hi) = (lo - room, hi + room);
+        let own = points.get(&face).into_iter().flatten().filter(|(p, _)| p.cmpge(lo).all() && p.cmple(hi).all());
+        let own: Vec<_> = own.collect();
+        let nearest = |p: &[f32; 3]| {
+            let far = |q: Vec3| q.distance_squared(Vec3::from(*p));
+            own.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(Vec3::ZERO, |(_, n)| *n)
+        };
+        line.iter().map(nearest).collect()
+    };
+    let (mut lines, mut beside) = (Vec::new(), Vec::new());
+    for (line, sides) in borders(m, faces) {
+        let [one, other] = sides.map(|f| ways(f, line));
+        lines.extend(line.windows(2).map(|w| [w[0], w[1]].map(|p| Vec3::from(p).as_dvec3())));
+        beside.extend(one.windows(2).zip(other.windows(2)).map(|(a, b)| [a[0] + a[1], b[0] + b[1]].map(|n| n.as_dvec3())));
+    }
+    (lines, beside)
 }
 
 /// An Offset Face: every body it changed green, all of it, and the edges of the faces it moved where they were before
@@ -167,12 +187,11 @@ fn offset_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> 
     let result = s.step_result(step)?;
     let before = s.model_before(step)?;
     let mut look = StepLook { made: all_triangles(&result), ..Default::default() };
-    for p in super::offset_face::step_faces(h) {
-        if let shapecraft_doc::Pick::Face { body, face } = p
-            && let Some(b) = before.body(body)
-        {
-            look.outline.extend(face_edges(&b.mesh, face));
-            look.beside.extend(beside_edges(&b.mesh, face));
+    for (body, faces) in super::offset_face::by_body(super::offset_face::step_faces(h)) {
+        if let Some(b) = before.body(body) {
+            let (lines, beside) = face_edges(&b.mesh, &faces);
+            look.outline.extend(lines);
+            look.beside.extend(beside);
         }
     }
     Some(look)

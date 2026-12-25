@@ -9745,6 +9745,84 @@ mod cut_tests {
         }
     }
 
+    /// A plate with a hole at x = -15 and a rod standing on it at 15, both `d` wide; the hole's wall, the rod's and the
+    /// plate's top, which touches both, moved by an Offset Face step.
+    fn opened_plate(d: i32) -> (Workspace, usize) {
+        offset_on(|s| {
+            let plate = json!({"kind": "box", "at": [0, 0, 0], "length": 60, "width": 30, "height": 10});
+            let rod = json!({"kind": "cylinder", "at": [15, 0, 0], "diameter": d, "height": 20, "result": "union"});
+            let hole = json!({"kind": "cylinder", "at": [-15, 0, 0], "diameter": d, "height": 10, "result": "subtract"});
+            for p in [plate, rod, hole] {
+                s.execute("primitive", &p).unwrap();
+            }
+            let b = &s.doc.bodies[0];
+            let plane = |f| s.kernel.face_plane(&b.shape, f).unwrap();
+            let moved = |f: &u32| plane(*f).is_none_or(|p| p.normal.z > 0.99 && (p.origin.z - 10.0).abs() < 1e-6);
+            let faces: Vec<u32> = (0..s.kernel.face_count(&b.shape).unwrap()).filter(moved).collect();
+            assert_eq!(faces.len(), 3);
+            json!({"body": b.id.0, "faces": faces, "distance": 1})
+        })
+    }
+
+    /// The lines around each of these faces, one face after the other, with the two faces beside each.
+    fn lines_around(m: &shapecraft_kernel::Mesh, faces: &[u32]) -> Vec<([glam::DVec3; 2], [u32; 2])> {
+        let at = |p: &[f32; 3]| glam::Vec3::from(*p).as_dvec3();
+        let around = |face: &u32| {
+            let own: Vec<_> = m.edges.iter().zip(&m.edge_faces).filter(|(_, f)| f.contains(face)).collect();
+            own.into_iter().flat_map(|(l, f)| l.windows(2).map(|w| ([at(&w[0]), at(&w[1])], *f)))
+        };
+        faces.iter().flat_map(around).collect()
+    }
+
+    /// As text, in one order whatever theirs is.
+    fn sorted<T: std::fmt::Debug>(all: impl IntoIterator<Item = T>) -> Vec<String> {
+        let mut all: Vec<String> = all.into_iter().map(|x| format!("{x:?}")).collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn faces_that_touch_are_each_teal_once_with_all_their_lines() {
+        use crate::workspace::viewport::scene::ALIGN_TINT;
+        let (mut ws, _) = opened_plate(10);
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        let (m, faces) = (before(&ws).doc.bodies[0].mesh.clone(), offset_tool(&ws).faces);
+        let own = super::super::history::triangles(&m).filter(|(k, _)| faces.contains(&m.triangle_faces[*k])).map(|(_, t)| t);
+        assert_eq!(sorted(teal(&ws, false)), sorted(own));
+        let line = |o| match o {
+            shapecraft_render::Overlay::Line { a, b, color, width } if color == ALIGN_TINT.with_alpha(255) => Some(([a, b], width)),
+            _ => None,
+        };
+        let lines = lines_around(&m, &faces).into_iter().map(|(l, _)| (l, 1.0_f32));
+        assert_eq!(sorted(ws.overlays().into_iter().filter_map(line)), sorted(lines));
+    }
+
+    #[test]
+    fn each_old_edge_knows_the_ways_its_two_sides_look() {
+        // Also around a wide wall, whose triangles meet its rim at other points than the line has.
+        for d in [10, 24] {
+            let (mut ws, step) = opened_plate(d);
+            let look = step_look_of(&mut ws, step, false);
+            let b = &before(&ws).doc.bodies[0];
+            let lines = lines_around(&b.mesh, &offset_tool(&ws).faces);
+            assert_eq!(sorted(&look.outline), sorted(lines.iter().map(|(l, _)| l)));
+            assert_eq!(look.beside.len(), look.outline.len());
+            // (A face's own way there: a flat one's normal, a wall's away from its middle, or toward it in the hole.)
+            let way = |face, p: glam::DVec3| {
+                if let Some(plane) = ws.session.kernel.face_plane(&b.shape, face).unwrap() {
+                    return plane.normal;
+                }
+                let side = p.x.signum();
+                (p - glam::DVec3::new(15.0 * side, 0.0, p.z)).normalize() * side
+            };
+            for ([a, b], sides) in look.outline.iter().zip(&look.beside) {
+                let middle = (*a + *b) / 2.0;
+                let agree = |f: [u32; 2]| f.iter().zip(sides).all(|(f, n)| n.normalize_or_zero().dot(way(*f, middle)) > 0.99);
+                assert!(lines.iter().any(|(l, f)| l == &[*a, *b] && agree(*f)), "{d} wide: {a} {b} {sides:?}");
+            }
+        }
+    }
+
     /// The body from before a step hides the far side of its own old face, as it did then.
     #[test]
     fn an_old_walls_far_edge_is_hidden_by_the_old_body() {
