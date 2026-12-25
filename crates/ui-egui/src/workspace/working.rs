@@ -273,6 +273,7 @@ impl Workspace {
                 // (None: it is the last step.)
                 let Some(mut after) = step.filter(|_| alone).and_then(|step| fork.model_before(step + 1)) else { return d };
                 super::step_card::shown_as_now(&mut after, &d);
+                fork.carry_paint(&mut after, &d, &[]);
                 after
             });
             fork.kernel.time_limit(None);

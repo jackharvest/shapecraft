@@ -21,6 +21,7 @@ pub mod history;
 mod keep;
 pub mod links;
 pub mod meshops;
+mod paint;
 mod params;
 pub mod print;
 pub mod progress;

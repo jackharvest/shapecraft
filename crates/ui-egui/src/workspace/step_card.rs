@@ -11628,4 +11628,100 @@ mod cut_tests {
             shows(&ws, other, 49.0..71.0);
         }
     }
+
+    #[test]
+    fn paint_stays_while_an_offsets_faces_are_edited() {
+        let (mut ws, step) = offset_on(|s| {
+            for x in [0, 60] {
+                s.execute("primitive", &json!({"kind": "box", "at": [x, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+            }
+            json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": 2})
+        });
+        let [body, other] = [0, 1].map(|k| ws.session.doc.bodies[k].id);
+        let run = |ws: &mut Workspace, id: &str, p: Value| ws.session.execute(id, &p).unwrap().value;
+        // A later step cuts a corner off, which numbers the faces anew.
+        run(&mut ws, "primitive", json!({"kind": "box", "at": [-10, 10, 0], "length": 6, "width": 6, "height": 40, "result": "subtract"}));
+        let m = &ws.session.doc.bodies[0].mesh;
+        let on_edge = |p: &[f32; 3]| (p[0] - 10.0).abs() < 1e-4 && (p[2] - 22.0).abs() < 1e-4;
+        let edge = *m.edges.iter().zip(&m.edge_ids).find(|(l, _)| l.iter().all(on_edge)).unwrap().1;
+        run(&mut ws, "fillet", json!({"body": body.0, "edges": [edge], "radius": 1}));
+
+        let dir = std::env::temp_dir().join(format!("shapecraft-offset-paint-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = dir.join("logo.png");
+        std::fs::write(&picture, shapecraft_doc::RefImage::one_pixel([1.0, 0.0, 0.0]).unwrap()).unwrap();
+        let wood = run(&mut ws, "import_material", json!({"path": picture}))["image"].clone();
+        let logo = run(&mut ws, "import_decal", json!({"path": picture}))["image"].clone();
+        run(
+            &mut ws,
+            "set_appearance",
+            json!({"items": [body.0], "appearance": {"name": "Red", "color": [1, 0, 0], "metal": 0, "gloss": 0}}),
+        );
+        run(&mut ws, "set_appearance", json!({"items": [other.0], "custom": wood}));
+        let (top, front) = (flat_at(&ws.session, glam::DVec3::Z, 22.0), flat_at(&ws.session, glam::DVec3::NEG_Y, 10.0));
+        let (side, round) = (flat_at(&ws.session, glam::DVec3::X, 10.0), its_wall(&ws.session)[0]);
+        let notch = flat_at(&ws.session, glam::DVec3::NEG_X, 7.0);
+        // One of each on a face the later steps made.
+        for (face, color) in [(top, [0.0, 1.0, 0.0]), (side, [0.0, 0.0, 1.0]), (round, [1.0, 1.0, 0.0]), (notch, [0.0, 1.0, 1.0])] {
+            run(&mut ws, "set_face_color", json!({"body": body.0, "faces": [face], "color": color}));
+        }
+        for (face, point) in [(top, [0, 0, 22]), (front, [0, -10, 5]), (notch, [-7, 9, 5])] {
+            run(&mut ws, "place_decal", json!({"image": logo, "body": body.0, "face": face, "point": point}));
+        }
+        run(&mut ws, "visual_settings", json!({"sunlight": 1.5}));
+        ws.session.selection.clear();
+        step_tool(&mut ws);
+
+        let normal = |ws: &Workspace, b: &shapecraft_doc::Body, face: u32| {
+            ws.session.kernel.face_plane(&b.shape, face).unwrap().map(|p| p.normal.round().as_ivec3().to_array())
+        };
+        let painted = |ws: &Workspace, b: &shapecraft_doc::Body| {
+            let mut all: Vec<_> = b.face_colors.iter().map(|(f, c)| (normal(ws, b, *f), c.map(|c| c as i32))).collect();
+            all.sort_unstable();
+            all
+        };
+        let kept = [(Some([0, 0, 1]), [0, 1, 0]), (Some([1, 0, 0]), [0, 0, 1])];
+        let check = |ws: &Workspace, name: &str| {
+            let (shown, now) = (ws.shown_doc(), &ws.session.doc);
+            for id in [body, other] {
+                assert_eq!(shown.body(id).unwrap().appearance, now.body(id).unwrap().appearance, "{name}");
+            }
+            assert!(shown.body(other).unwrap().appearance.as_ref().unwrap().texture.is_some());
+            assert!(shown.decal_images == now.decal_images && !shown.decal_images.is_empty(), "{name}: pictures");
+            assert_eq!(shown.visual, now.visual, "{name}");
+            let part = shown.body(body).unwrap();
+            assert_eq!(painted(ws, part), kept, "{name}");
+            let decals: Vec<_> = shown.decals.iter().map(|d| (normal(ws, part, d.face), d.center.round().as_ivec3().to_array())).collect();
+            assert_eq!(decals, [(Some([0, 0, 1]), [0, 0, 22]), (Some([0, -1, 0]), [0, -10, 5])], "{name}: decals");
+            if let Some(was) = shown.body(Workspace::before_id(body)) {
+                assert_eq!(was.appearance, part.appearance, "{name}: before");
+                assert_eq!(painted(ws, was), kept, "{name}: before");
+            }
+        };
+        let was = (painted(&ws, &ws.session.doc.bodies[0]), ws.session.doc.decals.clone());
+        assert_eq!((was.0.len(), was.1.len()), (4, 3));
+        assert_ne!(top, flat(before(&ws), glam::DVec3::Z), "the later steps numbered the faces anew");
+        offset_face::edit(&mut ws, OffsetField::Faces);
+        assert_see_through(&ws);
+        check(&ws, "edited");
+        for d in [5.0, 45.0] {
+            hold_offset(&mut ws, d);
+            check(&ws, "held");
+            pull_offset(&mut ws, d);
+            ws.update_preview();
+            assert!(!ws.has_live_preview());
+            check(&ws, "let go");
+        }
+        let up = flat(before(&ws), glam::DVec3::Z);
+        edit_faces(&mut ws, &[up]);
+        assert!(offset_tool(&ws).picks().is_empty());
+        check(&ws, "no face picked");
+        offset_face::edit_end(&mut ws);
+        step_tool(&mut ws);
+        assert_eq!(ws.history.open, Some(step));
+        assert_eq!(painted(&ws, &ws.shown_doc().bodies[0]), was.0);
+        assert_eq!(ws.shown_doc().decals, was.1);
+        // (Rebuilding the History reads the material's picture again.)
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

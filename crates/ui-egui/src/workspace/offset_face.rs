@@ -405,6 +405,9 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
     // (The last step has no model kept from after it: that is the model as it is.)
     let mut after = ws.session.model_before_rebuilt(i + 1).unwrap_or_else(|| ws.session.doc.clone());
     step_card::shown_as_now(&mut after, &ws.session.doc);
+    ws.session.carry_paint(&mut after, &ws.session.doc, &[]);
+    // (By way of the model after the step: from there only the faces the step moved are elsewhere.)
+    ws.session.carry_paint(&mut base.doc, &after, &step_faces(h));
     ws.card.tool_before = Some(base);
     ws.card.tool_after = Some((ws.session.content_revision, after));
     Some(t)
