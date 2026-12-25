@@ -3727,6 +3727,7 @@ pub(super) fn step_tool(ws: &mut Workspace) {
             t.editing = offset_editing.filter(|f| *f == OffsetField::Faces || t.kind() == OffsetKind::Total);
             ws.predicted = false;
             ws.tool = Tool::OffsetFace(t);
+            super::offset_face::paint_models(ws);
         }
         return;
     }
@@ -11701,6 +11702,11 @@ mod cut_tests {
         let was = (painted(&ws, &ws.session.doc.bodies[0]), ws.session.doc.decals.clone());
         assert_eq!((was.0.len(), was.1.len()), (4, 3));
         assert_ne!(top, flat(before(&ws), glam::DVec3::Z), "the later steps numbered the faces anew");
+        let models = [&before(&ws).doc, &ws.card.tool_after.as_ref().unwrap().1];
+        assert!(
+            models.iter().all(|m| m.decals.is_empty() && m.bodies.iter().all(|b| b.face_colors.is_empty())),
+            "nothing is carried before it shows"
+        );
         offset_face::edit(&mut ws, OffsetField::Faces);
         assert_see_through(&ws);
         check(&ws, "edited");

@@ -255,6 +255,18 @@ fn start_editing(ws: &mut Workspace, field: OffsetField) {
     t.editing = Some(field);
     ws.session.selection.clear();
     ws.history.focused = false;
+    paint_models(ws);
+}
+
+/// While a field of an opened step is edited, the models from before and right after the step show: what is painted now
+/// is on them too.
+pub(super) fn paint_models(ws: &mut Workspace) {
+    let Tool::OffsetFace(OffsetFaceTool { step: Some((i, _)), editing: Some(_), .. }) = ws.tool else { return };
+    let Some(moved) = ws.session.all_steps().get(i).map(step_faces) else { return };
+    let (Some(before), Some((_, after))) = (&mut ws.card.tool_before, &mut ws.card.tool_after) else { return };
+    ws.session.carry_paint(after, &ws.session.doc, &[]);
+    // (By way of the model after the step: from there only the faces the step moved are elsewhere.)
+    ws.session.carry_paint(&mut before.doc, after, &moved);
 }
 
 /// The editing of an opened Offset Face step's field ends, the step staying open. With no face picked, the step's own
@@ -405,9 +417,6 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
     // (The last step has no model kept from after it: that is the model as it is.)
     let mut after = ws.session.model_before_rebuilt(i + 1).unwrap_or_else(|| ws.session.doc.clone());
     step_card::shown_as_now(&mut after, &ws.session.doc);
-    ws.session.carry_paint(&mut after, &ws.session.doc, &[]);
-    // (By way of the model after the step: from there only the faces the step moved are elsewhere.)
-    ws.session.carry_paint(&mut base.doc, &after, &step_faces(h));
     ws.card.tool_before = Some(base);
     ws.card.tool_after = Some((ws.session.content_revision, after));
     Some(t)

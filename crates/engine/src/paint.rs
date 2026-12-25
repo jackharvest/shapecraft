@@ -1,7 +1,8 @@
 //! What bodies are painted with, carried to the model as an earlier History step left it. Paint isn't a modeling step:
 //! where an earlier model shows, it is there too, on the faces that are the same.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use shapecraft_doc::{Body, Document, ItemId, Pick};
@@ -24,11 +25,9 @@ impl Session {
                 b.face_colors.clone_from(&from.face_colors);
                 continue;
             }
-            let origins = if from.face_colors.is_empty() && !decals.iter().any(|d| d.body == b.id) {
-                Vec::new()
-            } else {
-                self.face_origins(b, from, moved)
-            };
+            let on_it = decals.iter().filter(|d| d.body == b.id).map(|d| d.face);
+            let painted: BTreeSet<u32> = from.face_colors.iter().map(|(face, _)| *face).chain(on_it).collect();
+            let origins = if painted.is_empty() { Vec::new() } else { self.face_origins(b, from, moved, &painted) };
             let origin = |face: u32| origins.get(face as usize).copied().flatten();
             b.face_colors = colors_on(&origins, &from.face_colors);
             decals.retain_mut(|d| {
@@ -45,37 +44,55 @@ impl Session {
         earlier.decals = decals;
     }
 
-    /// For each face of `now`, the face of `earlier` that it is.
-    fn face_origins(&self, earlier: &Body, now: &Body, moved: &[Pick]) -> Vec<Option<u32>> {
+    /// For each face of `now`, the face of `earlier` that it is, as far as it matters for its `painted` faces.
+    ///
+    /// Working out a face's plane goes through the whole body, so that is done once a face, and only for faces that
+    /// could change where the paint goes.
+    fn face_origins(&self, earlier: &Body, now: &Body, moved: &[Pick], painted: &BTreeSet<u32>) -> Vec<Option<u32>> {
         let k = self.kernel.as_ref();
-        let plane = |b: &Body, face: u32| k.face_plane(&b.shape, face).ok();
+        let known = RefCell::new(BTreeMap::new());
+        let plane = |is_now: bool, face: u32| {
+            let b = if is_now { now } else { earlier };
+            *known.borrow_mut().entry((is_now, face)).or_insert_with(|| k.face_plane(&b.shape, face).ok())
+        };
         // Both flat and looking the same way, or both not flat.
-        let same_way = |was: u32, face: u32| match (plane(earlier, was), plane(now, face)) {
+        let same_way = |was: u32, face: u32| match (plane(false, was), plane(true, face)) {
             (Some(Some(a)), Some(Some(b))) => a.normal.dot(b.normal) > 1.0 - 1e-6,
             (Some(None), Some(None)) => true,
             _ => false,
         };
-        let level = |was: u32, face: u32| match (plane(earlier, was), plane(now, face)) {
-            (Some(Some(a)), Some(Some(b))) => (b.origin - a.origin).dot(a.normal).abs() < 1e-4,
-            _ => false,
-        };
-        let mut origins = k.match_faces(&earlier.shape, &now.shape).unwrap_or_default();
-        for (face, was) in (0u32..).zip(&mut origins) {
-            *was = was.filter(|w| same_way(*w, face));
-        }
-        // The rest: a face that was moved, or one that grew past where it was in its own plane. Only when no other face
-        // could be meant.
-        let left: Vec<u32> = (0..k.face_count(&earlier.shape).unwrap_or(0)).filter(|w| !origins.contains(&Some(*w))).collect();
-        let was_moved = |was: u32| moved.contains(&Pick::Face { body: earlier.id, face: was });
-        let pairs: Vec<(u32, u32)> = (0u32..)
-            .zip(&origins)
-            .filter(|(_, was)| was.is_none())
-            .flat_map(|(face, _)| left.iter().map(move |was| (face, *was)))
-            .filter(|(face, was)| same_way(*was, *face) && (was_moved(*was) || level(*was, *face)))
+        let moved: BTreeSet<u32> = moved
+            .iter()
+            .filter_map(|p| match p {
+                Pick::Face { body, face } if *body == earlier.id => Some(*face),
+                _ => None,
+            })
             .collect();
-        for &(face, was) in &pairs {
-            let sure = pairs.iter().filter(|(f, w)| *f == face || *w == was).count() == 1;
-            if let Some(slot) = origins.get_mut(face as usize).filter(|_| sure) {
+        let mut origins = k.match_faces(&earlier.shape, &now.shape).unwrap_or_default();
+        let origin = |face: &u32| origins.get(*face as usize).copied().flatten();
+        let asked: BTreeSet<u32> = painted.iter().filter_map(origin).chain(moved.iter().copied()).collect();
+        for (face, was) in (0u32..).zip(&mut origins) {
+            *was = was.filter(|w| !asked.contains(w) || same_way(*w, face));
+        }
+        let lost: Vec<u32> = (0u32..).zip(&origins).filter(|(face, was)| was.is_none() && painted.contains(face)).map(|(f, _)| f).collect();
+        if lost.is_empty() {
+            return origins;
+        }
+        // The rest: a face that was moved, or one that grew and covers the place it had. Only when no other face could be
+        // meant.
+        let lies_on = k.match_faces(&now.shape, &earlier.shape).unwrap_or_default();
+        let taken: BTreeSet<u32> = origins.iter().copied().flatten().collect();
+        for face in lost {
+            let mut could_be = (0u32..)
+                .zip(&lies_on)
+                .filter(|(w, on)| (**on == Some(face) || moved.contains(w)) && !taken.contains(w) && same_way(*w, face))
+                .map(|(w, _)| w);
+            let (Some(was), None) = (could_be.next(), could_be.next()) else { continue };
+            let another = |(f, from): (u32, &Option<u32>)| f != face && from.is_none() && same_way(was, f);
+            if moved.contains(&was) && (0u32..).zip(&origins).any(another) {
+                continue;
+            }
+            if let Some(slot) = origins.get_mut(face as usize) {
                 *slot = Some(was);
             }
         }
