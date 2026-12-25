@@ -909,6 +909,20 @@ impl OffsetKind {
             Self::Diameter => "Diameter",
         }
     }
+
+    /// Its name in an `offset_face` command.
+    pub fn param(self) -> &'static str {
+        match self {
+            Self::Offset => "offset",
+            Self::Total => "total",
+            Self::Radius => "radius",
+            Self::Diameter => "diameter",
+        }
+    }
+
+    pub fn from_param(name: &str) -> Option<Self> {
+        [Self::Offset, Self::Total, Self::Radius, Self::Diameter].into_iter().find(|k| k.param() == name)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -924,8 +938,13 @@ pub struct OffsetFaceTool {
     pub dragging: Option<(egui::Pos2, f64)>,
     /// How far the part reaches behind the face to an opposite parallel face (the "Total" distance type).
     pub thickness: Option<f64>,
-    /// A face turned about an axis (cylinder, cone): the radius at the anchor and the axis point level with it.
-    /// Its distance type is Radius (dashed line to the axis) or Diameter (dashed line across to the far wall).
+    /// That opposite face, of `body`.
+    pub opposite: Option<u32>,
+    /// Whether the distance shown is the total from the opposite face, where there is one, not the offset.
+    pub total: bool,
+    /// How a round face is measured: Offset, Radius (dashed line to the axis) or Diameter (across to the far wall).
+    pub round: OffsetKind,
+    /// A cylinder's wall: its radius and the axis point level with the anchor.
     pub radius: Option<(f64, DVec3)>,
     /// A fillet's face (observed 362–364): pulling it changes that fillet's radius ("R0.9 mm", "Edit Fillet 01");
     /// down to nothing removes the fillet.
@@ -935,6 +954,10 @@ pub struct OffsetFaceTool {
     pub kinds: bool,
     /// Started on a whole body (its faces all picked): Done shows from the start.
     pub whole: bool,
+    /// An Offset Face step opened from History: its place there and the undo depth when it was opened.
+    pub step: Option<(usize, usize)>,
+    /// The next click on the model takes the opposite face (the card's Opposite Face ▸ Edit...).
+    pub picking_opposite: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -2251,6 +2274,7 @@ impl Tool {
             Tool::Extrude(t) => t.step,
             Tool::Fillet(t) => t.step,
             Tool::Shell(t) => t.step,
+            Tool::OffsetFace(t) => t.step,
             Tool::CircularPattern(t) => t.step,
             Tool::Pattern(t) => t.step,
             Tool::RotateAxis(t) => t.step,
@@ -2266,6 +2290,7 @@ impl Tool {
             Tool::Extrude(t) => t.step_params(),
             Tool::Fillet(t) => fillet_request(t, t.radius).1,
             Tool::Shell(t) => t.request(t.thickness).1,
+            Tool::OffsetFace(t) => json!({ "distance": t.measured(t.distance) }),
             Tool::CircularPattern(t) => t.request(t.angle)?.1,
             Tool::Pattern(t) => t.request(t.active_dir().distance).1,
             Tool::RotateAxis(t) => t.request(t.angle)?.1,
@@ -2623,11 +2648,11 @@ pub fn fillet_request(t: &FilletTool, size: f64) -> (&'static str, serde_json::V
     (if t.chamfer { "chamfer" } else { "fillet" }, serde_json::Value::Object(p))
 }
 
-/// Casts a ray from a point on `face` into the part (against `out`) and returns how far it is to the first face it
-/// meets, if that face is parallel to the start (an opposite wall). Uses the display mesh.
-fn opposite_face_distance(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, face: u32) -> Option<f64> {
+/// Casts a ray from a point on `face` into the part (against `out`) and returns the first face it
+/// meets. Uses the display mesh.
+fn face_behind(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, face: u32) -> Option<u32> {
     let d = -out;
-    let mut best: Option<(f64, DVec3)> = None;
+    let mut best: Option<(f64, u32)> = None;
     for (t, f) in m.triangle_faces.iter().enumerate() {
         if *f == face {
             continue;
@@ -2650,11 +2675,10 @@ fn opposite_face_distance(m: &shapecraft_kernel::Mesh, from: DVec3, out: DVec3, 
             continue;
         }
         if best.is_none_or(|(bd, _)| dist < bd) {
-            best = Some((dist, e1.cross(e2).normalize_or_zero()));
+            best = Some((dist, *f));
         }
     }
-    let (dist, n) = best?;
-    (n.dot(out).abs() > 0.999).then_some(dist)
+    best.map(|(_, f)| f)
 }
 
 /// The point halfway along a polyline (by length).

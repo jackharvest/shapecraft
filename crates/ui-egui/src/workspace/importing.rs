@@ -108,7 +108,10 @@ impl Workspace {
     /// Cancel: the kernel stops at its next check; the thread's result, whenever it comes, is dropped.
     fn cancel_import(&mut self) {
         if self.importing.take().is_some() {
-            self.session.kernel.cancel(true);
+            // (Not in tests, as in `cancel_working`.)
+            if !cfg!(test) {
+                self.session.kernel.cancel(true);
+            }
             self.toast("Import canceled");
         }
     }

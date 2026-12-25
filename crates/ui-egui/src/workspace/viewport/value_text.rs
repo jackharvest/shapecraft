@@ -487,11 +487,11 @@ mod tests {
             assert!(ws.distance_menu.is_none());
         };
         choose(&ctx, &mut ws, 0.0);
-        assert!(!ws.offset_total);
+        assert!(matches!(&ws.tool, Tool::OffsetFace(t) if !t.total));
         assert_eq!(pill(&ctx).1, "0 mm");
         assert!(drawn(&ctx, &mut ws, "Offset ⌄") && !drawn(&ctx, &mut ws, "Total ⌄"));
         choose(&ctx, &mut ws, 1.0);
-        assert!(ws.offset_total);
+        assert!(matches!(&ws.tool, Tool::OffsetFace(t) if t.total));
         assert_eq!(pill(&ctx).1, "20 mm");
         choose(&ctx, &mut ws, 0.0);
         let (p, _) = pill(&ctx);
@@ -499,6 +499,20 @@ mod tests {
         write(&ctx, &mut ws, "100/8");
         key(&ctx, &mut ws, Key::Enter, Modifiers::NONE);
         assert!((extent(&ws) - 32.5).abs() < 1e-6, "{}", extent(&ws));
+    }
+
+    /// The type chosen stays when another face is clicked before a pull.
+    #[test]
+    fn the_type_stays_when_another_face_is_clicked_before_a_pull() {
+        let (ctx, mut ws) = offsetting();
+        crate::workspace::offset_face::set_kind(&mut ws, crate::workspace::tools::OffsetKind::Offset);
+        settle(&ctx, &mut ws);
+        let was = ws.session.selection.clone();
+        let at = ws.to_screen(DVec3::Z * 20.0).unwrap();
+        click(&ctx, &mut ws, at);
+        settle(&ctx, &mut ws);
+        assert_ne!(ws.session.selection, was);
+        assert!(matches!(&ws.tool, Tool::OffsetFace(t) if !t.total && t.thickness.is_some()), "{:?}", ws.tool);
     }
 
     /// A slanted pill's bounds reach over the pill beside it, whose clicks are still its own.

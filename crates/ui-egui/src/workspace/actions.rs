@@ -590,6 +590,13 @@ impl Workspace {
             t.picking_center = false;
             return;
         }
+        // The same for Offset Face's Opposite Face.
+        if let Tool::OffsetFace(t) = &mut self.tool
+            && t.picking_opposite
+        {
+            t.picking_opposite = false;
+            return;
+        }
         // The same for the field of an opened Rotate Around Axis step being edited: the step stays open.
         if self.numeric.is_none() && matches!(&self.tool, Tool::RotateAxis(t) if t.editing.is_some()) {
             super::step_card::rotate_edit_end(self);

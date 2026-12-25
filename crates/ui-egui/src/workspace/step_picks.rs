@@ -26,6 +26,8 @@ pub(super) enum Held {
     Path,
     /// A face, plane or (with `bodies`) whole body, under the key.
     Target { bodies: bool },
+    /// The flat face a total is measured from, under the key: parallel to the step's face and behind it.
+    Opposite,
     /// A straight or round thing to turn about: an edge, a face or an axis.
     Axis,
     /// A list of body ids.
@@ -67,7 +69,8 @@ pub(super) fn slots(kind: &str) -> &'static [Slot] {
     const SWEEP: &[Slot] = &[slot("Profile", "face", "profile", Held::Profile), slot("Path", "curve", "path", Held::Path)];
     const REVOLVE: &[Slot] = &[slot("Axis", "axis", "axis", Held::Axis)];
     const SHELL: &[Slot] = &[Slot { label: "Open Faces", noun: "face", key: "faces", held: Held::Faces, optional: true }];
-    const OFFSET: &[Slot] = &[slot("Faces", "face", "faces", Held::Faces)];
+    const OFFSET: &[Slot] = &[slot("Face", "face", "faces", Held::Faces)];
+    const MOVED_FACES: &[Slot] = &[slot("Faces", "face", "faces", Held::Faces)];
     const REPLACE: &[Slot] =
         &[slot("Faces to Replace", "face", "faces", Held::Faces), slot("Replacing Face", "face", "to", Held::Target { bodies: false })];
     const THREAD: &[Slot] = &[slot("Faces to Thread", "face", "faces", Held::Faces)];
@@ -102,7 +105,8 @@ pub(super) fn slots(kind: &str) -> &'static [Slot] {
         "fill" => FILL,
         "revolve" => REVOLVE,
         "shell" => SHELL,
-        "offset_face" | "move_faces" => OFFSET,
+        "offset_face" => OFFSET,
+        "move_faces" => MOVED_FACES,
         "replace_face" => REPLACE,
         "thread" => THREAD,
         "union" | "subtract" | "intersect" => BOOLEAN,
@@ -122,13 +126,17 @@ pub(super) fn slots(kind: &str) -> &'static [Slot] {
 }
 
 /// The settings a step's card can pick again: a turn made with Rotate Around Axis has its To Rotate (bodies, faces and
-/// edges) and Axis, a mirror of bodies and faces its To Mirror and Mirror Plane; any other step those of its kind
+/// edges) and Axis, a mirror of bodies and faces its To Mirror and Mirror Plane, a total Offset Face its Opposite Face
+/// too; any other step those of its kind
 /// ([`slots`]).
 pub(super) fn step_slots(h: &HistoryStep) -> &'static [Slot] {
     const TURNED: &[Slot] = &[Slot { label: "To Rotate", noun: "item", key: "items", held: Held::Turned, optional: false }, AXIS];
     const MIRRORED: &[Slot] = &[Slot { label: "To Mirror", noun: "item", key: "items", held: Held::Turned, optional: false }, MIRROR_PLANE];
+    const TOTAL: &[Slot] = &[slot("Face", "face", "faces", Held::Faces), slot("Opposite Face", "face", "opposite", Held::Opposite)];
     if h.kind == "rotate" && h.entries.first().is_some_and(|e| shapecraft_engine::history::by_axis_tool(&e.params)) {
         TURNED
+    } else if super::offset_face::is_total(h) {
+        TOTAL
     } else if mirrors_bodies(h) {
         MIRRORED
     } else {
@@ -240,7 +248,7 @@ pub(super) fn picks(step: &HistoryStep, slot: &Slot) -> Vec<Pick> {
             };
             if slot.held == Held::Profile { found.into_iter().take(1).collect() } else { found }
         }
-        Held::Target { .. } | Held::Axis => v.map(entry).unwrap_or_default(),
+        Held::Target { .. } | Held::Opposite | Held::Axis => v.map(entry).unwrap_or_default(),
         Held::Bodies => match v {
             Some(v) => ids(Some(v)).into_iter().map(|body| Pick::Body { body }).collect(),
             // An optional slot (a circular pattern's Bodies) is empty when the step repeated faces instead: given
@@ -310,7 +318,7 @@ pub(super) fn free_line(step: &HistoryStep, slot: &Slot) -> Option<(DVec3, DVec3
 /// Whether a click on `p` belongs in the setting, as the pick it stands for.
 fn takes(held: Held, p: Pick) -> Option<Pick> {
     match (held, p) {
-        (Held::Faces | Held::Face, Pick::Face { .. })
+        (Held::Faces | Held::Face | Held::Opposite, Pick::Face { .. })
         | (Held::Edge, Pick::Edge { .. })
         | (Held::Profiles | Held::Profile, Pick::Region { .. } | Pick::Face { .. })
         | (Held::Path, Pick::SketchEntity { .. } | Pick::Edge { .. })
@@ -327,7 +335,7 @@ fn takes(held: Held, p: Pick) -> Option<Pick> {
 impl Held {
     /// One pick takes the place of the last.
     fn single(self) -> bool {
-        matches!(self, Held::Face | Held::Edge | Held::Profile | Held::Target { .. } | Held::Axis | Held::Body)
+        matches!(self, Held::Face | Held::Edge | Held::Profile | Held::Target { .. } | Held::Opposite | Held::Axis | Held::Body)
     }
 }
 
@@ -373,7 +381,7 @@ fn params(slot: &Slot, picks: &[Pick]) -> Map<String, Value> {
         Held::Profiles | Held::Path => {
             m.insert(slot.key.into(), if picks.is_empty() { Value::Null } else { list() });
         }
-        Held::Profile | Held::Target { .. } | Held::Axis => {
+        Held::Profile | Held::Target { .. } | Held::Opposite | Held::Axis => {
             m.insert(slot.key.into(), picks.first().map(pick_json).unwrap_or(Value::Null));
         }
         Held::Bodies => {
@@ -630,6 +638,11 @@ impl PickEdit {
     pub(super) fn turns_about(&self) -> bool {
         self.slot.key == AXIS.key
     }
+
+    /// Whether what's picked is Offset Face's opposite face.
+    pub(super) fn takes_opposite(&self) -> bool {
+        self.slot.held == Held::Opposite
+    }
 }
 
 /// Starts picking one of a step's settings: the model rolls back to just before the step, its picks lit.
@@ -666,6 +679,19 @@ pub(super) fn click(ws: &mut Workspace, hit: Option<Pick>) {
     // A turn goes about a sketch line too, kept as the line it is now.
     let line = hit.filter(|_| ed.turns_about()).and_then(|p| sketch_line(&ws.session, p));
     let Some(p) = hit.and_then(|p| if line.is_some() { Some(p) } else { takes(ed.slot.held, p) }) else { return };
+    if ed.slot.held == Held::Opposite
+        && !ws
+            .session
+            .doc
+            .history
+            .iter()
+            .chain(&ws.session.doc.future)
+            .nth(ed.step)
+            .is_some_and(|h| super::offset_face::gap_to(&ws.session, h, p).is_some())
+    {
+        ws.toast(super::offset_face::NOT_OPPOSITE);
+        return;
+    }
     ed.line = line.filter(|_| !ed.picks.contains(&p));
     if let Some(i) = ed.picks.iter().position(|x| *x == p) {
         ed.picks.remove(i);
@@ -701,6 +727,8 @@ pub(super) fn end(ws: &mut Workspace, apply: bool) {
         ws.toast("Pick at least one");
         return;
     }
+    // (Asked while the model is the one its picks are of.)
+    let follows = if apply { super::offset_face::repicked(ws, ed.step, &ed.slot, &ed.picks) } else { Map::new() };
     ed.at.restore(ws);
     ws.history.open = Some(ed.orig);
     if let Some(d) = ws.history.open_depth.as_mut() {
@@ -717,6 +745,7 @@ pub(super) fn end(ws: &mut Workspace, apply: bool) {
             }
             None => m.extend(params(&ed.slot, &ed.picks)),
         }
+        m.extend(follows);
         let _ = ws.run("edit_step", json!({ "step": ed.orig, "params": m }));
     }
 }

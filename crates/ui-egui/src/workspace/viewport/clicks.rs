@@ -702,6 +702,9 @@ impl Workspace {
             self.start_tool(kind);
             return true;
         }
+        if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
+            return true;
+        }
         // Only over what the first click started (a predicted tool waiting for a drag), never a tool in use.
         let fresh = matches!(self.tool, Tool::Idle | Tool::OffsetFace(_) | Tool::Fillet(_) | Tool::Move(_) | Tool::Extrude(_));
         if !fresh || self.live_step == Some(self.session.revision) {
@@ -1075,6 +1078,11 @@ impl Workspace {
         sk.regions().iter().find(|r| r.contains(local)).map(|r| r.index)
     }
 
+    /// What a click for Offset Face's Opposite Face hits: the face, also through a sketch on it, else whatever is there.
+    fn opposite_under(&self, c: Pos2) -> Option<Pick> {
+        self.face_under(c).map(|(body, face)| Pick::Face { body, face }).or_else(|| self.pick_at(c).map(|(p, _)| p))
+    }
+
     pub(super) fn click_at(&mut self, c: Pos2, shift: bool) {
         match self.edited_field() {
             Some(TurnField::Turned) => return self.edit_turned_at(c),
@@ -1134,6 +1142,8 @@ impl Workspace {
                     Some(crate::workspace::tools::AxisPick::Topo(p)) => Some(p),
                     _ => None,
                 }
+            } else if ed.takes_opposite() {
+                self.opposite_under(c)
             } else {
                 self.pick_at(c).map(|(p, _)| p)
             };
@@ -1164,6 +1174,12 @@ impl Workspace {
         // step stays open).
         if matches!(&self.tool, Tool::CircularPattern(t) if t.picking_center) {
             self.pick_center_at(c);
+            return;
+        }
+        // Offset Face's Opposite Face being picked: a click takes that face and does nothing else.
+        if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
+            let hit = self.opposite_under(c);
+            crate::workspace::offset_face::take_opposite(self, hit);
             return;
         }
         // A History step's card open: a click on the step itself leaves it be; anywhere else keeps its edits and
@@ -2176,6 +2192,8 @@ impl Workspace {
                     }
                     None => self.session.selection.clear(),
                 }
+                // Offset Face's Distance Type stays while nothing is pulled yet.
+                let total = if let Tool::OffsetFace(t) = &self.tool { (!self.is_live()).then_some(t.total) } else { None };
                 // Selecting something else while a tool runs moves the tool to it, if it applies (a new step).
                 self.live_step = None;
                 // A tool the selection only predicted is predicted again from the new selection, as a first click
@@ -2207,7 +2225,7 @@ impl Workspace {
                     }
                     Tool::Move(_) => crate::workspace::tools::MoveTool::from_selection(&self.session).map(Tool::Move).unwrap_or(Tool::Idle),
                     Tool::OffsetFace(_) => crate::workspace::tools::OffsetFaceTool::from_selection(&self.session, self.last_hit)
-                        .map(Tool::OffsetFace)
+                        .map(|t| Tool::OffsetFace(crate::workspace::tools::OffsetFaceTool { round: self.offset_round, ..t }))
                         .unwrap_or(Tool::Idle),
                     Tool::Scale(t) => {
                         crate::workspace::tools::ScaleTool::from_selection(&self.session, t.uniform).map(Tool::Scale).unwrap_or(Tool::Idle)
@@ -2219,6 +2237,9 @@ impl Workspace {
                     self.start_tool(kind);
                 } else if matches!(self.tool, Tool::Idle) {
                     self.predict_tool();
+                }
+                if let (Some(total), Tool::OffsetFace(t)) = (total, &mut self.tool) {
+                    t.total = total;
                 }
             }
         }

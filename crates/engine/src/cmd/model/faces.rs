@@ -2,8 +2,8 @@
 
 use glam::DVec3;
 use serde_json::{Value, json};
-use shapecraft_doc::{ItemId, Pick};
-use shapecraft_kernel::{BoolOp, Shape};
+use shapecraft_doc::{Body, ItemId, Pick};
+use shapecraft_kernel::{BoolOp, Kernel, Shape};
 
 use super::sweep::{Profile, profile_face};
 use super::unround::rework;
@@ -349,23 +349,46 @@ pub(super) fn face_targets(s: &Session, p: &Params, missing: &str) -> Result<Vec
     Ok(out)
 }
 
+/// How far the flat face `opposite` lies behind the flat face `face` of the same body.
+///
+/// # Errors
+///
+/// `BadParams` when they are one face, either isn't flat, they aren't parallel, or `opposite` isn't behind `face`.
+pub fn face_gap(k: &dyn Kernel, b: &Body, face: u32, opposite: u32) -> Result<f64> {
+    if face == opposite {
+        return Err(EngineError::BadParams("the opposite face is the moved face itself".into()));
+    }
+    let plane = |f| k.face_plane(&b.shape, f)?.ok_or_else(|| EngineError::BadParams("a total is between two flat faces".into()));
+    let (moved, far) = (plane(face)?, plane(opposite)?);
+    if moved.normal.dot(far.normal).abs() < 1.0 - 1e-6 {
+        return Err(EngineError::BadParams("the opposite face isn't parallel".into()));
+    }
+    let gap = (moved.origin - far.origin).dot(moved.normal);
+    if gap <= 1e-9 {
+        return Err(EngineError::BadParams("the opposite face isn't behind the moved face".into()));
+    }
+    Ok(gap)
+}
+
 pub(super) fn offset_face(s: &mut Session, p: &Params) -> Result<Value> {
     let distance = p.f64("distance")?;
     let targets = face_targets(s, p, "select the faces to offset")?;
-    // Distance Type: "offset" moves the faces by the distance; "radius" makes round faces that radius.
+    // Distance Type: "offset" moves the faces by the distance; "total" puts one that far from a face opposite; "radius"
+    // and "diameter" make round faces that size.
     let distance = match p.opt_str("distance_type").unwrap_or("offset") {
         "offset" => distance,
-        "radius" => {
+        kind @ ("radius" | "diameter") => {
             if distance <= 0.0 {
-                return Err(EngineError::BadParams("the radius must be positive".into()));
+                return Err(EngineError::BadParams(format!("the {kind} must be positive")));
             }
+            let radius = if kind == "diameter" { distance / 2.0 } else { distance };
             let mut by: Option<f64> = None;
             for (body, faces) in &targets {
                 let b = s.doc.body(*body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
                 for &f in faces {
                     let (r, outside) =
-                        round_face(s, b, f).ok_or_else(|| EngineError::NotAvailable("Radius works on round faces".into()))?;
-                    let d = if outside { distance - r } else { r - distance };
+                        round_size(s, b, f).ok_or_else(|| EngineError::NotAvailable("Radius and Diameter work on round faces".into()))?;
+                    let d = if outside { radius - r } else { r - radius };
                     if by.is_some_and(|x| (x - d).abs() > 1e-9) {
                         return Err(EngineError::NotAvailable("the round faces have different radii".into()));
                     }
@@ -374,7 +397,28 @@ pub(super) fn offset_face(s: &mut Session, p: &Params) -> Result<Value> {
             }
             by.unwrap_or(0.0)
         }
-        other => return Err(EngineError::BadParams(format!("distance_type is offset or radius, not {other:?}"))),
+        "total" => {
+            if distance <= 0.0 {
+                return Err(EngineError::BadParams("the total must be above 0".into()));
+            }
+            let [(body, faces)] = targets.as_slice() else {
+                return Err(EngineError::BadParams("a total moves one face".into()));
+            };
+            let &[face] = faces.as_slice() else {
+                return Err(EngineError::BadParams("a total moves one face".into()));
+            };
+            if !p.has("opposite") {
+                return Err(EngineError::BadParams("a total needs its opposite face".into()));
+            }
+            let opposite: Value = p.parse("opposite")?;
+            let opposite = Params::new(&opposite);
+            if opposite.id("body")? != *body {
+                return Err(EngineError::BadParams("the opposite face is on another body".into()));
+            }
+            let b = s.doc.body(*body).ok_or_else(|| EngineError::BadParams(format!("no body {}", body.0)))?;
+            distance - face_gap(s.kernel.as_ref(), b, face, opposite.parse("face")?)?
+        }
+        other => return Err(EngineError::BadParams(format!("distance_type is offset, total, radius or diameter, not {other:?}"))),
     };
     let first = targets[0].0;
     if distance.abs() < 1e-12 {
@@ -506,7 +550,9 @@ pub(super) fn round_face(s: &Session, b: &shapecraft_doc::Body, face: u32) -> Op
             }
             _ => None,
         }
-    })?;
+    });
+    // (Cut at a slant it has no such edge.)
+    let radius = radius.or_else(|| s.face_radius(b.id, face))?;
     // A triangle of the face: its normal points away from the axis on a boss, towards it in a hole.
     let t = b.mesh.triangle_faces.iter().position(|&f| f == face)?;
     let i = b.mesh.indices[t * 3] as usize;
@@ -514,6 +560,15 @@ pub(super) fn round_face(s: &Session, b: &shapecraft_doc::Body, face: u32) -> Op
     let off = pos - axis.origin;
     let radial = off - dir * off.dot(dir);
     Some((radius, radial.dot(nrm) >= 0.0))
+}
+
+/// The size Offset Face's Radius and Diameter start from: a round face's radius, and whether the face is the outside of
+/// a boss (a hole's looks inwards). None for a flat face.
+pub fn round_size(s: &Session, b: &Body, face: u32) -> Option<(f64, bool)> {
+    if s.kernel.face_plane(&b.shape, face).ok().flatten().is_some() {
+        return None;
+    }
+    round_face(s, b, face)
 }
 
 /// Replace Face: each face ends up on the target plane. A parallel target is a plain face offset (the

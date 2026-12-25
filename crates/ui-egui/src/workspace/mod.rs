@@ -24,6 +24,7 @@ mod importing;
 mod keys;
 mod measure;
 mod numpad;
+mod offset_face;
 mod panels;
 mod popover;
 pub(crate) mod prefs;
@@ -392,9 +393,7 @@ pub struct Workspace {
     pub wants_capture: bool,
     /// Insert ▸ Image was asked for (the app shows the open dialog).
     pub wants_image: bool,
-    /// Offset Face shows the part's whole thickness ("Total", the reference's default) rather than the offset.
-    pub(crate) offset_total: bool,
-    /// A round face's Distance Type (Offset / Radius / Diameter); Diameter until another is picked.
+    /// The Distance Type Offset Face starts a round face with: the one picked last, Diameter until then.
     pub(crate) offset_round: tools::OffsetKind,
     /// Linear Pattern's Distance Type: Total (true) or Spacing; kept between uses.
     pub(crate) pattern_total: bool,
@@ -941,17 +940,6 @@ impl Workspace {
         self.session.doc.body(body).is_some_and(|b| self.session.kernel.face_count(&b.shape).is_ok_and(|n| n == 1))
     }
 
-    pub(crate) fn offset_kind(&self, t: &tools::OffsetFaceTool) -> tools::OffsetKind {
-        if !t.kinds {
-            return tools::OffsetKind::Offset;
-        }
-        match (t.radius.is_some(), self.offset_total) {
-            (true, _) => self.offset_round,
-            (false, true) => tools::OffsetKind::Total,
-            (false, false) => tools::OffsetKind::Offset,
-        }
-    }
-
     pub fn new(session: Session, settings: crate::settings::Settings) -> Self {
         let mut camera = Camera::default();
         if let Some((min, max)) = session.doc.bounds() {
@@ -1083,7 +1071,6 @@ impl Workspace {
             construction_mode: false,
             wants_capture: false,
             wants_image: false,
-            offset_total: true,
             offset_round: tools::OffsetKind::Diameter,
             pattern_total: false,
             last_hit: None,

@@ -161,11 +161,11 @@ impl Workspace {
             Tool::OffsetFace(mut t) if t.fillet.is_some() => {
                 // A fillet's face edits the fillet's own step (history replays); the tool stays on the new radius.
                 if let Some(v) = typed {
-                    t.set_shown(self.offset_kind(&t), v);
+                    t.set_shown(t.kind(), v);
                 }
                 if t.distance.abs() > 1e-9 {
                     let (id, params) = t.request(t.distance);
-                    let r = t.shown(self.offset_kind(&t));
+                    let r = t.shown(t.kind());
                     if self.run(id, params).is_some() {
                         self.live_step = None;
                         if let (Some(f), true) = (t.fillet.as_mut(), r > 1e-6) {
@@ -181,9 +181,22 @@ impl Workspace {
                     }
                 }
             }
+            // A History step opened on the canvas: the step changes, unless it is at that distance already (what was
+            // typed for it stays then).
+            Tool::OffsetFace(mut t) if t.step.is_some() => {
+                if let Some(v) = typed {
+                    t.set_shown(t.kind(), v);
+                }
+                t.dragging = None;
+                let moved = crate::workspace::offset_face::step_offset(self, &t).is_some_and(|d| (d - t.distance).abs() > 1e-9);
+                self.tool = Tool::OffsetFace(t);
+                if let Some((step, params)) = self.tool.step_edit().filter(|_| moved) {
+                    let _ = self.run("edit_step", json!({ "step": step, "params": params }));
+                }
+            }
             Tool::OffsetFace(mut t) => {
                 if let Some(v) = typed {
-                    t.set_shown(self.offset_kind(&t), v);
+                    t.set_shown(t.kind(), v);
                 }
                 if t.distance.abs() > 1e-9 || self.is_live() {
                     let (id, params) = t.request(t.distance);

@@ -237,6 +237,7 @@ impl Workspace {
             Tool::Extrude(t) => t.dragging.is_some() || t.drafting.is_some(),
             Tool::Fillet(t) => t.dragging.is_some() || t.two.as_ref().is_some_and(|w| w.dragging.is_some()),
             Tool::Shell(t) => t.dragging.is_some(),
+            Tool::OffsetFace(t) => t.dragging.is_some(),
             Tool::Pattern(t) => t.dragging.is_some(),
             Tool::CircularPattern(t) => t.dragging.is_some(),
             Tool::RotateAxis(t) => t.dragging.is_some(),
@@ -271,7 +272,8 @@ impl Workspace {
             // (Pulled back to nothing added, Align's own step may still show the last pull.)
             Tool::Move(t) => (t.align.is_some() || t.moves(t.value)).then(|| t.request(t.value)),
             Tool::Primitive(t) => t.request(),
-            Tool::OffsetFace(t) => (t.distance.abs() > 1e-9).then(|| t.request(t.distance)),
+            // (A step pulled back to 0 shows the model with nothing moved.)
+            Tool::OffsetFace(t) => (t.step.is_some() || t.distance.abs() > 1e-9).then(|| t.request(t.distance)),
             Tool::Scale(t) => {
                 let f = t.factor;
                 t.changed(f).then(|| t.request(f))

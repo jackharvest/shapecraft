@@ -1557,7 +1557,6 @@ mod tests {
         use ToolKind as K;
         let without = [
             K::OffsetPlane,
-            K::OffsetFace,
             K::Scale,
             K::ScaleNonUniform,
             K::Align,
@@ -1670,7 +1669,14 @@ mod tests {
         if let Pick::Face { body, face } = side { Some((body.0, face)) } else { None }.unwrap()
     }
 
-    /// The first box's side pushed out 2 mm with Offset Face, and that step opened: only its card comes up.
+    /// A plane 2 mm over the ground, and its step opened: only its card comes up.
+    fn card_only_opened() -> (Workspace, usize) {
+        let (ws, step) = step_opened("offset_plane", json!({"from": "xy", "distance": 2}));
+        assert!(matches!(ws.tool, Tool::Idle), "{:?}", ws.tool);
+        (ws, step)
+    }
+
+    /// The first box's side pushed out 2 mm with Offset Face, and that step opened: its arrow and card come up.
     fn offset_face_opened() -> (Workspace, usize) {
         let (body, face) = left_side();
         step_opened("offset_face", json!({"body": body, "faces": [face], "distance": 2}))
@@ -1755,9 +1761,9 @@ mod tests {
 
     #[test]
     fn a_card_only_step_has_its_tools_button() {
-        let (body, face) = left_side();
+        let (body, _) = left_side();
         for (id, params, label) in [
-            ("offset_face", json!({"body": body, "faces": [face], "distance": 2}), "Offset Face"),
+            ("offset_plane", json!({"from": "xy", "distance": 2}), "Plane - Offset"),
             ("mirror", json!({"items": [body], "origin": [-50, 0, 0], "normal": [1, 0, 0], "copy": true}), "Mirror"),
         ] {
             let (mut ws, _) = step_opened(id, params);
@@ -1955,7 +1961,7 @@ mod tests {
     #[test]
     fn create_drawing_has_the_only_cancel() {
         let (mut ws, _) = offset_face_opened();
-        ws.creating_drawing = true;
+        ws.begin_create_drawing();
         settle(&mut ws);
         assert!(ws.seen_bottom.is_empty(), "{:?}", ws.seen_bottom);
     }
@@ -2001,12 +2007,12 @@ mod tests {
     }
 
     #[test]
-    fn a_card_only_step_offers_cancel_and_done() {
+    fn a_step_offers_cancel_and_done_with_a_tool_or_only_its_card() {
         for hidden in [false, true] {
-            for (button, kept) in [("Cancel", 2.0), ("Done", 5.0)] {
-                let (mut ws, step) = offset_face_opened();
+            for (button, kept, card_only) in [("Cancel", 2.0, true), ("Done", 5.0, true), ("Cancel", 2.0, false), ("Done", 5.0, false)] {
+                let (mut ws, step) = if card_only { card_only_opened() } else { offset_face_opened() };
                 if hidden {
-                    press(&mut ws, "Offset Face");
+                    press(&mut ws, if card_only { "Plane - Offset" } else { "Offset Face" });
                 }
                 assert_eq!(ws.seen_bottom, ["Cancel", "Done"]);
                 ws.run("edit_step", json!({"step": step, "params": {"distance": 5}})).unwrap();
@@ -2044,7 +2050,7 @@ mod tests {
     #[test]
     fn section_view_and_measure_keep_the_bottom_row() {
         for action in [UiAction::SectionView, UiAction::Measure] {
-            let (mut ws, step) = offset_face_opened();
+            let (mut ws, step) = card_only_opened();
             ws.ui_action(action);
             settle(&mut ws);
             assert!(ws.seen_bottom.is_empty(), "{action:?}: {:?}", ws.seen_bottom);
