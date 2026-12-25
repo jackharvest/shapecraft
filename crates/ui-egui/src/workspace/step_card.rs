@@ -50,6 +50,8 @@ pub struct CardUi {
     /// The same for an opened Rotate Around Axis step, with the model's revision then: what its picks belong to changes
     /// with the steps before it and with what is hidden.
     rotate_base: Option<(usize, u64, Value, Value)>,
+    /// An opened Offset Face step's parameters when its canvas tool was last built from them.
+    offset_base: Option<Value>,
     /// The model from before the opened Rotate Around Axis or Offset Face step, which its picks belong to.
     pub(super) tool_before: Option<shapecraft_engine::Session>,
     /// The model right after the opened Offset Face step, without the later ones: what shows while its faces are edited.
@@ -3658,8 +3660,8 @@ pub(super) fn step_tool(ws: &mut Workspace) {
     }
     // An opened Offset Face is put up again from its step once the model or the step's distance isn't the one its arrow
     // was made for: after the card's edit, an undo, a change of the step's faces or of a step before it.
-    // The field being edited stays edited; with no face picked yet the tool waits for one.
-    let mut offset_editing = None;
+    // The field being edited stays edited; with no face picked yet the tool waits for one, unless the step changed.
+    let (mut offset_editing, mut offset_waits) = (None, false);
     if ws.working.is_none()
         && let Tool::OffsetFace(t) = &ws.tool
         && let Some((i, _)) = t.step
@@ -3670,6 +3672,7 @@ pub(super) fn step_tool(ws: &mut Workspace) {
                     || super::offset_face::step_offset(ws, t).is_none_or(|d| (d - t.distance).abs() > 1e-9)))
     {
         offset_editing = t.editing;
+        offset_waits = t.editing == Some(OffsetField::Faces) && t.faces.is_empty();
         ws.tool = Tool::Idle;
         ws.card.step_tool_for = None;
     }
@@ -3720,11 +3723,16 @@ pub(super) fn step_tool(ws: &mut Workspace) {
         return;
     }
     if h.kind == "offset_face" {
+        let same = ws.card.offset_base.replace(e.params.clone()).as_ref() == Some(&e.params);
         let made = super::offset_face::step_tool(ws, i);
         ws.card.offset_types = made.as_ref().map(|t| (i, offset_types(t)));
         if let Some(mut t) = made {
             // (Only a total has an Opposite Face.)
             t.editing = offset_editing.filter(|f| *f == OffsetField::Faces || t.kind() == OffsetKind::Total);
+            if offset_waits && same {
+                t.faces.clear();
+                t.more.clear();
+            }
             ws.predicted = false;
             ws.tool = Tool::OffsetFace(t);
             super::offset_face::paint_models(ws);
@@ -10937,6 +10945,34 @@ mod cut_tests {
         assert_eq!((offset_tool(&ws).faces, offset_tool(&ws).distance.round()), (vec![side], 2.0));
         assert!((reach(&ws, glam::DVec3::X) - 22.0).abs() < 1e-4 && (reach(&ws, glam::DVec3::Z) - 20.0).abs() < 1e-4);
         assert_eq!(ws.session.undo_depth(), depth + 1);
+    }
+
+    #[test]
+    fn with_no_face_picked_the_step_waits_through_other_changes() {
+        let (mut ws, step) = opened_offset_of(|s| json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": 2}));
+        let (top, side) = (flat(before(&ws), glam::DVec3::Z), flat(before(&ws), glam::DVec3::X));
+        let other = ws.session.doc.bodies[1].id.0;
+        let change = |ws: &mut Workspace, id: &'static str, params: Value| {
+            ws.run(id, params).unwrap();
+            step_tool(ws);
+        };
+        edit_faces(&mut ws, &[top]);
+        change(&mut ws, "show_hide", json!({"items": [other]}));
+        assert!(offset_tool(&ws).picks().is_empty(), "another body hidden");
+        change(&mut ws, "undo", json!({}));
+        assert!(offset_tool(&ws).picks().is_empty(), "and shown again");
+        assert_eq!(offset_tool(&ws).editing, Some(OffsetField::Faces));
+        // Its Done without a face brings the step's own back.
+        offset_face::edit_end(&mut ws);
+        step_tool(&mut ws);
+        agrees(&ws, step);
+        assert_eq!(offset_tool(&ws).faces, [top]);
+
+        edit_faces(&mut ws, &[top]);
+        change(&mut ws, "show_hide", json!({"items": [other]}));
+        edit_faces(&mut ws, &[side]);
+        agrees(&ws, step);
+        assert_eq!((offset_tool(&ws).faces, &step_params(&ws, step)["faces"]), (vec![side], &json!([side])), "only the one clicked");
     }
 
     #[test]
