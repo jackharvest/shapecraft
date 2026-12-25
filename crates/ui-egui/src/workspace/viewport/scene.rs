@@ -940,7 +940,8 @@ impl Workspace {
     /// Bodies a boolean shows see-through (observed 383–384): Subtract's target blue, what it cuts away cyan; a
     /// Union's or Intersect's bodies cyan once there are two.
     /// Split Body applied, before Done: the pieces grey-teal, the cuts showing as edges (s12-018).
-    /// Faces moved by Extrude or a new Offset Face: the changed bodies in their own grey, see-through.
+    /// Faces moved by Extrude or a new Offset Face: the changed bodies in their own grey, see-through. Pushed in with Offset
+    /// Face, the bodies as they were instead.
     pub(in crate::workspace) fn split_tints(&self) -> Vec<(shapecraft_doc::ItemId, Rgba)> {
         let mut tints = self.split_tints_of_tool();
         // What Undo or Redo just changed lights up blue-white and fades back to its own colour.
@@ -991,7 +992,10 @@ impl Workspace {
             return vec![(p.id, Rgba(50, 80, 30, 66))];
         }
         if let Some((_, faces)) = self.growing() {
-            return Self::growing_bodies(&faces).into_iter().map(|b| (b, grey.with_alpha(150))).collect();
+            // A face pushed in with Offset Face: the body as it was is the larger one, see-through around the result.
+            let pushed_in = matches!(&self.tool, Tool::OffsetFace(t) if t.distance < 0.0);
+            let outer = |b| if pushed_in { Self::before_id(b) } else { b };
+            return Self::growing_bodies(&faces).into_iter().map(|b| (outer(b), grey.with_alpha(150))).collect();
         }
         // A running pattern set to Intersect: the bodies it works on see-through, the pieces left of them in the
         // copies' colour.

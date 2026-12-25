@@ -392,6 +392,7 @@ mod tests {
         b.mesh.bounds().map(|(_, hi)| hi[2])
     }
 
+    /// Every body shows with its stand-in from before; the larger of the two is see-through, the other plain.
     fn assert_see_through(ws: &Workspace, bodies: usize) {
         let all: Vec<_> = ws.session.doc.bodies.iter().map(|b| b.id).collect();
         let shown = ws.shown_doc();
@@ -399,7 +400,8 @@ mod tests {
         assert!(all.iter().all(|b| shown.body(Workspace::before_id(*b)).is_some()), "the bodies before");
         let tints = ws.split_tints();
         assert_eq!(tints.len(), bodies, "{tints:?}");
-        assert!(all.iter().all(|b| tints.iter().any(|(id, c)| id == b && c.3 == 150)), "{tints:?}");
+        let outer = |b| if tool(ws).distance < 0.0 { Workspace::before_id(b) } else { b };
+        assert!(all.iter().all(|b| tints.iter().any(|(id, c)| *id == outer(*b) && c.3 == 150)), "{tints:?}");
         assert!(ws.scene_selection().is_empty());
     }
 

@@ -341,7 +341,7 @@ impl Workspace {
     }
 
     /// The model from before, and the faces of it that moved, while a face pulled with Extrude (not a cut) or a new
-    /// Offset Face has a result, live or previewed: the bodies as they were show inside the see-through result.
+    /// Offset Face has a result, live or previewed: the bodies as they were show with the result, the larger see-through.
     pub(crate) fn growing(&self) -> Option<(&shapecraft_doc::Document, Vec<shapecraft_doc::Pick>)> {
         let applied = self.is_live() || self.has_live_preview();
         match &self.tool {
@@ -525,7 +525,7 @@ impl Workspace {
             }
             _ => base,
         };
-        // Moved faces: the parts as they were go in under the changed bodies (drawn see-through, see split_tints).
+        // Moved faces: the parts as they were go in with the changed bodies (one of the two see-through, see split_tints).
         let base = match self.growing() {
             Some((before, faces)) if show_uncut => {
                 let mut d = base.into_owned();
