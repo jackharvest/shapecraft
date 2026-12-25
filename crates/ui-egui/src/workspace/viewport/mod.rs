@@ -220,6 +220,10 @@ impl Workspace {
         // Fingers turn the view from anywhere; what picks and draws leaves a press on another control alone.
         let raw = resp;
         let resp = self.own_presses(ui, &raw);
+        // A press on the view, or a number being typed, uses the canvas.
+        if resp.is_pointer_button_down_on() || self.numeric.is_some() {
+            self.history.focused = false;
+        }
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let field = self.field_pointer(ui);
         let cursor = pointer.filter(|p| rect.contains(*p) && (resp.hovered() || field.is_some()) || resp.dragged());

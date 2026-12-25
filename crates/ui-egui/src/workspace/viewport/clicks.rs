@@ -6617,6 +6617,54 @@ mod align_stage_tests {
         Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
     }
 
+    #[test]
+    fn an_opened_offsets_value_gets_its_blue_edge_once_the_canvas_is_used() {
+        let (mut ws, ids) = cubes(&[[0.0, 0.0, 0.0]]);
+        let body = ids[0];
+        let top = Pick::Face { body, face: face(&ws, body, DVec3::Z) };
+        ws.session.selection = vec![top];
+        ws.start_tool(ToolKind::OffsetFace);
+        let Tool::OffsetFace(t) = &mut ws.tool else { panic!("no offset tool: {:?}", ws.tool.hint()) };
+        t.distance = 5.0;
+        ws.commit_tool();
+        ws.ui_action(UiAction::ToolDone);
+        let step = ws.session.all_steps().len() - 1;
+        let opened = |ws: &Workspace| matches!(&ws.tool, Tool::OffsetFace(t) if t.step.is_some_and(|(s, _)| s == step));
+        let ctx = egui::Context::default();
+
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
+        assert!(opened(&ws), "{:?}", ws.tool.hint());
+        assert!(!ws.value_has_edge(), "just opened");
+
+        let empty = egui::pos2(520.0, 700.0);
+        frame(&ctx, &mut ws, vec![Event::PointerMoved(empty)]);
+        assert!(!ws.value_has_edge(), "the pointer only moved over the view");
+        frame(&ctx, &mut ws, vec![button(empty, true)]);
+        assert!(opened(&ws), "{:?}", ws.tool.hint());
+        assert!(ws.value_has_edge(), "the button is down on the view");
+        frame(&ctx, &mut ws, vec![button(empty, false)]);
+
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
+        assert!(opened(&ws), "{:?}", ws.tool.hint());
+        assert!(!ws.value_has_edge(), "opened again");
+        frame(&ctx, &mut ws, vec![Event::Text("7".into())]);
+        frame(&ctx, &mut ws, Vec::new());
+        assert_eq!(ws.numeric.as_deref(), Some("7"), "a digit starts a number");
+        let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(&ctx, &mut ws, vec![escape]);
+        assert!(opened(&ws), "{:?}", ws.tool.hint());
+        assert_eq!(ws.numeric, None);
+        assert!(ws.value_has_edge(), "a number was typed");
+
+        ws.ui_action(UiAction::ToolDone);
+        ws.session.selection = vec![Pick::Face { body, face: face(&ws, body, DVec3::X) }];
+        ws.start_tool(ToolKind::OffsetFace);
+        assert!(matches!(&ws.tool, Tool::OffsetFace(t) if t.step.is_none()), "{:?}", ws.tool.hint());
+        assert!(ws.value_has_edge(), "a new offset");
+    }
+
     /// Cubes as [`cubes`], Align started with the first one chosen, and the window the pointer events go to.
     fn aligning(at: &[[f64; 3]]) -> (egui::Context, Workspace, Vec<ItemId>) {
         let (mut ws, ids) = cubes(at);

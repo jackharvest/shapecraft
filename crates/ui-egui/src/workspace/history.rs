@@ -21,6 +21,8 @@ pub struct HistoryUi {
     pub open: Option<usize>,
     /// The step whose card opened and the undo depth then: Escape takes it back to that.
     pub open_depth: Option<(usize, usize)>,
+    /// A step's row was clicked last, and the canvas not used since.
+    pub focused: bool,
     /// The step whose ⋯ menu is open, and where.
     pub menu: Option<(usize, egui::Pos2)>,
     pub editing: Option<(usize, &'static str, String, bool)>,

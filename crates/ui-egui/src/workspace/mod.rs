@@ -1433,7 +1433,13 @@ impl Workspace {
         self.history.open = Some(step);
         self.history.open_depth = Some((step, self.session.undo_depth()));
         self.history.editing = None;
+        self.history.focused = true;
         self.card.hidden = !self.settings.card_on_history_edit;
+    }
+
+    /// Whether a handle's value pill has its blue edge: not on an Offset Face step just opened from History.
+    pub(in crate::workspace) fn value_has_edge(&self) -> bool {
+        !(self.history.focused && matches!(&self.tool, Tool::OffsetFace(t) if t.step.is_some()))
     }
 
     pub fn active_sketch_name(&self) -> Option<String> {

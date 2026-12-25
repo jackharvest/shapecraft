@@ -1205,11 +1205,11 @@ impl Workspace {
                 }
             }
             // Before anything is typed the value is the blue-rimmed pill on the line (26.202, s39-of-side: "13 mm"
-            // after "Total ⌄"); a key opens the field over it.
+            // after "Total ⌄"); a key opens the field over it. Plain on an Offset Face step just opened.
             if let Some(t) = typed {
                 value_field(&painter, label_at - vec2(13.0, 0.0), t);
             } else {
-                axis_pill(&painter, label_at, label_dir, &shown, true);
+                axis_pill_ex(&painter, label_at, label_dir, &shown, self.value_has_edge(), true);
             }
             // Its badge (G1, or the chamfer's Type) once there's a fillet to change, and from the start when Fillet
             // was chosen (F, the column) rather than brought up by picking an edge; never while the field is open.
