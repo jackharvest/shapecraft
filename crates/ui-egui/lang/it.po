@@ -2428,6 +2428,10 @@ msgid "Draw a strip along the back edge"
 msgstr "Disegna una striscia lungo il bordo posteriore"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "Disegnalo con un solo tratto: premi, trascina fino alla misura, poi solleva la penna."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr "Disegna linee con la penna. Un tratto tondo disegna un cerchio, un rapido avanti e indietro un arco."
 
@@ -9577,3 +9581,15 @@ msgstr "Il pulsante Seleziona nella colonna dello schizzo posa lo strumento"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Scegliendo un piano per uno strumento di schizzo, la vista si gira verso di esso"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "Salva una copia per versioni precedenti"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "Disegna prima qualcosa: non c'è ancora nulla da copiare."
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "Copia salvata accanto a questo progetto: {}"

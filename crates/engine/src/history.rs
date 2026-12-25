@@ -244,7 +244,7 @@ impl Session {
         params: &Value,
         selection: Vec<Pick>,
         active_sketch: Option<ItemId>,
-        refs: Vec<shapecraft_doc::TopoRef>,
+        (refs, areas): (Vec<shapecraft_doc::TopoRef>, Vec<shapecraft_doc::AreaRef>),
     ) {
         let mut logged = params.clone();
         // A sketch on a face keeps the plane it got (#112): if an edit upstream takes the face away, the sketch stays
@@ -260,7 +260,7 @@ impl Session {
         }
         // How see-through a picture is isn't a step; its size is.
         let only_opacity = id == "image_settings" && params.get("width").is_none();
-        let entry = LogEntry { command: id.to_string(), params: logged, selection, active_sketch, refs };
+        let entry = LogEntry { command: id.to_string(), params: logged, selection, active_sketch, refs, areas };
         let quiet = QUIET.contains(&id) || only_opacity;
         let feat = feature(id);
         let open = self.active_sketch.or(active_sketch);
@@ -582,12 +582,15 @@ impl Session {
                 params.insert(k.clone(), v.clone());
             }
         }
-        if crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection) {
+        let areas = |params: &Value| crate::areas::named(params, &entry.selection, entry.active_sketch);
+        let areas_changed = areas(&was) != areas(&entry.params);
+        if areas_changed || crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection) {
             // The new numbers are those of the model just before the step, wherever a breakpoint stands.
             let mut before = self.fork_empty();
             before.replay(steps[..index].iter().filter(|h| h.kind != BREAKPOINT).cloned().collect())?;
             if let Some(entry) = steps[index].entries.first_mut() {
                 crate::refs::follow_edit(&before, entry);
+                crate::areas::follow_edit(&before.doc, entry);
             }
             // (Kept, so the rebuild doesn't make them again.)
             self.replayed = before.replayed;
@@ -667,6 +670,8 @@ impl Session {
         if self.editing_past() {
             return Err(EngineError::NotAvailable("finish editing the other sketch first".into()));
         }
+        // The last moment the areas of steps that came without theirs (an import's) are as those steps used them.
+        crate::areas::fill(&mut self.doc);
         let steps = self.doc.history.clone();
         let step = steps.get(index).ok_or_else(|| {
             if index < self.all_steps().len() {
@@ -786,6 +791,7 @@ impl Session {
             selection: Vec::new(),
             active_sketch: None,
             refs: Vec::new(),
+            areas: Vec::new(),
         };
         self.doc.history =
             vec![HistoryStep { label: "Merged Steps".into(), kind: "merged".into(), entries: vec![entry], ..Default::default() }];
@@ -1328,6 +1334,7 @@ impl Session {
     fn aim(&mut self, e: &mut LogEntry) {
         self.lost_links = crate::refs::remap(self, e);
         self.looped_links = crate::refs::looped(&e.refs);
+        crate::areas::remap(&self.doc, e);
         if e.command == "project" {
             crate::cmd::follow_projected(self, e);
         }

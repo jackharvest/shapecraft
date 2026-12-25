@@ -581,6 +581,25 @@ impl ShapeCraftApp {
         crate::backup::backups().changed();
     }
 
+    /// File ▸ Save a Copy for Older Versions: another project beside this one, which stays open.
+    fn save_older_copy(&mut self) {
+        // It goes beside the project, so a new one gets its own folder first.
+        if self.ws.as_ref().is_some_and(|ws| ws.session.path.is_none()) {
+            self.save();
+        }
+        let Some(ws) = self.ws.as_deref_mut() else { return };
+        if ws.session.path.is_none() {
+            ws.toast("Draw something first: there's nothing to copy yet.");
+            return;
+        }
+        let Some(made) = ws.run("save_older_copy", json!({})) else { return };
+        let dir = PathBuf::from(made["path"].as_str().unwrap_or_default());
+        write_thumbnail(ws, &dir);
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+        ws.toast(format!("Saved a copy beside this project: {}", name.unwrap_or_default()));
+        self.landing.rescan();
+    }
+
     /// Autosave's write, on another thread so the window keeps answering: the document as it is now (its shapes are
     /// shared, not copied) goes to the project's folder; [`Self::finish_saving`] takes the result in. A project that
     /// writes in a moment is done before this returns.
@@ -2607,6 +2626,7 @@ impl ShapeCraftApp {
             AppAction::NewProject => self.leave(After::New(None)),
             AppAction::CloseProject | AppAction::GoHome => self.leave(After::Close),
             AppAction::Save => self.save_asked(),
+            AppAction::SaveOlderCopy => self.save_older_copy(),
             AppAction::Import => self.import_dialog(),
             AppAction::ImportProject => self.import_project_sheet(),
             AppAction::Export => self.export_dialog(None),

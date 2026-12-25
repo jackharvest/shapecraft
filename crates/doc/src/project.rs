@@ -13,10 +13,13 @@ use crate::{
     SketchPlane, Units,
 };
 
-/// The newest version, which only a project with a tangent handle set on a spline (now or in its history) is saved as.
+/// The newest version, which only a project whose history offsets a curve exactly is saved as (an earlier version would
+/// make another number of curves of it, and later steps would take the wrong ones).
 /// Each project gets the lowest version that can hold it, so earlier versions keep opening it, and one they would
 /// misread says it was made by a newer ShapeCraft instead.
-pub const FILE_VERSION: u32 = 9;
+pub const FILE_VERSION: u32 = 10;
+/// Projects with a tangent handle set on a spline, now or in the history.
+const FILE_VERSION_HANDLES: u32 = 9;
 /// Projects with a point lock, or a history that locks or unlocks points.
 const FILE_VERSION_POINT_LOCKS: u32 = 8;
 /// Projects whose history moves an angle, an offset or a radius past its center, or deletes an offset.
@@ -233,8 +236,11 @@ pub fn save_split(doc: &Document, kernel: &dyn Kernel, dir: &Path, parts_from: u
     save_file(doc, file, kernel, dir, parts_from)
 }
 
+/// The newest version that ShapeCraft 0.14.31 opens.
+pub const FILE_VERSION_OLDER: u32 = FILE_VERSION_POINT_LOCKS;
+
 /// The lowest version that can hold the document (see [`FILE_VERSION`]).
-fn version_of(doc: &Document) -> u32 {
+pub fn version_of(doc: &Document) -> u32 {
     // Its step counts too: a replay makes the dimension again.
     let makes_offset = |e: &crate::LogEntry| e.command == "offset_edge" && e.params["dimension"] == true;
     // Steps an earlier version refuses even while rebuilding, failing the sketch.
@@ -248,11 +254,14 @@ fn version_of(doc: &Document) -> u32 {
         e.command == "unlock"
             || (e.command == "constrain" && e.params["kind"] == "lock" && e.params["elements"].as_array().is_some_and(|a| !a.is_empty()))
     };
+    let exact = |e: &crate::LogEntry| matches!(e.command.as_str(), "offset_edge" | "offset_body_edge") && e.params["exact"] == true;
     let handled = |e: &SketchEntity| matches!(e, SketchEntity::Spline { handles, .. } if handles.iter().any(Option::is_some));
-    if doc.sketches.iter().flat_map(|s| s.entities.iter().chain(&s.bounds)).any(handled)
+    if doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(exact) {
+        FILE_VERSION
+    } else if doc.sketches.iter().flat_map(|s| s.entities.iter().chain(&s.bounds)).any(handled)
         || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(|e| sets_handles(&e.params))
     {
-        FILE_VERSION
+        FILE_VERSION_HANDLES
     } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
         || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(locks_points)
     {
@@ -1677,6 +1686,7 @@ mod file_ops_tests {
                     selection: Vec::new(),
                     active_sketch: None,
                     refs: Vec::new(),
+                    areas: Vec::new(),
                 }],
                 ..Default::default()
             }];
@@ -1704,6 +1714,7 @@ mod file_ops_tests {
                     selection: Vec::new(),
                     active_sketch: None,
                     refs: Vec::new(),
+                    areas: Vec::new(),
                 }],
                 ..Default::default()
             }];
@@ -1748,6 +1759,7 @@ mod file_ops_tests {
                     selection: Vec::new(),
                     active_sketch: None,
                     refs: Vec::new(),
+                    areas: Vec::new(),
                 }],
                 ..Default::default()
             }];
@@ -1792,10 +1804,33 @@ mod file_ops_tests {
                 selection: Vec::new(),
                 active_sketch: None,
                 refs: Vec::new(),
+                areas: Vec::new(),
             }],
             ..Default::default()
         }];
         assert_eq!(file_of(&doc).version, 9);
+    }
+
+    #[test]
+    fn a_project_with_an_exact_offset_needs_version_10() {
+        let mut doc = Document::new("Part");
+        for (command, params, version) in [
+            ("offset_edge", serde_json::json!({"entities": [0], "distance": 2.0}), 2),
+            ("offset_edge", serde_json::json!({"entities": [0], "distance": 2.0, "exact": true}), 10),
+            ("offset_body_edge", serde_json::json!({"body": 1, "edge": 0, "face": 0, "distance": 2.0, "exact": true}), 10),
+            ("extrude", serde_json::json!({"exact": true}), 2),
+        ] {
+            let entry = crate::LogEntry {
+                command: command.into(),
+                params,
+                selection: Vec::new(),
+                active_sketch: None,
+                refs: Vec::new(),
+                areas: Vec::new(),
+            };
+            doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
+            assert_eq!(file_of(&doc).version, version, "{command}");
+        }
     }
 
     #[test]

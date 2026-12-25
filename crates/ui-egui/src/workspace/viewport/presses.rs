@@ -211,13 +211,14 @@ mod tests {
         assert!(ws.context_menu.is_some(), "the menu is open");
         assert!(matches!(ws.tool, Tool::Line { last: None, .. }), "no line was started: {:?}", ws.tool);
         assert_eq!(elements(&ws), 0);
-        // A quick tap still places the point.
+        // A quick tap still places a point.
         ws.context_menu = None;
+        ws.tool = Tool::Arc { a: None, b: None };
         run(&mut ws, None);
         run(&mut ws, Some(PointerPhase::Down));
         run(&mut ws, Some(PointerPhase::Up));
         run(&mut ws, None);
-        assert!(matches!(ws.tool, Tool::Line { last: Some(_), .. }) && ws.context_menu.is_none(), "{:?}", ws.tool);
+        assert!(matches!(ws.tool, Tool::Arc { a: Some(_), .. }) && ws.context_menu.is_none(), "{:?}", ws.tool);
     }
 
     /// An iPad's status bar and home bar: every control of a project keeps out of both.

@@ -367,6 +367,8 @@ fn run_by_id(ws: &mut Workspace, id: &'static str) {
         ws.app_request = Some(AppAction::ExportAs(format));
     } else if id == "save" {
         ws.app_request = Some(AppAction::Save);
+    } else if id == "save_older_copy" {
+        ws.app_request = Some(AppAction::SaveOlderCopy);
     } else if id == "import_environment" {
         ws.wants_environment = true;
     } else if let Some(u) = ui_for(id) {

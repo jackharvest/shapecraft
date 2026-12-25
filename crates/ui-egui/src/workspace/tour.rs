@@ -94,7 +94,7 @@ impl Workspace {
                 }
             }
         }
-        self.anim = Some(Anim { from, to: from, start: self.now, duration: f64::INFINITY, settle: false });
+        self.anim = Some(Anim { from, to: from, start: self.now, duration: f64::INFINITY, settle: false, turn: false });
         self.tour = Some(Tour { kind, start: self.now, stops });
     }
 

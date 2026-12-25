@@ -2428,6 +2428,10 @@ msgid "Draw a strip along the back edge"
 msgstr "沿后边画一条窄带"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "一笔画成：按下，拖到所需大小，然后抬笔。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr "用笔画线。画一圈得到圆，快速来回一下得到圆弧。"
 
@@ -9577,3 +9581,15 @@ msgstr "草图栏中的“选择”按钮可放下工具"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "为草图工具选取平面时，视图转向该平面"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "为旧版本保存副本"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "请先画点什么：目前没有可复制的内容。"
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "已在此项目旁保存副本：{}"

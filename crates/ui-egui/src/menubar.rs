@@ -18,6 +18,8 @@ pub enum AppAction {
     NewProject,
     CloseProject,
     Save,
+    /// The project saved again beside itself as one that versions without spline handles open.
+    SaveOlderCopy,
     Import,
     ImportProject,
     Export,
@@ -227,6 +229,7 @@ pub fn tree() -> Vec<(&'static str, Vec<Entry>)> {
                 item("Import Image as Decal...", None, Ui(UiAction::ImportDecal), InProject),
                 sep(),
                 item("Save", Some("CmdOrCtrl+S"), App(Save), InProject),
+                item("Save a Copy for Older Versions", None, App(SaveOlderCopy), InProject),
                 item("Close Project", Some("CmdOrCtrl+W"), App(CloseProject), InProject),
                 sep(),
                 item("Rename Project…", Some("CmdOrCtrl+Alt+R"), Ui(UiAction::RenameProject), InProject),

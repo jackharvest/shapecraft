@@ -2428,6 +2428,10 @@ msgid "Draw a strip along the back edge"
 msgstr "Zeichne einen Streifen an der hinteren Kante"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "Zeichne es in einem Strich: aufsetzen, auf die Größe ziehen, dann den Stift abheben."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr "Zieh Linien mit dem Stift. Ein runder Strich wird ein Kreis, ein schnelles Hin und Her ein Bogen."
 
@@ -9577,3 +9581,15 @@ msgstr "Taste „Auswählen“ in der Skizzenspalte legt das Werkzeug weg"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Beim Wählen einer Ebene für ein Skizzenwerkzeug dreht sich die Ansicht dorthin"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "Kopie für ältere Versionen speichern"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "Zeichne zuerst etwas: Es gibt noch nichts zu kopieren."
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "Kopie neben diesem Projekt gespeichert: {}"

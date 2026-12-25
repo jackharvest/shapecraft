@@ -559,10 +559,17 @@ impl Workspace {
 
     /// Two fingers turned on the glass: a view square to a face turns a quarter that way (as in the reference).
     pub fn touch_turn(&mut self, clockwise: bool) {
-        if self.camera.is_ortho() && self.anim.is_none() {
-            let mut to = self.camera;
+        // A turn still under way goes on from where it ends: every quarter the fingers make counts.
+        let to = match &self.anim {
+            None => Some(self.camera),
+            Some(a) => a.turn.then_some(a.to),
+        };
+        if let Some(mut to) = to.filter(shapecraft_render::Camera::is_ortho) {
             to.roll += if clockwise { -1.0 } else { 1.0 } * std::f64::consts::FRAC_PI_2;
             self.animate_to(to);
+            if let Some(a) = &mut self.anim {
+                a.turn = true;
+            }
         }
     }
 }
@@ -1014,13 +1021,14 @@ mod tests {
     fn quick_taps_of_a_drawing_tool_stay_points() {
         let (mut ws, ctx) = sketch_with(&[]);
         ws.settings.show_grid = false;
-        ws.tool = Tool::Line { first: None, last: None };
+        // (Line is drawn in one stroke: its taps are nothing, `pen_lift`.)
+        ws.tool = Tool::Arc { a: None, b: None };
         ws.pen_input = true;
         let (a, b) = (screen(&ws, DVec2::ZERO), screen(&ws, DVec2::ZERO) + vec2(12.0, 0.0));
-        tap(&ctx, &mut ws, a);
-        assert!(matches!(ws.tool, Tool::Line { last: Some(_), .. }), "{:?}", ws.tool);
-        tap(&ctx, &mut ws, b);
-        assert!(matches!(ws.tool, Tool::Line { .. }) && ws.pen_tap.is_none(), "{:?}", ws.tool);
+        for at in [a, b] {
+            tap(&ctx, &mut ws, at);
+            assert!(matches!(ws.tool, Tool::Arc { a: Some(_), .. }) && ws.pen_tap.is_none(), "{:?}", ws.tool);
+        }
     }
 
     /// The pen with a key held, dragging and then hovering.
@@ -1119,5 +1127,41 @@ mod tests {
         let after = up(&ws);
         // Turned clockwise on screen (y runs down): (x, y) becomes (-y, x).
         assert!((after.0 + before.1).abs() < 0.5 && (after.1 - before.0).abs() < 0.5, "{before:?} → {after:?}");
+    }
+
+    /// The fingers that turn the view also slide and pinch a little: the turn still ends square, and two quick ones are
+    /// a half turn. A slide in any other camera move stops it, as before.
+    #[test]
+    fn a_turn_ends_square_while_the_fingers_go_on_moving() {
+        for quarters in [1, 2, 3] {
+            let (mut ws, ctx) = sketch_with(&[]);
+            super::super::in_app::look_from(&ctx, &mut ws, shapecraft_render::StandardView::Top);
+            ws.settings.animate_camera = true;
+            let (distance, target, right, up) = (ws.camera.distance, ws.camera.target, ws.camera.basis().0, ws.camera.basis().1);
+            for k in 0..60 {
+                if k % 5 == 0 && k / 5 < quarters {
+                    ws.touch_turn(true);
+                }
+                if k < 30 {
+                    ws.touch_pan(vec2(2.0, -1.0));
+                    ws.touch_zoom(1.01, pos2(700.0, 420.0));
+                }
+                frame_after(&ctx, &mut ws, Vec::new(), 0.03);
+            }
+            assert!(ws.anim.is_none(), "it ended");
+            // Clockwise on screen: what pointed right points down, then left, then up.
+            let (now, back) = (ws.camera.basis().0, ws.camera.back());
+            let want = [right, up, -right, -up][quarters as usize];
+            assert!(now.distance(want) < 1e-9 && back.distance(glam::DVec3::Z) < 1e-9, "{quarters}: {now}, not {want}");
+            assert!((ws.camera.distance * 1.01f64.powi(30) - distance).abs() < 1e-2 * distance, "the pinch counted");
+            assert!(ws.camera.target.distance(target) > 1e-3, "and the slide");
+        }
+        let (mut ws, ctx) = sketch_with(&[]);
+        ws.settings.animate_camera = true;
+        ws.standard_view(shapecraft_render::StandardView::Top);
+        frame_after(&ctx, &mut ws, Vec::new(), 0.03);
+        assert!(ws.anim.is_some());
+        ws.touch_pan(vec2(2.0, -1.0));
+        assert!(ws.anim.is_none());
     }
 }

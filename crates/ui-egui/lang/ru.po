@@ -2428,6 +2428,10 @@ msgid "Draw a strip along the back edge"
 msgstr "Нарисуйте полосу вдоль заднего края"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "Рисуйте одним движением: нажмите, потяните до нужного размера и поднимите перо."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr "Рисуйте линии пером. Круглый росчерк рисует окружность, быстрое движение туда-обратно — дугу."
 
@@ -9577,3 +9581,15 @@ msgstr "Кнопка «Выбрать» в столбце эскиза убир�
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "При выборе плоскости для инструмента эскиза вид поворачивается к ней"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "Сохранить копию для старых версий"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "Сначала нарисуйте что-нибудь: копировать пока нечего."
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "Копия сохранена рядом с этим проектом: {}"

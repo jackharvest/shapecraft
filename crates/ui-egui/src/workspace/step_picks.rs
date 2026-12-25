@@ -805,8 +805,14 @@ mod tests {
     }
 
     fn rotate_step(params: Value) -> HistoryStep {
-        let entry =
-            shapecraft_doc::LogEntry { command: "rotate".into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new() };
+        let entry = shapecraft_doc::LogEntry {
+            command: "rotate".into(),
+            params,
+            selection: Vec::new(),
+            active_sketch: None,
+            refs: Vec::new(),
+            areas: Vec::new(),
+        };
         HistoryStep { label: "Rotate 01".into(), kind: "rotate".into(), entries: vec![entry], ..Default::default() }
     }
 

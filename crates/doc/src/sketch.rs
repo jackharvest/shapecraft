@@ -720,6 +720,38 @@ impl Sketch {
             .collect();
     }
 
+    /// The splines whose handles are set go on without them, through more points and as good as the same (within a few
+    /// thousandths of a millimeter). What was tied to their points stays so. How many there were.
+    pub fn drop_spline_handles(&mut self) -> usize {
+        use crate::Element;
+        let mut places: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+        let bare = |e: &mut SketchEntity| {
+            let SketchEntity::Spline { points, handles } = e else { return None };
+            if no_handles(handles) {
+                handles.clear();
+                return None;
+            }
+            let (new, kept) = crate::sketch_offset::without_handles(points, handles)?;
+            (*points, *handles) = (new, Vec::new());
+            Some(kept)
+        };
+        for (i, e) in (0..).zip(&mut self.entities) {
+            places.extend(bare(e).map(|kept| (i, kept)));
+        }
+        let outside = self.bounds.iter_mut().filter_map(bare).count();
+        let follow = |e: Element| match e {
+            Element::Point { entity, index } if places.contains_key(&entity) => {
+                places[&entity].get(index as usize).map(|index| Element::Point { entity, index: *index })
+            }
+            _ => Some(e),
+        };
+        self.constraints = std::mem::take(&mut self.constraints)
+            .into_iter()
+            .filter_map(|c| c.with_elements(&c.elements().into_iter().map(follow).collect::<Option<Vec<_>>>()?))
+            .collect();
+        places.len() + outside
+    }
+
     pub fn regions(&self) -> &[Region] {
         &self.regions
     }

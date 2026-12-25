@@ -122,9 +122,23 @@ impl Workspace {
         if delta == egui::Vec2::ZERO || !delta.is_finite() {
             return;
         }
-        self.anim = None;
         let (sx, sy) = self.settings.pan_signs();
-        self.camera.pan(delta.x as f64 * sx, delta.y as f64 * sy, self.size().y);
+        let height = self.size().y;
+        self.move_while_turning(|c| c.pan(delta.x as f64 * sx, delta.y as f64 * sy, height));
+    }
+
+    /// Moves the camera, taking a quarter turn that's under way along: fingers that turn the view never hold still, and
+    /// a turn they stopped would leave it crooked. Any other move of the camera stops.
+    fn move_while_turning(&mut self, change: impl FnOnce(&mut shapecraft_render::Camera)) {
+        let was = self.camera;
+        change(&mut self.camera);
+        self.anim = self.anim.filter(|a| a.turn).map(|mut a| {
+            for c in [&mut a.from, &mut a.to] {
+                c.target += self.camera.target - was.target;
+                c.distance *= self.camera.distance / was.distance.max(1e-12);
+            }
+            a
+        });
     }
 
     /// Two fingers pinched (tablet): `factor` > 1 spreads them, closer in, around the point between them.
@@ -132,9 +146,8 @@ impl Workspace {
         if !factor.is_finite() || (factor - 1.0).abs() < 1e-4 {
             return;
         }
-        self.anim = None;
-        let size = self.size();
-        self.camera.zoom_at(1.0 / factor.clamp(0.5, 2.0) as f64, self.local(at), size);
+        let (size, at) = (self.size(), self.local(at));
+        self.move_while_turning(|c| c.zoom_at(1.0 / factor.clamp(0.5, 2.0) as f64, at, size));
     }
 
     /// The part of the canvas nothing floats over: where pills that have to be clicked may go.

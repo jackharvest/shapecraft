@@ -2428,6 +2428,10 @@ msgid "Draw a strip along the back edge"
 msgstr "Desenhe uma faixa ao longo da borda de trás"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "Desenhe em um só traço: pressione, arraste até o tamanho e levante a caneta."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr "Desenhe linhas com a caneta. Um traço redondo desenha um círculo; um vaivém rápido, um arco."
 
@@ -9577,3 +9581,15 @@ msgstr "O botão Selecionar na coluna do esboço larga a ferramenta"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Escolher um plano para uma ferramenta de esboço gira a vista para ele"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "Salvar uma cópia para versões anteriores"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "Desenhe algo primeiro: ainda não há nada para copiar."
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "Cópia salva ao lado deste projeto: {}"

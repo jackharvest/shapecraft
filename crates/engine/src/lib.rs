@@ -14,6 +14,7 @@ use serde_json::Value;
 use shapecraft_doc::{Document, ItemId, Pick, Sketch};
 use shapecraft_kernel::Kernel;
 
+mod areas;
 pub mod cmd;
 pub mod drawing;
 pub mod formats;
@@ -247,6 +248,7 @@ impl Session {
         s.doc = doc;
         s.path = path;
         s.refresh_regions();
+        areas::fill(&mut s.doc);
         s
     }
 
@@ -290,6 +292,11 @@ impl Session {
         let selection_before = self.selection.clone();
         // The faces and edges the command points at, as they look before it runs (a replay finds them again by this).
         let mut refs = if self.replaying || !spec.modifies { Vec::new() } else { refs::collect(self, params, &selection_before) };
+        let areas = if self.replaying || !spec.modifies {
+            Vec::new()
+        } else {
+            areas::collect(&self.doc, params, &selection_before, self.active_sketch)
+        };
         let vars = self.doc.variables.clone();
         let p = Params::with_variables(params, &vars);
         self.log_params = None;
@@ -330,7 +337,7 @@ impl Session {
                     {
                         refs.extend(refs::of_links(self, &bodies, holds));
                     }
-                    self.record(spec.id, spec.label, &logged, selection_before.clone(), before.active_sketch, refs);
+                    self.record(spec.id, spec.label, &logged, selection_before.clone(), before.active_sketch, (refs, areas));
                     if self.active_sketch.is_some() {
                         self.show_present();
                     }

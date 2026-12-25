@@ -2443,6 +2443,10 @@ msgid "Draw a strip along the back edge"
 msgstr ""
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr ""
 
@@ -9623,4 +9627,16 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/viewport/pen_wheel.rs
 msgid "Zoom to Fit"
+msgstr ""
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr ""
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr ""
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
 msgstr ""

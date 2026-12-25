@@ -47,6 +47,7 @@ pub(in crate::workspace) mod paint;
 mod pattern_copies;
 mod pen_arc;
 mod pen_fit;
+mod pen_lift;
 mod pen_wheel;
 mod picking;
 mod presses;
@@ -294,6 +295,7 @@ impl Workspace {
         if !ui.input(|i| i.pointer.primary_down()) {
             self.align_let_go = false;
         }
+        self.drop_unfinished_stroke(ui, &resp);
 
         let ppp = ui.ctx().pixels_per_point();
         self.ppp = ppp;

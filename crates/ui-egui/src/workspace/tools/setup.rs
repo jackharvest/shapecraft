@@ -1773,7 +1773,7 @@ impl OffsetEdgeTool {
         let sketch = sketch?;
         let sk = s.doc.sketch(sketch)?;
         // Where a 1 mm offset lands next to the curve: that's the arrow's direction.
-        let probe = shapecraft_engine::offset_entities(s, sketch, &entities, region, 1.0).ok()?;
+        let probe = shapecraft_engine::offset_entities(s, sketch, &entities, region, 1.0, false).ok()?;
         let curves = region.map_or_else(|| entities.clone(), |r| sk.region_entities(r));
         let (p0, to) = if let Some((p, n)) = at.and_then(|at| clicked_on(sk, &curves, region, at)) {
             let gap = |q: DVec2| nearest_on(&probe, q).map_or(f64::INFINITY, |c| c.distance(q));
@@ -1795,7 +1795,7 @@ impl OffsetEdgeTool {
     /// Edges of bodies on the open sketch's plane: the arrow on the first one, where a 1 mm offset lands.
     fn from_edges(s: &Session, sketch: ItemId, edges: Vec<(ItemId, u32)>) -> Option<Self> {
         let sk = s.doc.sketch(sketch)?;
-        let probe = shapecraft_engine::offset_body_edges(s, sketch, &edges, 1.0).ok()?;
+        let probe = shapecraft_engine::offset_body_edges(s, sketch, &edges, 1.0, false).ok()?;
         let first = shapecraft_engine::body_edge_entities(s, sketch, &edges[..1]).ok()?;
         let base = first.first()?.outline();
         let p0 = (*base.first()? + *base.get(1)?) / 2.0;

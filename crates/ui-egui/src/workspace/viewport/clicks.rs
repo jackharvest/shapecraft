@@ -529,6 +529,10 @@ impl Workspace {
     /// Press, drag, release draws with the two-point sketch tools, as observed: the press places the first point
     /// and the release the second (a short drag is just a click).
     pub(super) fn sketch_drags(&mut self, ui: &Ui, resp: &egui::Response) -> bool {
+        // A pen stroke is a shape of its own, not the next point of one the mouse left waiting.
+        if self.pen_input && !self.touch_drag && resp.drag_started_by(egui::PointerButton::Primary) {
+            self.drop_one_stroke_shape();
+        }
         let two_point = matches!(
             self.tool,
             Tool::Line { last: None, .. }

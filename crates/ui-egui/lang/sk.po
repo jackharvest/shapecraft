@@ -2428,6 +2428,10 @@ msgid "Draw a strip along the back edge"
 msgstr "Nakreslite pás pozdĺž zadnej hrany"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "Nakreslite to jedným ťahom: pritlačte, potiahnite na veľkosť a potom zdvihnite pero."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr "Kreslite čiary perom. Okrúhly ťah nakreslí kružnicu, rýchly pohyb tam a späť oblúk."
 
@@ -9577,3 +9581,15 @@ msgstr "Tlačidlo Vybrať v stĺpci skice odloží nástroj"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Výber roviny pre nástroj skice na ňu natočí pohľad"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "Uložiť kópiu pre staršie verzie"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "Najprv niečo nakreslite: zatiaľ nie je čo kopírovať."
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "Kópia uložená vedľa tohto projektu: {}"

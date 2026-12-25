@@ -2428,6 +2428,10 @@ msgid "Draw a strip along the back edge"
 msgstr "奥のエッジに沿って帯を描きます"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "一筆で描きます。ペンを当て、大きさまで引いてから離します。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr "ペンで線を描きます。丸く描くと円に、すばやく往復させると円弧になります。"
 
@@ -9577,3 +9581,15 @@ msgstr "スケッチ列の「選択」ボタンでツールを終了"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "スケッチツールの平面を選ぶと、ビューがその平面を向く"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "以前のバージョン用にコピーを保存"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "先に何か描いてください。コピーするものがまだありません。"
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "このプロジェクトの隣にコピーを保存しました: {}"

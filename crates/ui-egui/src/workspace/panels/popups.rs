@@ -69,8 +69,10 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
     };
     // A tutorial's instruction pill takes the banner's place.
     let predicted = if ws.tutorial.is_some() { None } else { predicted };
+    // Drawing with a pen beside a keyboard, too: a tap that begins a line and waits is the mouse's way.
+    let draws = matches!(ws.tool, Tool::Line { .. } | Tool::Rectangle { .. } | Tool::Circle { .. } | Tool::Polygon { .. });
     // A touch screen with no keyboard: the pencil's words, and no keys to press (as on iPad).
-    let touch_words: Option<(String, String)> = (!crate::tablet::shows_shortcuts())
+    let touch_words: Option<(String, String)> = (!crate::tablet::shows_shortcuts() || ws.pen_input && draws)
         .then(|| predicted.map(|(t, b)| (t.to_string(), translated_touch_hint(&ws.tool, ws.pending_tool, b))))
         .flatten();
     let predicted: Option<(&str, &str)> = match &touch_words {
@@ -953,6 +955,9 @@ fn warning(p: &egui::Painter, c: Pos2) {
     p.text(c + vec2(0.0, 1.0), Align2::CENTER_CENTER, "!", theme::strong(9.0), Color32::WHITE);
 }
 
+/// How the pen draws a shape that takes one stroke: a tap alone draws nothing.
+const ONE_STROKE: &str = "Draw it in one stroke: press, pull it to its size, then lift the pen.";
+
 /// A hint reworded for a touch screen with no keyboard: taps instead of clicks, and the sentences about keys left out.
 /// Line says what the pencil does (a round stroke draws a circle, a wiggle switches to an arc).
 pub(crate) fn touch_hint(tool: &Tool, pending: Option<crate::workspace::toolbar::ToolKind>, body: &str) -> String {
@@ -960,6 +965,11 @@ pub(crate) fn touch_hint(tool: &Tool, pending: Option<crate::workspace::toolbar:
     let line = matches!(tool, Tool::Line { .. }) || matches!(tool, Tool::PickPlane { .. }) && pending == Some(ToolKind::Line);
     if line {
         return "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc.".to_string();
+    }
+    let pending_shape =
+        matches!(tool, Tool::PickPlane { .. }) && matches!(pending, Some(ToolKind::Rectangle | ToolKind::Circle | ToolKind::Polygon));
+    if pending_shape || matches!(tool, Tool::Rectangle { .. } | Tool::Circle { .. } | Tool::Polygon { .. }) {
+        return ONE_STROKE.to_string();
     }
     let kept: Vec<String> = sentences(body).into_iter().filter(|s| !names_keys(s)).map(full_stop).collect();
     let out = if kept.is_empty() { body.to_string() } else { kept.join(" ") };
@@ -1006,6 +1016,7 @@ mod touch_hint_tests {
             touch_hint(&line, None, "Click to place the ends."),
             "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
         );
+        assert_eq!(touch_hint(&Tool::Circle { center: None }, None, "Click the center, then the rim."), ONE_STROKE);
         let idle = Tool::Idle;
         assert_eq!(touch_hint(&idle, None, "Click a face to start. Return finishes; Escape cancels."), "Tap a face to start.");
         assert_eq!(touch_hint(&idle, None, "Press E to extrude"), "Press E to extrude", "nothing left: the original stays");

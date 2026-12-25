@@ -13,6 +13,7 @@ pub mod date;
 pub mod expr;
 mod sketch;
 pub mod sketch_curve;
+pub mod sketch_offset;
 pub mod sketch_ops;
 pub mod text;
 pub use constraints::{Along, AngleSpot, Constraint, EdgeShape, Element, LineSpot, OffsetPair, OffsetSpot, PlacedDimension, RoundSpot};
@@ -761,6 +762,24 @@ pub struct LogEntry {
     /// edits upstream renumber the body's faces and edges.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<TopoRef>,
+    /// The same for the areas of sketches it pointed at: they're numbered by size, so drawing or resizing another one can
+    /// give theirs a different number. (Versions before 0.14.32 pass over this and go by the numbers.)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<AreaRef>,
+}
+
+/// An area of a sketch a history step points at, by number and by what it was like.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AreaRef {
+    pub sketch: ItemId,
+    pub index: u32,
+    pub area: f64,
+    pub centroid: [f64; 2],
+    /// A point well inside it.
+    pub inside: [f64; 2],
+    /// The curves around it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<u32>,
 }
 
 /// A face or edge a history step points at, by number and by what it looks like.

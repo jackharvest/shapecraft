@@ -76,8 +76,9 @@ pub(crate) struct Anim {
     duration: f64,
     /// Fancy animations: it eases on a spring that runs a hair past and settles (`crate::motion::settle`).
     settle: bool,
+    /// Two fingers' quarter turn: it only turns the picture, so the view can be moved meanwhile.
+    turn: bool,
 }
-
 pub struct Toast {
     pub text: String,
     pub until: f64,
@@ -532,6 +533,8 @@ pub struct Workspace {
     /// The pen moving the view with a modifier key held, and whether its press began that way.
     pub(in crate::workspace) pen_nav: Option<viewport::PenNav>,
     pub(in crate::workspace) pen_nav_press: bool,
+    /// The pen is (or was, until the lift is dealt with) pressed on the view itself.
+    pub(in crate::workspace) pen_on_view: bool,
     /// When the keyboard was last used, on a desktop with a pen or touch screen beside it.
     pub typed_at: Option<f64>,
     /// How much wider edges, curves and snaps reach than for a mouse: more for a pencil or a finger (tablet). Above
@@ -1166,6 +1169,7 @@ impl Workspace {
             pen_tap: None,
             pen_nav: None,
             pen_nav_press: false,
+            pen_on_view: false,
             typed_at: None,
             pick_slop: 1.0,
             items_w_here: None,

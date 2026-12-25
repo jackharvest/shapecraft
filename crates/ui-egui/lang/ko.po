@@ -2428,6 +2428,10 @@ msgid "Draw a strip along the back edge"
 msgstr "뒤쪽 모서리를 따라 띠를 그리세요"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "한 번에 그리세요. 펜을 대고 원하는 크기까지 끈 다음 떼세요."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
 msgstr "펜으로 선을 그리세요. 둥글게 그으면 원, 빠르게 왔다 갔다 하면 호가 됩니다."
 
@@ -9577,3 +9581,15 @@ msgstr "스케치 열의 선택 버튼으로 도구 내려놓기"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "스케치 도구의 평면을 선택하면 뷰가 그쪽으로 회전"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "이전 버전용 사본 저장"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "먼저 무언가를 그리세요. 아직 복사할 내용이 없습니다."
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "이 프로젝트 옆에 사본을 저장했습니다: {}"

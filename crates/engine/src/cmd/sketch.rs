@@ -2233,7 +2233,11 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
         if edges.len() > 10_000 {
             return Err(EngineError::BadParams("too many edges".into()));
         }
-        let added = offset_body_edges(s, id, &edges, distance)?;
+        let (exact, edges_of) = (exact_offset(s, p), |exact| offset_body_edges(s, id, &edges, distance, exact));
+        let added = edges_of(exact)?;
+        if exact && edges_of(false).ok().as_ref() != Some(&added) {
+            log_exact(s, p);
+        }
         let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
         if sketch.entities.len() + added.len() > 100_000 {
             return Err(EngineError::BadParams("too many curves".into()));
@@ -2276,7 +2280,11 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let dimension = p.bool_or("dimension", false);
     let at = if dimension && p.has("at") { Some(p.vec2("at")?) } else { None };
-    let added = offset_entities(s, id, &entities, region, distance)?;
+    let exact = exact_offset(s, p);
+    let added = offset_entities(s, id, &entities, region, distance, exact)?;
+    if exact && offset_entities(s, id, &entities, region, distance, false).ok().as_ref() != Some(&added) {
+        log_exact(s, p);
+    }
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     if sketch.entities.len() + added.len() > 100_000 {
         return Err(EngineError::BadParams("too many curves".into()));
@@ -2291,6 +2299,22 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
     }
     s.selection = (first..first + n).map(|entity| Pick::SketchEntity { sketch: id, entity }).collect();
     Ok(json!({ "sketch": id.0, "entities": (first..first + n).collect::<Vec<_>>() }))
+}
+
+/// Whether an offset follows its curve all along ([`shapecraft_doc::sketch_offset`]). Steps from before it did, which don't
+/// say so, replay as they were: later steps name what they made by number.
+fn exact_offset(s: &Session, p: &Params) -> bool {
+    !s.replaying || p.bool_or("exact", false)
+}
+
+/// Notes in the step that its offset is an exact one, where that made a difference.
+fn log_exact(s: &mut Session, p: &Params) {
+    if s.replaying {
+        return;
+    }
+    let mut logged = s.log_params.take().unwrap_or_else(|| p.all().clone());
+    logged["exact"] = json!(true);
+    s.log_params = Some(logged);
 }
 
 /// Holds the curves from `first` on at `distance` from the sources they were offset from, with one dimension on the
@@ -2454,11 +2478,12 @@ fn offset_body_edge(s: &mut Session, p: &Params) -> Result<Value> {
         .ok_or_else(|| EngineError::NotAvailable("that edge can't be offset".into()))?;
     // Into the face: whichever side brings the curve's middle nearer the face's middle.
     let center = plane.to_local(fp.origin);
-    let middle = |e: &SketchEntity| {
-        let o = e.outline();
+    let middle = |e: &Vec<SketchEntity>| {
+        let o: Vec<DVec2> = e.iter().flat_map(|e| e.outline()).collect();
         o.get(o.len() / 2).copied().unwrap_or(DVec2::ZERO)
     };
-    let pick = |d: f64| shapecraft_doc::sketch_ops::offset(&curve, d);
+    let exact = exact_offset(s, p);
+    let pick = |d: f64| offset_one(&curve, d, exact);
     let (a, b) = (pick(distance), pick(-distance));
     let inward = match (a, b) {
         (Some(a), Some(b)) => {
@@ -2468,10 +2493,13 @@ fn offset_body_edge(s: &mut Session, p: &Params) -> Result<Value> {
         (Some(e), None) | (None, Some(e)) => e,
         (None, None) => return Err(EngineError::NotAvailable("that offset would collapse the curve".into())),
     };
+    if exact && ![distance, -distance].iter().any(|d| offset_one(&curve, *d, false).as_ref() == Some(&inward)) {
+        log_exact(s, p);
+    }
     let id = s.doc.alloc_id();
     let name = s.doc.next_sketch_name();
     let mut sketch = Sketch::new(id, name.clone(), plane, on_body);
-    sketch.entities.push(inward);
+    sketch.entities.extend(inward);
     s.doc.sketches.push(sketch);
     s.selection.clear();
     Ok(json!({ "sketch": id.0, "name": name }))
@@ -2551,14 +2579,22 @@ fn face_outline(s: &Session, sketch: ItemId, body: ItemId, face: u32) -> Vec<Ske
 }
 
 /// Offset Edge on body edges lying on the sketch's plane: their offset, connected ones offset as one chain.
-pub fn offset_body_edges(s: &Session, sketch: ItemId, edges: &[(ItemId, u32)], distance: f64) -> Result<Vec<SketchEntity>> {
+pub fn offset_body_edges(s: &Session, sketch: ItemId, edges: &[(ItemId, u32)], distance: f64, exact: bool) -> Result<Vec<SketchEntity>> {
     let sk = s.doc.sketch(sketch).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", sketch.0)))?;
-    offset_curves_of(s, sk, body_edge_entities(s, sketch, edges)?, distance)
+    offset_curves_of(s, sk, body_edge_entities(s, sketch, edges)?, distance, exact)
 }
 
 /// What Offset Edge adds to a sketch: a region's outline offset as a whole, a connected chain of curves with
 /// joined corners, or each curve on its own. Positive is outwards (or to the left of a lone line).
-pub fn offset_entities(s: &Session, sketch: ItemId, entities: &[u32], region: Option<u32>, distance: f64) -> Result<Vec<SketchEntity>> {
+/// `exact`: a spline's copy is true all along it, not only at its points.
+pub fn offset_entities(
+    s: &Session,
+    sketch: ItemId,
+    entities: &[u32],
+    region: Option<u32>,
+    distance: f64,
+    exact: bool,
+) -> Result<Vec<SketchEntity>> {
     let sk = s.doc.sketch(sketch).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", sketch.0)))?;
     if let Some(r) = region {
         let face = &sk.region(r).ok_or_else(|| EngineError::BadParams(format!("no region {r}")))?.face;
@@ -2568,11 +2604,16 @@ pub fn offset_entities(s: &Session, sketch: ItemId, entities: &[u32], region: Op
         .iter()
         .map(|&i| sk.entities.get(i as usize).cloned().ok_or_else(|| EngineError::BadParams(format!("no sketch curve {i}"))))
         .collect::<Result<_>>()?;
-    offset_curves_of(s, sk, picked, distance)
+    offset_curves_of(s, sk, picked, distance, exact)
+}
+
+/// One curve's offset.
+fn offset_one(e: &SketchEntity, d: f64, exact: bool) -> Option<Vec<SketchEntity>> {
+    if exact { shapecraft_doc::sketch_offset::offset_exact(e, d) } else { shapecraft_doc::sketch_ops::offset(e, d).map(|e| vec![e]) }
 }
 
 /// Curves in `sk`'s plane offset: connected ones as one chain with joined corners, else each on its own.
-fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distance: f64) -> Result<Vec<SketchEntity>> {
+fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distance: f64, exact: bool) -> Result<Vec<SketchEntity>> {
     if picked.len() >= 2 {
         let mut one = sk.clone();
         one.entities = picked.clone();
@@ -2584,13 +2625,14 @@ fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distanc
             }
         }
     }
-    picked
-        .iter()
-        .map(|e| {
-            shapecraft_doc::sketch_ops::offset(e, distance)
-                .ok_or_else(|| EngineError::NotAvailable("that offset would collapse the curve (or it's an ellipse)".into()))
-        })
-        .collect()
+    let mut out = Vec::new();
+    for e in &picked {
+        out.extend(
+            offset_one(e, distance, exact)
+                .ok_or_else(|| EngineError::NotAvailable("that offset would collapse the curve (or it's an ellipse)".into()))?,
+        );
+    }
+    Ok(out)
 }
 
 /// Points along the 3D arc a → mid → b.
