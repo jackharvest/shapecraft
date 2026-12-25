@@ -202,7 +202,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn update_hover(&mut self) {
+    pub(in crate::workspace) fn update_hover(&mut self) {
         self.hover_axis = None;
         let Some(c) = self.cursor.filter(|_| self.anim.is_none()) else {
             self.hover = None;
@@ -222,6 +222,11 @@ impl Workspace {
         }
         // Over one of Offset Plane's squares, what's behind doesn't light up: the square takes the click.
         if self.offset_plane_squares().is_some() && self.tile_under(c).is_some() {
+            self.hover = None;
+            return;
+        }
+        // Nor over Offset Face's arrow: a press there takes hold of it.
+        if matches!(self.tool, Tool::OffsetFace(_)) && self.single_arrow_hit(c) {
             self.hover = None;
             return;
         }

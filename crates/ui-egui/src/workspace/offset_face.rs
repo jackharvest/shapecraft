@@ -725,4 +725,20 @@ mod tests {
         assert!(!ws.has_live_preview());
         assert_eq!(ws.scene_hover(), None, "held again");
     }
+
+    #[test]
+    fn nothing_lights_up_behind_the_arrow() {
+        let (mut ws, pick) = block(DVec3::Z);
+        ws.view_rect = egui::Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0));
+        start(&mut ws, pick);
+        hold(&mut ws, 5.0);
+        let_go_of_arrow(&mut ws);
+        let (at, ..) = ws.arrow_handle().unwrap();
+        ws.cursor = ws.to_screen(at);
+        ws.update_hover();
+        assert_eq!(ws.scene_hover(), None, "on the arrow");
+        ws.cursor = ws.to_screen(DVec3::new(2.0, 2.0, 25.0));
+        ws.update_hover();
+        assert_eq!(ws.scene_hover(), Some(face(&ws, DVec3::Z)), "beside it");
+    }
 }
