@@ -439,7 +439,7 @@ impl Workspace {
                 match tools::OffsetFaceTool::from_selection(&self.session, self.last_hit.filter(|_| !whole)) {
                     Some(t) => {
                         self.remember("offset_face");
-                        self.tool = Tool::OffsetFace(tools::OffsetFaceTool { whole, ..t });
+                        self.tool = Tool::OffsetFace(tools::OffsetFaceTool { whole, round: self.offset_round, ..t });
                     }
                     None => self.await_selection(ToolKind::OffsetFace, "Select faces to offset"),
                 }

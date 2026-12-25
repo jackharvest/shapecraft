@@ -1038,8 +1038,8 @@ impl Workspace {
             // that runs along the handle's axis, and a dashed guide back to where it started.
             let blue = Tokens::accent();
             if let Some((anchor, d0)) = match &self.tool {
-                // (Under Total its line runs on to the opposite face, below.)
-                Tool::OffsetFace(t) if self.offset_kind(t) != OffsetKind::Total => Some((t.anchor, t.distance)),
+                // (Under the other types its line runs on to the opposite face, the axis or the far wall, below.)
+                Tool::OffsetFace(t) if t.kind() == OffsetKind::Offset => Some((t.anchor, t.distance)),
                 Tool::Shell(t) => Some((t.anchor, t.thickness)),
                 Tool::OffsetPlane(t) => Some((t.anchor, t.distance)),
                 Tool::OffsetEdge(t) => Some((t.anchor, t.distance)),
@@ -1083,7 +1083,7 @@ impl Workspace {
                 kind_pill = Some((s0 + sdir * 112.0, ""));
             } else if let Tool::OffsetFace(t) = &self.tool {
                 use OffsetKind as K;
-                let mode = self.offset_kind(t);
+                let mode = t.kind();
                 let kind = match mode {
                     K::Offset => "Offset ⌄",
                     K::Total => "Total ⌄",
@@ -1095,24 +1095,25 @@ impl Workspace {
                     kind_pill = Some((s0, kind));
                 }
                 let ink = Color32::from_white_alpha(235);
-                // Radius: a dashed lead from the handle in to the axis. Diameter: on through it to the far wall
-                //. The pills stay outside the part.
+                // Radius: a dashed lead from the handle in to the axis. Diameter: on through it to the far wall.
                 let far = match (mode, t.radius) {
                     (K::Radius, Some((_, foot))) => Some(foot),
                     (K::Diameter, Some((_, foot))) => Some(foot * 2.0 - t.anchor),
                     _ => None,
                 };
-                if let Some(e) = far.and_then(|p| self.to_screen(p))
+                let far = far.and_then(|p| self.to_screen(p));
+                if let Some(e) = far
                     && (e - s0).length() > 20.0
                 {
                     let ldir = (e - s0).normalized();
                     painter.add(egui::Shape::dashed_line(&[s0 + ldir * 13.0, e], Stroke::new(1.3, ink), 5.0, 4.0));
                     lead_drop(&painter, e, ldir, ink);
                 }
-                // The line to where the face was, drawn above, or under Total to the opposite face.
+                // The line to where the face was, drawn above, under Total to the opposite face, or a round face's.
                 line_end = match (mode, t.thickness) {
                     (K::Offset, _) if t.radius.is_none() && t.distance.abs() > 1e-9 => self.to_screen(t.anchor),
                     (K::Total, Some(thickness)) => self.to_screen(t.anchor - t.dir * thickness),
+                    (K::Radius | K::Diameter, _) => far,
                     _ => None,
                 };
                 if mode == K::Total
@@ -1137,7 +1138,7 @@ impl Workspace {
             }
             let shown = match &self.tool {
                 Tool::OffsetFace(t) if t.fillet.is_some() => {
-                    let k = self.offset_kind(t);
+                    let k = t.kind();
                     let d = typed.and_then(|t| self.eval_typed(t)).map(|v| {
                         let mut c = t.clone();
                         c.set_shown(k, v);
@@ -1147,7 +1148,7 @@ impl Workspace {
                 }
                 // A round face reads "R7.5 mm" or "⌀10 mm".
                 Tool::OffsetFace(t) => {
-                    let k = self.offset_kind(t);
+                    let k = t.kind();
                     let prefix = match k {
                         crate::workspace::tools::OffsetKind::Radius => "R",
                         crate::workspace::tools::OffsetKind::Diameter => "⌀",

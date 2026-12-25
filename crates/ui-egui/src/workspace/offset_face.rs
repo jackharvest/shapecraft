@@ -10,7 +10,7 @@ use shapecraft_kernel::{Kernel, SubShape};
 use super::Workspace;
 use super::step_picks::{self, Held, Slot};
 use super::toolbar::ToolKind;
-use super::tools::{OffsetFaceTool, Tool};
+use super::tools::{OffsetFaceTool, OffsetKind, Tool};
 
 /// How far the nearer pill's edge stays from the arrow when the pills sit past it, and the gap between the two.
 const PAST_ARROW: f32 = 28.0;
@@ -32,26 +32,25 @@ pub(super) fn pills(s0: Pos2, away: Vec2, end: Option<Pos2>, value_half: f32, ki
     (first + reads * value_half, first + reads * (length - kind_half), reads)
 }
 
-/// Sets Offset Face's Distance Type to Total (from the opposite face) or Offset (from where the face was). The shape
-/// stays; the number changes with the type.
-pub(super) fn set_total(ws: &mut Workspace, total: bool) {
+/// Sets Offset Face's Distance Type, where its face offers it. The shape stays; the number changes with the type.
+pub(super) fn set_kind(ws: &mut Workspace, kind: OffsetKind) {
     let live = ws.is_live();
     let Tool::OffsetFace(t) = &mut ws.tool else { return };
     if let Some((step, _)) = t.step {
-        if t.total == total || !t.kinds {
+        let mut now = t.clone();
+        now.set_kind(kind);
+        if now.kind() == t.kind() {
             return;
         }
-        let mut now = t.clone();
-        now.total = total;
-        let mut params = json!({ "distance": now.measured(now.distance), "distance_type": if total { "total" } else { "offset" } });
-        if let Some((opposite, _)) = now.total_from() {
-            params["opposite"] = json!({ "body": now.body.0, "face": opposite });
-        }
+        let params = now.step_params(now.distance);
         ws.numeric = None;
         let _ = ws.run("edit_step", json!({ "step": step, "params": params }));
         return;
     }
-    t.total = total;
+    t.set_kind(kind);
+    if t.radius.is_some() {
+        ws.offset_round = t.round;
+    }
     t.picking_opposite = false;
     if let Some((_, from)) = t.dragging.take() {
         t.distance = from;
@@ -136,9 +135,15 @@ fn step_distance(ws: &Workspace, h: &HistoryStep) -> Option<f64> {
     Some(history::value(h, field, &ws.session.doc.variables))
 }
 
+/// The Distance Type of an Offset Face step.
+pub(super) fn step_kind(h: &HistoryStep) -> Option<OffsetKind> {
+    let params = &h.entries.first().filter(|_| h.kind == "offset_face")?.params;
+    params.get("distance_type").and_then(Value::as_str).map_or(Some(OffsetKind::Offset), OffsetKind::from_param)
+}
+
 /// Whether an Offset Face step measures its total from an opposite face.
 pub(super) fn is_total(h: &HistoryStep) -> bool {
-    h.kind == "offset_face" && h.entries.first().is_some_and(|e| e.params.get("distance_type").and_then(Value::as_str) == Some("total"))
+    step_kind(h) == Some(OffsetKind::Total)
 }
 
 /// Why a face can't be the opposite one.
@@ -152,28 +157,34 @@ pub(super) fn gap_to(s: &Session, h: &HistoryStep, opposite: Pick) -> Option<f64
     shapecraft_engine::cmd::face_gap(s.kernel.as_ref(), b, face, opposite).ok()
 }
 
-/// What else changes in a total Offset Face step whose `slot` is now `picks`, so that its offset stays: the total, and
-/// for another face also its opposite face, or the type where it has none. The session holds the model from before
-/// the step. Empty when the picks are the step's own.
+/// What else changes in an Offset Face step given as a total, a radius or a diameter whose `slot` is now `picks`, so
+/// that its offset stays: the number, a total's opposite face, or the type where the new face doesn't offer it. The
+/// session holds the model from before the step. Empty when the picks are the step's own.
 pub(super) fn repicked(ws: &Workspace, step: usize, slot: &Slot, picks: &[Pick]) -> Map<String, Value> {
     let changes = || {
         let s = &ws.session;
-        let h = s.doc.history.iter().chain(&s.doc.future).nth(step).filter(|h| is_total(h))?;
+        let h = s.doc.history.iter().chain(&s.doc.future).nth(step)?;
+        let kind = step_kind(h).filter(|k| *k != OffsetKind::Offset)?;
         if step_picks::picks(h, slot) == picks {
             return None;
         }
-        let was = step_picks::entry(h.entries.first()?.params.get("opposite")?).first().copied()?;
-        let offset = step_distance(ws, h)? - gap_to(s, h, was)?;
+        let on = |picks: Vec<Pick>| {
+            let mut base = s.fork();
+            base.selection = picks;
+            let mut t = OffsetFaceTool::from_selection(&base, None)?;
+            t.set_kind(kind);
+            Some(t)
+        };
+        let offset = if kind == OffsetKind::Total {
+            let was = step_picks::entry(h.entries.first()?.params.get("opposite")?).first().copied()?;
+            step_distance(ws, h)? - gap_to(s, h, was)?
+        } else {
+            on(step_faces(h))?.offset_for(kind, step_distance(ws, h)?)
+        };
         if slot.held == Held::Opposite {
             return Some(json!({ "distance": offset + gap_to(s, h, *picks.first()?)? }));
         }
-        let mut base = s.fork();
-        base.selection = picks.to_vec();
-        let t = OffsetFaceTool::from_selection(&base, None)?;
-        Some(match t.total_from() {
-            Some((face, _)) => json!({ "distance": t.measured(offset), "opposite": { "body": t.body.0, "face": face } }),
-            None => json!({ "distance": offset, "distance_type": "offset" }),
-        })
+        Some(on(picks.to_vec())?.step_params(offset))
     };
     match changes() {
         Some(Value::Object(m)) => m,
@@ -184,37 +195,36 @@ pub(super) fn repicked(ws: &Workspace, step: usize, slot: &Slot, picks: &[Pick])
 /// How far the opened step moves the face its tool `t` stands on.
 pub(super) fn step_offset(ws: &Workspace, t: &OffsetFaceTool) -> Option<f64> {
     let (step, _) = t.step?;
-    Some(step_distance(ws, ws.session.all_steps().get(step)?)? - t.measured(0.0))
+    Some(t.offset_for(t.kind(), step_distance(ws, ws.session.all_steps().get(step)?)?))
 }
 
 /// The tool for an Offset Face step opened from History: its arrow on the face as the model was before the step, its
-/// distance, Distance Type and opposite face. None for a step given as a radius.
+/// distance, Distance Type and opposite face. None when its faces can't be measured in its type (several given a radius).
 pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> {
     let doc = ws.session.model_before_rebuilt(i)?;
     let all = ws.session.all_steps();
     let h = all.get(i)?;
     let params = &h.entries.first()?.params;
-    let total = match params.get("distance_type").and_then(Value::as_str) {
-        None | Some("offset") => false,
-        Some("total") => true,
-        Some(_) => return None,
-    };
+    let kind = step_kind(h)?;
     let mut base = ws.session.fork();
     base.doc = doc;
     base.selection = step_faces(h);
     let mut t = OffsetFaceTool::from_selection(&base, None)?;
-    // The step is an offset of its faces, also of a fillet's or a round one.
-    (t.fillet, t.radius) = (None, None);
-    t.total = total;
-    if total {
+    // The step is an offset of its faces, also of a fillet's.
+    t.fillet = None;
+    t.set_kind(kind);
+    if kind == OffsetKind::Total {
         let opposite = params.get("opposite").and_then(|o| step_picks::entry(o).first().copied());
         let Some(Pick::Face { face, .. }) = opposite else { return None };
         let body = base.doc.body(t.body)?;
         t.thickness = Some(shapecraft_engine::cmd::face_gap(base.kernel.as_ref(), body, *t.faces.last()?, face).ok()?);
         t.opposite = Some(face);
     }
-    t.kinds = t.thickness.is_some() && t.faces.len() == 1 && t.more.is_empty();
-    t.distance = step_distance(ws, h)? - t.measured(0.0);
+    t.kinds = (t.thickness.is_some() || t.radius.is_some()) && t.faces.len() == 1 && t.more.is_empty();
+    if t.kind() != kind {
+        return None;
+    }
+    t.distance = t.offset_for(kind, step_distance(ws, h)?);
     // Cancel goes back to when the step was opened, also when the tool is put up again.
     let opened = ws.history.open_depth.filter(|(step, _)| *step == i).map(|(_, depth)| depth);
     t.step = Some((i, opened.unwrap_or_else(|| ws.session.undo_depth())));
@@ -262,7 +272,7 @@ mod tests {
     }
 
     fn kind(ws: &Workspace) -> OffsetKind {
-        ws.offset_kind(&tool(ws))
+        tool(ws).kind()
     }
 
     fn top(ws: &Workspace) -> f64 {
@@ -290,7 +300,7 @@ mod tests {
         let (mut ws, pick) = block(glam::DVec3::Z);
         start(&mut ws, pick);
         assert_eq!(kind(&ws), OffsetKind::Total);
-        set_total(&mut ws, false);
+        set_kind(&mut ws, OffsetKind::Offset);
         assert_eq!(kind(&ws), OffsetKind::Offset);
         ws.ui_action(UiAction::ToolCancel);
         start(&mut ws, pick);
@@ -309,7 +319,7 @@ mod tests {
         let p = step(&ws);
         assert_eq!((p["distance_type"].as_str(), p["distance"].as_f64()), (Some("total"), Some(25.0)));
         assert_eq!(p["opposite"]["face"].as_u64(), Some(u64::from(bottom)));
-        set_total(&mut ws, false);
+        set_kind(&mut ws, OffsetKind::Offset);
         let p = step(&ws);
         assert_eq!((p.get("distance_type"), p["distance"].as_f64(), p.get("opposite")), (None, Some(5.0), None));
         assert!((top(&ws) - 25.0).abs() < 1e-5);

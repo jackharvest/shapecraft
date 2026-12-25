@@ -909,6 +909,20 @@ impl OffsetKind {
             Self::Diameter => "Diameter",
         }
     }
+
+    /// Its name in an `offset_face` command.
+    pub fn param(self) -> &'static str {
+        match self {
+            Self::Offset => "offset",
+            Self::Total => "total",
+            Self::Radius => "radius",
+            Self::Diameter => "diameter",
+        }
+    }
+
+    pub fn from_param(name: &str) -> Option<Self> {
+        [Self::Offset, Self::Total, Self::Radius, Self::Diameter].into_iter().find(|k| k.param() == name)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -928,8 +942,9 @@ pub struct OffsetFaceTool {
     pub opposite: Option<u32>,
     /// Whether the distance shown is the total from the opposite face, where there is one, not the offset.
     pub total: bool,
-    /// A face turned about an axis (cylinder, cone): the radius at the anchor and the axis point level with it.
-    /// Its distance type is Radius (dashed line to the axis) or Diameter (dashed line across to the far wall).
+    /// How a round face is measured: Offset, Radius (dashed line to the axis) or Diameter (across to the far wall).
+    pub round: OffsetKind,
+    /// A cylinder's wall: its radius and the axis point level with the anchor.
     pub radius: Option<(f64, DVec3)>,
     /// A fillet's face (observed 362–364): pulling it changes that fillet's radius ("R0.9 mm", "Edit Fillet 01");
     /// down to nothing removes the fillet.

@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn the_type_stays_when_another_face_is_clicked_before_a_pull() {
         let (ctx, mut ws) = offsetting();
-        crate::workspace::offset_face::set_total(&mut ws, false);
+        crate::workspace::offset_face::set_kind(&mut ws, crate::workspace::tools::OffsetKind::Offset);
         settle(&ctx, &mut ws);
         let was = ws.session.selection.clone();
         let at = ws.to_screen(DVec3::Z * 20.0).unwrap();
