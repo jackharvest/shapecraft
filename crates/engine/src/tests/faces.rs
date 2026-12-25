@@ -1607,3 +1607,93 @@ fn a_total_survives_saving_and_opening() {
     assert!((height(&t) - 62.0).abs() < 1e-5, "{}", height(&t));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A 30 × 30 × 10 plate with a 10 mm hole through it, or a 10 mm rod: the circle is in step 0. With its round wall.
+fn round_wall(hole: bool) -> (Session, shapecraft_doc::ItemId, u32) {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    if hole {
+        s.execute("rectangle", &json!({"corner": [-15, -15], "opposite": [15, 15]})).unwrap();
+    }
+    s.execute("circle", &json!({"center": [0, 0], "radius": 5})).unwrap();
+    let sketch = s.active_sketch.unwrap();
+    let regions = s.doc.sketch(sketch).unwrap().regions();
+    let biggest = regions.iter().max_by(|a, b| a.area.total_cmp(&b.area)).unwrap().index;
+    s.execute("extrude", &json!({"sketch": sketch.0, "region": biggest, "distance": 10, "result": "new"})).unwrap();
+    s.selection.clear();
+    let b = &s.doc.bodies[0];
+    let wall = (0..s.kernel.face_count(&b.shape).unwrap()).find(|&f| s.kernel.face_plane(&b.shape, f).unwrap().is_none()).unwrap();
+    let id = b.id;
+    (s, id, wall)
+}
+
+/// The radius of the first body's round wall.
+fn wall_radius(s: &Session) -> f64 {
+    let b = &s.doc.bodies[0];
+    (0..s.kernel.face_count(&b.shape).unwrap()).find_map(|f| s.face_radius(b.id, f)).unwrap()
+}
+
+#[test]
+fn a_round_face_ends_up_at_the_size_given() {
+    for hole in [false, true] {
+        for (kind, distance, radius) in [("diameter", 14.0, 7.0), ("diameter", 6.0, 3.0), ("radius", 7.0, 7.0), ("radius", 3.0, 3.0)] {
+            let (mut s, body, wall) = round_wall(hole);
+            s.execute("offset_face", &json!({"body": body.0, "faces": [wall], "distance": distance, "distance_type": kind})).unwrap();
+            assert!((wall_radius(&s) - radius).abs() < 1e-5, "hole {hole}, {kind} {distance}: {}", wall_radius(&s));
+        }
+    }
+}
+
+#[test]
+fn a_diameter_stays_when_the_cylinder_changes() {
+    for (kind, distance, after) in [(Some("diameter"), 14.0, 7.0), (Some("radius"), 7.0, 7.0), (None, 2.0, 8.0)] {
+        let mut s = session();
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 10, "height": 10})).unwrap();
+        s.selection.clear();
+        let b = &s.doc.bodies[0];
+        let (body, wall) = (b.id, (0..3).find(|&f| s.kernel.face_plane(&b.shape, f).unwrap().is_none()).unwrap());
+        let mut p = json!({"body": body.0, "faces": [wall], "distance": distance});
+        if let Some(kind) = kind {
+            p["distance_type"] = json!(kind);
+        }
+        s.execute("offset_face", &p).unwrap();
+        assert!((wall_radius(&s) - 7.0).abs() < 1e-5);
+        s.execute("edit_step", &json!({"step": 0, "params": {"diameter": 12}})).unwrap();
+        assert!((wall_radius(&s) - after).abs() < 1e-5, "{kind:?}: {}", wall_radius(&s));
+    }
+}
+
+#[test]
+fn a_diameter_is_refused_with_a_reason() {
+    let (mut s, body, wall) = round_wall(false);
+    let steps = s.doc.history.len();
+    let flat = (wall + 1) % 3;
+    for (face, distance, why) in
+        [(wall, 0.0, "the diameter must be positive"), (wall, -4.0, "the diameter must be positive"), (flat, 12.0, "round faces")]
+    {
+        let p = json!({"body": body.0, "faces": [face], "distance": distance, "distance_type": "diameter"});
+        let e = s.execute("offset_face", &p).unwrap_err().to_string();
+        assert!(e.contains(why), "{e}");
+        assert_eq!((s.doc.history.len(), (wall_radius(&s) * 1e4).round()), (steps, 5e4));
+    }
+}
+
+#[test]
+fn a_rod_cut_at_a_slant_takes_a_diameter() {
+    // Neither end of its wall is a circle.
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 10, "height": 40})).unwrap();
+    s.execute("sketch", &json!({"plane": "xz"})).unwrap();
+    let corners = [[-20, 5], [20, 15], [20, 35], [-20, 25]];
+    for i in 0..4 {
+        s.execute("line", &json!({"a": corners[i], "b": corners[(i + 1) % 4]})).unwrap();
+    }
+    let sketch = s.active_sketch.unwrap().0;
+    s.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 60, "sides": "symmetric", "result": "intersect"})).unwrap();
+    s.selection.clear();
+    let b = &s.doc.bodies[0];
+    let (body, wall) = (b.id, (0..3).find(|&f| s.kernel.face_plane(&b.shape, f).unwrap().is_none()).unwrap());
+    assert!((wall_radius(&s) - 5.0).abs() < 1e-5);
+    s.execute("offset_face", &json!({"body": body.0, "faces": [wall], "distance": 12, "distance_type": "diameter"})).unwrap();
+    assert!((wall_radius(&s) - 6.0).abs() < 1e-4, "{}", wall_radius(&s));
+}

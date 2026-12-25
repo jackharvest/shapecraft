@@ -1026,11 +1026,13 @@ fn extrude_edit(s: &Session, r: &shapecraft_doc::ShaprBody) -> Option<(f64, f64,
         let feature = crate::history::feature(command)?;
         feature.fields.iter().find(|f| f.key == key).map(|f| crate::history::value(&s.doc.history[at], f, &s.doc.variables))
     };
-    // (A total is between flat faces, never a fillet's size.)
-    let is_total =
-        |i: usize| s.doc.history[i].entries.first().is_some_and(|e| e.params.get("distance_type").and_then(Value::as_str) == Some("total"));
+    // (Only a plain offset is one: a total, a radius or a diameter measures something else.)
+    let measures_size = |i: usize| {
+        let kind = s.doc.history[i].entries.first().and_then(|e| e.params.get("distance_type")).and_then(Value::as_str);
+        s.doc.history[i].kind == "offset_face" && kind.is_some_and(|k| k != "offset")
+    };
     let radius = match fillet_at {
-        Some(i) if is_total(i) => return None,
+        Some(i) if measures_size(i) => return None,
         Some(i) if s.doc.history[i].kind == "chamfer" => Some(field(i, "chamfer", "distance")?),
         Some(i) if s.doc.history[i].kind == "offset_face" => Some(field(i, "offset_face", "distance")? + x.total.unwrap_or(0.0)),
         Some(i) => Some(field(i, "fillet", "radius")?),

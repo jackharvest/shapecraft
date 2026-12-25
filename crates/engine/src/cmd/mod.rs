@@ -17,7 +17,7 @@ pub(crate) use sketch::{edge_entity, follow_projected, keep_sizes};
 
 pub use model::{
     FillSide, ThreadFace, ThreadSpec, align_target, body_box, closest_on_triangle, extrude_auto_body, face_gap, fill_sides, revolve_auto,
-    set_body_shape, thread_face, to_object_level,
+    round_size, set_body_shape, thread_face, to_object_level,
 };
 
 pub type RunFn = fn(&mut Session, &Params) -> Result<Value>;
