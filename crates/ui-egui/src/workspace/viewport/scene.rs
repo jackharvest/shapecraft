@@ -126,7 +126,13 @@ impl Workspace {
             out.push(Overlay::Fill { tris: look.faint.clone(), color: STEP_FAINT });
             let grey = if theme::is_light() { SceneColors::light() } else { SceneColors::default() }.body;
             out.push(Overlay::Fill { tris: look.was.clone(), color: grey.with_alpha(STEP_WAS_ALPHA) });
-            out.extend(look.outline.iter().map(|[a, b]| Overlay::Line { a: *a, b: *b, color: Rgba::hex(0x000000), width: 1.0 }));
+            let (eye, back, ortho) = (self.camera.eye(), self.camera.back(), self.camera.is_ortho());
+            let seen = |i: usize, a: DVec3| {
+                let toward = if ortho { back } else { eye - a };
+                look.beside.get(i).is_none_or(|sides| sides.iter().any(|n| n.dot(toward) >= 0.0))
+            };
+            let lines = look.outline.iter().enumerate().filter(|(i, [a, _])| seen(*i, *a));
+            out.extend(lines.map(|(_, [a, b])| Overlay::Line { a: *a, b: *b, color: Rgba::hex(0x000000), width: 1.0 }));
         } else if let Some((step, _)) = look
             && let Some(meshes) = self.session.step_result(step).or_else(|| self.history.touched_now(step, &self.session.doc))
         {

@@ -87,6 +87,9 @@ pub(crate) struct StepLook {
     pub was: Vec<[glam::DVec3; 3]>,
     /// The edges of the solid a step made, drawn over everything like its faces.
     pub outline: Vec<[glam::DVec3; 2]>,
+    /// For each line of `outline`, the ways the surfaces on its two sides look: it is drawn while one of them looks at the
+    /// viewer. With none given, always.
+    pub beside: Vec<[glam::DVec3; 2]>,
 }
 
 pub(in crate::workspace) fn triangles(m: &shapecraft_kernel::Mesh) -> impl Iterator<Item = (usize, [glam::DVec3; 3])> + '_ {
@@ -126,28 +129,53 @@ pub(in crate::workspace) fn all_edges(ms: &Meshes) -> Vec<[glam::DVec3; 2]> {
     ms.iter().flat_map(|m| m.edges.iter()).flat_map(|e| e.windows(2).map(|w| [at(&w[0]), at(&w[1])])).collect()
 }
 
-/// The straight pieces of a face's border. A line with the face on both sides (a round wall's seam) isn't part of it.
+/// The lines around a face and the two faces beside each. A line with the face on both sides (a round wall's seam) isn't
+/// one of them.
+fn border(m: &shapecraft_kernel::Mesh, face: u32) -> impl Iterator<Item = (&Vec<[f32; 3]>, &[u32; 2])> {
+    m.edges.iter().zip(&m.edge_faces).filter(move |(_, f)| f.contains(&face) && **f != [face, face])
+}
+
+/// The straight pieces of a face's border.
 pub(in crate::workspace) fn face_edges(m: &shapecraft_kernel::Mesh, face: u32) -> Vec<[glam::DVec3; 2]> {
     let at = |p: &[f32; 3]| glam::DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
-    let border = m.edges.iter().zip(&m.edge_faces).filter(|(_, f)| f.contains(&face) && **f != [face, face]);
-    border.flat_map(|(l, _)| l.windows(2).map(|w| [at(&w[0]), at(&w[1])])).collect()
+    border(m, face).flat_map(|(l, _)| l.windows(2).map(|w| [at(&w[0]), at(&w[1])])).collect()
+}
+
+/// For each of [`face_edges`], the ways the triangles on its two sides look (zero where the mesh has none).
+fn beside_edges(m: &shapecraft_kernel::Mesh, face: u32) -> Vec<[glam::DVec3; 2]> {
+    // (A round edge's last point can be a hair off its first, the one the triangles have.)
+    let key = |p: glam::DVec3| p.to_array().map(|v| (v * 1e6).round() as i64);
+    let near: std::collections::HashSet<u32> = border(m, face).flat_map(|(_, f)| *f).collect();
+    let mut looks = std::collections::HashMap::new();
+    for (t, [a, b, c]) in triangles(m) {
+        if let Some(f) = m.triangle_faces.get(t).filter(|f| near.contains(f)) {
+            let n = (b - a).cross(c - a);
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                looks.extend([((*f, key(p), key(q)), n), ((*f, key(q), key(p)), n)]);
+            }
+        }
+    }
+    let sides = border(m, face).flat_map(|(l, f)| l.windows(2).map(move |_| *f));
+    let look = |f, [a, b]: [glam::DVec3; 2]| looks.get(&(f, key(a), key(b))).copied().unwrap_or_default();
+    face_edges(m, face).into_iter().zip(sides).map(|(e, f)| f.map(|f| look(f, e))).collect()
 }
 
 /// An Offset Face: every body it changed green, all of it, and the edges of the faces it moved where they were before
-/// it. `None` for any other step, or when the models aren't kept.
+/// it, but for those on the far side of the body from before. `None` for any other step, or when the models aren't kept.
 fn offset_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> {
     let h = s.doc.history.get(step).filter(|h| h.kind == "offset_face")?;
     let result = s.step_result(step)?;
     let before = s.model_before(step)?;
-    let outline = super::offset_face::step_faces(h)
-        .into_iter()
-        .filter_map(|p| match p {
-            shapecraft_doc::Pick::Face { body, face } => Some(face_edges(&before.body(body)?.mesh, face)),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    Some(StepLook { made: all_triangles(&result), outline, ..Default::default() })
+    let mut look = StepLook { made: all_triangles(&result), ..Default::default() };
+    for p in super::offset_face::step_faces(h) {
+        if let shapecraft_doc::Pick::Face { body, face } = p
+            && let Some(b) = before.body(body)
+        {
+            look.outline.extend(face_edges(&b.mesh, face));
+            look.beside.extend(beside_edges(&b.mesh, face));
+        }
+    }
+    Some(look)
 }
 
 /// A turn made with Rotate Around Axis: the turned bodies green, and what turned as it was before, see-through and

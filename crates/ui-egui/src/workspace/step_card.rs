@@ -9745,6 +9745,35 @@ mod cut_tests {
         }
     }
 
+    /// The body from before a step hides the far side of its own old face, as it did then.
+    #[test]
+    fn an_old_walls_far_edge_is_hidden_by_the_old_body() {
+        for hole in [false, true] {
+            let (mut ws, step) = opened_round(hole, Some("diameter"), json!(if hole { 8.0 } else { 12.0 }));
+            let look = step_look_of(&mut ws, step, false);
+            assert!(look.beside.len() == look.outline.len() && look.beside.iter().flatten().all(|n| n.length() > 0.0), "hole {hole}");
+            for ortho in [0.0, 1.0] {
+                // From the front and above.
+                (ws.camera.yaw, ws.camera.pitch, ws.camera.ortho) = (0.0, 0.6, ortho);
+                let lines: Vec<glam::DVec3> = ws
+                    .overlays()
+                    .into_iter()
+                    .filter_map(|o| match o {
+                        shapecraft_render::Overlay::Line { a, b, color, .. } if color == shapecraft_render::Rgba::hex(0) => {
+                            Some((a + b) / 2.0)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let on = |z: f64, side: f64| lines.iter().any(|p| (p.z - z).abs() < 1e-4 && p.y * side > 3.0);
+                assert!(on(20.0, 1.0) && on(20.0, -1.0), "hole {hole}, ortho {ortho}: all of the upper rim");
+                // A rod's wall is seen from outside, a hole's from inside.
+                let seen = if hole { 1.0 } else { -1.0 };
+                assert!(on(0.0, seen) && !on(0.0, -seen), "hole {hole}, ortho {ortho}: half of the lower rim");
+            }
+        }
+    }
+
     #[test]
     fn an_offset_of_several_bodies_is_green_on_all() {
         let (mut ws, step) = opened_offset_of(|s| {
