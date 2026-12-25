@@ -129,6 +129,11 @@ pub(super) fn step_faces(h: &HistoryStep) -> Vec<Pick> {
     step_picks::picks(h, slot).into_iter().chain(more.into_iter().flatten().flat_map(step_picks::entry)).collect()
 }
 
+/// The faces drawn teal where they were before the offset: none while the arrow is held.
+pub(super) fn lit(t: &OffsetFaceTool) -> Vec<Pick> {
+    if t.dragging.is_some() { Vec::new() } else { t.picks() }
+}
+
 /// The number an Offset Face step has for its distance, whatever it measures.
 fn step_distance(ws: &Workspace, h: &HistoryStep) -> Option<f64> {
     let field = history::feature("offset_face")?.fields.first()?;
@@ -237,7 +242,10 @@ mod tests {
     use super::super::toolbar::UiAction;
     use super::super::tools::OffsetKind;
     use super::*;
+    use crate::workspace::viewport::scene::ALIGN_TINT;
     use egui::{pos2, vec2};
+    use glam::DVec3;
+    use shapecraft_render::Overlay;
     use std::sync::Arc;
 
     /// A 20 mm box and its face looking along `dir`.
@@ -335,5 +343,198 @@ mod tests {
         ws.session.selection = vec![pick, face(&ws, glam::DVec3::X)];
         ws.start_tool(ToolKind::OffsetFace);
         assert_eq!(kind(&ws), OffsetKind::Offset, "two faces");
+    }
+
+    /// The model these `primitive` commands make, and its first face that isn't flat, or else its top.
+    fn primitives(all: &[Value]) -> (Workspace, Pick) {
+        let mut s = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Offset Face");
+        for p in all {
+            s.execute("primitive", p).unwrap();
+        }
+        s.selection.clear();
+        let ws = Workspace::new(s, crate::settings::Settings::default());
+        let pick = round(&ws).unwrap_or_else(|| face(&ws, DVec3::Z));
+        (ws, pick)
+    }
+
+    /// The first body's first face that isn't flat.
+    fn round(ws: &Workspace) -> Option<Pick> {
+        let b = &ws.session.doc.bodies[0];
+        let k = &ws.session.kernel;
+        let face = (0..k.face_count(&b.shape).unwrap()).find(|&f| k.face_plane(&b.shape, f).unwrap().is_none())?;
+        Some(Pick::Face { body: b.id, face })
+    }
+
+    /// The running tool's arrow held at `d`, its result shown.
+    fn hold(ws: &mut Workspace, d: f64) {
+        ws.tool = Tool::OffsetFace(OffsetFaceTool { distance: d, dragging: Some((pos2(0.0, 0.0), 0.0)), ..tool(ws) });
+        // (Later than the last preview: they're made a little apart.)
+        ws.now += 1.0;
+        ws.update_preview();
+        assert!(ws.has_live_preview(), "no preview at {d}");
+    }
+
+    fn let_go_of_arrow(ws: &mut Workspace) {
+        ws.commit_tool();
+        ws.update_preview();
+    }
+
+    /// The triangles drawn see-through teal.
+    fn teal(ws: &Workspace) -> Vec<[DVec3; 3]> {
+        let fill = |o| if let Overlay::Fill { tris, color: ALIGN_TINT } = o { Some(tris) } else { None };
+        ws.overlays().into_iter().filter_map(fill).flatten().collect()
+    }
+
+    /// The highest point of the first body's stand-in from before the offset.
+    fn stand_in_top(ws: &Workspace) -> Option<f32> {
+        let shown = ws.shown_doc();
+        let b = shown.body(Workspace::before_id(ws.session.doc.bodies[0].id))?;
+        b.mesh.bounds().map(|(_, hi)| hi[2])
+    }
+
+    fn assert_see_through(ws: &Workspace, bodies: usize) {
+        let all: Vec<_> = ws.session.doc.bodies.iter().map(|b| b.id).collect();
+        let shown = ws.shown_doc();
+        assert_eq!(shown.bodies.len(), 2 * bodies);
+        assert!(all.iter().all(|b| shown.body(Workspace::before_id(*b)).is_some()), "the bodies before");
+        let tints = ws.split_tints();
+        assert_eq!(tints.len(), bodies, "{tints:?}");
+        assert!(all.iter().all(|b| tints.iter().any(|(id, c)| id == b && c.3 == 150)), "{tints:?}");
+        assert!(ws.scene_selection().is_empty());
+    }
+
+    /// Pulls `pick` to `d`, lets go, pulls again and presses Done, looking at each moment. `old` tells the points of
+    /// the face where it was.
+    fn assert_looks_until_done(ws: &mut Workspace, pick: Pick, kind: Option<OffsetKind>, d: f64, old: impl Fn(&DVec3) -> bool) {
+        start(ws, pick);
+        if let Some(kind) = kind {
+            set_kind(ws, kind);
+            assert_eq!(tool(ws).kind(), kind);
+        }
+        let old_face_teal = |ws: &Workspace| {
+            let teal = teal(ws);
+            !teal.is_empty() && teal.iter().flatten().all(&old)
+        };
+        hold(ws, d);
+        assert_see_through(ws, 1);
+        assert!(teal(ws).is_empty(), "nothing teal while held");
+        let_go_of_arrow(ws);
+        assert_see_through(ws, 1);
+        assert!(old_face_teal(ws), "the old face");
+        hold(ws, d * 1.2);
+        assert_see_through(ws, 1);
+        assert!(teal(ws).is_empty(), "held again");
+        let_go_of_arrow(ws);
+        assert_see_through(ws, 1);
+        assert!(old_face_teal(ws), "still where it was before the first pull");
+        ws.press_done();
+        ws.update_preview();
+        assert_eq!(stand_in_top(ws), None);
+        assert!(teal(ws).is_empty() && ws.split_tints().is_empty());
+    }
+
+    #[test]
+    fn a_new_offset_shows_the_body_before_inside_its_result_until_done() {
+        for d in [5.0, -5.0] {
+            let (mut ws, pick) = block(DVec3::Z);
+            assert_looks_until_done(&mut ws, pick, None, d, |p| (p.z - 20.0).abs() < 1e-4);
+            assert!((top(&ws) - (20.0 + d * 1.2)).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn a_round_face_offset_looks_as_a_flat_one() {
+        let rod = [json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 10, "height": 20})];
+        let hole = [
+            json!({"kind": "box", "at": [0, 0, 0], "length": 30, "width": 30, "height": 20}),
+            json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 10, "height": 20, "result": "subtract"}),
+        ];
+        for model in [&rod[..], &hole[..]] {
+            for kind in [OffsetKind::Offset, OffsetKind::Radius, OffsetKind::Diameter] {
+                for d in [1.0, -1.0] {
+                    let (mut ws, pick) = primitives(model);
+                    assert_looks_until_done(&mut ws, pick, Some(kind), d, |p| (p.truncate().length() - 5.0).abs() < 1e-4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_body_of_an_offset_is_see_through() {
+        let cube = |x: i32| json!({"kind": "box", "at": [x, 0, 0], "length": 10, "width": 10, "height": 10});
+        let (mut ws, first) = primitives(&[cube(0), cube(40)]);
+        let Pick::Face { face, .. } = first else { panic!() };
+        let second = Pick::Face { body: ws.session.doc.bodies[1].id, face };
+        ws.session.selection = vec![first, second];
+        ws.start_tool(ToolKind::OffsetFace);
+        assert_eq!(tool(&ws).picks(), [first, second]);
+        hold(&mut ws, 3.0);
+        assert_see_through(&ws, 2);
+        assert!(teal(&ws).is_empty());
+        let_go_of_arrow(&mut ws);
+        assert_see_through(&ws, 2);
+        let teal = teal(&ws);
+        let points = || teal.iter().flatten();
+        assert!(points().any(|p| p.x < 20.0) && points().any(|p| p.x > 20.0), "on both");
+        assert!(points().all(|p| (p.z - 10.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn a_second_offset_starts_from_the_first_ones_result() {
+        let (mut ws, pick) = block(DVec3::Z);
+        ws.view_rect = egui::Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0));
+        start(&mut ws, pick);
+        hold(&mut ws, 5.0);
+        let_go_of_arrow(&mut ws);
+        assert_eq!(stand_in_top(&ws), Some(20.0));
+        ws.click_at(ws.to_screen(DVec3::new(20.0, 10.0, 8.0)).unwrap(), false);
+        let side = face(&ws, DVec3::X);
+        assert_eq!(tool(&ws).picks(), [side]);
+        hold(&mut ws, 3.0);
+        assert_see_through(&ws, 1);
+        assert!((stand_in_top(&ws).unwrap() - 25.0).abs() < 1e-4);
+        let_go_of_arrow(&mut ws);
+        assert_see_through(&ws, 1);
+        assert!((stand_in_top(&ws).unwrap() - 25.0).abs() < 1e-4);
+        let teal = teal(&ws);
+        assert!(!teal.is_empty() && teal.iter().flatten().all(|p| (p.x - 20.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn a_fillets_face_keeps_its_look() {
+        let (mut ws, _) = block(DVec3::Z);
+        let body = ws.session.doc.bodies[0].id;
+        ws.session.execute("fillet", &json!({"body": body.0, "edges": [0], "radius": 2})).unwrap();
+        let pick = round(&ws).unwrap();
+        start(&mut ws, pick);
+        assert!(tool(&ws).fillet.is_some());
+        let plain = |ws: &Workspace| {
+            assert!(ws.growing().is_none());
+            assert_eq!(stand_in_top(ws), None);
+            assert!(ws.split_tints().is_empty() && teal(ws).is_empty());
+        };
+        hold(&mut ws, 0.5);
+        assert!(ws.has_live_preview());
+        plain(&ws);
+        let_go_of_arrow(&mut ws);
+        assert!(tool(&ws).fillet.is_some());
+        plain(&ws);
+    }
+
+    #[test]
+    fn a_new_offset_let_go_still_lights_what_is_under_the_pointer() {
+        let (mut ws, pick) = block(DVec3::Z);
+        start(&mut ws, pick);
+        hold(&mut ws, 5.0);
+        ws.hover = Some(face(&ws, DVec3::X));
+        assert_eq!(ws.scene_hover(), None, "held");
+        let_go_of_arrow(&mut ws);
+        let side = face(&ws, DVec3::X);
+        ws.hover = Some(side);
+        assert_eq!(ws.scene_hover(), Some(side));
+        // Held again, before its result is there.
+        ws.tool = Tool::OffsetFace(OffsetFaceTool { dragging: Some((pos2(0.0, 0.0), 5.0)), ..tool(&ws) });
+        assert!(!ws.has_live_preview());
+        assert_eq!(ws.scene_hover(), None, "held again");
     }
 }

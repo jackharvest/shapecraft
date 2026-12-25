@@ -26,7 +26,7 @@ const STEP_FAINT: Rgba = Rgba(12, 60, 0, 20);
 const STEP_WAS_ALPHA: u8 = 18;
 
 /// Pieces being aligned: see-through teal (as observed).
-pub(super) const ALIGN_TINT: Rgba = Rgba(84, 178, 214, 150);
+pub(in crate::workspace) const ALIGN_TINT: Rgba = Rgba(84, 178, 214, 150);
 
 /// How see-through what is under the pointer shows on the model from before an opened step.
 const BEFORE_HOVER_ALPHA: u8 = 70;
@@ -86,7 +86,7 @@ fn mirrored_tint(t: &crate::workspace::tools::BodyMirrorTool) -> Rgba {
 }
 
 impl Workspace {
-    pub(super) fn overlays(&self) -> Vec<Overlay> {
+    pub(in crate::workspace) fn overlays(&self) -> Vec<Overlay> {
         let mut out = Vec::new();
         self.camera_path_overlays(&mut out);
         if self.view_opts.combs {
@@ -922,9 +922,15 @@ impl Workspace {
             // A typed depth shows once Return applies it (26.202, s39-cut-typed: only the orange profile meanwhile).
             if self.badge_current(crate::workspace::badges::Badge::Result) == Some(3) {
                 t.cut_overlays(&mut out);
-            } else if !self.has_live_preview() && !self.is_live() && self.growing_face().is_none() {
+            } else if !self.has_live_preview() && !self.is_live() && self.growing().is_none() {
                 t.overlays(&mut out);
             }
+        }
+        // A new Offset Face, let go: the faces it moved teal where they were.
+        if let Tool::OffsetFace(t) = &self.tool
+            && let Some((before, _)) = self.growing()
+        {
+            out.extend(crate::workspace::offset_face::lit(t).into_iter().flat_map(|p| pick_overlays(before, p, ALIGN_TINT)));
         }
         self.pattern_copy_overlays(&mut out);
         self.section_cap_overlays(&mut out, self.camera.world_per_pixel(self.size().y));
@@ -934,8 +940,8 @@ impl Workspace {
     /// Bodies a boolean shows see-through (observed 383–384): Subtract's target blue, what it cuts away cyan; a
     /// Union's or Intersect's bodies cyan once there are two.
     /// Split Body applied, before Done: the pieces grey-teal, the cuts showing as edges (s12-018).
-    /// A face growing out (Extrude): the grown body in its own grey, see-through.
-    pub(super) fn split_tints(&self) -> Vec<(shapecraft_doc::ItemId, Rgba)> {
+    /// Faces moved by Extrude or a new Offset Face: the changed bodies in their own grey, see-through.
+    pub(in crate::workspace) fn split_tints(&self) -> Vec<(shapecraft_doc::ItemId, Rgba)> {
         let mut tints = self.split_tints_of_tool();
         // What Undo or Redo just changed lights up blue-white and fades back to its own colour.
         if let Some((ids, since)) = &self.undo_flash
@@ -984,8 +990,8 @@ impl Workspace {
         {
             return vec![(p.id, Rgba(50, 80, 30, 66))];
         }
-        if let Some((body, _)) = self.growing_face() {
-            return vec![(body, Rgba(grey.0, grey.1, grey.2, 150))];
+        if let Some((_, faces)) = self.growing() {
+            return Self::growing_bodies(&faces).into_iter().map(|b| (b, grey.with_alpha(150))).collect();
         }
         // A running pattern set to Intersect: the bodies it works on see-through, the pieces left of them in the
         // copies' colour.

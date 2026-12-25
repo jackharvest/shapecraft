@@ -48,7 +48,7 @@ mod pattern_copies;
 mod pen_arc;
 mod picking;
 mod presses;
-mod scene;
+pub(in crate::workspace) mod scene;
 pub(in crate::workspace) use scene::UNDO_FLASH_S;
 pub(in crate::workspace) mod snap;
 mod thread_overlay;
@@ -132,17 +132,19 @@ impl Workspace {
 
     /// The picks the scene lights up. The bodies Align draws see-through are left out, so their faces keep the
     /// ghost's colour.
-    pub(super) fn scene_selection(&self) -> Vec<Pick> {
+    pub(in crate::workspace) fn scene_selection(&self) -> Vec<Pick> {
         // Highlights refer to the real document's faces; drop them while showing a preview. Moving keeps whole
         // bodies (same ids), so they stay selected as they move.
         let mut picks = if let Some(a) = &self.area {
             // A box being dragged shows what it would take.
             self.area_picks(a)
-        } else if matches!(self.tool, Tool::OffsetFace(_)) && self.growing_face().is_some() {
+        } else if matches!(self.tool, Tool::OffsetFace(_)) && self.growing().is_some() {
+            // The faces it moved are drawn teal instead (overlays).
             Vec::new()
-        } else if let Some((body, face)) = self.growing_face() {
+        } else if let Some((_, faces)) = self.growing() {
             // The face it grew from stays picked on the part as it was; the new end face isn't.
-            vec![Pick::Face { body: Self::before_id(body), face }]
+            let stays = |p| if let Pick::Face { body, face } = p { Some(Pick::Face { body: Self::before_id(body), face }) } else { None };
+            faces.into_iter().filter_map(stays).collect()
         } else if matches!(&self.tool, Tool::Move(t) if t.dragging.is_some()) {
             // While a Move handle is held the bodies show plain, unpicked.
             Vec::new()
@@ -175,12 +177,12 @@ impl Workspace {
     }
 
     /// What the scene lights up under the pointer.
-    pub(super) fn scene_hover(&self) -> Option<Pick> {
+    pub(in crate::workspace) fn scene_hover(&self) -> Option<Pick> {
         // (While a Section View is being placed the model under the pointer doesn't light up.)
         // Nor while a primitive is being placed: its face fills purple instead.
         if self.has_live_preview()
             || self.offsetting_region()
-            || self.growing_face().is_some()
+            || self.growing().is_some() && !matches!(&self.tool, Tool::OffsetFace(t) if t.dragging.is_none())
             || self.section.as_ref().is_some_and(|s| s.editing)
             || matches!(&self.tool, Tool::Primitive(t) if t.at.is_none())
         {

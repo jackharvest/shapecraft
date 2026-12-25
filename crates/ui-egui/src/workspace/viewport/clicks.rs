@@ -1083,7 +1083,7 @@ impl Workspace {
         self.face_under(c).map(|(body, face)| Pick::Face { body, face }).or_else(|| self.pick_at(c).map(|(p, _)| p))
     }
 
-    pub(super) fn click_at(&mut self, c: Pos2, shift: bool) {
+    pub(in crate::workspace) fn click_at(&mut self, c: Pos2, shift: bool) {
         match self.edited_field() {
             Some(TurnField::Turned) => return self.edit_turned_at(c),
             Some(TurnField::Axis) => return self.edit_axis_at(c),

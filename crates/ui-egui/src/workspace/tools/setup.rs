@@ -1114,6 +1114,13 @@ impl OffsetFaceTool {
         })
     }
 
+    /// The faces it moves, on every body.
+    pub fn picks(&self) -> Vec<Pick> {
+        let first = self.faces.iter().map(|&face| Pick::Face { body: self.body, face });
+        let more = self.more.iter().flat_map(|(body, faces)| faces.iter().map(|&face| Pick::Face { body: *body, face }));
+        first.chain(more).collect()
+    }
+
     /// +1 when pulling out of the part grows the radius (a shaft), -1 when it shrinks it (a hole).
     fn radius_sign(&self, foot: DVec3) -> f64 {
         if self.dir.dot(self.anchor - foot) >= 0.0 { 1.0 } else { -1.0 }
