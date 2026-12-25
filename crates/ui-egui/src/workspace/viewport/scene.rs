@@ -29,7 +29,7 @@ const STEP_WAS_ALPHA: u8 = 18;
 pub(in crate::workspace) const ALIGN_TINT: Rgba = Rgba(84, 178, 214, 150);
 
 /// How see-through what is under the pointer shows on the model from before an opened step.
-const BEFORE_HOVER_ALPHA: u8 = 70;
+pub(in crate::workspace) const BEFORE_HOVER_ALPHA: u8 = 70;
 
 /// How see-through a face Rotate Around Axis turns stays where it was: as the bodies it turns (their ghosts).
 const TURNED_ALPHA: u8 = 77;
@@ -159,7 +159,9 @@ impl Workspace {
             {
                 out.extend(t.selection().into_iter().flat_map(|p| pick_overlays(&before.doc, p, ALIGN_TINT)));
             }
-            if let Some(p) = self.hover {
+            // (Nothing is teal while Offset Face's arrow is held.)
+            let held = matches!(&self.tool, Tool::OffsetFace(t) if t.dragging.is_some());
+            if let Some(p) = self.hover.filter(|_| !held) {
                 out.extend(pick_overlays(&before.doc, p, ALIGN_TINT.with_alpha(BEFORE_HOVER_ALPHA)));
             }
         }
@@ -926,11 +928,13 @@ impl Workspace {
                 t.overlays(&mut out);
             }
         }
-        // A new Offset Face, let go: the faces it moved teal where they were.
+        // A new Offset Face let go, or an opened step's faces being edited: the moved faces teal where they were (or the
+        // opposite face, while that is edited).
         if let Tool::OffsetFace(t) = &self.tool
             && let Some((before, _)) = self.growing()
         {
-            out.extend(crate::workspace::offset_face::lit(t).into_iter().flat_map(|p| pick_overlays(before, p, ALIGN_TINT)));
+            let lit = crate::workspace::offset_face::lit(t).into_iter().filter(|p| p.body().is_some_and(|b| self.shows_in(before, b)));
+            out.extend(lit.flat_map(|p| pick_overlays(before, p, ALIGN_TINT)));
         }
         self.pattern_copy_overlays(&mut out);
         self.section_cap_overlays(&mut out, self.camera.world_per_pixel(self.size().y));
@@ -940,8 +944,8 @@ impl Workspace {
     /// Bodies a boolean shows see-through (observed 383–384): Subtract's target blue, what it cuts away cyan; a
     /// Union's or Intersect's bodies cyan once there are two.
     /// Split Body applied, before Done: the pieces grey-teal, the cuts showing as edges (s12-018).
-    /// Faces moved by Extrude or a new Offset Face: the changed bodies in their own grey, see-through. Pushed in with Offset
-    /// Face, the bodies as they were instead.
+    /// Faces moved by Extrude, a new Offset Face or an opened one whose faces are edited: the changed bodies in their own
+    /// grey, see-through. Pushed in with Offset Face, the bodies as they were instead.
     pub(in crate::workspace) fn split_tints(&self) -> Vec<(shapecraft_doc::ItemId, Rgba)> {
         let mut tints = self.split_tints_of_tool();
         // What Undo or Redo just changed lights up blue-white and fades back to its own colour.

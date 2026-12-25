@@ -52,6 +52,8 @@ pub struct CardUi {
     rotate_base: Option<(usize, u64, Value, Value)>,
     /// The model from before the opened Rotate Around Axis or Offset Face step, which its picks belong to.
     pub(super) tool_before: Option<shapecraft_engine::Session>,
+    /// The model right after the opened Offset Face step, without the later ones: what shows while its faces are edited.
+    pub(super) tool_after: Option<shapecraft_doc::Document>,
     /// What the opened tool last asked that step to change to. Asked for and still not so, the step can't be that.
     pub(super) rotate_asked: Option<Value>,
     /// A face or edge just clicked for that step goes into it at this time ([`super::Workspace::now`]), unless a second
@@ -4160,6 +4162,9 @@ pub(super) fn shown_as_now(before: &mut shapecraft_doc::Document, now: &shapecra
     }
     for a in &mut before.axes {
         a.visible = now.axis(a.id).map_or(a.visible, |n| n.visible);
+    }
+    for i in &mut before.images {
+        i.visible = now.image(i.id).map_or(i.visible, |n| n.visible);
     }
 }
 
@@ -11291,5 +11296,251 @@ mod cut_tests {
         assert!(matches!(ws.pick_at(edge), Some((Pick::Edge { .. }, _))));
         click_spot(&mut ws, edge);
         assert_eq!((offset_tool(&ws).picks(), ws.hover), (vec![bottom], None));
+    }
+
+    /// The triangles filled in the teal of a picked face, or fainter, as under the pointer.
+    fn teal(ws: &Workspace, hovered: bool) -> Vec<[glam::DVec3; 3]> {
+        use crate::workspace::viewport::scene::{ALIGN_TINT, BEFORE_HOVER_ALPHA};
+        let tint = if hovered { ALIGN_TINT.with_alpha(BEFORE_HOVER_ALPHA) } else { ALIGN_TINT };
+        let fill = |o| if let shapecraft_render::Overlay::Fill { tris, color } = o { (color == tint).then_some(tris) } else { None };
+        ws.overlays().into_iter().filter_map(fill).flatten().collect()
+    }
+
+    fn area(tris: &[[glam::DVec3; 3]]) -> f64 {
+        tris.iter().map(|[a, b, c]| (*b - *a).cross(*c - *a).length() / 2.0).sum()
+    }
+
+    /// The first body shows with the one from before the opened step, the larger of the two see-through.
+    fn assert_see_through(ws: &Workspace) {
+        let was = &before(ws).doc.bodies[0];
+        let shown = ws.shown_doc();
+        let stand_in = shown.body(Workspace::before_id(was.id)).expect("the body from before");
+        assert!(stand_in.visible && Arc::ptr_eq(&stand_in.mesh, &was.mesh));
+        let outer = if offset_tool(ws).distance < 0.0 { Workspace::before_id(was.id) } else { was.id };
+        let tints: Vec<_> = ws.split_tints().into_iter().map(|(id, c)| (id, c.3)).collect();
+        assert_eq!(tints, [(outer, 150)]);
+        assert!(ws.scene_selection().is_empty());
+    }
+
+    fn hold_offset(ws: &mut Workspace, d: f64) {
+        ws.tool =
+            Tool::OffsetFace(super::super::tools::OffsetFaceTool { distance: d, dragging: Some((pos2(0.0, 0.0), 0.0)), ..offset_tool(ws) });
+        settle(ws);
+        assert!(ws.has_live_preview(), "no preview at {d}");
+    }
+
+    #[test]
+    fn editing_face_looks_as_a_new_offset_let_go() {
+        let pushed_in = || {
+            offset_on(|s| {
+                s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+                json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": -3})
+            })
+        };
+        // How far the moved face reaches: a flat one up, a round one from its middle.
+        let reaches = |round: bool, p: &glam::DVec3| if round { p.truncate().length() } else { p.z };
+        let wall_area = std::f64::consts::PI * 10.0 * 20.0;
+        for (name, (mut ws, step), round, old, new, old_area) in [
+            ("pulled out", opened_offset(false), false, 20.0, 22.0, 400.0),
+            ("pushed in", pushed_in(), false, 20.0, 17.0, 400.0),
+            ("a rod", opened_round(false, Some("diameter"), json!(12)), true, 5.0, 6.0, wall_area),
+            ("a hole", opened_round(true, Some("diameter"), json!(8)), true, 5.0, 4.0, wall_area),
+        ] {
+            let ctx = egui::Context::default();
+            ws.show_history = true;
+            let reach = |ws: &Workspace| {
+                let shown = ws.shown_doc();
+                if round { wall_radius(&shown, ws) } else { f64::from(top(&shown)) }
+            };
+            let green = |ws: &mut Workspace| {
+                ws.refresh_step_look(&ctx);
+                assert!(ws.shown_look().is_some_and(|(s, l)| s == step && !l.made.is_empty()), "{name}: green");
+                assert!(ws.shown_doc().body(Workspace::before_id(ws.session.doc.bodies[0].id)).is_none(), "{name}");
+                assert!(teal(ws, false).is_empty() && ws.split_tints().is_empty(), "{name}");
+            };
+            let old_face_teal = |ws: &Workspace| {
+                let teal = teal(ws, false);
+                assert!(teal.iter().flatten().all(|p| (reaches(round, p) - old).abs() < 1e-3), "{name}: only the old face");
+                assert!((area(&teal) / old_area - 1.0).abs() < 0.02, "{name}: all of it once, {}", area(&teal));
+            };
+            green(&mut ws);
+            offset_face::edit(&mut ws, OffsetField::Faces);
+            ws.refresh_step_look(&ctx);
+            assert!(ws.shown_look().is_none(), "{name}");
+            assert_see_through(&ws);
+            assert!((reach(&ws) - new).abs() < 1e-3, "{name}: {}", reach(&ws));
+            old_face_teal(&ws);
+
+            let further = offset_tool(&ws).distance * 1.5;
+            hold_offset(&mut ws, further);
+            assert_see_through(&ws);
+            assert!((reach(&ws) - (old + (new - old) * 1.5)).abs() < 1e-3, "{name}, held: {}", reach(&ws));
+            ws.hover = Some(offset_tool(&ws).picks()[0]);
+            assert!(teal(&ws, false).is_empty() && teal(&ws, true).is_empty(), "{name}: nothing teal while held");
+            ws.hover = None;
+            pull_offset(&mut ws, further);
+            ws.update_preview();
+            assert!(!ws.has_live_preview());
+            assert_see_through(&ws);
+            assert!((reach(&ws) - (old + (new - old) * 1.5)).abs() < 1e-3, "{name}, let go: {}", reach(&ws));
+            old_face_teal(&ws);
+
+            offset_face::edit_end(&mut ws);
+            step_tool(&mut ws);
+            green(&mut ws);
+        }
+    }
+
+    #[test]
+    fn with_no_face_picked_the_body_before_is_plain() {
+        let (mut ws, _) = opened_offset(false);
+        let (body, side) = (before(&ws).doc.bodies[0].id, flat(before(&ws), glam::DVec3::X));
+        let up = flat(before(&ws), glam::DVec3::Z);
+        edit_faces(&mut ws, &[up]);
+        ws.update_preview();
+        assert!(offset_tool(&ws).picks().is_empty() && ws.arrow_handle().is_none());
+        assert!((top(&ws.shown_doc()) - 20.0).abs() < 1e-4, "{}", top(&ws.shown_doc()));
+        assert!(Arc::ptr_eq(&ws.shown_doc().bodies[0].mesh, &before(&ws).doc.bodies[0].mesh));
+        assert!(ws.shown_doc().body(Workspace::before_id(body)).is_none());
+        assert!(ws.growing().is_none() && ws.split_tints().is_empty() && ws.scene_selection().is_empty());
+        assert!(teal(&ws, false).is_empty() && teal(&ws, true).is_empty());
+        ws.hover = Some(Pick::Face { body, face: side });
+        let lit = teal(&ws, true);
+        assert!((area(&lit) - 400.0).abs() < 1e-3 && lit.iter().flatten().all(|p| (p.x - 20.0).abs() < 1e-4));
+        assert!(teal(&ws, false).is_empty());
+    }
+
+    #[test]
+    fn the_opposite_face_is_teal_while_it_is_edited() {
+        let (mut ws, _) = opened_offset(true);
+        offset_face::edit(&mut ws, OffsetField::Opposite);
+        assert_see_through(&ws);
+        let bottom_teal = |ws: &Workspace| {
+            let teal = teal(ws, false);
+            assert!((area(&teal) - 400.0).abs() < 1e-3 && teal.iter().flatten().all(|p| p.z.abs() < 1e-4));
+        };
+        bottom_teal(&ws);
+        hold_offset(&mut ws, 5.0);
+        assert_see_through(&ws);
+        assert!(teal(&ws, false).is_empty());
+        pull_offset(&mut ws, 5.0);
+        assert_see_through(&ws);
+        bottom_teal(&ws);
+    }
+
+    #[test]
+    fn later_steps_and_hidden_bodies_stay_out_while_editing() {
+        for just_opened in [false, true] {
+            let (mut ws, step) = offset_on(|s| {
+                for x in [0, 60] {
+                    s.execute("primitive", &json!({"kind": "box", "at": [x, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+                }
+                json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": 2})
+            });
+            let [body, other] = [0, 1].map(|k| ws.session.doc.bodies[k].id);
+            let m = &ws.session.doc.bodies[0].mesh;
+            let on_edge = |p: &[f32; 3]| (p[0] - 10.0).abs() < 1e-4 && (p[2] - 22.0).abs() < 1e-4;
+            let edge = *m.edges.iter().zip(&m.edge_ids).find(|(l, _)| l.iter().all(on_edge)).unwrap().1;
+            ws.session.execute("fillet", &json!({"body": body.0, "edges": [edge], "radius": 1})).unwrap();
+            ws.session.execute("primitive", &json!({"kind": "box", "at": [0, 60, 0], "length": 5, "width": 5, "height": 5})).unwrap();
+            let later = ws.session.doc.bodies[2].id;
+            ws.session.execute("show_hide", &json!({"items": [other.0]})).unwrap();
+            ws.session.selection.clear();
+            if just_opened {
+                let s = shapecraft_engine::Session::with_document(ws.session.kernel.clone(), ws.session.doc.clone(), None);
+                ws = Workspace::new(s, crate::settings::Settings::default());
+                ws.open_history_step(step);
+            }
+            step_tool(&mut ws);
+            let has_corner = |ws: &Workspace, z: f64| {
+                let corner = glam::DVec3::new(10.0, 10.0, z);
+                let shown = ws.shown_doc();
+                let points = &shown.body(body).unwrap().mesh.positions;
+                points.iter().any(|p| glam::Vec3::from(*p).as_dvec3().distance(corner) < 1e-3)
+            };
+            let others_out = |ws: &Workspace| {
+                for doc in [ws.shown_doc(), ws.pick_doc()] {
+                    assert!(!doc.body(other).unwrap().visible, "hidden");
+                    assert!(doc.body(later).is_none(), "made later");
+                }
+            };
+            assert!(!has_corner(&ws, 22.0), "filleted");
+            offset_face::edit(&mut ws, OffsetField::Faces);
+            assert!(has_corner(&ws, 22.0), "as the step left it");
+            assert_see_through(&ws);
+            others_out(&ws);
+            hold_offset(&mut ws, 5.0);
+            assert!(has_corner(&ws, 25.0) && (top(&ws.shown_doc()) - 25.0).abs() < 1e-4);
+            assert_see_through(&ws);
+            others_out(&ws);
+            pull_offset(&mut ws, 5.0);
+            ws.update_preview();
+            assert!(has_corner(&ws, 25.0));
+            others_out(&ws);
+            // With no face picked too.
+            let up = flat(before(&ws), glam::DVec3::Z);
+            edit_faces(&mut ws, &[up]);
+            others_out(&ws);
+            offset_face::edit_end(&mut ws);
+            step_tool(&mut ws);
+            assert!(!has_corner(&ws, 25.0), "the fillet is back");
+            assert!(ws.shown_doc().body(later).is_some() && !ws.shown_doc().body(other).unwrap().visible);
+        }
+    }
+
+    #[test]
+    fn a_body_hidden_while_its_face_is_edited_leaves_nothing_behind() {
+        for how in ["itself", "its folder", "isolation"] {
+            let (mut ws, _) =
+                opened_offset_of(|s| json!({"body": s.doc.bodies[0].id.0, "faces": [flat(s, glam::DVec3::Z)], "distance": 2}));
+            let [body, other] = [0, 1].map(|k| ws.session.doc.bodies[k].id);
+            if how == "its folder" {
+                ws.run("new_folder", json!({"items": [body.0]})).unwrap();
+                step_tool(&mut ws);
+            }
+            offset_face::edit(&mut ws, OffsetField::Faces);
+            assert_see_through(&ws);
+            assert!(!teal(&ws, false).is_empty());
+            match how {
+                "itself" => drop(ws.run("show_hide", json!({"items": [body.0]})).unwrap()),
+                "its folder" => {
+                    let folder = ws.session.doc.folders[0].id;
+                    ws.run("show_hide", json!({"items": [folder.0]})).unwrap();
+                }
+                _ => {
+                    ws.isolated_before = ws.session.doc.next_id();
+                    ws.isolated = Some(vec![other]);
+                }
+            }
+            step_tool(&mut ws);
+            assert_eq!(offset_tool(&ws).editing, Some(OffsetField::Faces), "{how}");
+            let shown = ws.shown_doc();
+            let left: Vec<_> = shown.bodies.iter().map(|b| b.id).filter(|id| shown.item_shown(*id)).collect();
+            assert_eq!(left, [other], "{how}");
+            assert!(teal(&ws, false).is_empty(), "{how}");
+        }
+    }
+
+    #[test]
+    fn a_picture_hidden_now_is_hidden_in_the_model_before() {
+        let image = |visible| shapecraft_doc::RefImage {
+            id: ItemId(7),
+            name: "Image 01".into(),
+            plane: shapecraft_doc::SketchPlane::from_normal(glam::DVec3::ZERO, glam::DVec3::Z).unwrap(),
+            size: glam::DVec2::ONE,
+            opacity: 1.0,
+            visible,
+            ext: "png".into(),
+            file: Arc::default(),
+            pixels: Arc::default(),
+        };
+        let doc = |visible| {
+            let mut d = shapecraft_doc::Document::default();
+            d.images.push(image(visible));
+            d
+        };
+        let mut before = doc(true);
+        shown_as_now(&mut before, &doc(false));
+        assert!(!before.images[0].visible);
     }
 }

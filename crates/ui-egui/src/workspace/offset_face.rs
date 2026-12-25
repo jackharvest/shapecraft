@@ -130,9 +130,16 @@ pub(super) fn step_faces(h: &HistoryStep) -> Vec<Pick> {
     step_picks::picks(h, slot).into_iter().chain(more.into_iter().flatten().flat_map(step_picks::entry)).collect()
 }
 
-/// The faces drawn teal where they were before the offset: none while the arrow is held.
+/// The faces drawn teal where they were before the offset: the moved ones, or the opposite one while that is edited.
+/// None while the arrow is held.
 pub(super) fn lit(t: &OffsetFaceTool) -> Vec<Pick> {
-    if t.dragging.is_some() { Vec::new() } else { t.picks() }
+    if t.dragging.is_some() {
+        Vec::new()
+    } else if t.editing == Some(OffsetField::Opposite) {
+        t.opposite.map(|face| Pick::Face { body: t.body, face }).into_iter().collect()
+    } else {
+        t.picks()
+    }
 }
 
 /// The number an Offset Face step has for its distance, whatever it measures.
@@ -380,7 +387,11 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
     // Cancel goes back to when the step was opened, also when the tool is put up again.
     let opened = ws.history.open_depth.filter(|(step, _)| *step == i).map(|(_, depth)| depth);
     t.step = Some((i, opened.unwrap_or_else(|| ws.session.undo_depth())));
+    // (The last step has no model kept from after it: that is the model as it is.)
+    let mut after = ws.session.model_before_rebuilt(i + 1).unwrap_or_else(|| ws.session.doc.clone());
+    step_card::shown_as_now(&mut after, &ws.session.doc);
     ws.card.tool_before = Some(base);
+    ws.card.tool_after = Some(after);
     Some(t)
 }
 

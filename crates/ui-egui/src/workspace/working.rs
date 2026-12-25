@@ -13,7 +13,7 @@ use serde_json::Value;
 use shapecraft_doc::Document;
 use shapecraft_engine::{EngineError, Outcome, Session};
 
-use super::tools::OffsetKind;
+use super::tools::{OffsetKind, Tool};
 use super::{Preview, Workspace};
 use crate::theme::{self, Tokens, radius};
 
@@ -254,6 +254,8 @@ impl Workspace {
         let amend = self.is_live();
         let params = params.clone();
         let step = params.get("step").and_then(Value::as_u64).and_then(|s| usize::try_from(s).ok()).filter(|_| id == "edit_step");
+        // While an opened Offset Face step's faces are edited the later steps stay out of what shows.
+        let alone = matches!(&self.tool, Tool::OffsetFace(t) if t.editing.is_some());
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new().name(format!("preview {id}")).spawn(move || {
             fork.kernel.time_limit(Some(PREVIEW_LIMIT_S));
@@ -267,6 +269,12 @@ impl Workspace {
                 }
                 _ => None,
             };
+            let doc = doc.map(|d| {
+                // (None: it is the last step.)
+                let Some(mut after) = step.filter(|_| alone).and_then(|step| fork.model_before(step + 1)) else { return d };
+                super::step_card::shown_as_now(&mut after, &d);
+                after
+            });
             fork.kernel.time_limit(None);
             let _ = tx.send((doc, look));
         });
