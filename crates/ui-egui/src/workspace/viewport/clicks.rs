@@ -6658,10 +6658,14 @@ mod align_stage_tests {
         assert_eq!(ws.numeric, None);
         assert!(ws.value_has_edge(), "a number was typed");
 
+        // Opened and closed with Done, the canvas not used.
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
         ws.ui_action(UiAction::ToolDone);
         ws.session.selection = vec![Pick::Face { body, face: face(&ws, body, DVec3::X) }];
         ws.start_tool(ToolKind::OffsetFace);
         assert!(matches!(&ws.tool, Tool::OffsetFace(t) if t.step.is_none()), "{:?}", ws.tool.hint());
+        assert!(ws.history.focused, "History still has the focus");
         assert!(ws.value_has_edge(), "a new offset");
     }
 
