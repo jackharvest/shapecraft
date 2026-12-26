@@ -1249,8 +1249,18 @@ impl PointMove {
     /// as near as it can, or it stays. `None` for any other shape.
     fn along_the_way(&self, to: DVec2) -> Option<Vec<shapecraft_doc::SketchEntity>> {
         use shapecraft_doc::constraints::{self, Constraint, Element};
-        let Element::Point { entity, index } = self.picked else { return None };
-        let mut shape = std::collections::BTreeSet::from([entity]);
+        let Element::Point { .. } = self.picked else { return None };
+        // Everything with a point there comes along, such as a hole in a slot's end.
+        let near = 1e-7 * self.base.iter().flat_map(constraints::points).fold(1.0f64, |m, q| m.max(q.length()));
+        let mut shape: std::collections::BTreeSet<u32> = (0u32..)
+            .zip(&self.base)
+            .filter(|(_, e)| constraints::points(e).iter().any(|q| q.distance(self.at) < near))
+            .map(|(k, _)| k)
+            .collect();
+        // Circles that ends are held on stay as they are, unless one is dragged itself.
+        let circle = |k: &u32| matches!(self.base.get(*k as usize), Some(shapecraft_doc::SketchEntity::Circle { .. }));
+        let held: std::collections::BTreeSet<u32> =
+            constraints::hosts(&self.constraints).into_iter().filter(|k| circle(k) && !shape.contains(k)).collect();
         // (Curves that only share a size with it aren't part of it.)
         let ties = |c: &&Constraint| !matches!(c, Constraint::Equal { .. });
         while let Some(c) =
@@ -1264,22 +1274,22 @@ impl PointMove {
             return None;
         }
         let mut cs = self.constraints.clone();
-        let arc = Element::Curve { entity };
-        if index == 2
-            && let Some((_, value)) = constraints::curve_of(&self.base, arc).filter(|_| is_arc(entity))
-        {
-            cs.push(Constraint::Radius { a: arc, value, spot: None });
+        for arc in shape.iter().filter(|k| is_arc(**k)).map(|k| Element::Curve { entity: *k }) {
+            if let Some((_, value)) = constraints::curve_of(&self.base, arc).filter(|(center, _)| center.distance(self.at) < near) {
+                cs.push(Constraint::Radius { a: arc, value, spot: None });
+            }
         }
         let whole = || constraints::group_move(&self.base, &self.constraints, &shape, to - self.at).filter(|es| *es != self.base);
         // Big sketches get one solve, no steps: each solve handles the whole sketch at once. Solve only the shape
         // if they need steps too.
         let halvings = if cs.len() > 100 { 0 } else { 3 };
-        self.stepped(&self.base, &mut cs.clone(), self.at, to, halvings)
+        let nearest = |held: &std::collections::BTreeSet<u32>| {
+            constraints::solve(&self.taken(&self.base, self.at, to), &cs, held).filter(|es| constraints::keeps_turns(&self.base, es, &cs))
+        };
+        self.stepped(&self.base, &mut cs.clone(), &held, self.at, to, halvings)
+            .or_else(|| if held.is_empty() { None } else { nearest(&held) })
             .or_else(whole)
-            .or_else(|| {
-                let near = constraints::solve(&self.taken(&self.base, self.at, to), &cs, &Default::default())?;
-                constraints::keeps_turns(&self.base, &near, &cs).then_some(near)
-            })
+            .or_else(|| nearest(&Default::default()))
             .or_else(|| Some(self.base.clone()))
     }
 
@@ -1292,12 +1302,13 @@ impl PointMove {
             .collect()
     }
 
-    /// `from` with the picked point brought from `at` to `to`, halving the way up to `halvings` times where one solve
+    /// `from` with the picked point brought from `at` to `to` and `held` left as they are, halving the way up to `halvings` times where one solve
     /// doesn't get there.
     fn stepped(
         &self,
         from: &[shapecraft_doc::SketchEntity],
         cs: &mut Vec<shapecraft_doc::Constraint>,
+        held: &std::collections::BTreeSet<u32>,
         at: DVec2,
         to: DVec2,
         halvings: u32,
@@ -1305,16 +1316,16 @@ impl PointMove {
         use shapecraft_doc::constraints::{Constraint, Element, keeps_turns, solve};
         let moved = self.taken(from, at, to);
         cs.push(Constraint::Coincident { a: self.picked, b: Element::origin_at(to)? });
-        let solved = solve(&moved, cs, &Default::default()).filter(|es| keeps_turns(from, es, cs));
+        let solved = solve(&moved, cs, held).filter(|es| keeps_turns(from, es, cs));
         cs.pop();
         if solved.is_some() || halvings == 0 {
             return solved;
         }
         let half = at.midpoint(to);
-        let there = self.stepped(from, cs, at, half, halvings - 1)?;
+        let there = self.stepped(from, cs, held, at, half, halvings - 1)?;
         // (The solve leaves the point a hair off.)
         let at = shapecraft_doc::constraints::point_of(&there, self.picked)?;
-        self.stepped(&there, cs, at, to, halvings - 1)
+        self.stepped(&there, cs, held, at, to, halvings - 1)
     }
 }
 

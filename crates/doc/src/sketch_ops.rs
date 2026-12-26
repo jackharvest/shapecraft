@@ -1459,31 +1459,45 @@ pub fn respaced(entities: &[SketchEntity], arc: usize, r: f64, stays: usize) -> 
     if !(r.is_finite() && r > 1e-9) || fillet_lines(entities, arc).is_some() {
         return None;
     }
-    let (other, far) = tangent_lines(entities, arc)?[1 - stays.min(1)];
+    let (_, far) = tangent_lines(entities, arc)?[1 - stays.min(1)];
     let SketchEntity::Arc { a, mid, b } = *entities.get(arc)? else { return None };
     let (a, b) = if stays == 0 { (a, b) } else { (b, a) };
     let across = (b - a).try_normalize()?;
     let to = a + across * 2.0 * r;
     let out = across.perp() * r.copysign((mid - a).dot(across.perp()));
     let tol = 1e-6 * (1.0 + b.length().max(far.length()));
-    let moves = |p: DVec2| p.distance(b) < tol || p.distance(far) < tol;
-    let shift = |p: DVec2| if moves(p) { p + (to - b) } else { p };
-    Some(
-        entities
-            .iter()
-            .enumerate()
-            .filter_map(|(i, e)| match *e {
-                _ if i == arc => {
-                    let (a, b) = if stays == 0 { (a, to) } else { (to, a) };
-                    Some((i, SketchEntity::Arc { a, mid: a.midpoint(b) + out, b }))
-                }
-                SketchEntity::Line { a: p, b: q } if i == other || moves(p) || moves(q) => {
-                    Some((i, SketchEntity::Line { a: shift(p), b: shift(q) }))
-                }
-                _ => None,
-            })
-            .collect(),
-    )
+    let by = to - b;
+    // An arc's other end stays, and the arc turns and grows about it as it is: a half circle stays one.
+    let shift = |e: &SketchEntity, k: usize, p: DVec2| match *e {
+        SketchEntity::Arc { a, mid, b } if k < 2 => {
+            let stays = if k == 0 { b } else { a };
+            let (d, m) = (p - stays, mid - stays);
+            let mid = stays + (DVec2::new(d.dot(m), d.perp_dot(m)) / d.length_squared()).rotate(d + by);
+            Some(if k == 0 { SketchEntity::Arc { a: p + by, mid, b } } else { SketchEntity::Arc { a, mid, b: p + by } })
+        }
+        _ => constraints::with_point(e, k, p + by),
+    };
+    let mut placed = Vec::new();
+    for (i, e) in entities.iter().enumerate() {
+        if matches!(e, SketchEntity::Text { .. }) {
+            continue;
+        }
+        if i == arc {
+            let (a, b) = if stays == 0 { (a, to) } else { (to, a) };
+            placed.push((i, SketchEntity::Arc { a, mid: a.midpoint(b) + out, b }));
+            continue;
+        }
+        let mut moved = e.clone();
+        for (k, p) in constraints::points(e).into_iter().enumerate() {
+            if p.distance(b) < tol || p.distance(far) < tol {
+                moved = shift(&moved, k, p)?;
+            }
+        }
+        if moved != *e {
+            placed.push((i, moved));
+        }
+    }
+    Some(placed)
 }
 
 #[cfg(test)]

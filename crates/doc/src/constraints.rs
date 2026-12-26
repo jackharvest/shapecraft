@@ -1969,7 +1969,7 @@ fn solve_together(es: &[SketchEntity], cs: &[Constraint], pinned: &BTreeSet<u32>
     (misfit(&cur) <= size * 1e-6 && !collapsed(&cur)).then_some(cur)
 }
 
-/// Whether a line runs smoothly on into an arc it's tangent to at a shared end (else it turns back there).
+/// Whether a line runs smoothly on into an arc at a shared end, or turns back there. `None` where they aren't tangent.
 fn runs_on(es: &[SketchEntity], line: (u32, u32), arc: (u32, u32)) -> Option<bool> {
     let (SketchEntity::Line { a, b }, SketchEntity::Arc { a: p, mid, b: q }) = (es.get(line.0 as usize)?, es.get(arc.0 as usize)?) else {
         return None;
@@ -1977,7 +1977,8 @@ fn runs_on(es: &[SketchEntity], line: (u32, u32), arc: (u32, u32)) -> Option<boo
     let along = if line.1 == 0 { *a - *b } else { *b - *a };
     let (_, _, start, sweep) = arc_frame(*p, *mid, *q)?;
     let (t, way) = if arc.1 == 0 { (start, sweep.signum()) } else { (start + sweep, -sweep.signum()) };
-    Some(along.dot(DVec2::from_angle(t).perp() * way) > 0.0)
+    let cos = along.normalize_or_zero().dot(DVec2::from_angle(t).perp() * way);
+    (cos.abs() > 0.99).then_some(cos > 0.0)
 }
 
 /// Whether every arc under `cs` still curves to the side it did `before`, and every line that ran smoothly into an arc
@@ -1996,8 +1997,14 @@ pub fn keeps_turns(before: &[SketchEntity], after: &[SketchEntity], cs: &[Constr
             return true;
         };
         let (line, arc) = if tangent(x, y) { ((x, i), (y, j)) } else { ((y, j), (x, i)) };
-        i > 1 || j > 1 || !tangent(line.0, arc.0) || runs_on(before, line, arc) == runs_on(after, line, arc)
+        i > 1 || j > 1 || !tangent(line.0, arc.0) || runs_on(before, line, arc).is_none_or(|was| runs_on(after, line, arc) == Some(was))
     }) && cs.iter().flat_map(|c| c.entities()).all(|k| side(before, k) * side(after, k) >= 0.0)
+}
+
+/// The constraints plus the joins between points that lie together in `es`: solved with these, a sketch started from
+/// elsewhere keeps them.
+pub fn joined(es: &[SketchEntity], cs: &[Constraint]) -> Vec<Constraint> {
+    with_joins(es, cs, es.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length())))
 }
 
 /// The constraints plus the joins the sketch holds without saying so: ends drawn onto each other share a spot (a

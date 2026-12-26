@@ -3534,3 +3534,106 @@ fn an_arc_on_two_parallel_lines_takes_a_radius_and_stays_smooth() {
         }
     }
 }
+
+/// The far ends of the lines carry more curves: they come along, so the outline stays closed.
+#[test]
+fn a_typed_radius_keeps_an_outline_without_constraints_closed() {
+    use glam::DVec2;
+    use shapecraft_doc::SketchEntity as E;
+    // A slot, then two lines with a half circle at either end, bulging the same way.
+    for slot in [true, false] {
+        let mut s = session();
+        let id = s.execute("sketch", &json!({"plane": "xy"})).unwrap().value["sketch"].as_u64().unwrap();
+        if slot {
+            s.execute("slot", &json!({"a": [23, 25], "b": [23, 5], "radius": 2})).unwrap();
+        } else {
+            s.execute("line", &json!({"a": [25, 25], "b": [25, 5]})).unwrap();
+            s.execute("arc", &json!({"a": [25, 5], "mid": [23, 7], "b": [21, 5]})).unwrap();
+            s.execute("line", &json!({"a": [21, 5], "b": [21, 25]})).unwrap();
+            s.execute("arc", &json!({"a": [21, 25], "mid": [23, 27], "b": [25, 25]})).unwrap();
+        }
+        s.doc.sketch_mut(shapecraft_doc::ItemId(id)).unwrap().constraints.clear();
+        s.execute("constrain", &json!({"kind": "radius", "value": 5, "entities": [3]})).unwrap();
+        let es = &s.active_sketch().unwrap().entities;
+        let (E::Line { a: r1, b: r0 }, E::Arc { a: p, mid: low, b: q }, E::Line { a: l0, b: l1 }, E::Arc { a: c, mid: high, b: d }) =
+            (&es[0], &es[1], &es[2], &es[3])
+        else {
+            panic!()
+        };
+        let near = |a: DVec2, b: DVec2| a.distance(b) < 1e-4;
+        assert!(near(*r0, *p) && near(*q, *l0) && near(*l1, *c) && near(*d, *r1), "slot {slot}: {es:?}");
+        let bulge = if slot { -5.0 } else { 5.0 };
+        assert!(near(*low, p.midpoint(*q) + DVec2::new(0.0, bulge)) && near(*high, c.midpoint(*d) + DVec2::new(0.0, 5.0)), "{es:?}");
+        assert!((p.distance(*q) - 10.0).abs() < 1e-4 && (r0.x - r1.x).abs() < 1e-4, "slot {slot}: {es:?}");
+        if let Some(E::Line { a, b }) = es.get(4) {
+            assert!(near(*a, c.midpoint(*d)) && near(*b, p.midpoint(*q)), "the centerline follows: {es:?}");
+        }
+    }
+}
+
+/// A half circle drawn on the end of a line, turned to run on from it: either way round, bulging to either side.
+#[test]
+fn tangent_turns_a_half_circle_on_the_end_of_a_line() {
+    use glam::DVec2;
+    for (bulge, back, flip) in [(1, false, false), (-1, false, false), (1, true, false), (-1, true, true), (1, false, true)] {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        let (l0, l1) = if flip { ([10, 5], [0, 5]) } else { ([0, 5], [10, 5]) };
+        let (a, b) = if back { ([20, 5], [10, 5]) } else { ([10, 5], [20, 5]) };
+        s.execute("line", &json!({"a": l0, "b": l1})).unwrap();
+        s.execute("arc", &json!({"a": a, "mid": [15, 5 + 5 * bulge], "b": b})).unwrap();
+        s.execute("constrain", &json!({"kind": "tangent", "entities": [0, 1]})).unwrap();
+        let es = &s.active_sketch().unwrap().entities;
+        let (center, r) = shapecraft_doc::constraints::curve(&es[1]).unwrap();
+        let ends = shapecraft_doc::constraints::points(&es[0]);
+        let across = (ends[1] - ends[0]).normalize().perp_dot(center - ends[0]).abs();
+        assert!((across - r).abs() < 1e-4, "tangent: {es:?}");
+        assert!((r - 5.0).abs() < 0.5, "bulge {bulge} back {back} flip {flip}: the arc keeps its size, not {r}: {es:?}");
+        assert!(ends.iter().any(|p| p.distance(DVec2::new(0.0, 5.0)) < 0.5), "the line stays: {es:?}");
+    }
+}
+
+/// An arc drawn onto two parallel lines, flatter or rounder than a half circle: Tangent bends it to one between them.
+#[test]
+fn tangent_bends_an_arc_between_two_lines_where_it_is() {
+    use glam::DVec2;
+    for (mid, bent) in [(18, 25.0), (35, 25.0), (12, 5.0), (25, 25.0)] {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("line", &json!({"a": [5, 5], "b": [5, 15]})).unwrap();
+        s.execute("line", &json!({"a": [25, 5], "b": [25, 15]})).unwrap();
+        s.execute("arc", &json!({"a": [5, 15], "mid": [15, mid], "b": [25, 15]})).unwrap();
+        for line in [0, 1] {
+            // (Tangent to both already once it's bent to the first.)
+            s.execute("constrain", &json!({"kind": "tangent", "entities": [line, 2]})).unwrap();
+        }
+        let es = &s.active_sketch().unwrap().entities;
+        let want = [(5.0, 5.0), (5.0, 15.0), (25.0, 5.0), (25.0, 15.0)].map(DVec2::from);
+        let ends: Vec<DVec2> = es[..2].iter().flat_map(shapecraft_doc::constraints::points).collect();
+        assert!(ends.iter().zip(want).all(|(p, q)| p.distance(q) < 1e-4), "{mid}: the lines stay: {es:?}");
+        let shapecraft_doc::SketchEntity::Arc { mid: at, .. } = &es[2] else { panic!() };
+        assert!(at.distance(DVec2::new(15.0, bent)) < 1e-4, "{mid}: {es:?}");
+    }
+}
+
+#[test]
+fn tangent_leaves_a_locked_arc_or_line_where_it_is() {
+    for locked in [0, 1] {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("line", &json!({"a": [0, 5], "b": [10, 5]})).unwrap();
+        s.execute("arc", &json!({"a": [10, 5], "mid": [15, 10], "b": [20, 5]})).unwrap();
+        s.execute("constrain", &json!({"kind": "lock", "entities": [locked]})).unwrap();
+        let before = s.active_sketch().unwrap().entities[locked].clone();
+        for entities in [[0, 1], [1, 0]] {
+            // (Refused is fine where the one to turn is locked; moved isn't.)
+            let _ = s.execute("constrain", &json!({"kind": "tangent", "entities": entities}));
+            assert_eq!(s.active_sketch().unwrap().entities[locked], before, "locked {locked}, picked {entities:?}");
+        }
+        let kept = &s.active_sketch().unwrap().constraints;
+        assert!(
+            kept.iter().any(|c| matches!(c, shapecraft_doc::Constraint::Tangent { .. })),
+            "locked {locked}: added in one of the orders"
+        );
+    }
+}

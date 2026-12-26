@@ -1556,6 +1556,52 @@ mod tests {
             }
         }
 
+        /// The hole's center lies on the slot's, so it's what the pointer takes when it was drawn first.
+        #[test]
+        fn dragging_a_slot_by_a_hole_in_its_end_keeps_its_radius() {
+            for (first, joined) in [(true, false), (true, true), (false, false)] {
+                let (hole, slot) =
+                    (json!(["circle", {"center": [0, 12], "radius": 1}]), json!(["slot", {"a": [0, 12], "b": [0, -4], "radius": 3}]));
+                let (mut ws, ctx) = sketch_with(&if first { [hole, slot] } else { [slot, hole] });
+                if joined {
+                    let id = ws.session.active_sketch.unwrap();
+                    ws.session.doc.sketch_mut(id).unwrap().constraints.push(shapecraft_doc::Constraint::Coincident {
+                        a: shapecraft_doc::Element::Point { entity: 5, index: 0 },
+                        b: shapecraft_doc::Element::Point { entity: 0, index: 0 },
+                    });
+                }
+                let (from, at) = (screen(&ws, DVec2::new(0.0, 12.0)), screen(&ws, DVec2::new(5.0, 14.0)));
+                drag(&ctx, &mut ws, from, at);
+                let es = &ws.session.active_sketch().unwrap().entities;
+                let round: Vec<_> = es.iter().filter_map(shapecraft_doc::constraints::curve).collect();
+                let hole = round.iter().find(|(_, r)| (r - 1.0).abs() < 1e-3).unwrap_or_else(|| panic!("the hole keeps its size: {es:?}"));
+                assert_eq!(round.iter().filter(|(_, r)| (r - 3.0).abs() < 1e-3).count(), 2, "first {first}, joined {joined}: {es:?}");
+                assert!(round.iter().any(|(c, r)| *r > 2.0 && c.distance(hole.0) < 1e-3), "the hole stays in the end: {es:?}");
+                assert!(hole.0.distance(DVec2::new(5.0, 14.0)) < 0.5, "first {first}, joined {joined}: {es:?}");
+            }
+        }
+
+        #[test]
+        fn dragging_a_slot_held_on_a_circle_leaves_the_circle_alone() {
+            let (mut ws, ctx) = sketch_with(&[
+                json!(["slot", {"a": [10, 5], "b": [10, -5], "radius": 2}]),
+                json!(["circle", {"center": [10, -13], "radius": 8}]),
+            ]);
+            let id = ws.session.active_sketch.unwrap();
+            ws.session.doc.sketch_mut(id).unwrap().constraints.push(shapecraft_doc::Constraint::Coincident {
+                a: shapecraft_doc::Element::Point { entity: 4, index: 1 },
+                b: shapecraft_doc::Element::Curve { entity: 5 },
+            });
+            let (from, at) = (screen(&ws, DVec2::new(10.0, 5.0)), screen(&ws, DVec2::new(13.0, 6.0)));
+            drag(&ctx, &mut ws, from, at);
+            let es = &ws.session.active_sketch().unwrap().entities;
+            let SketchEntity::Circle { center, radius } = &es[5] else { panic!() };
+            assert!(center.distance(DVec2::new(10.0, -13.0)) < 1e-3 && (radius - 8.0).abs() < 1e-3, "{es:?}");
+            let (low, high, r) = slot_shape(&ws, "held on a circle");
+            assert!((r - 2.0).abs() < 1e-3 && (low.distance(*center) - 8.0).abs() < 1e-3, "{low} {high} {r}");
+            assert!(high.distance(DVec2::new(13.0, 6.0)) < 0.5, "{high}");
+        }
+
         #[test]
         fn a_typed_radius_works_on_both_arcs_of_a_slot() {
             use crate::workspace::viewport::dimensions::{DimEdit, DimKind};
