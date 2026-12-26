@@ -22,7 +22,7 @@ pub use sketch::{
     FaceAxes, RectFrame, Region, Sketch, SketchEntity, SketchPattern, SketchPlane, arc_points, bspline_points, circle_through,
     rectangle_centers, rectangle_frame, rectangle_loop, region_nesting, spline_points,
 };
-pub use sketch_steps::step_to_grow;
+pub use sketch_steps::{join_split_sketches, step_to_grow};
 
 mod animation;
 pub use animation::{

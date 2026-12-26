@@ -1165,7 +1165,7 @@ fn only_sketches(e: &LogEntry) -> bool {
 
 /// Whether a logged command changed `sketch` and nothing else, and left it in place. Curves it only reads (Project) can be
 /// another sketch's. One that made a new item (a move off the sketch's plane) shows only in the document's next id.
-fn changes_only(e: &LogEntry, sketch: ItemId) -> bool {
+pub(crate) fn changes_only(e: &LogEntry, sketch: ItemId) -> bool {
     let p = crate::Params::new(&e.params);
     let has = |keys: &[&str]| keys.iter().any(|key| p.has(key));
     // Whether it changes the sketch its picks are in, not the one named or open.

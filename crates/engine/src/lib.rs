@@ -245,6 +245,9 @@ impl Session {
     pub fn with_document(kernel: Arc<dyn Kernel>, doc: Document, path: Option<PathBuf>) -> Self {
         let mut s = Self::new(kernel, "");
         s.doc = doc;
+        // (Each list on its own: the open model holds only what `history` made.)
+        shapecraft_doc::join_split_sketches(&mut s.doc.history, history::changes_only);
+        shapecraft_doc::join_split_sketches(&mut s.doc.future, history::changes_only);
         s.path = path;
         s.refresh_regions();
         s
