@@ -277,7 +277,8 @@ impl Session {
             && entry.selection.iter().all(in_a_sketch);
         let sketch = if (feat.is_none() || sketch_edit) && !quiet { open } else { None };
         if let Some(sk) = sketch {
-            // Only the latest step grows: replaying in a different order could hand out different ids.
+            // Only the latest step grows, or the sketch's step when nothing but quiet steps follow it: replaying in a
+            // different order could hand out different ids.
             let next = self.doc.next_id();
             let names = self.doc.name_counters();
             if let Some(last) = self.doc.history.last_mut()
@@ -286,6 +287,17 @@ impl Session {
                 last.entries.push(entry);
                 last.ids = next;
                 last.counters = Some(names);
+                return;
+            }
+            // (Only by a command that changes sketches alone: deleting a body has to stay after its rename.)
+            if only_sketches(&entry)
+                && let Some(i) = shapecraft_doc::step_to_grow(&self.doc.history, sk, next, names)
+            {
+                self.doc.history[i].entries.push(entry);
+                // The models kept from this step on lack the new command.
+                if self.replayed.len() > i {
+                    self.replayed = std::sync::Arc::new(self.replayed[..i].to_vec());
+                }
                 return;
             }
             let name = self.doc.sketch(sk).map_or_else(|| label.to_string(), |s| s.name.clone());

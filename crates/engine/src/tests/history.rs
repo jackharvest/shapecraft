@@ -1899,3 +1899,118 @@ fn a_closed_hidden_sketch_stays_hidden_when_one_of_its_curves_is_mirrored() {
     rebuild_all(&mut s);
     assert!(!s.doc.sketch(sketch).unwrap().visible, "after rebuilding");
 }
+
+#[test]
+fn show_hide_and_units_keep_an_open_sketch_in_one_step() {
+    let (mut s, first, second) = second_sketch_open();
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    circle(&mut s, 0.0);
+    s.execute("set_units", &json!({"units": "Inch"})).unwrap();
+    circle(&mut s, 10.0);
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    circle(&mut s, 20.0);
+    assert_eq!(s.active_sketch, Some(second));
+    assert_eq!(steps_of(&s, second), 1);
+    let (drawn, next) = (s.doc.sketch(second).unwrap().entities.clone(), s.doc.next_id());
+    rebuild_all(&mut s);
+    assert_eq!(s.doc.sketch(second).unwrap().entities, drawn);
+    assert!(!s.doc.sketch(first).unwrap().visible, "hidden, shown and hidden again");
+    assert!(s.doc.sketch(second).unwrap().visible);
+    assert_eq!(s.doc.next_id(), next);
+}
+
+#[test]
+fn a_sketch_drawn_in_after_show_hide_opens_with_all_its_curves() {
+    let (mut s, first, second) = second_sketch_open();
+    circle(&mut s, 0.0);
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    circle(&mut s, 10.0);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    let step = s.doc.history.iter().position(|h| h.sketch == Some(second)).unwrap();
+    s.execute("edit_sketch_step", &json!({"step": step})).unwrap();
+    assert_eq!(s.active_sketch().unwrap().entities.len(), 2);
+}
+
+#[test]
+fn a_listed_step_still_starts_a_new_sketch_step() {
+    let (mut s, first, second) = second_sketch_open();
+    circle(&mut s, 0.0);
+    s.execute("extrude", &json!({"sketch": first.0, "region": 0, "distance": 5})).unwrap();
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    s.active_sketch = Some(second);
+    circle(&mut s, 10.0);
+    assert_eq!(steps_of(&s, second), 2);
+}
+
+#[test]
+fn undo_takes_back_a_curve_drawn_after_show_hide_and_then_the_show_hide() {
+    let (mut s, first, second) = second_sketch_open();
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    circle(&mut s, 0.0);
+    s.execute("undo", &json!({})).unwrap();
+    assert!(s.doc.sketch(second).unwrap().entities.is_empty());
+    assert!(!s.doc.sketch(first).unwrap().visible);
+    s.execute("undo", &json!({})).unwrap();
+    assert!(s.doc.sketch(first).unwrap().visible);
+    s.execute("redo", &json!({})).unwrap();
+    s.execute("redo", &json!({})).unwrap();
+    rebuild_all(&mut s);
+    assert_eq!(s.doc.sketch(second).unwrap().entities.len(), 1);
+    assert!(!s.doc.sketch(first).unwrap().visible);
+}
+
+#[test]
+fn hiding_the_open_sketch_and_drawing_in_it_keeps_one_step() {
+    let (mut s, _, second) = second_sketch_open();
+    circle(&mut s, 0.0);
+    s.execute("show_hide", &json!({"items": [second.0]})).unwrap();
+    circle(&mut s, 10.0);
+    assert_eq!(steps_of(&s, second), 1);
+    rebuild_all(&mut s);
+    assert!(!s.doc.sketch(second).unwrap().visible);
+    assert_eq!(s.doc.sketch(second).unwrap().entities.len(), 2);
+}
+
+#[test]
+fn a_past_sketch_changed_after_show_hide_keeps_one_step_and_the_later_steps_follow() {
+    let (mut s, block, step) = two_parts();
+    let sketch = s.doc.history[step].sketch.unwrap();
+    s.execute("edit_sketch_step", &json!({"step": step})).unwrap();
+    s.execute("show_hide", &json!({"items": [block.0]})).unwrap();
+    s.execute("circle", &json!({"center": [50, 10], "radius": 2})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert_eq!(steps_of(&s, sketch), 1);
+    assert!((volume(&mut s) - 3000.0).abs() > 1.0, "the extrusion follows the sketch");
+    let made = volume(&mut s);
+    rebuild_all(&mut s);
+    assert!((volume(&mut s) - made).abs() < 1e-6);
+    assert!(!s.doc.body(block).unwrap().visible);
+}
+
+#[test]
+fn models_kept_from_before_a_joined_command_are_dropped() {
+    let (mut s, first, second) = second_sketch_open();
+    circle(&mut s, 0.0);
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    s.rebuild_bodies().unwrap();
+    s.active_sketch = Some(second);
+    circle(&mut s, 10.0);
+    let step = s.doc.history.iter().position(|h| h.sketch == Some(second)).unwrap();
+    assert!(s.replayed.len() <= step);
+    s.rebuild_bodies().unwrap();
+    assert_eq!(s.doc.sketch(second).unwrap().entities.len(), 2);
+}
+
+#[test]
+fn deleting_a_renamed_body_with_a_sketch_open_stays_after_the_rename() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [100, 0, 0]})).unwrap();
+    let body = s.doc.bodies[0].id;
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    circle(&mut s, 0.0);
+    s.execute("rename", &json!({"item": body.0, "name": "Lid"})).unwrap();
+    s.execute("delete", &json!({"items": [body.0]})).unwrap();
+    rebuild_all(&mut s);
+    assert!(s.doc.bodies.is_empty());
+}
