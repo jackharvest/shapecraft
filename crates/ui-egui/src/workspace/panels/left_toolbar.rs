@@ -404,6 +404,10 @@ impl Workspace {
     /// On All Buttons" shows all of the column's labels while the pointer is over its buttons, and keeps them while it
     /// goes on over the labels.
     pub(in crate::workspace) fn column_labels(&mut self, ui: &Ui, side: usize, buttons: Rect) -> bool {
+        // The guide's stage is small, and names the one button that counts itself.
+        if crate::workspace::guide::on_stage() {
+            return false;
+        }
         if self.settings.menu_labels != "On Hover, On All Buttons" || crate::tablet::touch_ui() {
             return true;
         }

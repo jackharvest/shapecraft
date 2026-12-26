@@ -134,7 +134,9 @@ pub(super) fn panel(ui: &Ui, r: Rect, glass: Option<(egui::TextureId, Rect)>) ->
     // click on an eye or a right-click, History while a step is dragged).
     let key = egui::Id::unique("panel-focus");
     let side = ui.scope_id().with(("panel-side", r.center().x < ui.ctx().content_rect().center().x));
-    if let Some(at) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten()) {
+    if let Some(at) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten())
+        && !super::guide::covers(ui.ctx(), at)
+    {
         let mine = r.contains(at);
         ui.ctx().data_mut(|d| {
             if mine {

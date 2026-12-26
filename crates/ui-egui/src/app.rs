@@ -203,6 +203,8 @@ pub struct ShapeCraftApp {
     egui: egui::Context,
     /// Help ▸ Show Log is open.
     show_log: bool,
+    /// Help ▸ Pen and Touch Guide, open or not.
+    guide: crate::workspace::guide::Guide,
     /// Help ▸ Report a Problem… and friends: the in-app report sheet.
     report: crate::report::Report,
     /// "ShapeCraft closed unexpectedly": the last crash record, offered for a report at the next start.
@@ -325,6 +327,7 @@ impl ShapeCraftApp {
             welcome_nav: None,
             egui: ctx.clone(),
             show_log: false,
+            guide: Default::default(),
             report: Default::default(),
             crash_offer: if updating { crate::report::take_crash_offer() } else { None },
             gpu_text: String::new(),
@@ -2095,6 +2098,15 @@ impl ShapeCraftApp {
                 }
                 Ok(json!({ "open": self.report.open }))
             }
+            // Help ▸ Pen and Touch Guide, on either screen: with a topic it opens there.
+            "ui.toggle" if params.get("panel").and_then(Value::as_str) == Some("guide") => {
+                match params.get("topic").and_then(Value::as_str) {
+                    None if self.guide.is_open() => self.guide.close(),
+                    topic if self.guide.open(topic) => {}
+                    _ => return Err(format!("the guide's topics are {}", crate::workspace::guide::Guide::topics().join(", "))),
+                }
+                Ok(json!({ "open": self.guide.is_open(), "topic": self.guide.topic() }))
+            }
             // Help ▸ Show Log, on either screen.
             "ui.toggle" if params.get("panel").and_then(Value::as_str) == Some("log") => {
                 self.show_log = !self.show_log;
@@ -2646,6 +2658,7 @@ impl ShapeCraftApp {
                     crate::landing::Section::GetStarted
                 }));
             }
+            AppAction::PenGuide => _ = self.guide.open(None),
             AppAction::ShowLog => self.show_log = true,
             AppAction::ReportProblem => self.open_report(ctx, crate::report::Seed::Problem),
             AppAction::SuggestIdea => self.open_report(ctx, crate::report::Seed::Idea),
@@ -3239,6 +3252,13 @@ impl eframe::App for ShapeCraftApp {
         if self.show_log {
             crate::app_log::window(ui, &mut self.show_log);
         }
+        let settings = self.ws.as_deref().map_or(&self.settings, |ws| &ws.settings);
+        if let Some(crate::workspace::guide::Ask::PenSettings) = self.guide.ui(ui, rs.as_ref(), &self.kernel, settings) {
+            match self.ws.as_deref_mut() {
+                Some(ws) => (ws.prefs_open, ws.prefs_tab) = (true, 6),
+                None => self.home_prefs = Some(6),
+            }
+        }
         if self.crash_offer.is_some() && !self.report.open {
             match crate::report::crash_prompt(ui) {
                 Some(true) => {
@@ -3296,6 +3316,8 @@ impl eframe::App for ShapeCraftApp {
     }
 
     fn on_exit(&mut self) {
+        // Its player draws with the window's graphics device.
+        self.guide.quit();
         if self.updating {
             crate::report::clean_exit();
         }

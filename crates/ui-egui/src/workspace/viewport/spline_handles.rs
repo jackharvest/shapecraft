@@ -17,7 +17,7 @@ const MOST_SHOWN: usize = 200;
 
 /// One dot of a handle.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Dot {
+pub(in crate::workspace) struct Dot {
     pub entity: u32,
     pub index: u32,
     /// 1 along the curve, -1 against it.
@@ -46,7 +46,7 @@ impl Workspace {
     }
 
     /// The dots of the handles that show.
-    pub(super) fn spline_handles(&self) -> Vec<Dot> {
+    pub(in crate::workspace) fn spline_handles(&self) -> Vec<Dot> {
         let Some((entity, only)) = self.picked_fit_spline() else { return Vec::new() };
         let Some(SketchEntity::Spline { points, handles, closed }) =
             self.session.active_sketch().and_then(|sk| sk.entities.get(entity as usize))

@@ -49,6 +49,11 @@ impl Drop for ViewportGpu {
 }
 
 impl ViewportGpu {
+    /// Makes the renderer ahead of the first frame: some graphics drivers take two seconds for it.
+    pub fn prepare(&mut self, rs: &egui_wgpu::RenderState) {
+        self.renderer = Some(Renderer::new(rs.device.clone(), rs.queue.clone(), &rs.adapter));
+    }
+
     pub fn draw(
         &mut self,
         ctx: &egui::Context,

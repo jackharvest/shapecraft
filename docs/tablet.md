@@ -24,6 +24,10 @@ Close the tab or let the iPad sleep and the copy keeps going: open it again and 
 
 ## Pencil, fingers, keyboard
 
+**Help ▸ Pen and Touch Guide…** shows most of this inside the app, each move in a small moving picture with its steps. It
+is also behind the **?** button, in Search Commands and at the end of Home ▸ Get Started. It stays open beside your work,
+so you can try each thing right away; a tap on a picture stops it and lets it go on.
+
 | Input | What it does |
 | --- | --- |
 | Apple Pencil | The pointer: tap, drag, draw. Edges, sketch curves and snap points reach about twice as far as for a mouse, and a small wobble during a tap still counts as a tap. On iPads with Pencil hover, holding the tip above the glass lights up what a tap would pick, and what's lit holds on until the tip moves well away, so the tap picks it. |

@@ -78,6 +78,9 @@ fn searchable(id: &str) -> bool {
     !ELSEWHERE.contains(&id)
 }
 
+/// Help ▸ Pen and Touch Guide, in the list by this name.
+const GUIDE: (&str, &str, &str) = ("Pen and Touch Guide", "pen_guide", "");
+
 /// ⌘F: a popover listing commands with their shortcuts, recent ones first.
 pub(super) fn command_search(ws: &mut Workspace, ui: &mut Ui) {
     let Some(search) = ws.search.as_mut() else { return };
@@ -95,18 +98,20 @@ pub(super) fn command_search(ws: &mut Workspace, ui: &mut Ui) {
         // Names starting with the query first, then a word starting with it, then anywhere; each alphabetical
         // (as observed: "e" → Ellipse, Extrude - One-Sided, …).
         let mut found: Vec<(u8, &'static str, &'static str, &'static str)> = Vec::new();
-        for c in registry.iter().filter(|c| searchable(c.id)) {
-            let l = c.label.to_lowercase();
+        // (The guide is the app's own, not a command.)
+        let commands = registry.iter().filter(|c| searchable(c.id)).map(|c| (c.label, c.id, c.shortcut.unwrap_or("")));
+        for (label, id, keys) in commands.chain([GUIDE]) {
+            let l = label.to_lowercase();
             let rank = if l.starts_with(&q) {
                 0
             } else if l.split([' ', '-', '/']).any(|w| w.starts_with(&q)) {
                 1
-            } else if l.contains(&q) || c.id.contains(&q) {
+            } else if l.contains(&q) || id.contains(&q) {
                 2
             } else {
                 continue;
             };
-            found.push((rank, c.label, c.id, c.shortcut.unwrap_or("")));
+            found.push((rank, label, id, keys));
         }
         // What can run now comes first: "Fillet" with an edge selected is the body fillet, not the sketch one.
         let ready = |id: &str| registry.iter().find(|c| c.id == id).is_some_and(|c| (c.enabled)(&ws.session));
@@ -369,6 +374,8 @@ fn run_by_id(ws: &mut Workspace, id: &'static str) {
         ws.app_request = Some(AppAction::Save);
     } else if id == "save_older_copy" {
         ws.app_request = Some(AppAction::SaveOlderCopy);
+    } else if id == GUIDE.1 {
+        ws.app_request = Some(AppAction::PenGuide);
     } else if id == "import_environment" {
         ws.wants_environment = true;
     } else if let Some(u) = ui_for(id) {

@@ -42,6 +42,8 @@ pub enum AppAction {
     /// Help ▸ Get Started / Tutorials: closes the project and opens that page of the home screen.
     GetStarted,
     Tutorials,
+    /// Help ▸ Pen and Touch Guide…: what the pen and fingers do, in a card with moving pictures.
+    PenGuide,
     /// Help: opens a web page in the browser.
     OpenPage(&'static str),
     /// Help ▸ Show Log…: this run's log in a card.
@@ -599,6 +601,7 @@ pub fn tree() -> Vec<(&'static str, Vec<Entry>)> {
                 sep(),
                 item("Get Started", None, App(GetStarted), Always),
                 item("Tutorials", None, App(Tutorials), Always),
+                item("Pen and Touch Guide…", None, App(PenGuide), Always),
                 item("ShapeCraft Website", None, App(OpenPage(WEBSITE)), Always),
                 item("ShapeCraft Discord", None, App(OpenPage(DISCORD)), Always),
                 sep(),

@@ -9668,3 +9668,505 @@ msgstr ""
 #: crates/ui-egui/src/app.rs
 msgid "Saved a copy beside this project: {}"
 msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap to pick"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "One tap on a face or an edge picks it."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Two quick taps pick the whole body."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "A tap on an empty place lets go of everything."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Draw a box to pick many"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Put the pen on an empty place and pull."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "To the right: the box picks only what is completely inside."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "To the left: it picks everything it touches."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Pull a face"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap the face. A blue arrow comes up."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Put the pen on the arrow and pull."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap Done at the bottom."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Round or cut an edge"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap the edge. An arrow comes up."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Pull the arrow one way: the edge gets round (Fillet)."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Pull it the other way: a flat cut (Chamfer)."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Type an exact size"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap a face. The small label shows its size."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap the label. A number pad opens."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap the new size, then the blue ✓."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The number pad comes up when the keyboard hasn't been used for about two minutes."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Hold still: the action wheel"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Hold the tip still for half a second. A wheel opens."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Slide to an action. It turns blue."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Lift the pen. The action starts."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Changed your mind? Slide back to the middle and lift."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The wheel fits what is under the pen: on a face it has Sketch, Extrude, Shell, Fillet, Offset Face and Delete, in a sketch the drawing tools."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "More, at the bottom, opens the full menu, like a right-click. Undo is always on the left."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The wheel, the second way"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Hold the tip still, then lift. The wheel stays open."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap the action you want."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Or tap outside to close the wheel."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap Sketch on the left."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Draw on the ground or on a face: the first stroke starts the sketch there."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Straight stroke: a line. Bent stroke: an arc. Closed round stroke: a circle."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Lift the pen after a stroke, and the shape stays."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Normal to Sketch turns the view so that you look straight at the sketch."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Every shape is one stroke"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap a drawing tool."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Put the pen down, pull, lift: the shape is finished."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The tool stays on for the next shape."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Line, Rectangle, Circle, Polygon: pull from the start to the end."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Arc: it bends the way you pull."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Slot: pull along its middle, then turn sharply to the side."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Rectangle with 3 points: draw two sides with a corner between them."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Circle with 3 points: one bent stroke, or three taps."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Ellipse: pull from the middle."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Other kinds, like 3 Points: tap the tool's button a second time and choose. Slot and Polygon are under More (the three dots)."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "A second tap on Line or Arc puts the tool away."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Changed your mind while pulling? Go back to where you started and lift: nothing is drawn. After a stroke, Undo takes it back."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Draw a smooth curve"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap Spline on the left."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Pull the pen from the first point to the second. Lift."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Put the pen on the end of the curve and pull to the next point."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "To close the curve, pull to its other end."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "A purple ring shows when the pen is over an end, so you see where to start."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "A stroke that starts away from the ends begins a new curve."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The green handle"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap a point in the middle of the curve. Two dots come up beside it."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Pull a dot. The curve follows, and the handle turns green."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap an empty place to let go of the point."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The small corner button under a point makes a sharp corner there."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Purple handle: the curve finds its own way there. Green handle: you set it, and it stays."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The first piece of a new curve already has a green handle at its start: tap the curve to see it. It goes away when you draw the next piece."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Add or remove a point"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap the curve to pick it."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Hold the pen still on the curve. A new point comes there."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "To remove a point, tap it, then tap Delete on the left."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Hold away from the pink dots: on a dot the pen waits to pull it."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "This works with a drawing tool on, too."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The pen's back and side button"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The back of the pen rubs out sketch curves."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "The side button, pressed once: Undo."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Pressed twice quickly: Search Commands."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Choose what they do in Preferences, under Tablet."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "One finger turns the view"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Drag one finger over the view."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Two fingers move and zoom"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Drag two fingers together to move the view."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Spread them to come closer."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Pinch them to go away."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Turn two fingers: a quarter turn"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Look at the model from the top."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Turn two fingers like a knob. The view turns by a quarter and ends straight."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Two quick taps look straight at a face"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Tap a face twice with one finger. The view turns to it, and the face fills the view."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Three fingers: Undo and Redo"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Swipe left with three fingers: Undo."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Swipe right: Redo."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Both hands together"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Draw with the pen."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Turn and move the view with your fingers. The tool stays on."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Draw on."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "While the pen draws, your palm on the screen does nothing."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Pen and Touch Guide"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "The pen picks and draws. It never moves the view, so you can put it down anywhere."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "When you use a pen, fingers only move the view and press buttons. They never draw and never pick."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Pick a face, edge, curve or point, also with a drawing tool on"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Press a button"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Two quick taps"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Pick the whole body"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Look straight at the face"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Drag"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Draw a whole shape, pull an arrow or a dot, or draw a box to pick"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Turn the view"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Hold still"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Action wheel. On a picked curve: a new point"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "On a list or panel: the right-click menu"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid ", "
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "],
+    ["
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "],
+];
+
+const GOOD_TO_KNOW: &[&str] = &[
+    "
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid ",
+    "
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Tap a topic to see it done in a moving picture. The card stays open, so you can try it beside it."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "All in one table"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Good to know"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Pen Settings…"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Pen"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Fingers"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "Previous"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "You do"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "With the pen"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/card.rs
+msgid "With fingers"
+msgstr ""
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Pen and Touch Guide…"
+msgstr ""
+
+#: crates/ui-egui/src/landing.rs
+msgid "Pen and Touch"
+msgstr ""

@@ -17,6 +17,7 @@ mod constraints;
 mod decals;
 pub(crate) mod drawings;
 pub mod export;
+pub(crate) mod guide;
 mod history;
 pub mod import_prefs;
 pub mod import_project;

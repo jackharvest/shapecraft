@@ -1056,6 +1056,7 @@ pub fn group_full(
         let below = if split.is_some_and(|k| i >= k) { extra } else { 0.0 };
         let r = Rect::from_min_size(pos2(top_left.x, top_left.y + 1.0 + i as f32 * pitch + below), vec2(w, pitch));
         let resp: Response = ui.interact(r, ui.scope_id().with((id, i)), Sense::click());
+        super::guide::saw_button(def.label, r);
         // A tool the kernel in use can't do is greyed out and says why.
         let lacking = feature_of(def).is_some_and(core_lacks);
         let resp = if lacking { resp.on_hover_text(NEEDS_OCCT) } else { resp };

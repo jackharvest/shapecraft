@@ -312,6 +312,17 @@ pub fn on_tablet() -> bool {
     ON_TABLET.with(Cell::get)
 }
 
+/// This thread draws for the tablet's copy, or not, as the one that started it does.
+pub(crate) fn draw_as(on_tablet: bool) {
+    ON_TABLET.with(|t| t.set(on_tablet));
+}
+
+/// A graphics device without a window, for tests that look at pictures.
+#[cfg(test)]
+pub(crate) fn test_gpu() -> Result<egui_wgpu::RenderState, String> {
+    session::gpu()
+}
+
 /// Tests: draw this thread as the tablet's copy (a touch screen), or not.
 #[cfg(test)]
 pub(crate) fn set_on_tablet_for_test(on: bool) {

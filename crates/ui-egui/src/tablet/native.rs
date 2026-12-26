@@ -55,7 +55,11 @@ impl NativeTouch {
     /// without them (None) winit's touches are taken as fingers. Either way the pointer events winit made up from the
     /// first finger are dropped.
     pub fn input(&mut self, raw: &mut RawInput, pointers: Option<Vec<Pointer>>, ws: Option<&mut Workspace>) {
-        let now = Instant::now();
+        self.input_at(Instant::now(), raw, pointers, ws);
+    }
+
+    /// [`Self::input`] by another clock than the computer's.
+    pub(crate) fn input_at(&mut self, now: Instant, raw: &mut RawInput, pointers: Option<Vec<Pointer>>, ws: Option<&mut Workspace>) {
         let mut rest = Vec::with_capacity(raw.events.len());
         let from_platform = pointers.is_some();
         for ev in raw.events.drain(..) {
