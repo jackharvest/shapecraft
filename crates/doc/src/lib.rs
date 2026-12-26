@@ -14,6 +14,7 @@ pub mod expr;
 mod sketch;
 pub mod sketch_curve;
 pub mod sketch_ops;
+mod sketch_steps;
 pub mod text;
 pub use constraints::{Along, AngleSpot, Constraint, EdgeShape, Element, LineSpot, OffsetPair, OffsetSpot, PlacedDimension, RoundSpot};
 pub use expr::{VarKind, Variable};
@@ -21,6 +22,7 @@ pub use sketch::{
     FaceAxes, RectFrame, Region, Sketch, SketchEntity, SketchPattern, SketchPlane, arc_points, bspline_points, circle_through,
     rectangle_centers, rectangle_frame, rectangle_loop, region_nesting, spline_points,
 };
+pub use sketch_steps::step_to_grow;
 
 mod animation;
 pub use animation::{
