@@ -2079,34 +2079,85 @@ fn projecting_a_curve_of_a_sketch_just_shown_keeps_one_step() {
     rebuilds_the_same(&mut s);
 }
 
+/// Two sketches, each extruded, saved with Sketch 02 open by an older version and opened again: the session and both
+/// sketches. With `show_first`, Sketch 01 was shown again while Sketch 02 was open.
+fn saved_with_an_older_sketch_open(show_first: bool) -> (Session, [shapecraft_doc::ItemId; 2]) {
+    let mut s = session();
+    let sketches = ["xy", "xz"].map(|plane| {
+        s.execute("sketch", &json!({"plane": plane})).unwrap();
+        let sketch = s.active_sketch.unwrap();
+        circle(&mut s, 0.0);
+        s.execute("exit_sketching", &json!({})).unwrap();
+        sketch
+    });
+    for sketch in sketches {
+        s.execute("extrude", &json!({"sketch": sketch.0, "region": 0, "distance": 5})).unwrap();
+    }
+    s.execute("edit_sketch_step", &json!({"step": 1})).unwrap();
+    if show_first {
+        s.execute("show_hide", &json!({"items": [sketches[0].0]})).unwrap();
+    }
+    // Both sketches were saved as they were before the Extrudes hid them.
+    let mut doc = s.doc.clone();
+    doc.sketches.iter_mut().for_each(|k| k.visible = true);
+    let opened = Session::with_document(s.kernel.clone(), doc, None);
+    assert!(opened.editing_past() && opened.active_sketch.is_none());
+    (opened, sketches)
+}
+
 #[test]
 fn a_project_saved_with_an_older_sketch_open_keeps_what_the_later_steps_hide() {
     for show_first in [false, true] {
-        let mut s = session();
-        let sketches = ["xy", "xz"].map(|plane| {
-            s.execute("sketch", &json!({"plane": plane})).unwrap();
-            let sketch = s.active_sketch.unwrap();
-            circle(&mut s, 0.0);
-            s.execute("exit_sketching", &json!({})).unwrap();
-            sketch
-        });
-        for sketch in sketches {
-            s.execute("extrude", &json!({"sketch": sketch.0, "region": 0, "distance": 5})).unwrap();
+        for draw in [true, false] {
+            let (mut s, sketches) = saved_with_an_older_sketch_open(show_first);
+            let mut steps: Vec<String> = s.all_steps().into_iter().map(|h| h.label).collect();
+            if draw {
+                s.execute("sketch", &json!({"plane": "yz"})).unwrap();
+                circle(&mut s, 0.0);
+                s.execute("exit_sketching", &json!({})).unwrap();
+                steps.push("Sketch 03".into());
+            } else {
+                s.execute("select", &json!({"picks": []})).unwrap();
+                assert!(!s.dirty && s.undo_depth() == 0, "opening changes nothing in the project");
+            }
+            for rebuilt in [false, true] {
+                if rebuilt {
+                    rebuild_all(&mut s);
+                }
+                let case = format!("show_first {show_first}, draw {draw}, rebuilt {rebuilt}");
+                assert!(!s.editing_past(), "{case}");
+                assert_eq!(s.doc.history.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), steps, "{case}");
+                assert_eq!(sketches.map(|k| s.doc.sketch(k).unwrap().visible), [show_first, false], "{case}");
+                let items = s.doc.item_visibility();
+                let ids: std::collections::BTreeSet<_> = items.iter().map(|(id, _)| *id).collect();
+                assert_eq!((ids.len(), items.len()), (4 + usize::from(draw), 4 + usize::from(draw)), "{case}");
+            }
         }
-        s.execute("edit_sketch_step", &json!({"step": 1})).unwrap();
-        if show_first {
-            s.execute("show_hide", &json!({"items": [sketches[0].0]})).unwrap();
-        }
-        // As older versions saved it: both sketches as they were before the Extrudes hid them.
-        let mut doc = s.doc.clone();
-        doc.sketches.iter_mut().for_each(|k| k.visible = true);
-        let steps = doc.history.len() + doc.future.len();
+    }
+}
 
-        let mut t = Session::with_document(s.kernel.clone(), doc, None);
-        assert!(t.editing_past() && t.active_sketch.is_none());
-        t.execute("select", &json!({"picks": []})).unwrap();
-        assert!(!t.editing_past());
-        assert_eq!(sketches.map(|k| t.doc.sketch(k).unwrap().visible), [show_first, false]);
-        assert_eq!(t.doc.history.len(), steps, "no step added");
+#[test]
+fn undoing_the_first_command_after_opening_leaves_the_later_steps_in() {
+    let (mut s, [first, _]) = saved_with_an_older_sketch_open(false);
+    s.selection = vec![Pick::Sketch { sketch: first }];
+    s.execute("rename", &json!({"item": first.0, "name": "Lid"})).unwrap();
+    assert_eq!(s.selection, [Pick::Sketch { sketch: first }]);
+    s.execute("undo", &json!({})).unwrap();
+    assert!(!s.editing_past());
+    assert_eq!((s.doc.history.len(), s.doc.bodies.len()), (4, 2));
+    crate::history::steps_run();
+    s.rebuild(s.all_steps(), crate::history::Strict::No).unwrap();
+    assert_eq!(crate::history::steps_run(), 0, "the models after every step are kept");
+}
+
+#[test]
+fn a_project_whose_later_steps_cannot_come_back_stays_as_it_was() {
+    for (command, params) in [("select", json!({"picks": []})), ("sketch", json!({"plane": "yz"}))] {
+        let (mut s, _) = saved_with_an_older_sketch_open(false);
+        s.doc.future[0].entries.clear();
+        let (sketches, history, future) = (s.doc.sketches.clone(), s.doc.history.clone(), s.doc.future.clone());
+        assert!(matches!(s.execute(command, &params), Err(EngineError::NotAvailable(_))), "{command}");
+        assert_eq!((&s.doc.sketches, &s.doc.history, &s.doc.future), (&sketches, &history, &future), "{command}");
+        assert_eq!((s.doc.bodies.len(), s.active_sketch, s.dirty, s.undo_depth()), (2, None, false, 0), "{command}");
     }
 }

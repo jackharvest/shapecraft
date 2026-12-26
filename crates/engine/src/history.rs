@@ -920,7 +920,7 @@ impl Session {
         let picked = self.selection.clone();
         let run = || -> Result<Option<crate::Outcome>> {
             if self.editing_past() {
-                self.resume_history(self.active_sketch.is_some())?;
+                self.resume_history()?;
             }
             self.edit_sketch_step(step)?;
             if curves(self).is_none_or(|(e, _)| e != shown) {
@@ -935,7 +935,7 @@ impl Session {
             let now = std::mem::take(&mut self.selection);
             self.active_sketch = None;
             if self.editing_past() {
-                self.resume_history(true)?;
+                self.resume_history()?;
             }
             if let Some(open) = was_open {
                 self.edit_sketch_step(open)?;
@@ -972,14 +972,10 @@ impl Session {
 
     /// Brings back the steps after a sketch edited in the past. What they show or hide differently because of the edit
     /// (an Extrude hides a sketch only once all of it is used) stays as it was while the sketch was open, as a Show/Hide
-    /// after them. Without `keep` the later steps decide: a project saved with an older sketch open can hold visibility
-    /// from before they ran, so it only counts when the sketch was open in this session.
-    pub(crate) fn resume_history(&mut self, keep: bool) -> Result<()> {
+    /// after them.
+    pub(crate) fn resume_history(&mut self) -> Result<()> {
         let open = self.doc.item_visibility();
         self.rebuild(self.all_steps(), Strict::No)?;
-        if !keep {
-            return Ok(());
-        }
         let now: std::collections::HashMap<ItemId, bool> = self.doc.item_visibility().into_iter().collect();
         for visible in [true, false] {
             // (One that only its folder hides keeps its own flag.)
