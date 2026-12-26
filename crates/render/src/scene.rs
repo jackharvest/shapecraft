@@ -1724,6 +1724,7 @@ mod tests {
             assert_eq!(lines_of(&built, 0.0).len(), 4);
             assert!(fills_of(&built, 0.0).is_empty());
             assert!(lines_of(&built, 20.0).iter().all(|l| *l == (line, 1.5)));
+            assert_eq!(lines_of(&built, 20.0).len(), 4);
             assert!(fills_of(&built, 20.0).iter().all(|f| *f == tint) && !fills_of(&built, 20.0).is_empty());
         }
     }
@@ -1735,6 +1736,7 @@ mod tests {
         let built = built_of(&SceneInput { active_sketch: None, ..scene_of(&doc, open, &[]) });
         for x in [0.0, 20.0] {
             assert!(lines_of(&built, x).iter().all(|l| *l == (c.sketch_line, 1.5)));
+            assert_eq!(lines_of(&built, x).len(), 4);
             assert!(!fills_of(&built, x).is_empty());
         }
     }

@@ -2190,6 +2190,9 @@ mod look_tests {
         ws.session.active_sketch = None;
         ws.history.hovered = Some((1, ws.now));
         assert_eq!(black(&ws), 0, "another kind of step");
+        ws.history.hovered = Some((0, ws.now));
+        ws.session.doc.history[0].suppressed = true;
+        assert_eq!(black(&ws), 0, "a suppressed step");
     }
 
     #[test]
