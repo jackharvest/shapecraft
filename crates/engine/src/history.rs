@@ -289,8 +289,9 @@ impl Session {
                 last.counters = Some(names);
                 return;
             }
-            // (Only by a command that changes sketches alone: deleting a body has to stay after its rename.)
-            if only_sketches(&entry)
+            // (Only by a command that changes this sketch and nothing else: the quiet steps it moves ahead of may name,
+            // show or hide any other item.)
+            if changes_only(&entry, sk)
                 && let Some(i) = shapecraft_doc::step_to_grow(&self.doc.history, sk, next, names)
             {
                 self.doc.history[i].entries.push(entry);
@@ -1160,6 +1161,25 @@ fn only_sketches(e: &LogEntry) -> bool {
             && takes_picked_curves(&e.params)
             && !e.selection.is_empty()
             && e.selection.iter().all(in_a_sketch))
+}
+
+/// Whether a logged command changed `sketch` and nothing else, and left it in place. Curves it only reads (Project) can be
+/// another sketch's. One that made a new item (a move off the sketch's plane) shows only in the document's next id.
+fn changes_only(e: &LogEntry, sketch: ItemId) -> bool {
+    let p = crate::Params::new(&e.params);
+    let has = |keys: &[&str]| keys.iter().any(|key| p.has(key));
+    // Whether it changes the sketch its picks are in, not the one named or open.
+    let by_picks = match e.command.as_str() {
+        // These make a sketch; leaving one is logged only when that removes it.
+        "sketch" | "duplicate_sketch" | "offset_body_edge" | "project_sketch" | "exit_sketching" => return false,
+        "offset_edge" if has(&["face"]) => return false,
+        "offset_edge" => !has(&["edges", "region", "entities"]),
+        "delete" if e.selection.iter().any(|pick| matches!(pick, Pick::Sketch { .. })) => return false,
+        command => !crate::cmd::is_sketching(command),
+    };
+    only_sketches(e)
+        && p.opt_id("sketch").or(e.active_sketch) == Some(sketch)
+        && !(by_picks && e.selection.iter().filter_map(Pick::sketch).any(|picked| picked != sketch))
 }
 
 /// What a rebuild starts from, hashed: the settings every step sees.

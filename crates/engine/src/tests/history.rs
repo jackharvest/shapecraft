@@ -2014,3 +2014,67 @@ fn deleting_a_renamed_body_with_a_sketch_open_stays_after_the_rename() {
     rebuild_all(&mut s);
     assert!(s.doc.bodies.is_empty());
 }
+
+/// Rebuilds everything and checks that the sketches come out as they were.
+fn rebuilds_the_same(s: &mut Session) {
+    let sketches = s.doc.sketches.clone();
+    rebuild_all(s);
+    assert_eq!(s.doc.sketches, sketches);
+}
+
+#[test]
+fn deleting_a_picked_sketch_stays_after_its_rename() {
+    for open_one in [false, true] {
+        let (mut s, first, second) = second_sketch_open();
+        circle(&mut s, 0.0);
+        let sketch = if open_one { second } else { first };
+        s.execute("rename", &json!({"item": sketch.0, "name": "Lid"})).unwrap();
+        s.selection = vec![Pick::Sketch { sketch }];
+        s.execute("delete", &json!({})).unwrap();
+        assert!(s.doc.sketch(sketch).is_none());
+        rebuilds_the_same(&mut s);
+    }
+}
+
+#[test]
+fn leaving_an_empty_sketch_stays_after_its_rename() {
+    let (mut s, _, second) = second_sketch_open();
+    s.execute("rename", &json!({"item": second.0, "name": "Lid"})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert!(s.doc.sketch(second).is_none());
+    rebuilds_the_same(&mut s);
+}
+
+#[test]
+fn drawing_in_another_hidden_sketch_shows_it_also_after_a_rebuild() {
+    let (mut s, first, _) = second_sketch_open();
+    circle(&mut s, 0.0);
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    s.execute("circle", &json!({"sketch": first.0, "center": [50, 0], "radius": 2})).unwrap();
+    assert!(s.doc.sketch(first).unwrap().visible);
+    rebuilds_the_same(&mut s);
+}
+
+#[test]
+fn offsetting_a_curve_of_another_hidden_sketch_shows_it_also_after_a_rebuild() {
+    let (mut s, first, _) = second_sketch_open();
+    circle(&mut s, 0.0);
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    s.selection = vec![Pick::SketchEntity { sketch: first, entity: 0 }];
+    s.execute("offset_edge", &json!({"distance": 1})).unwrap();
+    assert!(s.doc.sketch(first).unwrap().visible);
+    rebuilds_the_same(&mut s);
+}
+
+#[test]
+fn projecting_a_curve_of_a_sketch_just_shown_keeps_one_step() {
+    let (mut s, first, second) = second_sketch_open();
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    circle(&mut s, 0.0);
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    s.selection = vec![Pick::SketchEntity { sketch: first, entity: 0 }];
+    s.execute("project", &json!({})).unwrap();
+    assert!(s.doc.sketch(second).unwrap().entities.len() > 1);
+    assert_eq!(steps_of(&s, second), 1);
+    rebuilds_the_same(&mut s);
+}
