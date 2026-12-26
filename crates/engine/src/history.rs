@@ -721,6 +721,7 @@ impl Session {
             // it's open (#110).
             let names = self.doc.item_names();
             let visibility = self.doc.item_visibility();
+            let hidden: Vec<ItemId> = visibility.iter().map(|(id, _)| *id).filter(|id| !self.doc.item_shown(*id)).collect();
             self.replay(steps[..=index].to_vec())?;
             let broken = steps
                 .iter()
@@ -742,12 +743,23 @@ impl Session {
             for (id, visible) in visibility {
                 self.doc.set_item_visible(id, visible);
             }
+            self.keep_hidden(&hidden);
         }
         self.active_sketch = Some(sketch);
         self.selection.clear();
         self.present_slow = false;
         self.show_present();
         Ok(sketch)
+    }
+
+    /// Hides those of `items` that show only because the hidden folder they're in is made by a later step.
+    fn keep_hidden(&mut self, items: &[ItemId]) {
+        // (Folders come last in the list: hiding one first leaves what's in it alone.)
+        for id in items.iter().rev() {
+            if self.doc.item_shown(*id) {
+                self.doc.set_item_visible(*id, false);
+            }
+        }
     }
 
     /// While a sketch is edited in the past, the bodies shown (and picked, and snapped to) are the model as it
@@ -769,11 +781,13 @@ impl Session {
             self.replayed = std::sync::Arc::new(with_sketch);
         }
         let made = self.rebuild(self.all_steps(), Strict::No);
+        let hidden: Vec<ItemId> = self.doc.bodies.iter().map(|b| b.id).filter(|id| !self.doc.item_shown(*id)).collect();
         let present = std::mem::take(&mut self.doc.bodies);
         (self.doc, self.active_sketch, self.selection, self.replayed) = kept;
         // (The id counter stays the sketch's: the later steps hand out their own ids again when they're replayed.)
         if made.is_ok() {
             self.doc.bodies = present;
+            self.keep_hidden(&hidden);
         }
         self.present_slow = started.elapsed() > std::time::Duration::from_millis(1500);
     }
@@ -881,7 +895,6 @@ impl Session {
     pub(crate) fn execute_in_sketch(&mut self, sketch: ItemId, step: usize, id: &str, params: &Value) -> Option<Result<crate::Outcome>> {
         let curves = |s: &Self| s.doc.sketch(sketch).map(|k| (k.entities.clone(), k.plane));
         let (shown, plane) = curves(self)?;
-        let shown_before = self.doc.sketch(sketch).is_some_and(|k| k.visible);
         let before = crate::Snapshot {
             doc: Some(self.doc.clone()),
             replayed: Some(self.replayed.clone()),
@@ -910,9 +923,6 @@ impl Session {
             self.active_sketch = None;
             if self.editing_past() {
                 self.resume_history()?;
-            }
-            if let Some(k) = self.doc.sketch_mut(sketch) {
-                k.visible = shown_before;
             }
             if let Some(open) = was_open {
                 self.edit_sketch_step(open)?;
@@ -947,8 +957,27 @@ impl Session {
         }
     }
 
+    /// Brings back the steps after a sketch edited in the past. What they show or hide differently because of the edit
+    /// (an Extrude hides a sketch only once all of it is used) stays as it was while the sketch was open, as a Show/Hide
+    /// after them.
     pub(crate) fn resume_history(&mut self) -> Result<()> {
-        self.rebuild(self.all_steps(), Strict::No)
+        let open = self.doc.item_visibility();
+        self.rebuild(self.all_steps(), Strict::No)?;
+        let now: std::collections::HashMap<ItemId, bool> = self.doc.item_visibility().into_iter().collect();
+        for visible in [true, false] {
+            // (One that only its folder hides keeps its own flag.)
+            let flipped = |id: &ItemId| now.get(id) == Some(&!visible) && (visible || self.doc.item_shown(*id));
+            let items: Vec<ItemId> = open.iter().filter(|(id, was)| *was == visible && flipped(id)).map(|(id, _)| *id).collect();
+            if items.is_empty() {
+                continue;
+            }
+            for id in &items {
+                self.doc.set_item_visible(*id, visible);
+            }
+            let ids: Vec<u64> = items.iter().map(|id| id.0).collect();
+            self.record("show_hide", "Show/Hide", &serde_json::json!({"items": ids, "visible": visible}), Vec::new(), None, Vec::new());
+        }
+        Ok(())
     }
 
     /// After a command ran outside a rebuild: the model as it stands now is what a rebuild would make after the

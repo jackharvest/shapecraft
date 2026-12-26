@@ -1809,3 +1809,93 @@ fn a_selected_body_hidden_while_an_older_sketch_is_open_stays_hidden_at_a_later_
     assert!(s.at_breakpoint());
     assert!(!s.doc.body(block).unwrap().visible);
 }
+
+#[test]
+fn an_older_sketch_an_extrude_used_keeps_its_visibility_when_a_curve_is_added() {
+    for shown_again in [false, true] {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        let sketch = s.active_sketch.unwrap();
+        circle(&mut s, 0.0);
+        s.execute("extrude", &json!({"sketch": sketch.0, "region": 0, "distance": 5})).unwrap();
+        if shown_again {
+            s.execute("show_hide", &json!({"items": [sketch.0]})).unwrap();
+        }
+        let steps = s.doc.history.len();
+        let visible = |s: &Session| s.doc.sketch(sketch).unwrap().visible;
+        assert_eq!(visible(&s), shown_again, "before");
+        s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
+        circle(&mut s, 20.0);
+        assert_eq!(visible(&s), shown_again, "while open");
+        s.execute("exit_sketching", &json!({})).unwrap();
+        assert_eq!(visible(&s), shown_again, "after leaving");
+        assert_eq!(s.doc.history.len(), steps + 1);
+        rebuild_all(&mut s);
+        assert_eq!(visible(&s), shown_again, "after rebuilding");
+
+        s.execute("undo", &json!({})).unwrap();
+        assert!(s.editing_past(), "one undo opens the sketch again");
+        assert_eq!((visible(&s), s.all_steps().len()), (shown_again, steps));
+        s.execute("undo", &json!({})).unwrap();
+        assert_eq!((visible(&s), s.doc.sketch(sketch).unwrap().entities.len()), (shown_again, 1));
+        s.execute("exit_sketching", &json!({})).unwrap();
+        assert_eq!((visible(&s), s.doc.history.len()), (shown_again, steps), "nothing flipped, no step added");
+    }
+}
+
+#[test]
+fn items_in_a_hidden_folder_made_later_stay_hidden_while_an_older_sketch_is_open() {
+    let (mut s, block, _) = two_parts();
+    let base = s.doc.sketches[0].id;
+    s.execute("show_hide", &json!({"items": [base.0], "visible": true})).unwrap();
+    let folder = s.execute("new_folder", &json!({"items": [block.0, base.0]})).unwrap().value["folder"].as_u64().unwrap();
+    s.execute("show_hide", &json!({"items": [folder]})).unwrap();
+    let steps = s.doc.history.len();
+    let shown = |s: &Session| [block, base].map(|id| s.doc.item_shown(id));
+    s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
+    assert_eq!(shown(&s), [false; 2], "while open");
+    s.execute("line", &json!({"a": [0, 20], "b": [10, 20]})).unwrap();
+    assert_eq!(shown(&s), [false; 2], "after drawing");
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert_eq!(shown(&s), [false; 2], "after leaving");
+    assert_eq!(s.doc.history.len(), steps, "only the folder hides them: no step added");
+    s.execute("show_hide", &json!({"items": [folder]})).unwrap();
+    assert_eq!(shown(&s), [true; 2], "their own flags stayed as they were");
+}
+
+#[test]
+fn a_folder_older_than_the_open_sketch_shows_its_items_again() {
+    let (mut s, _, step) = two_parts();
+    let base = s.doc.sketches[0].id;
+    s.execute("show_hide", &json!({"items": [base.0], "visible": true})).unwrap();
+    let folder = s.execute("new_folder", &json!({"items": [base.0]})).unwrap().value["folder"].as_u64().unwrap();
+    s.execute("show_hide", &json!({"items": [folder]})).unwrap();
+    s.execute("sketch", &json!({"plane": "xz"})).unwrap();
+    circle(&mut s, 0.0);
+    let open = s.doc.history.len() - 1;
+    assert!(open > step);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [100, 0, 0]})).unwrap();
+    s.execute("edit_sketch_step", &json!({"step": open})).unwrap();
+    assert!(!s.doc.item_shown(base));
+    s.execute("show_hide", &json!({"items": [folder]})).unwrap();
+    assert!(s.doc.item_shown(base), "while open");
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert!(s.doc.item_shown(base), "after leaving");
+}
+
+#[test]
+fn a_closed_hidden_sketch_stays_hidden_when_one_of_its_curves_is_mirrored() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    let sketch = s.active_sketch.unwrap();
+    circle(&mut s, 0.0);
+    s.execute("extrude", &json!({"sketch": sketch.0, "region": 0, "distance": 5})).unwrap();
+    assert!(!s.doc.sketch(sketch).unwrap().visible);
+    s.selection = vec![Pick::SketchEntity { sketch, entity: 0 }];
+    s.execute("mirror", &json!({"origin": [30, 0, 0], "normal": [1, 0, 0]})).unwrap();
+    assert_eq!(s.doc.sketch(sketch).unwrap().entities.len(), 2);
+    assert!(!s.doc.sketch(sketch).unwrap().visible, "after mirroring");
+    rebuild_all(&mut s);
+    assert!(!s.doc.sketch(sketch).unwrap().visible, "after rebuilding");
+}
