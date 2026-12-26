@@ -3478,3 +3478,59 @@ fn projected_curves_follow_their_sketch() {
     assert!(top(&s).distance(above) < 1e-9, "{}", top(&s));
     assert!(s.doc.history.iter().all(|h| h.error.is_none()));
 }
+
+#[test]
+fn a_radius_typed_on_either_equal_arc_takes_the_others_place() {
+    use shapecraft_doc::{Constraint, constraints};
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("slot", &json!({"a": [3, 25], "b": [3, 5], "radius": 2})).unwrap();
+    for (arc, r) in [(3, 2.0), (1, 4.0), (3, 1.5), (1, 6.0)] {
+        s.execute("constrain", &json!({"kind": "radius", "value": r, "entities": [arc]})).unwrap();
+        let sk = s.active_sketch().unwrap();
+        for k in [1, 3] {
+            assert!((constraints::curve(&sk.entities[k]).unwrap().1 - r).abs() < 1e-5, "{r} on {arc}: arc {k}");
+        }
+        let kept: Vec<_> = sk.constraints.iter().filter(|c| matches!(c, Constraint::Radius { .. })).collect();
+        assert!(matches!(kept[..], [Constraint::Radius { a, .. }] if a.entity() == arc), "{kept:?}");
+    }
+}
+
+/// Two equal lines 20 apart with a half circle on them, off the origin so that nothing holds them there.
+#[test]
+fn an_arc_on_two_parallel_lines_takes_a_radius_and_stays_smooth() {
+    use glam::DVec2;
+    use shapecraft_doc::SketchEntity as E;
+    for held in ["nothing", "vertical", "base", "first locked", "second locked"] {
+        for r in [7.0, 12.0, 30.0] {
+            let mut s = session();
+            s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+            s.execute("line", &json!({"a": [5, 5], "b": [5, 15]})).unwrap();
+            s.execute("line", &json!({"a": [25, 5], "b": [25, 15]})).unwrap();
+            s.execute("constrain", &json!({"kind": "equal", "entities": [0, 1]})).unwrap();
+            s.execute("arc", &json!({"a": [5, 15], "mid": [15, 25], "b": [25, 15]})).unwrap();
+            match held {
+                "vertical" => {
+                    for e in [0, 1] {
+                        s.execute("constrain", &json!({"kind": "horizontal_vertical", "entities": [e]})).unwrap();
+                    }
+                }
+                "base" => drop(s.execute("line", &json!({"a": [5, 5], "b": [25, 5]})).unwrap()),
+                "first locked" => drop(s.execute("constrain", &json!({"kind": "lock", "entities": [0]})).unwrap()),
+                "second locked" => drop(s.execute("constrain", &json!({"kind": "lock", "entities": [1]})).unwrap()),
+                _ => {}
+            }
+            s.execute("constrain", &json!({"kind": "radius", "value": r, "entities": [2]})).unwrap();
+            let es = &s.active_sketch().unwrap().entities;
+            let left = if held == "second locked" { 25.0 - 2.0 * r } else { 5.0 };
+            let right = left + 2.0 * r;
+            let near = |p: DVec2, x: f64, y: f64| p.distance(DVec2::new(x, y)) < 1e-5;
+            let (E::Line { a, b }, E::Line { a: c, b: d }, E::Arc { mid, .. }) = (&es[0], &es[1], &es[2]) else { panic!() };
+            assert!(near(*a, left, 5.0) && near(*b, left, 15.0), "{held} {r}: {es:?}");
+            assert!(near(*c, right, 5.0) && near(*d, right, 15.0) && near(*mid, left + r, 15.0 + r), "{held} {r}: {es:?}");
+            if let Some(E::Line { a, b }) = es.get(3) {
+                assert!(near(*a, left, 5.0) && near(*b, right, 5.0), "the base follows: {es:?}");
+            }
+        }
+    }
+}

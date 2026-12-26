@@ -1556,6 +1556,24 @@ mod tests {
             }
         }
 
+        #[test]
+        fn a_typed_radius_works_on_both_arcs_of_a_slot() {
+            use crate::workspace::viewport::dimensions::{DimEdit, DimKind};
+            for dragged in [false, true] {
+                let (mut ws, ctx) = slot(12.0, -4.0, true);
+                if dragged {
+                    let (from, at) = (screen(&ws, DVec2::new(0.0, 12.0)), screen(&ws, DVec2::new(5.0, 9.0)));
+                    drag(&ctx, &mut ws, from, at);
+                }
+                let sketch = ws.session.active_sketch.unwrap();
+                for (entity, value) in [(1, 5.0), (3, 2.0), (1, 4.0)] {
+                    ws.apply_dim(DimEdit { sketch, entity, kind: DimKind::Radius, other: None, pair: None }, value);
+                    let (p, q, r) = slot_shape(&ws, &format!("{value} on {entity}"));
+                    assert!((r - value).abs() < 1e-3 && (p.distance(q) - 16.0).abs() < 1e-3, "dragged {dragged}, {value} on {entity}: {r}");
+                }
+            }
+        }
+
         /// Rectangles 20 × 14, one above the other, every corner rounded by 2 in one go: (-14, -12) is the first one's corner.
         fn plates(n: usize) -> (Workspace, egui::Context) {
             let mut shapes: Vec<_> = (0..n)

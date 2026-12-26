@@ -1385,9 +1385,18 @@ fn moved_end(line: &SketchEntity, from: DVec2, to: DVec2) -> SketchEntity {
     }
 }
 
-/// The lines a fillet arc rounds: for each of its ends, the line ending there that the arc is tangent to, with
-/// that line's far end. `None` when the arc isn't such a fillet.
+/// The lines a fillet arc rounds, as [`tangent_lines`] gives them. `None` when the arc isn't such a fillet: lines that
+/// run parallel have no corner.
 pub fn fillet_lines(entities: &[SketchEntity], arc: usize) -> Option<[(usize, DVec2); 2]> {
+    let SketchEntity::Arc { a, b, .. } = *entities.get(arc)? else { return None };
+    let [la, lb] = tangent_lines(entities, arc)?;
+    let (da, db) = (a - la.1, b - lb.1);
+    (da.perp_dot(db).abs() > 1e-6 * da.length() * db.length()).then_some([la, lb])
+}
+
+/// For each end of an arc, the line ending there that the arc is tangent to, with that line's far end. `None` when an
+/// end has no such line.
+pub fn tangent_lines(entities: &[SketchEntity], arc: usize) -> Option<[(usize, DVec2); 2]> {
     let SketchEntity::Arc { a, b, .. } = *entities.get(arc)? else { return None };
     let (c, r) = crate::constraints::curve(&entities[arc])?;
     let tol = 1e-6 * (1.0 + r + c.length());
@@ -1444,9 +1453,53 @@ pub fn refillet(entities: &[SketchEntity], arc: usize, r: f64) -> Option<Vec<(us
     Some(vec![(i, moved_end(&entities[i], pa, na)), (j, moved_end(&entities[j], pb, nb)), (arc, SketchEntity::Arc { a: na, mid, b: nb })])
 }
 
+/// An arc that runs smoothly into two parallel lines made again with radius `r`: the line at its end `stays` (0 or 1)
+/// stays, the other one moves along, with the ends that meet it. Returns the entities to replace, or `None` when the arc isn't like that.
+pub fn respaced(entities: &[SketchEntity], arc: usize, r: f64, stays: usize) -> Option<Vec<(usize, SketchEntity)>> {
+    if !(r.is_finite() && r > 1e-9) || fillet_lines(entities, arc).is_some() {
+        return None;
+    }
+    let (other, far) = tangent_lines(entities, arc)?[1 - stays.min(1)];
+    let SketchEntity::Arc { a, mid, b } = *entities.get(arc)? else { return None };
+    let (a, b) = if stays == 0 { (a, b) } else { (b, a) };
+    let across = (b - a).try_normalize()?;
+    let to = a + across * 2.0 * r;
+    let out = across.perp() * r.copysign((mid - a).dot(across.perp()));
+    let tol = 1e-6 * (1.0 + b.length().max(far.length()));
+    let moves = |p: DVec2| p.distance(b) < tol || p.distance(far) < tol;
+    let shift = |p: DVec2| if moves(p) { p + (to - b) } else { p };
+    Some(
+        entities
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match *e {
+                _ if i == arc => {
+                    let (a, b) = if stays == 0 { (a, to) } else { (to, a) };
+                    Some((i, SketchEntity::Arc { a, mid: a.midpoint(b) + out, b }))
+                }
+                SketchEntity::Line { a: p, b: q } if i == other || moves(p) || moves(q) => {
+                    Some((i, SketchEntity::Line { a: shift(p), b: shift(q) }))
+                }
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod fillet_tests {
     use super::*;
+
+    #[test]
+    fn an_arc_between_parallel_lines_is_no_fillet() {
+        let l = vec![
+            SketchEntity::Line { a: DVec2::ZERO, b: DVec2::new(0.0, 10.0) },
+            SketchEntity::Line { a: DVec2::new(20.0, 0.0), b: DVec2::new(20.0, 10.0) },
+            SketchEntity::Arc { a: DVec2::new(0.0, 10.0), mid: DVec2::new(10.0, 20.0), b: DVec2::new(20.0, 10.0) },
+        ];
+        assert!(fillet_lines(&l, 2).is_none());
+        assert!(tangent_lines(&l, 2).is_some());
+    }
 
     #[test]
     fn a_square_corner_gets_a_tangent_arc() {
