@@ -258,6 +258,10 @@ impl Session {
             let v = |d: glam::DVec3| [d.x, d.y, d.z];
             obj.insert("at".into(), serde_json::json!({"origin": v(sk.plane.origin), "x": v(sk.plane.x), "y": v(sk.plane.y)}));
         }
+        if matches!(id, "show_hide" | "show_all") && self.editing_past() {
+            self.record_visibility_last(id, label, params, selection, active_sketch);
+            return;
+        }
         // How see-through a picture is isn't a step; its size is.
         let only_opacity = id == "image_settings" && params.get("width").is_none();
         let entry = LogEntry { command: id.to_string(), params: logged, selection, active_sketch, refs };
@@ -347,6 +351,32 @@ impl Session {
             counters: Some(self.doc.name_counters()),
             ..Default::default()
         });
+    }
+
+    /// Logs a Show/Hide or Show Hidden Bodies made while a sketch is edited in the past after the later steps, so it
+    /// holds once they're back. They can hold toggles of the same items: a Show/Hide sets the state each has now instead.
+    fn record_visibility_last(&mut self, id: &str, label: &str, params: &Value, selection: Vec<Pick>, active_sketch: Option<ItemId>) {
+        let runs = if id == "show_hide" {
+            let items = crate::Params::new(params).ids("items").unwrap_or_else(|_| crate::cmd::picked_items(&selection));
+            let state = self.doc.item_visibility();
+            [true, false]
+                .into_iter()
+                .filter_map(|visible| {
+                    let of: Vec<u64> = state.iter().filter(|(i, v)| *v == visible && items.contains(i)).map(|(i, _)| i.0).collect();
+                    (!of.is_empty()).then(|| serde_json::json!({"items": of, "visible": visible}))
+                })
+                .collect()
+        } else {
+            vec![params.clone()]
+        };
+        let entries = runs
+            .into_iter()
+            .map(|params| LogEntry { command: id.into(), params, selection: selection.clone(), active_sketch, refs: Vec::new() })
+            .collect();
+        let step = HistoryStep { label: label.into(), kind: id.into(), quiet: true, entries, ..Default::default() };
+        let future = &mut self.doc.future;
+        let at = future.iter().position(|h| h.kind == BREAKPOINT).unwrap_or(future.len());
+        future.insert(at, step);
     }
 
     /// Every step: the ones that ran, then the ones held back (by a breakpoint, or while a sketch is edited in the
@@ -687,8 +717,10 @@ impl Session {
             held.append(&mut self.doc.future);
             // The models kept after the later steps stay kept: leaving the sketch unchanged finds them again.
             let kept = std::sync::Arc::clone(&self.replayed);
-            // Names aren't modeling steps: a rename made after the sketch still holds while it's open (#110).
+            // Names and visibility aren't modeling steps: a rename or Show/Hide made after the sketch still holds while
+            // it's open (#110).
             let names = self.doc.item_names();
+            let visibility = self.doc.item_visibility();
             self.replay(steps[..=index].to_vec())?;
             let broken = steps
                 .iter()
@@ -707,9 +739,9 @@ impl Session {
             for (id, name) in names {
                 self.doc.set_item_name(id, &name);
             }
-        }
-        if let Some(sk) = self.doc.sketch_mut(sketch) {
-            sk.visible = true;
+            for (id, visible) in visibility {
+                self.doc.set_item_visible(id, visible);
+            }
         }
         self.active_sketch = Some(sketch);
         self.selection.clear();

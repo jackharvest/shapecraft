@@ -1700,3 +1700,112 @@ fn only_a_mirror_has_a_mirrored_look() {
     assert!(s.doc.history[step].entries.iter().any(|e| e.command == "mirror"));
     assert!(s.step_result(step).is_some() && s.step_mirrored(step).is_none(), "curves of a sketch");
 }
+
+/// Rebuilds every step from nothing, without the models kept from before.
+fn rebuild_all(s: &mut Session) {
+    s.replayed = Default::default();
+    assert_eq!(s.rebuild_bodies().unwrap(), 0, "no step fails");
+}
+
+/// Sketch 01 with a rectangle, then Sketch 02 open and empty: the session and both ids.
+fn second_sketch_open() -> (Session, shapecraft_doc::ItemId, shapecraft_doc::ItemId) {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 10]})).unwrap();
+    let first = s.active_sketch.unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("sketch", &json!({"plane": "xz"})).unwrap();
+    let second = s.active_sketch.unwrap();
+    (s, first, second)
+}
+
+fn circle(s: &mut Session, x: f64) {
+    s.execute("circle", &json!({"center": [x, 0], "radius": 2})).unwrap();
+}
+
+fn steps_of(s: &Session, sketch: shapecraft_doc::ItemId) -> usize {
+    s.doc.history.iter().chain(&s.doc.future).filter(|h| h.sketch == Some(sketch)).count()
+}
+
+#[test]
+fn drawing_in_a_hidden_open_sketch_leaves_it_hidden() {
+    let (mut s, _, second) = second_sketch_open();
+    circle(&mut s, 0.0);
+    s.execute("show_hide", &json!({"items": [second.0]})).unwrap();
+    circle(&mut s, 10.0);
+    s.execute("line", &json!({"a": [0, 20], "b": [10, 20]})).unwrap();
+    s.execute("offset_edge", &json!({"entities": [0], "distance": 1})).unwrap();
+    assert!(!s.doc.sketch(second).unwrap().visible);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    rebuild_all(&mut s);
+    assert!(!s.doc.sketch(second).unwrap().visible);
+}
+
+#[test]
+fn an_older_sketch_keeps_its_visibility_when_opened_and_what_it_is_set_to_while_open() {
+    let toggle = json!({"items": [1]});
+    for later in [vec![], vec![toggle.clone()], vec![json!({"items": [1], "visible": true})], vec![toggle.clone(), toggle.clone()]] {
+        for change in [false, true] {
+            let (mut s, first, _) = second_sketch_open();
+            assert_eq!(first.0, 1);
+            circle(&mut s, 0.0);
+            s.execute("exit_sketching", &json!({})).unwrap();
+            for params in &later {
+                s.execute("show_hide", params).unwrap();
+            }
+            let mut want = s.doc.sketch(first).unwrap().visible;
+            s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
+            assert_eq!(s.doc.sketch(first).unwrap().visible, want, "opening {later:?}");
+            if change {
+                s.execute("show_hide", &toggle).unwrap();
+                want = !want;
+            }
+            circle(&mut s, 50.0);
+            assert_eq!(steps_of(&s, first), 1, "the circle joins the sketch's step {later:?} {change}");
+            assert_eq!(s.doc.sketch(first).unwrap().visible, want, "drawing {later:?} {change}");
+            s.execute("exit_sketching", &json!({})).unwrap();
+            assert_eq!(s.doc.sketch(first).unwrap().visible, want, "leaving {later:?} {change}");
+            rebuild_all(&mut s);
+            assert_eq!(s.doc.sketch(first).unwrap().visible, want, "rebuilding {later:?} {change}");
+        }
+    }
+}
+
+#[test]
+fn a_later_body_hidden_while_an_older_sketch_is_open_stays_hidden() {
+    let (mut s, block, _) = two_parts();
+    s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
+    s.execute("show_hide", &json!({"items": [block.0]})).unwrap();
+    assert!(!s.doc.body(block).unwrap().visible);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert!(!s.doc.body(block).unwrap().visible);
+    s.execute("undo", &json!({})).unwrap();
+    s.execute("undo", &json!({})).unwrap();
+    assert!(s.doc.body(block).unwrap().visible);
+}
+
+#[test]
+fn a_later_body_shown_with_show_all_while_an_older_sketch_is_open_stays_shown() {
+    let (mut s, block, _) = two_parts();
+    s.execute("show_hide", &json!({"items": [block.0]})).unwrap();
+    s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
+    assert!(!s.doc.body(block).unwrap().visible);
+    s.execute("show_all", &json!({})).unwrap();
+    assert!(s.doc.body(block).unwrap().visible);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert!(s.doc.body(block).unwrap().visible, "after leaving");
+    rebuild_all(&mut s);
+    assert!(s.doc.body(block).unwrap().visible, "after rebuilding");
+}
+
+#[test]
+fn a_selected_body_hidden_while_an_older_sketch_is_open_stays_hidden_at_a_later_breakpoint() {
+    let (mut s, block, step) = two_parts();
+    s.execute("set_breakpoint", &json!({"before": step})).unwrap();
+    s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
+    s.selection = vec![Pick::Body { body: block }];
+    s.execute("show_hide", &json!({})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    assert!(s.at_breakpoint());
+    assert!(!s.doc.body(block).unwrap().visible);
+}

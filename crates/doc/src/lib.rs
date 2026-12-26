@@ -1381,6 +1381,38 @@ impl Document {
         true
     }
 
+    /// Every item's own visibility (bodies, sketches, planes, axes, images, folders).
+    pub fn item_visibility(&self) -> Vec<(ItemId, bool)> {
+        let bodies = self.bodies.iter().map(|b| (b.id, b.visible));
+        let sketches = self.sketches.iter().map(|s| (s.id, s.visible));
+        let planes = self.planes.iter().map(|p| (p.id, p.visible));
+        let axes = self.axes.iter().map(|a| (a.id, a.visible));
+        let images = self.images.iter().map(|i| (i.id, i.visible));
+        let folders = self.folders.iter().map(|f| (f.id, f.visible));
+        bodies.chain(sketches).chain(planes).chain(axes).chain(images).chain(folders).collect()
+    }
+
+    /// Shows or hides the item `id` itself; false when there's no such item.
+    pub fn set_item_visible(&mut self, id: ItemId, visible: bool) -> bool {
+        let slot = if let Some(b) = self.body_mut(id) {
+            &mut b.visible
+        } else if let Some(sk) = self.sketch_mut(id) {
+            &mut sk.visible
+        } else if let Some(pl) = self.plane_mut(id) {
+            &mut pl.visible
+        } else if let Some(ax) = self.axis_mut(id) {
+            &mut ax.visible
+        } else if let Some(im) = self.image_mut(id) {
+            &mut im.visible
+        } else if let Some(f) = self.folder_mut(id) {
+            &mut f.visible
+        } else {
+            return false;
+        };
+        *slot = visible;
+        true
+    }
+
     pub fn is_empty(&self) -> bool {
         self.bodies.is_empty()
             && self.sketches.is_empty()

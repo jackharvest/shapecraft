@@ -1672,7 +1672,7 @@ fn add_entity(s: &mut Session, p: &Params, e: SketchEntity) -> Result<Value> {
         sketch.constraints.push(Constraint::Coincident { a, b: o });
     }
     sketch.entities.push(e);
-    sketch.visible = true;
+    sketch.visible |= s.active_sketch != Some(id);
     Ok(json!({ "sketch": id.0, "entity": index }))
 }
 
@@ -2216,7 +2216,7 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
         let first = sketch.entities.len() as u32;
         let n = added.len() as u32;
         sketch.entities.extend(added);
-        sketch.visible = true;
+        sketch.visible |= s.active_sketch != Some(id);
         s.selection = (first..first + n).map(|entity| Pick::SketchEntity { sketch: id, entity }).collect();
         return Ok(json!({ "sketch": id.0, "entities": (first..first + n).collect::<Vec<_>>() }));
     }
@@ -2260,7 +2260,7 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
     let n = added.len() as u32;
     let sources = if let (Some(r), true) = (region, dimension) { sketch.region_entities(r) } else { entities };
     sketch.entities.extend(added);
-    sketch.visible = true;
+    sketch.visible |= s.active_sketch != Some(id);
     if !(dimension && hold_offset(sketch, &sources, first, distance.abs(), at)) && region.is_none() {
         link_offsets(sketch, &sources, first, distance.abs());
     }
