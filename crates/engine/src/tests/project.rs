@@ -797,3 +797,14 @@ fn a_split_that_deletes_a_renamed_body_opens_as_it_was() {
     assert_eq!(opened.rebuild_bodies().unwrap(), 0);
     assert!(opened.doc.bodies.is_empty());
 }
+
+#[test]
+fn a_split_whose_first_step_has_no_commands_opens_as_it_was() {
+    let (mut s, _, second) = split_sketch();
+    s.doc.history.iter_mut().find(|h| h.sketch == Some(second)).unwrap().entries.clear();
+    let drawn = s.doc.sketch(second).unwrap().entities.clone();
+    let mut opened = saved_and_opened(&s.doc, "split-no-commands");
+    assert_eq!(opened.doc.history, s.doc.history);
+    assert!(opened.rebuild_bodies().is_err(), "a step without commands can't be replayed");
+    assert_eq!(opened.doc.sketch(second).unwrap().entities, drawn);
+}

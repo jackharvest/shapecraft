@@ -5,23 +5,26 @@ use crate::{HistoryStep, ItemId, LogEntry};
 /// The sketch step, behind trailing quiet steps (such as Show/Hide), that a command on `sketch` grows. `ids` and
 /// `counters` are the document's next id and name counters after the command ran. Both must still be the last quiet
 /// step's, so the command made nothing: a rebuild runs it before the quiet steps, so item ids would change.
+/// A step without entries never grows: it can't be replayed, and a command in it would hide that from a rebuild.
 pub fn step_to_grow(steps: &[HistoryStep], sketch: ItemId, ids: u64, counters: [u32; 4]) -> Option<usize> {
     steps.last().filter(|s| s.quiet && s.ids == ids && s.counters == Some(counters))?;
     let index = steps.iter().rposition(|s| !s.quiet)?;
     let step = &steps[index];
-    let grows = step.kind == "sketch" && step.sketch == Some(sketch) && !step.suppressed && step.error.is_none();
+    let grows =
+        step.kind == "sketch" && step.sketch == Some(sketch) && !step.entries.is_empty() && !step.suppressed && step.error.is_none();
     grows.then_some(index)
 }
 
 /// Joins the steps of a sketch that only quiet steps split, by the rule of [`step_to_grow`]. `joins` says whether a
 /// command changes that sketch and nothing else. Steps that were renamed, grouped apart or reordered stay as they are.
+/// So does one without entries: joined, it would be gone without a trace.
 pub fn join_split_sketches(steps: &mut Vec<HistoryStep>, joins: impl Fn(&LogEntry, ItemId) -> bool) {
     let in_place = |s: &HistoryStep| s.first_id == 0 && s.first_counters.is_none();
     for step in std::mem::take(steps) {
         let grown = step
             .sketch
             .filter(|_| step.kind == "sketch" && !step.suppressed && step.error.is_none() && in_place(&step))
-            .filter(|sketch| step.entries.iter().all(|e| joins(e, *sketch)))
+            .filter(|sketch| !step.entries.is_empty() && step.entries.iter().all(|e| joins(e, *sketch)))
             .and_then(|sketch| step_to_grow(steps, sketch, step.ids, step.counters?))
             .filter(|i| steps[*i].label == step.label && steps[*i].group == step.group && in_place(&steps[*i]));
         match grown {
@@ -134,6 +137,19 @@ mod tests {
         let mut moved = vec![HistoryStep { first_id: 4, ..sketch_step(10) }, shown, sketch_step(10)];
         join_split_sketches(&mut moved, |_, _| true);
         assert_eq!(moved.len(), 3);
+    }
+
+    #[test]
+    fn a_step_without_commands_neither_grows_nor_joins() {
+        let shown = quiet("show_hide", json!({"items": [2]}));
+        let old = HistoryStep { entries: Vec::new(), ..sketch_step(10) };
+        assert_eq!(grows(&[old.clone(), shown.clone()]), None);
+        for (first, second) in [(old.clone(), sketch_step(10)), (sketch_step(10), old)] {
+            let mut steps = vec![first, shown.clone(), second];
+            let before = steps.clone();
+            join_split_sketches(&mut steps, |_, _| true);
+            assert_eq!(steps, before);
+        }
     }
 
     #[test]
