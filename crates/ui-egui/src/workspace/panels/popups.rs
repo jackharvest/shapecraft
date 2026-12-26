@@ -696,8 +696,7 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
                     let step = doc.history.iter().chain(&doc.future).position(|step| step.kind == "sketch" && step.sketch == Some(id));
                     if let Some(step) = step {
                         ws.edit_sketch_step(step);
-                    } else if let Some(sk) = ws.session.doc.sketch_mut(id) {
-                        sk.visible = true;
+                    } else if let Some(sk) = ws.session.doc.sketch(id) {
                         let plane = sk.plane;
                         ws.session.active_sketch = Some(id);
                         ws.focus_plane(plane);

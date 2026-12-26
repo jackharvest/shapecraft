@@ -4749,6 +4749,7 @@ mod offset_edge_tests {
         let stale = line.label + egui::vec2(0.0, 22.0);
         tap(&mut ws, stale);
         assert!(ws.dim_edit.is_none(), "a click outside the value still opened it");
+        ws.session.execute("exit_sketching", &json!({})).unwrap();
         ws.session.doc.sketches[0].visible = false;
         tap(&mut ws, printed);
         assert!(ws.dim_edit.is_none(), "a hidden dimension was picked");

@@ -503,16 +503,21 @@ impl Workspace {
             || self.label_drag.as_ref().is_some_and(|d| d.sketch == sketch && d.dimension.same_dimension(dimension))
     }
 
+    /// Whether `sketch`'s dimensions are drawn: with a sketch open, only that one's, hidden or not; otherwise every
+    /// shown sketch's.
+    fn shows_dimensions(&self, sketch: &Sketch) -> bool {
+        match self.session.active_sketch {
+            Some(open) => open == sketch.id,
+            None => self.session.doc.item_shown(sketch.id),
+        }
+    }
+
     /// The sketches' driving dimensions as drawn, where they were moved or else in their automatic places: a line's on
     /// its left of start→end 45 px out, a rectangle side's 70 px outside it, a circle's as a diameter across. Also
     /// every element that has one (with a rectangle's side, the one across from it).
     pub(super) fn driving_dims(&self) -> (Vec<Dim>, Vec<(ItemId, u32)>) {
         let (mut dims, mut has) = (Vec::new(), Vec::new());
-        for sk in self.session.doc.sketches.iter().filter(|s| {
-            s.visible
-                && self.session.doc.item_shown(s.id)
-                && (self.session.active_sketch.is_none() || self.session.active_sketch == Some(s.id))
-        }) {
+        for sk in self.session.doc.sketches.iter().filter(|s| self.shows_dimensions(s)) {
             for c in &sk.constraints {
                 let before = dims.len();
                 match *c {
@@ -701,11 +706,7 @@ impl Workspace {
     pub(super) fn angle_dims(&self) -> Vec<AngleDim> {
         let mut out = Vec::new();
         let picked = self.picked_corner();
-        for sk in self.session.doc.sketches.iter().filter(|s| {
-            s.visible
-                && self.session.doc.item_shown(s.id)
-                && (self.session.active_sketch.is_none() || self.session.active_sketch == Some(s.id))
-        }) {
+        for sk in self.session.doc.sketches.iter().filter(|s| self.shows_dimensions(s)) {
             let mut pairs: Vec<(u32, u32, Option<f64>)> = sk
                 .constraints
                 .iter()
@@ -816,11 +817,7 @@ impl Workspace {
     pub(super) fn point_dims(&self) -> Vec<PointDim> {
         let mut out = Vec::new();
         let live = self.picked_distance();
-        for sk in self.session.doc.sketches.iter().filter(|s| {
-            s.visible
-                && self.session.doc.item_shown(s.id)
-                && (self.session.active_sketch.is_none() || self.session.active_sketch == Some(s.id))
-        }) {
+        for sk in self.session.doc.sketches.iter().filter(|s| self.shows_dimensions(s)) {
             let mut pairs: Vec<(Constraint, bool)> = sk
                 .constraints
                 .iter()
@@ -877,11 +874,7 @@ impl Workspace {
     /// The shown sketches' offsets, each with its one dimension where it was made (none when too small to see).
     pub(super) fn offset_dims(&self) -> Vec<OffsetDim> {
         let mut out = Vec::new();
-        for sk in self.session.doc.sketches.iter().filter(|s| {
-            s.visible
-                && self.session.doc.item_shown(s.id)
-                && (self.session.active_sketch.is_none() || self.session.active_sketch == Some(s.id))
-        }) {
+        for sk in self.session.doc.sketches.iter().filter(|s| self.shows_dimensions(s)) {
             for c in &sk.constraints {
                 let shapecraft_doc::Constraint::Offset { pairs, value, at } = c else { continue };
                 if !self.shows_locked(sk.id, c) {
@@ -972,7 +965,7 @@ impl Workspace {
     /// The dimension labels of the selected sketch elements, with where they sit on screen.
     pub(in crate::workspace) fn entity_dims(&self) -> Vec<Dim> {
         let mut out = Vec::new();
-        let Some(sk) = self.session.active_sketch().filter(|s| s.visible && self.session.doc.item_shown(s.id)) else { return out };
+        let Some(sk) = self.session.active_sketch() else { return out };
         // Two parallel lines show only their gap.
         if self.picked_gap().is_some() {
             return out;
@@ -2652,6 +2645,16 @@ mod always_show_tests {
         ws.settings.always_show_dimensions = always;
         let sketch = ws.session.active_sketch.unwrap();
         (ws, sketch)
+    }
+
+    #[test]
+    fn the_open_sketch_keeps_its_dimensions_when_hidden() {
+        let (mut ws, sketch) = kept_line(true, &[]);
+        assert_eq!(ws.driving_dims().0.len(), 1);
+        ws.session.execute("show_hide", &json!({"items": [sketch.0]})).unwrap();
+        assert_eq!(ws.driving_dims().0.len(), 1);
+        ws.session.execute("exit_sketching", &json!({})).unwrap();
+        assert_eq!(ws.driving_dims().0.len(), 0);
     }
 
     #[test]

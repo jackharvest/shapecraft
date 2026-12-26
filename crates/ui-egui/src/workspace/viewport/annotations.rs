@@ -1289,7 +1289,7 @@ impl Workspace {
             }
         }
         // A picked arc keeps its angle and radius up, as it showed while drawn (s11-043).
-        if let (Some(sk), false) = (self.session.active_sketch().filter(|s| s.visible && self.session.doc.item_shown(s.id)), chaining) {
+        if let (Some(sk), false) = (self.session.active_sketch(), chaining) {
             for pick in &self.session.selection {
                 if let Pick::SketchEntity { sketch, entity } = *pick
                     && sketch == sk.id
