@@ -394,8 +394,9 @@ pub enum SketchCurve {
     Line { id: i64, a: [f64; 2], b: [f64; 2], construction: bool },
     /// Type 1: counter-clockwise from `start` to `end` around `center`.
     Arc { id: i64, center: [f64; 2], start: [f64; 2], end: [f64; 2], construction: bool },
-    /// Type 4: a curve through `points` (Shapr3D's "Fit" spline); `poles` are its B-spline control points.
-    Spline { id: i64, points: Vec<[f64; 2]>, poles: Vec<[f64; 2]>, construction: bool },
+    /// Type 4: a curve through `points` (Shapr3D's "Fit" spline); `poles` are its B-spline control points and `slopes` the
+    /// derivatives (over the 0–1 parameter) held at its points, where one is.
+    Spline { id: i64, points: Vec<[f64; 2]>, poles: Vec<[f64; 2]>, slopes: Vec<Option<[f64; 2]>>, construction: bool },
     /// Type 3: a control-point curve (NURBS). .shapr files keep ellipses (two rational halves), letters and control-point
     /// splines this way. `knots` is the full knot vector (multiplicities expanded); `weights` one per pole.
     Nurbs { id: i64, degree: usize, poles: Vec<[f64; 2]>, weights: Vec<f64>, knots: Vec<f64>, construction: bool },
@@ -1324,7 +1325,12 @@ pub(crate) fn sketches(c: &rusqlite::Connection) -> Result<Vec<Sketch>> {
                 Some(4) => {
                     let (points, poles) =
                         (pts(&j["interpolatingPoints"]).unwrap_or_default(), pts(&j["controlPointPositions"]).unwrap_or_default());
-                    (points.len() >= 2 || poles.len() >= 2).then_some(SketchCurve::Spline { id, points, poles, construction })
+                    let held = |d: &serde_json::Value| if d["forced"] == true { pt(d) } else { None };
+                    let mut slopes: Vec<_> = j["derivativeVectors"].as_array().into_iter().flatten().take(points.len()).map(held).collect();
+                    if slopes.iter().all(Option::is_none) {
+                        slopes.clear();
+                    }
+                    (points.len() >= 2 || poles.len() >= 2).then_some(SketchCurve::Spline { id, points, poles, slopes, construction })
                 }
                 Some(3) => nurbs_curve(&j, id, construction, pts),
                 _ => None,
@@ -1584,7 +1590,7 @@ fn typed_curves(c: &rusqlite::Connection, sketch: &rusqlite::types::Value) -> Re
             let ids = q.query_map([&p[0]], |r| r.get::<_, Cell>(0).map(blob))?;
             let pts: Vec<[f64; 2]> = ids.flatten().take(10_000).filter_map(|i| at(&i)).collect();
             if pts.len() >= 2 {
-                out.push(SketchCurve::Spline { id: id(row), points: pts, poles: Vec::new(), construction: false });
+                out.push(SketchCurve::Spline { id: id(row), points: pts, poles: Vec::new(), slopes: Vec::new(), construction: false });
             }
         }
     }

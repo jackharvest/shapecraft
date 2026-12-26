@@ -47,6 +47,11 @@ Wayland, KDE's global menu (#97): `types/kwin_appmenu.rs` tells the compositor w
 (`org_kde_kwin_appmenu`) for every new window, once the app said so with `platform::wayland::set_app_menu`. Touched for
 it: `state.rs`, `window/mod.rs`, `types/mod.rs`.
 
+Windows (later): `src/platform_impl/windows/event_loop.rs` `record_pointer` records pens (hover, tip, barrel button,
+eraser) and fingers from `WM_POINTER*` as `pointers::Record`s, exposed by `src/platform/windows.rs`, once the app asked
+with `pointers::record_touches(true)` before its window opens. `window.rs` then leaves out `RegisterTouchWindow`, so
+fingers arrive that way too. The `WindowEvent::Touch`es still go out, as what wakes the app; it drops them.
+
 macOS (later, #182): `src/platform_impl/macos/app_state.rs` answers `application:openURLs:` (files double-clicked in
 Finder, dropped on the Dock icon, "Open With"): the paths wait in `OPENED` and the windows are marked for drawing;
 the app takes them with `platform::macos::take_opened_files()`. Needs objc2-foundation's `NSURL` feature.

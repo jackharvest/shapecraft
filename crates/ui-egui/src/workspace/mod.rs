@@ -17,6 +17,7 @@ mod constraints;
 mod decals;
 pub(crate) mod drawings;
 pub mod export;
+pub(crate) mod guide;
 mod history;
 pub mod import_prefs;
 pub mod import_project;
@@ -76,8 +77,9 @@ pub(crate) struct Anim {
     duration: f64,
     /// Fancy animations: it eases on a spring that runs a hair past and settles (`crate::motion::settle`).
     settle: bool,
+    /// Two fingers' quarter turn: it only turns the picture, so the view can be moved meanwhile.
+    turn: bool,
 }
-
 pub struct Toast {
     pub text: String,
     pub until: f64,
@@ -522,6 +524,20 @@ pub struct Workspace {
     pub pen_input: bool,
     /// The pencil was held still here: an Area Selection starts once it moves (iPad: long-press, then drag).
     pub pen_held: Option<egui::Pos2>,
+    /// The wheel of actions around the pen's tip, and whether this hold already gave it up for a drag.
+    pub(in crate::workspace) wheel: Option<viewport::Wheel>,
+    pub(in crate::workspace) wheel_spent: bool,
+    /// This hold of the pen put a point on a spline: the rest of the press does nothing.
+    pub(in crate::workspace) hold_done: bool,
+    /// Where and when the pen last tapped: a second tap there soon is a double tap.
+    pub(in crate::workspace) pen_tap: Option<(Pos2, f64)>,
+    /// The pen moving the view with a modifier key held, and whether its press began that way.
+    pub(in crate::workspace) pen_nav: Option<viewport::PenNav>,
+    pub(in crate::workspace) pen_nav_press: bool,
+    /// The pen is (or was, until the lift is dealt with) pressed on the view itself.
+    pub(in crate::workspace) pen_on_view: bool,
+    /// The pen was what aimed in the view last, for as long as fingers move the view.
+    pub(in crate::workspace) pen_aimed: bool,
     /// When the keyboard was last used, on a desktop with a pen or touch screen beside it.
     pub typed_at: Option<f64>,
     /// How much wider edges, curves and snaps reach than for a mouse: more for a pencil or a finger (tablet). Above
@@ -1150,6 +1166,14 @@ impl Workspace {
             finger_nav: false,
             pen_input: false,
             pen_held: None,
+            wheel: None,
+            wheel_spent: false,
+            hold_done: false,
+            pen_tap: None,
+            pen_nav: None,
+            pen_nav_press: false,
+            pen_on_view: false,
+            pen_aimed: false,
             typed_at: None,
             pick_slop: 1.0,
             items_w_here: None,

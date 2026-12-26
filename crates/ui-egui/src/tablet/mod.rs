@@ -39,6 +39,8 @@ thread_local! {
     static PEN_SEEN: Cell<bool> = const { Cell::new(false) };
     /// The pen was just lifted after a hold that opens the right-click menu.
     static MENU_HOLD: Cell<bool> = const { Cell::new(false) };
+    /// The pen's hold did something of its own: the wheel of actions is open around its tip, or a spline got a point.
+    static HOLD_USED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether a pen (Apple Pencil, a stylus) has been used here yet.
@@ -72,6 +74,15 @@ pub(crate) fn set_menu_hold(on: bool) {
 /// The click that just came is the pen let go after a hold, which asks for the menu: it opens or draws nothing itself.
 pub(crate) fn menu_hold() -> bool {
     MENU_HOLD.with(Cell::get)
+}
+
+pub(crate) fn set_hold_used(on: bool) {
+    HOLD_USED.with(|c| c.set(on));
+}
+
+/// A pen let go after such a hold: no right-click follows.
+fn hold_used() -> bool {
+    HOLD_USED.with(Cell::get)
 }
 
 static TOUCH_SCREEN: AtomicBool = AtomicBool::new(false);
@@ -299,6 +310,17 @@ pub fn shows_shortcuts() -> bool {
 /// This thread draws the tablet's copy of the app (no system menu bar, no window buttons, files through the page).
 pub fn on_tablet() -> bool {
     ON_TABLET.with(Cell::get)
+}
+
+/// This thread draws for the tablet's copy, or not, as the one that started it does.
+pub(crate) fn draw_as(on_tablet: bool) {
+    ON_TABLET.with(|t| t.set(on_tablet));
+}
+
+/// A graphics device without a window, for tests that look at pictures.
+#[cfg(test)]
+pub(crate) fn test_gpu() -> Result<egui_wgpu::RenderState, String> {
+    session::gpu()
 }
 
 /// Tests: draw this thread as the tablet's copy (a touch screen), or not.

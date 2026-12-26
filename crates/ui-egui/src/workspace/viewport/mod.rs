@@ -46,11 +46,16 @@ mod navigate;
 pub(in crate::workspace) mod paint;
 mod pattern_copies;
 mod pen_arc;
+mod pen_fit;
+mod pen_lift;
+mod pen_shapes;
+mod pen_wheel;
 mod picking;
 mod presses;
 mod scene;
 pub(in crate::workspace) use scene::UNDO_FLASH_S;
 pub(in crate::workspace) mod snap;
+mod spline_handles;
 mod thread_overlay;
 mod value_text;
 pub(in crate::workspace) use value_text::Caret;
@@ -60,6 +65,7 @@ use glam::{DVec2, DVec3};
 use shapecraft_doc::{Pick, SketchPlane};
 use shapecraft_render::{PlaneTile, Rgba, SceneColors, SceneInput};
 
+pub(in crate::workspace) use self::pen_wheel::{PenNav, Wheel};
 use self::snap::to_d;
 use super::Workspace;
 use super::step_card::carded_step;
@@ -218,6 +224,8 @@ impl Workspace {
         // Fingers turn the view from anywhere; what picks and draws leaves a press on another control alone.
         let raw = resp;
         let resp = self.own_presses(ui, &raw);
+        let resp = self.pen_navigates(ui, &raw, resp);
+        let resp = self.pen_wheel(ui, resp);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let field = self.field_pointer(ui);
         let cursor = pointer.filter(|p| rect.contains(*p) && (resp.hovered() || field.is_some()) || resp.dragged());
@@ -247,6 +255,10 @@ impl Workspace {
         };
         if !over_field && !finger {
             self.cursor = cursor;
+        }
+        // Under the wheel, what the pen rested on stays aimed at and lit.
+        if let Some(w) = &self.wheel {
+            self.cursor = Some(w.tip);
         }
         self.viewport_hot = raw.hovered() || raw.dragged() || field.is_some();
         self.track_lock(ui, &resp);
@@ -284,6 +296,7 @@ impl Workspace {
         if !ui.input(|i| i.pointer.primary_down()) {
             self.align_let_go = false;
         }
+        self.drop_unfinished_stroke(ui, &resp);
 
         let ppp = ui.ctx().pixels_per_point();
         self.ppp = ppp;
@@ -470,8 +483,9 @@ impl Workspace {
             }
         }
         // A touch screen has no Escape key: an unfinished line, rectangle or other shape gets Cancel at the bottom,
-        // which drops just that shape and keeps the tool armed (#14).
+        // which drops just that shape and keeps the tool armed (#14). Not while the pen draws: lifting it ends the shape.
         if self.by_hand()
+            && self.pen_stroke.begun.is_none()
             && let Some(fresh) = self.tool.without_pending()
             && self.bottom_actions(ui, false).is_some()
         {

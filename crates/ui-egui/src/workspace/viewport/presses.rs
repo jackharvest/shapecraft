@@ -31,6 +31,7 @@ impl Workspace {
     pub(super) fn hold_aim(&mut self, finger: bool) {
         if !finger {
             self.aim_on_plane = self.cursor.and_then(|c| self.sketch_cursor_raw(c));
+            self.pen_aimed = self.pen_input;
         } else if let Some(p) = self.aim_on_plane {
             self.cursor = self.to_screen(p);
         }
@@ -186,6 +187,7 @@ mod tests {
         use crate::tablet::{NativeTouch, Pointer, PointerPhase, PointerTool};
         let _one = crate::tablet::PEN_HOLD_TEST.lock();
         let (mut ws, ctx) = sketch_with(&[]);
+        ws.settings.pen_wheel = false;
         ws.tool = Tool::Line { first: None, last: None };
         let mut touch = NativeTouch::default();
         let at = pos2(700.0, 400.0);
@@ -210,13 +212,14 @@ mod tests {
         assert!(ws.context_menu.is_some(), "the menu is open");
         assert!(matches!(ws.tool, Tool::Line { last: None, .. }), "no line was started: {:?}", ws.tool);
         assert_eq!(elements(&ws), 0);
-        // A quick tap still places the point.
+        // A quick tap is a tap: it places one of a circle's three points.
         ws.context_menu = None;
+        ws.tool = Tool::ByPoints { shape: crate::workspace::tools::PointShape::Circle3, pts: Vec::new() };
         run(&mut ws, None);
         run(&mut ws, Some(PointerPhase::Down));
         run(&mut ws, Some(PointerPhase::Up));
         run(&mut ws, None);
-        assert!(matches!(ws.tool, Tool::Line { last: Some(_), .. }) && ws.context_menu.is_none(), "{:?}", ws.tool);
+        assert!(ws.tool.placed().len() == 1 && ws.context_menu.is_none(), "{:?}", ws.tool);
     }
 
     /// An iPad's status bar and home bar: every control of a project keeps out of both.

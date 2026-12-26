@@ -18,6 +18,8 @@ pub enum AppAction {
     NewProject,
     CloseProject,
     Save,
+    /// The project saved again beside itself as one that versions without spline handles open.
+    SaveOlderCopy,
     Import,
     ImportProject,
     Export,
@@ -40,6 +42,8 @@ pub enum AppAction {
     /// Help ▸ Get Started / Tutorials: closes the project and opens that page of the home screen.
     GetStarted,
     Tutorials,
+    /// Help ▸ Pen and Touch Guide…: what the pen and fingers do, in a card with moving pictures.
+    PenGuide,
     /// Help: opens a web page in the browser.
     OpenPage(&'static str),
     /// Help ▸ Show Log…: this run's log in a card.
@@ -227,6 +231,7 @@ pub fn tree() -> Vec<(&'static str, Vec<Entry>)> {
                 item("Import Image as Decal...", None, Ui(UiAction::ImportDecal), InProject),
                 sep(),
                 item("Save", Some("CmdOrCtrl+S"), App(Save), InProject),
+                item("Save a Copy for Older Versions", None, App(SaveOlderCopy), InProject),
                 item("Close Project", Some("CmdOrCtrl+W"), App(CloseProject), InProject),
                 sep(),
                 item("Rename Project…", Some("CmdOrCtrl+Alt+R"), Ui(UiAction::RenameProject), InProject),
@@ -596,6 +601,7 @@ pub fn tree() -> Vec<(&'static str, Vec<Entry>)> {
                 sep(),
                 item("Get Started", None, App(GetStarted), Always),
                 item("Tutorials", None, App(Tutorials), Always),
+                item("Pen and Touch Guide…", None, App(PenGuide), Always),
                 item("ShapeCraft Website", None, App(OpenPage(WEBSITE)), Always),
                 item("ShapeCraft Discord", None, App(OpenPage(DISCORD)), Always),
                 sep(),

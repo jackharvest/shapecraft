@@ -3,10 +3,10 @@
 
 use std::f64::consts::TAU;
 
-use glam::{DVec2, DVec3};
+use glam::DVec2;
 use shapecraft_kernel::{nurbs, spline};
 
-use crate::sketch::{SketchEntity, bspline_at};
+use crate::sketch::{SketchEntity, bspline_at, spline_fit};
 
 /// An ellipse or a spline, its parameter running from 0 to 1.
 pub(crate) enum Curve {
@@ -22,17 +22,19 @@ impl Curve {
     pub fn of(e: &SketchEntity) -> Option<Curve> {
         Some(match e {
             SketchEntity::Ellipse { center, rx, ry, angle } => Curve::Ellipse { center: *center, rx: *rx, ry: *ry, angle: *angle },
-            SketchEntity::Spline { points } => {
-                let flat: Vec<DVec3> = points.iter().map(|p| p.extend(0.0)).collect();
-                Curve::Fit(Box::new(spline::fit(&flat)?))
-            }
+            SketchEntity::Spline { points, handles, closed } => Curve::Fit(Box::new(spline_fit(points, handles, *closed)?)),
             SketchEntity::ControlSpline { poles } if poles.len() >= 2 => Curve::Control(poles.clone()),
             _ => return None,
         })
     }
 
     pub fn closed(&self) -> bool {
-        matches!(self, Curve::Ellipse { .. })
+        matches!(self, Curve::Ellipse { .. }) || self.comes_round()
+    }
+
+    /// A closed spline: it ends where it starts, with no corner there.
+    pub fn comes_round(&self) -> bool {
+        matches!(self, Curve::Fit(f) if f.closed)
     }
 
     /// The point at `t`; a closed curve goes round again past 1.
@@ -42,7 +44,7 @@ impl Curve {
                 let (s, c) = (t * TAU).sin_cos();
                 *center + DVec2::from_angle(*angle).rotate(DVec2::new(rx * c, ry * s))
             }
-            Curve::Fit(f) => f.point(t).truncate(),
+            Curve::Fit(f) => f.point(if f.closed && !(0.0..=1.0).contains(&t) { t.rem_euclid(1.0) } else { t }).truncate(),
             Curve::Control(poles) => bspline_at(poles, t),
         }
     }
@@ -126,6 +128,46 @@ impl Curve {
     /// The part from `t0` to `t1` as a control-point spline, its ends exactly at `a` and `b`.
     pub fn piece(&self, t0: f64, t1: f64, a: DVec2, b: DVec2) -> SketchEntity {
         SketchEntity::ControlSpline { poles: control_poles(|u| self.at(t0 + (t1 - t0) * u), a, b) }
+    }
+}
+
+/// Where the spline through `points` takes a new point for a press at `near`: its place among them, and the spot on the
+/// curve nearest the press. `None` where it has a point already.
+pub fn spline_spot(points: &[DVec2], handles: &[Option<DVec2>], closed: bool, near: DVec2) -> Option<(usize, DVec2)> {
+    const EACH: usize = 24;
+    let fit = spline_fit(points, handles, closed).filter(|_| near.is_finite())?;
+    let off = |t: f64| fit.point(t).truncate().distance_squared(near);
+    // The nearest of a few spots between each two points, then closer in around it.
+    let spots = fit.params.windows(2).enumerate().flat_map(|(i, w)| {
+        let (from, step) = (w[0], (w[1] - w[0]) / EACH as f64);
+        (0..=EACH).map(move |k| (i, from + step * k as f64, step))
+    });
+    let (i, t, step) = spots.min_by(|a, b| off(a.1).total_cmp(&off(b.1)))?;
+    let (first, last) = (*fit.params.get(i)?, *fit.params.get(i + 1)?);
+    let (mut lo, mut hi) = ((t - step).max(first), (t + step).min(last));
+    for _ in 0..60 {
+        let third = (hi - lo) / 3.0;
+        if off(lo + third) < off(hi - third) { hi -= third } else { lo += third }
+    }
+    let spot = fit.point((lo + hi) / 2.0).truncate();
+    let (a, b) = (*points.get(i)?, *points.get(i + 1)?);
+    let apart = (a.distance(b) * 1e-3).max(1e-6);
+    (spot.distance(a) > apart && spot.distance(b) > apart).then_some((i + 1, spot))
+}
+
+/// The control points of the same curve with one more of them: its ends stay, and the rest are placed so that the curve
+/// keeps its shape as nearly as that many allow.
+pub fn one_more_pole(poles: &[DVec2]) -> Option<Vec<DVec2>> {
+    let (&a, &b) = (poles.first()?, poles.last()?);
+    let n = poles.len() + 1;
+    match poles.len() {
+        0 | 1 => None,
+        2 => Some(vec![a, (a + b) / 2.0, b]),
+        _ => {
+            let m = 8 * n;
+            let samples: Vec<(f64, DVec2)> = (0..=m).map(|k| k as f64 / m as f64).map(|u| (u, bspline_at(poles, u))).collect();
+            least_squares(&samples, n, a, b)
+        }
     }
 }
 
@@ -224,6 +266,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn one_more_control_point_keeps_the_shape() {
+        let all: Vec<DVec2> = [(0.0, 0.0), (7.0, 26.0), (24.0, 26.0), (30.0, 0.0), (44.0, -12.0), (60.0, 3.0), (71.0, 20.0)]
+            .iter()
+            .map(|&p| p.into())
+            .collect();
+        for n in 2..=all.len() {
+            let poles = &all[..n];
+            let more = one_more_pole(poles).unwrap();
+            assert_eq!((more.len(), more[0], more[n]), (n + 1, poles[0], poles[n - 1]));
+            let off =
+                (0..=200).map(|k| f64::from(k) / 200.0).map(|u| bspline_at(&more, u).distance(bspline_at(poles, u))).fold(0.0, f64::max);
+            let size = poles.iter().fold(0.0, |s: f64, p| s.max(p.distance(poles[0])));
+            assert!(off < size * 0.01, "{n} poles: {off} of {size}");
+        }
+        assert_eq!(one_more_pole(&all[..1]), None);
+    }
+
+    #[test]
+    fn a_new_spline_point_is_on_the_curve() {
+        let points: Vec<DVec2> = [(0.0, 0.0), (13.0, 21.0), (31.0, 0.0)].iter().map(|&p| p.into()).collect();
+        let c = Curve::of(&SketchEntity::Spline { points: points.clone(), handles: Vec::new(), closed: false }).unwrap();
+        let near = |p: DVec2| (0..=4000).map(|k| c.at(f64::from(k) / 4000.0).distance(p)).fold(f64::MAX, f64::min);
+        for (at, place) in [(DVec2::new(3.0, 11.0), 1), (DVec2::new(25.0, 14.0), 2)] {
+            let (i, spot) = spline_spot(&points, &[], false, at).unwrap();
+            assert_eq!(i, place);
+            assert!(near(spot) < 0.02 && spot.distance(at) <= near(at) + 0.02, "{spot}");
+        }
+        assert_eq!(spline_spot(&points, &[], false, points[1]), None, "there is one already");
+        assert_eq!(spline_spot(&points, &[], false, DVec2::new(-5.0, -5.0)), None, "past the end is the end");
+    }
     #[test]
     fn curves_cross_where_they_cross() {
         let e = Curve::Ellipse { center: DVec2::ZERO, rx: 7.0, ry: 3.0, angle: 0.0 };

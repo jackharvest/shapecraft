@@ -3055,10 +3055,14 @@ static TopoDS_Face drop_inner_edges(const TopoDS_Face& f) {
   return BRepCheck_Analyzer(r).IsValid() ? r : f;
 }
 
-int sk_planar_regions(const double* plane, const int* kinds, const double* data, size_t n, SkShape*** out, size_t* count) {
+// The last `late` of them are the ones whose measured box is larger than they are (a tall spline's): they used to be
+// taken for the outside, so callers that number regions put them last.
+int sk_planar_regions(const double* plane, const int* kinds, const double* data, size_t n, SkShape*** out, size_t* count,
+                      size_t* late) {
   return guard([&] {
     *out = nullptr;
     *count = 0;
+    *late = 0;
     gp_Pnt origin(plane[0], plane[1], plane[2]);
     gp_Vec xv(plane[3], plane[4], plane[5]);
     gp_Vec yv(plane[6], plane[7], plane[8]);
@@ -3106,15 +3110,30 @@ int sk_planar_regions(const double* plane, const int* kinds, const double* data,
     split.Build();
     if (!split.IsDone() || split.HasErrors()) return fail("could not split the sketch into regions");
 
-    std::vector<TopoDS_Shape> cells;
+    std::vector<TopoDS_Shape> cells, wide;
     const double eps = pad * 1e-3;
+    auto at_border = [&](double u, double v) {
+      return u <= umin + eps || u >= umax - eps || v <= vmin + eps || v >= vmax - eps;
+    };
     for (TopExp_Explorer ex(split.Shape(), TopAbs_FACE); ex.More(); ex.Next()) {
       const TopoDS_Face& f = TopoDS::Face(ex.Current());
       double u0, u1, v0, v1;
       BRepTools::UVBounds(f, u0, u1, v0, v1);
-      bool outer = u0 <= umin + eps || u1 >= umax - eps || v0 <= vmin + eps || v1 >= vmax - eps;
-      if (!outer) cells.push_back(drop_inner_edges(f));
+      if (!at_border(u0, v0) && !at_border(u1, v1)) {
+        cells.push_back(drop_inner_edges(f));
+        continue;
+      }
+      // A spline's box may reach past the spline: only the corners say whether the cell has the border itself.
+      bool outer = false;
+      for (TopExp_Explorer vx(f, TopAbs_VERTEX); vx.More() && !outer; vx.Next()) {
+        double u, v;
+        ElSLib::Parameters(pln, BRep_Tool::Pnt(TopoDS::Vertex(vx.Current())), u, v);
+        outer = at_border(u, v);
+      }
+      if (!outer) wide.push_back(drop_inner_edges(f));
     }
+    *late = wide.size();
+    cells.insert(cells.end(), wide.begin(), wide.end());
     if (cells.empty()) return 0;
     auto arr = new SkShape*[cells.size()];
     for (size_t i = 0; i < cells.size(); ++i) arr[i] = new SkShape{cells[i]};

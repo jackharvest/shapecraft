@@ -481,6 +481,40 @@ fn fit_splines_go_to_shapr3d_as_shapr3d_fits_them() {
 }
 
 #[test]
+fn a_closed_spline_goes_to_shapr3d_as_the_same_curve() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("spline", &json!({"points": [[1, 1], [30, 5], [34, 30], [-4, 26], [1, 1]], "closed": true})).unwrap();
+    let shapecraft_doc::SketchEntity::Spline { points, handles, closed: true } = s.active_sketch().unwrap().entities[0].clone() else {
+        panic!()
+    };
+    let fit = shapecraft_doc::spline_fit(&points, &handles, true).unwrap();
+    let out = std::env::temp_dir().join(format!("shapecraft-closed-spline-{}.shapr", std::process::id()));
+    s.execute("export_shapr", &json!({"path": out})).unwrap();
+    let p = shapecraft_shapr::Project::read(&shapecraft_shapr::ShaprFile::read(&out).unwrap()).unwrap();
+    let curve = p.sketches.iter().flat_map(|k| &k.curves).find_map(|c| match c {
+        shapecraft_shapr::SketchCurve::Nurbs { degree, poles, weights, knots, .. } => Some((*degree, poles, weights, knots)),
+        _ => None,
+    });
+    let (degree, poles, weights, knots) = curve.expect("the spline went out");
+    for t in (0..=40).map(|k| f64::from(k) / 40.0) {
+        let q = shapecraft_shapr::nurbs_at(degree, poles, weights, knots, t).unwrap();
+        assert!(fit.point(t).truncate().distance(q.into()) < 1e-9, "at {t}: {q:?}");
+    }
+    // Opened here again it's still that curve, closed.
+    let mut t = session();
+    t.execute("import_file", &json!({"path": out})).unwrap();
+    let _ = std::fs::remove_file(&out);
+    let line = t.doc.sketches[0].entities.iter().flat_map(shapecraft_doc::SketchEntity::outline).collect::<Vec<_>>();
+    let ours = fit.sample(400);
+    assert!(line.len() > 8);
+    for p in line {
+        let off = ours.iter().map(|q| q.truncate().distance(p)).fold(f64::MAX, f64::min);
+        assert!(off < 0.05, "{off} at {p}");
+    }
+}
+
+#[test]
 fn shapr3d_bodies_survive_our_export_until_shapr3d_rebuilds_them() {
     // A project saved by Shapr3D (kept out of the repository): Body 01 extruded, moved and filleted there.
     let sample = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plan/shapr-files/n8-move-then-fillet");

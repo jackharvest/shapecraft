@@ -357,7 +357,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             label: "Delete",
             menu: "Edit/Delete",
             shortcut: Some("⌫"),
-            help: "Delete the selected items or sketch elements",
+            help: "Delete the selected items, sketch elements or points of a spline",
             params: r#"{"items": [ids]?}  (default: the selection)"#,
             modifies: true,
             enabled: always,
@@ -742,6 +742,12 @@ fn targets(s: &Session, p: &Params) -> Result<Vec<shapecraft_doc::ItemId>> {
 }
 
 fn delete(s: &mut Session, p: &Params) -> Result<Value> {
+    if !p.has("items")
+        && let Some(n) = super::spline_points::delete_picked(s)?
+    {
+        s.selection.clear();
+        return Ok(json!({ "deleted": n }));
+    }
     // Sketch elements first: remove from the highest index down so indices stay valid.
     let mut elements: Vec<(shapecraft_doc::ItemId, u32)> = s
         .selection

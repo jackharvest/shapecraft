@@ -517,19 +517,23 @@ impl Kernel for OcctKernel {
     }
 
     fn planar_regions(&self, frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<Vec<Shape>> {
+        Ok(self.planar_regions_late(frame, curves)?.0)
+    }
+
+    fn planar_regions_late(&self, frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<(Vec<Shape>, usize)> {
         if curves.len() > 100_000 {
             return Err(KernelError::InvalidInput("too many sketch curves".into()));
         }
         let (plane, kinds, data) = encode_curves(frame, curves)?;
         finite("sketch regions", &plane)?;
         finite("sketch regions", &data)?;
-        let (mut arr, mut n) = (ptr::null_mut(), 0usize);
+        let (mut arr, mut n, mut late) = (ptr::null_mut(), 0usize, 0usize);
         // SAFETY: buffers outlive the call and their sizes match `kinds`.
         check("sketch regions", unsafe {
-            ffi::sk_planar_regions(plane.as_ptr(), kinds.as_ptr(), data.as_ptr(), kinds.len(), &mut arr, &mut n)
+            ffi::sk_planar_regions(plane.as_ptr(), kinds.as_ptr(), data.as_ptr(), kinds.len(), &mut arr, &mut n, &mut late)
         })?;
         if arr.is_null() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
         // SAFETY: the shim returned `n` owned shapes in `arr`; each is taken once and the array freed.
         let faces = unsafe {
@@ -537,7 +541,7 @@ impl Kernel for OcctKernel {
             ffi::sk_shape_array_free(arr);
             v
         };
-        Ok(faces)
+        Ok((faces, late))
     }
 
     fn measure(&self, shape: &Shape, sub: SubShape) -> Result<(f64, DVec3)> {
@@ -1527,6 +1531,13 @@ fn take_shapes(arr: *mut *mut ffi::SkShape, n: usize) -> Result<Vec<Shape>> {
 #[cfg(test)]
 mod tests;
 
+/// A worked-out spline as the shim takes it: poles, degree and every knot.
+fn fitted(f: &shapecraft_kernel::spline::Fit, data: &mut Vec<f64>) {
+    data.extend([f.poles.len() as f64, f.degree as f64, f.knots.len() as f64]);
+    data.extend(f.poles.iter().flat_map(|p| [p.x, p.y, p.z]));
+    data.extend(&f.knots);
+}
+
 /// Plane frame (9 doubles) plus the curves in the shim's encoding (see `curve_edge` in shim.cpp).
 fn encode_curves(frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<([f64; 9], Vec<i32>, Vec<f64>)> {
     let plane = [frame.origin.x, frame.origin.y, frame.origin.z, frame.x.x, frame.x.y, frame.x.z, frame.y.x, frame.y.y, frame.y.z];
@@ -1559,14 +1570,19 @@ fn encode_curves(frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<([f64; 9],
                 // The reference's own fit, so the curve is the same one there.
                 if let Some(f) = shapecraft_kernel::spline::fit(points) {
                     kinds.push(6);
-                    data.extend([f.poles.len() as f64, f.degree as f64, f.knots.len() as f64]);
-                    data.extend(f.poles.iter().flat_map(|p| [p.x, p.y, p.z]));
-                    data.extend(&f.knots);
+                    fitted(&f, &mut data);
                     continue;
                 }
                 kinds.push(4);
                 data.push(points.len() as f64);
                 data.extend(points.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+            PlanarCurve::Fitted(f) => {
+                if f.poles.len() > shapecraft_kernel::spline::MOST {
+                    return Err(KernelError::InvalidInput("spline has too many points".into()));
+                }
+                kinds.push(6);
+                fitted(f, &mut data);
             }
             PlanarCurve::BSpline { poles } => {
                 if poles.len() > 1000 {

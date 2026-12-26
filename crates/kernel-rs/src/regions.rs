@@ -258,6 +258,10 @@ pub fn pieces(frame: &PlaneFrame, curves: &[PlanarCurve]) -> Vec<Seg> {
                 };
                 polyline(&pts, false, &mut out);
             }
+            PlanarCurve::Fitted(f) => {
+                let pts: Vec<DVec2> = f.sample(16).into_iter().map(l).collect();
+                polyline(&pts, false, &mut out);
+            }
             PlanarCurve::BSpline { poles } => {
                 let p: Vec<DVec2> = poles.iter().map(|p| l(*p)).collect();
                 polyline(&bspline(&p, 16 * p.len().max(2)), false, &mut out);

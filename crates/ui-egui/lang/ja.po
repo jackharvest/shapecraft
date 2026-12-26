@@ -1747,6 +1747,26 @@ msgstr "「{}」を開けませんでした：{}"
 msgid "Device"
 msgstr "デバイス"
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw a bend through three points of the circle in one stroke, or tap the three points."
+msgstr "円上の3点を通る曲線を一筆で描くか、3点をタップします。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw along the middle of the slot, turn sharply out to its side, then lift the pen."
+msgstr "スロットの中央に沿って描き、横へ鋭く曲がってからペンを離します。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw one axis from the center in one stroke. The other one gets half as long."
+msgstr "中心から1つの軸を一筆で描きます。もう1つの軸は半分の長さになります。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw the arc in one stroke: it bends the way the pen goes."
+msgstr "円弧を一筆で描きます。ペンの動きに合わせて曲がります。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw two sides in one stroke, with a corner between them, then lift the pen."
+msgstr "角をはさんで2辺を一筆で描き、ペンを離します。"
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Invert Pan"
 msgstr "パンを反転"
@@ -1790,6 +1810,14 @@ msgstr "SpaceMouseが見つかりません"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Play Saved Views"
 msgstr "保存したビューを再生"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on."
+msgstr "ペンを点から次の点まで引いて離します。続けるには曲線の端から始めます。"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles."
+msgstr "ペンを点から次の点まで引いて離します。続けるには曲線の端から始めます。点をタップするとハンドルが出ます。"
 
 #: crates/ui-egui/src/workspace/tour.rs
 msgid "Save at least two views first"
@@ -2426,6 +2454,10 @@ msgstr "断面線を描きます。参照点が位置合わせを助けます"
 #: crates/ui-egui/src/tutorials.rs
 msgid "Draw a strip along the back edge"
 msgstr "奥のエッジに沿って帯を描きます"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "一筆で描きます。ペンを当て、大きさまで引いてから離します。"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
@@ -4271,13 +4303,6 @@ msgstr "モデリング"
 msgid "More"
 msgstr "その他"
 
-msgid "More options, like a right-click."
-msgstr "右クリックのようなその他のオプション。"
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "More options, like a right-click (so does the button, on a stylus that has one)."
-msgstr "右クリックのようなその他のオプション（ボタンのあるスタイラスではボタンでも）。"
-
 #: crates/ui-egui/src/onboarding.rs
 msgid "More options."
 msgstr "その他のオプション。"
@@ -5041,10 +5066,6 @@ msgstr "塗った面の色を残します"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan"
 msgstr "移動"
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "Pan, and pinch to zoom."
-msgstr "移動、ピンチでズーム。"
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan:"
@@ -9588,3 +9609,15 @@ msgstr "スケッチ列の「選択」ボタンでツールを終了"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "スケッチツールの平面を選ぶと、ビューがその平面を向く"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "以前のバージョン用にコピーを保存"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "先に何か描いてください。コピーするものがまだありません。"
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "このプロジェクトの隣にコピーを保存しました: {}"

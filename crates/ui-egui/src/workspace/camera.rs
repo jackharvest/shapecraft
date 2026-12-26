@@ -58,6 +58,7 @@ impl Workspace {
             start: self.now,
             duration: if settle { crate::motion::SETTLE_CAMERA_S } else { 0.33 },
             settle,
+            turn: false,
         });
     }
 

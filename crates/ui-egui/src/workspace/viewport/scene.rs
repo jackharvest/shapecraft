@@ -9,7 +9,7 @@ use shapecraft_doc::{Document, Pick, SketchEntity};
 use shapecraft_render::{Overlay, Rgba, SceneColors};
 
 use super::picking::SPLIT_PICKED;
-use super::snap::{ellipse_minor, slot_end, slot_ends, slot_radius};
+use super::snap::{slot_end, slot_ends, slot_radius};
 use crate::workspace::Workspace;
 use crate::workspace::history::{all_edges, triangles};
 use crate::workspace::tools::{MirrorField, MirrorPlane, Tool, TurnField};
@@ -403,7 +403,11 @@ impl Workspace {
         let plane = self.sketch_plane();
         let snap = self.sketch_snap();
         let snapped = snap.as_ref().map(|s| (s.p, s.point));
-        match (&self.tool, plane, snapped) {
+        let lifted = self.pen_lifted();
+        if lifted && let Some(pl) = plane {
+            self.draw_placed(pl, preview, &mut out);
+        }
+        match (&self.tool, plane, snapped.filter(|_| !lifted)) {
             (Tool::Rectangle { first: Some(f) }, Some(pl), Some((c, _))) => {
                 let c = self.rect_cursor(*f, c);
                 let a = &self.rect_corner(*f, c);
@@ -418,7 +422,7 @@ impl Workspace {
                 }
             }
             (Tool::Circle { center: Some(ctr) }, Some(pl), Some((c, _))) => {
-                let r = ctr.distance(c);
+                let r = ctr.distance(self.circle_rim(*ctr, c));
                 if r > 0.0 {
                     let e = SketchEntity::Circle { center: *ctr, radius: r };
                     for w in e.outline().windows(2) {
@@ -446,17 +450,14 @@ impl Workspace {
             (Tool::Ellipse { center: Some(ctr), major }, Some(pl), Some((c, _))) => {
                 // As observed: first just the axis line from the center to the cursor, then the whole ellipse
                 // with the cursor setting the other axis.
-                let (m, ry) = match major {
-                    Some(m) => (*m, ellipse_minor(*ctr, *m, c)),
-                    None => (c, 0.0),
-                };
+                let (m, ry) = self.ellipse_axes(*ctr, *major, c);
                 let rx = ctr.distance(m);
-                if major.is_none() {
+                if ry.is_none() {
                     out.push(Overlay::Line { a: pl.to_world(*ctr), b: pl.to_world(c), color: preview, width: 1.5 });
                     for p in [*ctr, c] {
                         out.push(Overlay::Point { p: pl.to_world(p), color: Rgba::hex(0x2e68ff), size: 5.5 });
                     }
-                } else if rx > 1e-9 && ry > 1e-9 {
+                } else if let Some(ry) = ry.filter(|ry| rx > 1e-9 && *ry > 1e-9) {
                     let angle = (m - *ctr).to_angle();
                     let e = SketchEntity::Ellipse { center: *ctr, rx, ry, angle };
                     for w in e.outline().windows(2) {
@@ -470,7 +471,11 @@ impl Workspace {
             (Tool::Spline { points, control }, Some(pl), Some((c, _))) if !points.is_empty() => {
                 let mut pts = points.clone();
                 pts.push(c);
-                let curve = if *control { shapecraft_doc::bspline_points(&pts, 16) } else { shapecraft_doc::spline_points(&pts, 16) };
+                let curve = if *control {
+                    shapecraft_doc::bspline_points(&pts, 16)
+                } else {
+                    shapecraft_doc::spline_points(&pts, &self.drawn_handles(), true, 16)
+                };
                 if *control {
                     // The control polygon, dashed purple, as observed.
                     let dash = self.camera.world_per_pixel(self.size().y) * 5.0;
@@ -585,6 +590,9 @@ impl Workspace {
             }
             _ => {}
         }
+        // As observed, nothing follows the pen above the glass; here the point that a stroke would begin at still lights up.
+        let snap = snap.filter(|s| !lifted || s.point && s.curve.is_none() && s.body_edge.is_none() && s.guides.is_empty());
+        let snapped = snapped.filter(|_| snap.is_some());
         // Snapped onto a curve somewhere along it: the curve shows orange under the mark (#102).
         if let (Some(pl), Some(i), Some(sk), true) =
             (plane, snap.as_ref().and_then(|s| s.curve), self.session.active_sketch(), self.tool.is_sketch_tool())
@@ -650,6 +658,7 @@ impl Workspace {
                 size: if over { 9.5 } else { 7.5 },
             });
         }
+        self.draw_spline_handles(&mut out);
         // Picked key points, and a line's end under the pointer.
         if let (Some(pl), Some(sk)) = (self.sketch_plane(), self.session.active_sketch()) {
             let mut picked = self.picked_points();

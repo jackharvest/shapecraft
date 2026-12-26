@@ -1747,6 +1747,26 @@ msgstr "„{}“ konnte nicht geöffnet werden: {}"
 msgid "Device"
 msgstr "Gerät"
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw a bend through three points of the circle in one stroke, or tap the three points."
+msgstr "Zeichne in einem Strich eine Biegung durch drei Punkte des Kreises oder tippe die drei Punkte an."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw along the middle of the slot, turn sharply out to its side, then lift the pen."
+msgstr "Zeichne an der Mitte des Langlochs entlang, bieg scharf zur Seite ab und heb den Stift ab."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw one axis from the center in one stroke. The other one gets half as long."
+msgstr "Zieh eine Achse in einem Strich von der Mitte aus. Die andere wird halb so lang."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw the arc in one stroke: it bends the way the pen goes."
+msgstr "Zeichne den Bogen in einem Strich: Er biegt sich, wie der Stift läuft."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw two sides in one stroke, with a corner between them, then lift the pen."
+msgstr "Zeichne zwei Seiten in einem Strich, mit einer Ecke dazwischen, und heb den Stift ab."
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Invert Pan"
 msgstr "Verschieben umkehren"
@@ -1790,6 +1810,14 @@ msgstr "Keine SpaceMouse gefunden"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Play Saved Views"
 msgstr "Gesicherte Ansichten abspielen"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on."
+msgstr "Zieh den Stift von einem Punkt zum nächsten und heb ihn ab. Setz an einem Ende der Kurve an, um sie fortzusetzen."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles."
+msgstr "Zieh den Stift von einem Punkt zum nächsten und heb ihn ab. Setz an einem Ende der Kurve an, um sie fortzusetzen. Tippe einen Punkt an, um seine Griffe zu sehen."
 
 #: crates/ui-egui/src/workspace/tour.rs
 msgid "Save at least two views first"
@@ -2426,6 +2454,10 @@ msgstr "Zieh eine Linie für den Schnitt; Bezugspunkte helfen beim Ausrichten"
 #: crates/ui-egui/src/tutorials.rs
 msgid "Draw a strip along the back edge"
 msgstr "Zeichne einen Streifen an der hinteren Kante"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "Zeichne es in einem Strich: aufsetzen, auf die Größe ziehen, dann den Stift abheben."
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
@@ -4271,13 +4303,6 @@ msgstr "Modellierung"
 msgid "More"
 msgstr "Mehr"
 
-msgid "More options, like a right-click."
-msgstr "Mehr Optionen, wie ein Rechtsklick."
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "More options, like a right-click (so does the button, on a stylus that has one)."
-msgstr "Mehr Optionen, wie ein Rechtsklick (das macht auch die Taste, wenn der Stift eine hat)."
-
 #: crates/ui-egui/src/onboarding.rs
 msgid "More options."
 msgstr "Mehr Optionen."
@@ -5041,10 +5066,6 @@ msgstr "Bemalte Flächen behalten ihre Farbe"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan"
 msgstr "Schieben"
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "Pan, and pinch to zoom."
-msgstr "Schieben, und zum Zoomen aufziehen."
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan:"
@@ -9588,3 +9609,15 @@ msgstr "Taste „Auswählen“ in der Skizzenspalte legt das Werkzeug weg"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Beim Wählen einer Ebene für ein Skizzenwerkzeug dreht sich die Ansicht dorthin"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "Kopie für ältere Versionen speichern"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "Zeichne zuerst etwas: Es gibt noch nichts zu kopieren."
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "Kopie neben diesem Projekt gespeichert: {}"

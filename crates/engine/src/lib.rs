@@ -14,6 +14,7 @@ use serde_json::Value;
 use shapecraft_doc::{Document, ItemId, Pick, Sketch};
 use shapecraft_kernel::Kernel;
 
+mod areas;
 pub mod cmd;
 pub mod drawing;
 pub mod formats;
@@ -247,6 +248,7 @@ impl Session {
         s.doc = doc;
         s.path = path;
         s.refresh_regions();
+        areas::fill(&mut s.doc);
         s
     }
 
@@ -290,6 +292,11 @@ impl Session {
         let selection_before = self.selection.clone();
         // The faces and edges the command points at, as they look before it runs (a replay finds them again by this).
         let mut refs = if self.replaying || !spec.modifies { Vec::new() } else { refs::collect(self, params, &selection_before) };
+        let areas = if self.replaying || !spec.modifies {
+            Vec::new()
+        } else {
+            areas::collect(&self.doc, params, &selection_before, self.active_sketch)
+        };
         let vars = self.doc.variables.clone();
         let p = Params::with_variables(params, &vars);
         self.log_params = None;
@@ -330,7 +337,7 @@ impl Session {
                     {
                         refs.extend(refs::of_links(self, &bodies, holds));
                     }
-                    self.record(spec.id, spec.label, &logged, selection_before.clone(), before.active_sketch, refs);
+                    self.record(spec.id, spec.label, &logged, selection_before.clone(), before.active_sketch, (refs, areas));
                     if self.active_sketch.is_some() {
                         self.show_present();
                     }
@@ -872,23 +879,35 @@ fn compute_regions(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch) -> Vec<shap
     if curves.is_empty() {
         return Vec::new();
     }
-    let mut regions = region_cells(kernel, sk, &curves);
+    let largest_first = |r: &mut Vec<shapecraft_doc::Region>| r.sort_by(|a, b| b.area.total_cmp(&a.area));
+    let same = |a: &shapecraft_doc::Region, b: &shapecraft_doc::Region| {
+        let tol = 1e-6 * (1.0 + a.area.abs());
+        (a.area - b.area).abs() <= tol && a.centroid.distance(b.centroid) <= 1e-6 * (1.0 + a.centroid.length())
+    };
+    let (mut regions, mut late) = region_cells(kernel, sk, &curves);
     // Largest first, so a lone shape is region 0 and a plate with holes comes before its holes. Equal areas keep
     // the kernel's order (saved steps name regions by index, so this order must not change).
-    regions.sort_by(|a, b| b.area.total_cmp(&a.area));
+    largest_first(&mut regions);
     // On a face (#107): what the curves close together with the face's edges comes after, so the numbers above stay
     // as they were. The face alone (what its edges close with nothing drawn) isn't a region.
     let bounds = sk.bounds_curves();
+    let mut alone = Vec::new();
     if !bounds.is_empty() {
-        let same = |a: &shapecraft_doc::Region, b: &shapecraft_doc::Region| {
-            let tol = 1e-6 * (1.0 + a.area.abs());
-            (a.area - b.area).abs() <= tol && a.centroid.distance(b.centroid) <= 1e-6 * (1.0 + a.centroid.length())
-        };
-        let face = region_cells(kernel, sk, &bounds);
-        let mut closed = region_cells(kernel, sk, &[curves, bounds].concat());
+        let (face, face_late) = region_cells(kernel, sk, &bounds);
+        let (mut closed, closed_late) = region_cells(kernel, sk, &[curves, bounds].concat());
         closed.retain(|r| !regions.iter().chain(&face).any(|o| same(r, o)));
-        closed.sort_by(|a, b| b.area.total_cmp(&a.area));
+        largest_first(&mut closed);
         regions.extend(closed);
+        late.extend(closed_late);
+        alone.extend(face);
+        alone.extend(face_late);
+    }
+    // What earlier versions missed comes last of all, for the same reason.
+    largest_first(&mut late);
+    for r in late {
+        if !regions.iter().chain(&alone).any(|o| same(&r, o)) {
+            regions.push(r);
+        }
     }
     for (i, r) in regions.iter_mut().enumerate() {
         r.index = i as u32;
@@ -896,33 +915,37 @@ fn compute_regions(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch) -> Vec<shap
     regions
 }
 
-/// The faces `curves` close on the sketch's plane, meshed.
+/// The faces `curves` close on the sketch's plane, meshed, and apart from them those that earlier versions missed.
 fn region_cells(
     kernel: &dyn Kernel,
     sk: &shapecraft_doc::Sketch,
     curves: &[shapecraft_kernel::PlanarCurve],
-) -> Vec<shapecraft_doc::Region> {
-    let Ok(faces) = kernel.planar_regions(sk.frame(), curves) else { return Vec::new() };
-    faces
-        .into_iter()
-        .filter_map(|face| {
-            let mesh = kernel.tessellate(&face, shapecraft_doc::project::deflection()).ok()?;
-            let mp = kernel.mass_props(&face).ok()?;
-            let local = |i: u32| {
-                let p = mesh.positions.get(i as usize).copied().unwrap_or_default();
-                sk.plane.to_local(glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64))
-            };
-            let triangles = mesh.indices.as_chunks::<3>().0.iter().map(|t| [local(t[0]), local(t[1]), local(t[2])]).collect();
-            Some(shapecraft_doc::Region {
-                index: 0,
-                face,
-                mesh: Arc::new(mesh),
-                area: mp.area,
-                centroid: sk.plane.to_local(mp.centroid),
-                triangles,
+) -> (Vec<shapecraft_doc::Region>, Vec<shapecraft_doc::Region>) {
+    let Ok((mut faces, late)) = kernel.planar_regions_late(sk.frame(), curves) else { return Default::default() };
+    let late = faces.split_off(faces.len().saturating_sub(late));
+    let meshed = |faces: Vec<shapecraft_kernel::Shape>| {
+        faces
+            .into_iter()
+            .filter_map(|face| {
+                let mesh = kernel.tessellate(&face, shapecraft_doc::project::deflection()).ok()?;
+                let mp = kernel.mass_props(&face).ok()?;
+                let local = |i: u32| {
+                    let p = mesh.positions.get(i as usize).copied().unwrap_or_default();
+                    sk.plane.to_local(glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64))
+                };
+                let triangles = mesh.indices.as_chunks::<3>().0.iter().map(|t| [local(t[0]), local(t[1]), local(t[2])]).collect();
+                Some(shapecraft_doc::Region {
+                    index: 0,
+                    face,
+                    mesh: Arc::new(mesh),
+                    area: mp.area,
+                    centroid: sk.plane.to_local(mp.centroid),
+                    triangles,
+                })
             })
-        })
-        .collect()
+            .collect()
+    };
+    (meshed(faces), meshed(late))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
