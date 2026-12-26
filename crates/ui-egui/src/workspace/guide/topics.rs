@@ -545,7 +545,10 @@ pub(super) const TOPICS: &[Topic] = &[
         icon: Icon::Undo,
         title: "Three fingers: Undo and Redo",
         steps: &["Swipe left with three fingers: Undo.", "Swipe right: Redo."],
-        notes: &[],
+        notes: &[
+            "On Windows, three fingers on the screen switch between apps. To have them here, turn off Three- and four-finger touch gestures in Windows Settings, Bluetooth & devices, Touch.",
+            "Undo and Redo are also buttons at the bottom of the left column.",
+        ],
         scene: Scene::Model(&[BOX, SMALL]),
         high: 0.0,
         play: |s| {

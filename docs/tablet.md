@@ -51,7 +51,7 @@ so you can try each thing right away; a tap on a picture stops it and lets it go
 | One finger, drag | In the 3D view: turn the view, even with a sketch tool on (an unfinished shape stays where the Pencil left it). Over lists: scroll. |
 | One finger, hold | Over a panel: right-click (context menu). In the 3D view: nothing. |
 | Two fingers | In the 3D view: pan and pinch to zoom. Square to a face, turning them turns the view a quarter that way. Over lists: scroll. |
-| Three-finger swipe | Left: undo. Right: redo. The on-screen Undo and Redo buttons sit at the bottom of the tool column. |
+| Three-finger swipe | Left: undo. Right: redo. The on-screen Undo and Redo buttons sit at the bottom of the tool column. On a Windows touch screen the system keeps three fingers for switching apps until **Settings ▸ Bluetooth & devices ▸ Touch ▸ Three- and four-finger touch gestures** is off. |
 | Palm on the glass while drawing | Ignored. |
 | Magic Keyboard / any keyboard | Every shortcut, ⌘ included. Typing a number while a tool runs works as on the computer. |
 | On-screen keyboard | When ShapeCraft wants text, a keyboard button appears at the bottom right. iOS opens its keyboard only from a tap, so the button is there for that tap. |

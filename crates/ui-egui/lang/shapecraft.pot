@@ -10026,6 +10026,14 @@ msgid "Swipe right: Redo."
 msgstr ""
 
 #: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "On Windows, three fingers on the screen switch between apps. To have them here, turn off Three- and four-finger touch gestures in Windows Settings, Bluetooth & devices, Touch."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
+msgid "Undo and Redo are also buttons at the bottom of the left column."
+msgstr ""
+
+#: crates/ui-egui/src/workspace/guide/topics.rs
 msgid "Both hands together"
 msgstr ""
 
