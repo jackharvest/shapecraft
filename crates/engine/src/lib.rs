@@ -343,7 +343,7 @@ impl Session {
                 }
                 // Leaving a sketch edited in the past rebuilds the steps after it.
                 if self.editing_past() && self.active_sketch.is_none() {
-                    if let Err(e) = self.resume_history() {
+                    if let Err(e) = self.resume_history(before.active_sketch.is_some()) {
                         self.restore(before, selection_before);
                         return Err(e);
                     }

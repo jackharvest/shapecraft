@@ -2078,3 +2078,35 @@ fn projecting_a_curve_of_a_sketch_just_shown_keeps_one_step() {
     assert_eq!(steps_of(&s, second), 1);
     rebuilds_the_same(&mut s);
 }
+
+#[test]
+fn a_project_saved_with_an_older_sketch_open_keeps_what_the_later_steps_hide() {
+    for show_first in [false, true] {
+        let mut s = session();
+        let sketches = ["xy", "xz"].map(|plane| {
+            s.execute("sketch", &json!({"plane": plane})).unwrap();
+            let sketch = s.active_sketch.unwrap();
+            circle(&mut s, 0.0);
+            s.execute("exit_sketching", &json!({})).unwrap();
+            sketch
+        });
+        for sketch in sketches {
+            s.execute("extrude", &json!({"sketch": sketch.0, "region": 0, "distance": 5})).unwrap();
+        }
+        s.execute("edit_sketch_step", &json!({"step": 1})).unwrap();
+        if show_first {
+            s.execute("show_hide", &json!({"items": [sketches[0].0]})).unwrap();
+        }
+        // As older versions saved it: both sketches as they were before the Extrudes hid them.
+        let mut doc = s.doc.clone();
+        doc.sketches.iter_mut().for_each(|k| k.visible = true);
+        let steps = doc.history.len() + doc.future.len();
+
+        let mut t = Session::with_document(s.kernel.clone(), doc, None);
+        assert!(t.editing_past() && t.active_sketch.is_none());
+        t.execute("select", &json!({"picks": []})).unwrap();
+        assert!(!t.editing_past());
+        assert_eq!(sketches.map(|k| t.doc.sketch(k).unwrap().visible), [show_first, false]);
+        assert_eq!(t.doc.history.len(), steps, "no step added");
+    }
+}
