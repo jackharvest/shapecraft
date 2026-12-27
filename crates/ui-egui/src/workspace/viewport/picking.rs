@@ -33,7 +33,12 @@ impl Workspace {
         let (s, t) = (constraints::segment_of(&sk.entities, a)?, constraints::segment_of(&sk.entities, b)?);
         let (u, v) = ((s.1 - s.0).try_normalize()?, (t.1 - t.0).try_normalize()?);
         let parallel = u.perp_dot(v).abs() < 1e-6 && !constraints::share_corner(s, t);
-        (!parallel).then_some((sk.id, a, b))
+        // (Their kept angle can have the edge under the number it had at the sketch's step.)
+        let kept = sk.constraints.iter().find_map(|c| match *c {
+            shapecraft_doc::Constraint::Angle { a: x, b: y, .. } if y == b && shapecraft_engine::links::edge_in_place(x, a) => Some(x),
+            _ => None,
+        });
+        (!parallel).then_some((sk.id, kept.unwrap_or(a), b))
     }
 
     /// A picked line of the open sketch or body edge, as an element of the sketch.

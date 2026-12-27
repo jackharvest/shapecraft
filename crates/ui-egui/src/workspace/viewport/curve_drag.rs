@@ -2910,6 +2910,43 @@ mod tests {
             }
         }
 
+        /// A later step gives the picked side another number than the kept dimension has in the sketch opened again.
+        #[test]
+        fn a_kept_dimension_to_a_renumbered_side_shows_once() {
+            for on in [true, false] {
+                for value in [30.0, 150.0] {
+                    let (mut ws, ctx, [line, side]) = line_before_a_box(on);
+                    let Pick::Edge { body, edge } = side else { panic!() };
+                    let line_of = |ws: &Workspace, edge: u32| {
+                        let m = &ws.session.doc.bodies[0].mesh;
+                        m.edge_ids.iter().position(|e| *e == edge).map(|k| m.edges[k].clone()).unwrap()
+                    };
+                    let at = line_of(&ws, edge)[0];
+                    ws.session.selection = vec![line, side];
+                    ws.session.execute("constrain", &json!({"kind": "angle", "value": value})).unwrap();
+                    ws.session.execute("exit_sketching", &json!({})).unwrap();
+                    let m = &ws.session.doc.bodies[0].mesh;
+                    let across = |l: &Vec<[f32; 3]>| l.iter().all(|p| (p[0] + 20.0).abs() < 1e-3 && (p[1] - 10.0).abs() < 1e-3);
+                    let other = m.edges.iter().zip(&m.edge_ids).find(|(l, _)| across(l)).map(|(_, e)| *e).unwrap();
+                    ws.session.execute("fillet", &json!({"body": body.0, "edges": [other], "radius": 2})).unwrap();
+                    let now = ws.session.doc.bodies[0]
+                        .mesh
+                        .edge_ids
+                        .iter()
+                        .copied()
+                        .find(|e| line_of(&ws, *e).iter().all(|p| (p[0] - at[0]).abs() < 1e-3 && (p[1] - at[1]).abs() < 1e-3));
+                    let now = now.unwrap();
+                    assert_ne!(now, edge, "the fillet numbers the edges afresh");
+                    let step = ws.session.doc.history.iter().position(|h| h.kind == "sketch").unwrap();
+                    ws.session.execute("edit_sketch_step", &json!({"step": step})).unwrap();
+                    ws.session.selection = vec![line, Pick::Edge { body, edge: now }];
+                    frame(&ctx, &mut ws, Vec::new());
+                    let shown: Vec<f64> = ws.angle_dims().iter().map(|a| a.degrees).collect();
+                    assert!(matches!(shown[..], [v] if (v - value).abs() < 1e-6), "{on} {value}: {shown:?}");
+                }
+            }
+        }
+
         #[test]
         fn a_line_parallel_to_a_side_shows_the_distance() {
             for on in [true, false] {
