@@ -935,9 +935,10 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
                 Constraint::Angle { a, b, value, .. } if between(a, b, side, line) => Some(value),
                 _ => None,
             });
-            // A replay reads the angle to a body's side off the two as they were left, however far the side has turned since.
+            // A replay reads the angle to a body's side off the two as they were left, however far the side has turned
+            // since, and by the value they were left at, which a variable may have changed.
             let ([was_side, was_line], kept) = match left {
-                Some(was) => (was, Some(value)),
+                Some((was, left_at)) => (was, Some(left_at.unwrap_or(value))),
                 None => ([(p0, p1), (q0, q1)], kept),
             };
             let (corner, d1, d2) = angle_rays(was_side, was_line, kept);

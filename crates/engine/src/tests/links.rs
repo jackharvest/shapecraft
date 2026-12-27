@@ -3133,3 +3133,68 @@ fn a_step_with_an_angle_to_a_side_needs_file_version_9() {
         assert_eq!(file_version(&mut s, "angle-step"), 9);
     }
 }
+
+/// Types an angle between line 0 and an edge of the first body as the variable `q`, which is `value`.
+fn variable_angle(s: &mut Session, edge: u32, value: f64) {
+    s.execute("set_variable", &json!({"name": "q", "value": value, "kind": "angle"})).unwrap();
+    let side = Element::BodyEdge { body: s.doc.bodies[0].id, edge, shape: EdgeShape::Line([0, 0, 1, 1]), far: false };
+    s.execute("constrain", &json!({"kind": "angle", "elements": [Element::Segment { entity: 0, index: 0 }, side], "value": "q"})).unwrap();
+}
+
+/// Leaves the sketch, gives the variable `q` another value and opens the sketch again.
+fn turn_variable(s: &mut Session, value: f64) {
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("set_variable", &json!({"name": "q", "value": value, "kind": "angle"})).unwrap();
+    no_errors(s);
+    reopen(s);
+}
+
+#[test]
+fn an_angle_with_a_side_follows_its_variable_past_90() {
+    for across in [false, true] {
+        let sign = if across { -1.0 } else { 1.0 };
+        for (from, to) in
+            [(30.0, 45.0), (30.0, 91.0), (30.0, 150.0), (150.0, 100.0), (150.0, 89.0), (150.0, 30.0), (90.0, 30.0), (90.0, 150.0)]
+        {
+            let (mut s, edge) = line_and_side(across);
+            variable_angle(&mut s, edge, from);
+            let turned = |s: &Session, to: f64| {
+                assert_heading(s, 0, sign * to);
+                assert_eq!((links(s), angles(s)), (1, vec![to]));
+            };
+            turned(&s, from);
+            turn_variable(&mut s, to);
+            turned(&s, to);
+            widen(&mut s);
+            turned(&s, to);
+            turn_variable(&mut s, from);
+            turned(&s, from);
+        }
+    }
+}
+
+#[test]
+fn an_angle_with_a_side_follows_its_variable_after_saving() {
+    let (mut s, edge) = line_and_side(false);
+    variable_angle(&mut s, edge, 30.0);
+    s.execute("exit_sketching", &json!({})).unwrap();
+    let mut loaded = saved_and_loaded(&mut s, "variable-angle");
+    reopen(&mut loaded);
+    turn_variable(&mut loaded, 100.0);
+    assert_heading(&loaded, 0, 100.0);
+}
+
+#[test]
+fn an_angle_recorded_without_its_value_still_rebuilds() {
+    let (mut s, edge) = line_and_side(false);
+    side_angle(&mut s, 0, edge, 30.0).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    let step = s.doc.history.iter_mut().flat_map(|h| &mut h.entries).find(|e| e.command == "constrain").unwrap();
+    let left = step.params.as_object_mut().unwrap().remove("left");
+    assert_eq!(left, Some(json!(30.0)));
+    s.execute("edit_step", &json!({"step": 0, "params": {"width": 300}})).unwrap();
+    no_errors(&s);
+    reopen(&mut s);
+    assert_heading(&s, 0, 30.0);
+    assert_eq!((links(&s), angles(&s)), (1, vec![30.0]));
+}

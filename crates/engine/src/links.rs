@@ -288,13 +288,21 @@ pub(crate) fn picked_edge(s: &Session, sketch: ItemId, body: ItemId, edge: u32) 
     Some(Element::BodyEdge { body, edge, shape, far })
 }
 
-/// Records which body edge a new dimension depends on.
+/// Records which body edge a new dimension depends on, and the value an angle was typed at.
 pub(crate) fn record_dimension(s: &mut Session, p: &Params, a: Element, b: Element) {
-    log(s, p, &CONSTRAINED, Map::from_iter([("holds".into(), json!([a, b]))]));
+    let mut new = Map::from_iter([("holds".into(), json!([a, b]))]);
+    if let (Some("angle"), Ok(value)) = (p.raw("kind").and_then(Value::as_str), p.f64("value")) {
+        new.insert("left".into(), json!(value));
+    }
+    log(s, p, &CONSTRAINED, new);
 }
 
-/// The side and the line of a recorded angle, as they were once it was typed.
-pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, line: Element) -> Option<[(DVec2, DVec2); 2]> {
+/// The two ends of a side and of a line.
+type SideAndLine = [(DVec2, DVec2); 2];
+
+/// The side and the line of a recorded angle, as they were once it was typed, and its value then (its step may name a
+/// variable that has changed since).
+pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, line: Element) -> Option<(SideAndLine, Option<f64>)> {
     let holds: Vec<Element> = parsed(p.raw("holds").filter(|_| s.replaying))?;
     let side = holds.into_iter().find(|e| e.on_body())?;
     let to: Vec<(u32, SketchEntity)> = parsed(p.raw("to")).unwrap_or_default();
@@ -304,7 +312,7 @@ pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, line: Element)
         Some((_, SketchEntity::Line { a, b })) => (a, b),
         _ => segment_of(entities, line)?,
     };
-    Some([segment_of(entities, side)?, line])
+    Some(([segment_of(entities, side)?, line], parsed(p.raw("left"))))
 }
 
 /// The elements that a command on a kept dimension names, `None` when a replay finds one of them gone. The History keeps
@@ -777,8 +785,9 @@ fn can_hold(sk: &Sketch, entities: &[SketchEntity], constraints: &[Constraint], 
 /// it put on points that stayed where they were.
 const EDITED: [&str; 4] = ["was", "holds", "sizes", "joins"];
 
-/// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it.
-const CONSTRAINED: [&str; 3] = ["was", "to", "holds"];
+/// The parameters of a constraint that only a replay uses: the curves it moved as they were before and after it,
+/// the elements of a dimension to a body's edge, and the value an angle was left at.
+const CONSTRAINED: [&str; 4] = ["was", "to", "holds", "left"];
 
 /// The sketch's curves and constraints after a command, not solved yet.
 type Edited = (Vec<SketchEntity>, Vec<Constraint>);
@@ -871,7 +880,7 @@ fn carried_on(entities: &[SketchEntity], was: Option<&Value>, to: &[(u32, Sketch
 /// Has a recorded constraint start from where it left the curves it moved (see [`record_solved`]): they stay there when
 /// their links let go. Gives the curves as they were until then. A live call ignores the keys, and they aren't logged.
 pub(crate) fn start_where_left(s: &mut Session, p: &Params, sketch: ItemId) -> Option<Vec<SketchEntity>> {
-    let [was, to, _] = CONSTRAINED.map(|k| p.raw(k));
+    let [was, to, ..] = CONSTRAINED.map(|k| p.raw(k));
     if !s.replaying {
         log(s, p, &CONSTRAINED, Map::new());
         return None;
@@ -978,7 +987,8 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
     if now.is_empty() || now.len() > 10_000 || !now.iter().all(|(_, e)| sound(e)) {
         return;
     }
-    let holds = s.log_params.as_ref().and_then(|p| p.get("holds")).filter(|_| !edit).cloned();
+    let logged = |key: &str| s.log_params.as_ref().and_then(|p| p.get(key)).filter(|_| !edit).cloned();
+    let (holds, left) = (logged("holds"), logged("left"));
     let mut params = given.clone();
     params.retain(|k, _| !EDITED.contains(&k.as_str()) && !CONSTRAINED.contains(&k.as_str()));
     params.insert("was".into(), json!(was));
@@ -986,6 +996,9 @@ pub(crate) fn record_solved(s: &mut Session, command: &str, p: &Value, before: &
         params.insert("to".into(), json!(now));
         if let Some(holds) = holds {
             params.insert("holds".into(), holds);
+        }
+        if let Some(left) = left {
+            params.insert("left".into(), left);
         }
         s.log_params = Some(Value::Object(params));
         return;
