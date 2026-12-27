@@ -37,7 +37,7 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
     let p = ui.painter().clone();
 
     // Hint banner: the running tool, or the one the selection suggests.
-    let predicted = match (&ws.tool, ws.session.selection_kind()) {
+    let predicted = match (ws.tool_in_hand(), ws.session.selection_kind()) {
         _ if ws.creating_drawing => Some(("Create Drawing", "Select the bodies to include in the drawing, then Next")),
         _ if ws.section_pick.is_some() => Some(("Pick a plane or a flat face to cut along", "")),
         // Editing a section: plain words over the view, no banner (as observed).
@@ -69,9 +69,13 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
     };
     // A tutorial's instruction pill takes the banner's place.
     let predicted = if ws.tutorial.is_some() { None } else { predicted };
+    // Drawing with a pen beside a keyboard, too: a tap that begins a line and waits is the mouse's way, and the pen ends
+    // a curve without Return.
+    let waiting = ws.pending_tool.filter(|_| matches!(ws.tool, Tool::PickPlane { .. })).map(|k| ws.sketch_tool(k));
+    let drawn = waiting.as_ref().unwrap_or(ws.tool_in_hand());
     // A touch screen with no keyboard: the pencil's words, and no keys to press (as on iPad).
-    let touch_words: Option<(String, String)> = (!crate::tablet::shows_shortcuts())
-        .then(|| predicted.map(|(t, b)| (t.to_string(), translated_touch_hint(&ws.tool, ws.pending_tool, b))))
+    let touch_words: Option<(String, String)> = (!crate::tablet::shows_shortcuts() || ws.by_pen() && drawn.is_sketch_tool())
+        .then(|| predicted.map(|(t, b)| (t.to_string(), translated_touch_hint(drawn, ws.pending_tool, b))))
         .flatten();
     let predicted: Option<(&str, &str)> = match &touch_words {
         Some((t, b)) => Some((t.as_str(), b.as_str())),
@@ -117,7 +121,7 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
     }
     // A cycled option's bubble takes the banner's place for a moment.
     let bubble = crate::workspace::badges::cycle_bubble(ws, ui);
-    let held = ws.pen_input && ws.pen_held.is_some() && ws.area_open();
+    let held = ws.pen_input && ws.pen_held.is_some() && ws.area_open() && ws.wheel.is_none();
     let predicted = if ws.area.is_some() || held || bubble { None } else { predicted };
     // Loft, Sweep and Fill with picks that make nothing: why, in the banner's place (as a refusal is), while the
     // card is shut (the card has its own red bar).
@@ -626,6 +630,7 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
     }
     crate::motion::popup_end(ui, "flyout", flyout_begin, flyout_shown);
 
+    ws.paint_pen_wheel(ui);
     if let Some((at, under, opened)) = ws.context_menu {
         context_menu(ws, ui, at, under, opened);
     }
@@ -952,6 +957,21 @@ fn warning(p: &egui::Painter, c: Pos2) {
     p.text(c + vec2(0.0, 1.0), Align2::CENTER_CENTER, "!", theme::strong(9.0), Color32::WHITE);
 }
 
+/// How the pen draws a shape that takes one stroke: a tap alone draws nothing.
+const ONE_STROKE: &str = "Draw it in one stroke: press, pull it to its size, then lift the pen.";
+
+/// The shapes whose one stroke says more than their size.
+const AXIS_STROKE: &str = "Draw one axis from the center in one stroke. The other one gets half as long.";
+const ARC_STROKE: &str = "Draw the arc in one stroke: it bends the way the pen goes.";
+const SIDES_STROKE: &str = "Draw two sides in one stroke, with a corner between them, then lift the pen.";
+const SLOT_STROKE: &str = "Draw along the middle of the slot, turn sharply out to its side, then lift the pen.";
+const RIM_STROKE: &str = "Draw a bend through three points of the circle in one stroke, or tap the three points.";
+
+/// A curve gets one point longer with every stroke.
+const CURVE_STROKES: &str =
+    "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles.";
+const CONTROL_STROKES: &str = "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on.";
+
 /// A hint reworded for a touch screen with no keyboard: taps instead of clicks, and the sentences about keys left out.
 /// Line says what the pencil does (a round stroke draws a circle, a wiggle switches to an arc).
 pub(crate) fn touch_hint(tool: &Tool, pending: Option<crate::workspace::toolbar::ToolKind>, body: &str) -> String {
@@ -959,6 +979,25 @@ pub(crate) fn touch_hint(tool: &Tool, pending: Option<crate::workspace::toolbar:
     let line = matches!(tool, Tool::Line { .. }) || matches!(tool, Tool::PickPlane { .. }) && pending == Some(ToolKind::Line);
     if line {
         return "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc.".to_string();
+    }
+    let pending_shape =
+        matches!(tool, Tool::PickPlane { .. }) && matches!(pending, Some(ToolKind::Rectangle | ToolKind::Circle | ToolKind::Polygon));
+    if pending_shape || matches!(tool, Tool::Rectangle { .. } | Tool::Circle { .. } | Tool::Polygon { .. }) {
+        return ONE_STROKE.to_string();
+    }
+    let stroke = match tool {
+        Tool::Ellipse { .. } => AXIS_STROKE,
+        Tool::Arc { .. } => ARC_STROKE,
+        Tool::Rect3 { .. } => SIDES_STROKE,
+        Tool::Slot { .. } => SLOT_STROKE,
+        Tool::ByPoints { shape: PointShape::Circle3, .. } => RIM_STROKE,
+        Tool::ByPoints { .. } => ONE_STROKE,
+        Tool::Spline { control: false, .. } => CURVE_STROKES,
+        Tool::Spline { .. } => CONTROL_STROKES,
+        _ => "",
+    };
+    if !stroke.is_empty() {
+        return stroke.to_string();
     }
     let kept: Vec<String> = sentences(body).into_iter().filter(|s| !names_keys(s)).map(full_stop).collect();
     let out = if kept.is_empty() { body.to_string() } else { kept.join(" ") };
@@ -1005,6 +1044,17 @@ mod touch_hint_tests {
             touch_hint(&line, None, "Click to place the ends."),
             "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
         );
+        assert_eq!(touch_hint(&Tool::Circle { center: None }, None, "Click the center, then the rim."), ONE_STROKE);
+        // How each drawing tool goes on and ends without a keyboard.
+        let words = |t: Tool| touch_hint(&t, None, t.hint().map_or("", |(_, b)| b));
+        assert_eq!(words(Tool::Spline { points: Vec::new(), control: false }), CURVE_STROKES);
+        assert_eq!(words(Tool::Spline { points: Vec::new(), control: true }), CONTROL_STROKES);
+        assert_eq!(words(Tool::Ellipse { center: None, major: None }), AXIS_STROKE);
+        assert_eq!(words(Tool::Arc { a: None, b: None }), ARC_STROKE);
+        assert_eq!(words(Tool::Rect3 { a: None, b: None }), SIDES_STROKE);
+        assert_eq!(words(Tool::Slot { middle: true, a: None, b: None, length: None, radius: None }), SLOT_STROKE);
+        assert_eq!(words(Tool::ByPoints { shape: PointShape::Circle3, pts: Vec::new() }), RIM_STROKE);
+        assert_eq!(words(Tool::ByPoints { shape: PointShape::EllipseBox, pts: Vec::new() }), ONE_STROKE);
         let idle = Tool::Idle;
         assert_eq!(touch_hint(&idle, None, "Click a face to start. Return finishes; Escape cancels."), "Tap a face to start.");
         assert_eq!(touch_hint(&idle, None, "Press E to extrude"), "Press E to extrude", "nothing left: the original stays");

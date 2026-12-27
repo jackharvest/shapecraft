@@ -1129,7 +1129,9 @@ impl InitData<'_> {
         // Register for touch events if applicable
         {
             let digitizer = unsafe { GetSystemMetrics(SM_DIGITIZER) as u32 };
-            if digitizer & NID_READY != 0 {
+            // ShapeCraft patch: unregistered, fingers arrive as WM_POINTER, as pens do.
+            let recorded = crate::platform::windows::pointers::touches_recorded();
+            if digitizer & NID_READY != 0 && !recorded {
                 unsafe { RegisterTouchWindow(window, TWF_WANTPALM) };
             }
         }

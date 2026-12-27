@@ -2325,6 +2325,20 @@ impl Tool {
         })
     }
 
+    /// The points placed so far of the shape being drawn.
+    pub fn placed(&self) -> Vec<DVec2> {
+        match self {
+            Tool::Line { last: p, .. } | Tool::Rectangle { first: p } | Tool::Circle { center: p } | Tool::Polygon { center: p } => {
+                p.iter().copied().collect()
+            }
+            Tool::Arc { a, b } | Tool::Rect3 { a, b } | Tool::Slot { a, b, .. } | Tool::Ellipse { center: a, major: b } => {
+                a.iter().chain(b).copied().collect()
+            }
+            Tool::Spline { points, .. } | Tool::ByPoints { pts: points, .. } => points.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn takes_numbers(&self) -> bool {
         match self {
             Tool::Primitive(t) => t.at.is_some(),

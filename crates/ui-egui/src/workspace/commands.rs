@@ -85,7 +85,7 @@ impl Workspace {
         }
         // Auto-constraining off: what is drawn on the origin isn't held there.
         if !self.settings.auto_constrain
-            && (DRAWS.contains(&id) || id == "slot")
+            && (DRAWS.contains(&id) || matches!(id, "slot" | "add_spline_point"))
             && let Value::Object(map) = &mut params
         {
             map.insert("anchor".into(), Value::Bool(false));
@@ -197,9 +197,10 @@ impl Workspace {
     /// Recomputes the live result of the running tool when its value changed (at most every 30 ms).
     pub(super) fn update_preview(&mut self) {
         self.step_preview_due = false;
-        // Translate between its start and end points: the items follow the pointer's snap point.
-        if let Tool::Translate { from: Some(_), to: None, dots, .. } = &self.tool {
-            let aim = self.cursor.and_then(|c| self.translate_snap(c, dots));
+        // Translate between its start and end points: the items follow the pointer's snap point. Off the glass the pen
+        // points at none, and they are back where they were.
+        if let Tool::Translate { from: from @ Some(_), to: None, dots, .. } = &self.tool {
+            let aim = if self.pen_lifted() { *from } else { self.cursor.and_then(|c| self.translate_snap(c, dots)) };
             if let Tool::Translate { aim: a, .. } = &mut self.tool
                 && aim.is_some()
             {
@@ -431,6 +432,9 @@ impl Workspace {
             {
                 sk.entities = list;
             }
+            return std::borrow::Cow::Owned(d);
+        }
+        if show_uncut && let Some(d) = self.doc_with_longer_curve() {
             return std::borrow::Cow::Owned(d);
         }
         let at_unmodified_edge = self.is_live() && matches!(&self.tool, Tool::Fillet(t) if t.is_single_at_zero());

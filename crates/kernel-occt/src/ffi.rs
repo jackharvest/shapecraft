@@ -97,6 +97,7 @@ unsafe extern "C" {
         n: usize,
         out: *mut *mut *mut SkShape,
         count: *mut usize,
+        late: *mut usize,
     ) -> i32;
     pub fn sk_unify_faces(faces: *const *const SkShape, n: usize, out: *mut *mut *mut SkShape, count: *mut usize) -> i32;
     pub fn sk_prism(face: *const SkShape, dx: f64, dy: f64, dz: f64, out: *mut *mut SkShape) -> i32;

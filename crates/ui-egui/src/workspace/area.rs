@@ -298,7 +298,7 @@ impl Workspace {
     /// On a touch screen (owner's iPad screenshot): the banner shows from the pencil's long press, two lines with a
     /// small icon each and no Tab line, and a dot half purple, half cyan marks the press until the drag says which.
     fn paint_area_banner_touch(&self, ui: &Ui) {
-        let held = self.pen_input && self.area_open() && self.pen_held.is_some();
+        let held = self.pen_input && self.area_open() && self.pen_held.is_some() && self.wheel.is_none();
         if self.area.is_none() && !held {
             return;
         }

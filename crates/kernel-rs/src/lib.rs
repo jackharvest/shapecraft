@@ -625,6 +625,11 @@ fn path_of(curves: &[PlanarCurve]) -> Result<APath> {
                 start.get_or_insert(p3(pts[0]));
                 segments.extend(pts[1..].iter().map(|p| PathSegment::LineTo(p3(*p))));
             }
+            PlanarCurve::Fitted(f) => {
+                let pts = f.sample(16);
+                start.get_or_insert(p3(pts[0]));
+                segments.extend(pts[1..].iter().map(|p| PathSegment::LineTo(p3(*p))));
+            }
             PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { .. } => return Err(not_yet("sweep along a closed curve")),
         }
     }
@@ -1346,7 +1351,10 @@ impl Kernel for RustKernel {
         if !distance.is_finite() {
             return Err(bad("offset by a finite distance"));
         }
-        if curves.iter().any(|c| matches!(c, PlanarCurve::Ellipse { .. } | PlanarCurve::Spline { .. } | PlanarCurve::BSpline { .. })) {
+        let smooth = |c: &PlanarCurve| {
+            matches!(c, PlanarCurve::Ellipse { .. } | PlanarCurve::Spline { .. } | PlanarCurve::Fitted(_) | PlanarCurve::BSpline { .. })
+        };
+        if curves.iter().any(smooth) {
             return Err(not_yet("offset ellipses and splines as a chain"));
         }
         let (chain, closed) = offset2d::chain(&regions::pieces(&frame, curves)).map_err(|e| bad(e.message()))?;

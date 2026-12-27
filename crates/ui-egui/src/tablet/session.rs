@@ -106,7 +106,7 @@ impl Wake {
     }
 }
 
-fn gpu() -> Result<egui_wgpu::RenderState, String> {
+pub(super) fn gpu() -> Result<egui_wgpu::RenderState, String> {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends.remove(wgpu::Backends::BROWSER_WEBGPU);
     let setup = egui_wgpu::WgpuSetup::CreateNew(setup);
@@ -257,6 +257,7 @@ pub(super) fn run(shared: &Arc<Shared>, device: &str, inbox: Receiver<ToSession>
                     match n {
                         Nav::Pan(d) => ws.touch_pan(d),
                         Nav::Zoom(f, at) => ws.touch_zoom(f, at),
+                        Nav::Turn(clockwise) => ws.touch_turn(clockwise),
                     }
                 }
             }

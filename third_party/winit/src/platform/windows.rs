@@ -12,6 +12,11 @@ use crate::event_loop::EventLoopBuilder;
 use crate::monitor::MonitorHandle;
 use crate::window::{BadIcon, Icon, Window, WindowAttributes};
 
+/// ShapeCraft patch: pens and fingers as records the app takes each frame with [`pointers::take`], once
+/// [`pointers::record_touches`] is asked for before the window opens (see PATCH.md).
+#[path = "pointers.rs"]
+pub mod pointers;
+
 /// Window Handle type used by Win32 API
 pub type HWND = isize;
 /// Menu Handle type used by Win32 API

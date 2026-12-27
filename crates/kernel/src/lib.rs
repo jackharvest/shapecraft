@@ -202,6 +202,8 @@ pub enum PlanarCurve {
     Spline {
         points: Vec<DVec3>,
     },
+    /// The same with tangents set at some of its points, worked out already.
+    Fitted(spline::Fit),
     /// A clamped B-spline (cubic, or lower with fewer poles) pulled toward its control points; it starts and
     /// ends on the first and last.
     BSpline {
@@ -588,6 +590,12 @@ pub trait Kernel: Send + Sync {
 
     /// The closed cells a set of curves in one plane encloses, as faces (holes included).
     fn planar_regions(&self, frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<Vec<Shape>>;
+
+    /// The same cells, and how many of the last ones earlier versions missed (under a tall spline): numbering those
+    /// after the others keeps the numbers in saved projects.
+    fn planar_regions_late(&self, frame: PlaneFrame, curves: &[PlanarCurve]) -> Result<(Vec<Shape>, usize)> {
+        Ok((self.planar_regions(frame, curves)?, 0))
+    }
 
     /// Area of a face, length of an edge, or volume of the whole shape, with its center.
     fn measure(&self, shape: &Shape, sub: SubShape) -> Result<(f64, DVec3)>;

@@ -1,8 +1,10 @@
-//! Line drawn with the pen turning into an arc and back: a quick wiggle (back and forth) during the stroke switches.
+//! Line drawn with the pen turning into an arc or a circle: as the stroke bends ([`super::pen_fit`]), or into an arc and
+//! back by a quick wiggle (back and forth) during it.
 
 use egui::Pos2;
 use glam::DVec2;
 
+use super::pen_fit::Shape;
 use crate::workspace::Workspace;
 use crate::workspace::tools::Tool;
 
@@ -70,7 +72,7 @@ impl Workspace {
                 let on_plane = |p| self.sketch_cursor_raw(p).map(|w| pl.to_local(w));
                 let (Some(p), Some(q)) = (on_plane(start), on_plane(toward)) else { return };
                 let Some(dir) = (q - p).try_normalize() else { return };
-                self.pen_stroke.arc = Some(self.smooth_start(a, dir));
+                self.pen_stroke.arc = Some(self.smooth_start(a, dir, 0.8));
                 self.tool = Tool::Arc { a: Some(a), b: None };
             }
             Tool::Arc { a: Some(a), b: None } if self.pen_stroke.arc.take().is_some() => {
@@ -80,8 +82,68 @@ impl Workspace {
         }
     }
 
-    /// The way an arc from `a` sets off: straight on from a line that ends there when the pen went about that way.
-    fn smooth_start(&self, a: DVec2, dir: DVec2) -> DVec2 {
+    /// The pen is at `at`, drawing from `origin`: the running tool becomes what the stroke is so far, so its preview,
+    /// snapping and dimensions are those of the line, arc or circle that lifting the pen would leave.
+    pub(super) fn shape_pen_stroke(&mut self, origin: Pos2, at: Pos2) {
+        if self.pen_stroke.switched {
+            return;
+        }
+        let from = match (&self.tool, self.pen_stroke.shape) {
+            (Tool::Line { first: Some(a), last: Some(l) }, Shape::Line) if a.distance(*l) < 1e-9 => Some(*a),
+            (Tool::Arc { a: Some(a), b: None }, Shape::Arc { .. }) => Some(*a),
+            (Tool::Circle { center: Some(_) }, Shape::Circle { .. }) => self.pen_stroke.from,
+            _ => None,
+        };
+        let (Some(from), Some(pl)) = (from, self.sketch_plane()) else { return };
+        let px = self.camera.world_per_pixel(self.size().y);
+        let (arcs, circles) = (self.settings.pen_arcs, self.settings.pen_circles);
+        for p in [origin, at] {
+            if p == origin && self.pen_stroke.from.is_some() {
+                continue;
+            }
+            let Some(flat) = self.sketch_cursor_raw(p).map(|w| pl.to_local(w)) else { return };
+            self.pen_stroke.push(p, flat, px, self.now, arcs, circles);
+            self.pen_stroke.from = Some(from);
+        }
+        self.pen_stroke.arc = None;
+        self.tool = match self.pen_stroke.shape {
+            Shape::Line => Tool::Line { first: Some(from), last: Some(from) },
+            Shape::Circle { center, .. } => Tool::Circle { center: Some(center) },
+            Shape::Arc { half } => {
+                // Bent as the stroke is, from its snapped start to the snapped pen.
+                let cursor = self.cursor.replace(at);
+                let chord = self.sketch_cursor().and_then(|end| (end - from).try_normalize());
+                self.cursor = cursor;
+                if let Some(chord) = chord {
+                    self.pen_stroke.arc = Some(self.smooth_start(from, DVec2::from_angle(-half).rotate(chord), 0.95));
+                }
+                Tool::Arc { a: Some(from), b: None }
+            }
+        };
+    }
+
+    /// Ends a pen circle, as it was drawn; false when the stroke isn't one.
+    pub(super) fn finish_pen_circle(&mut self) -> bool {
+        let (Tool::Circle { center: Some(_) }, Shape::Circle { center, radius }) = (&self.tool, self.pen_stroke.shape) else {
+            return false;
+        };
+        self.add_circle(center, radius);
+        self.tool = Tool::Line { first: None, last: None };
+        true
+    }
+
+    /// Where the circle being drawn about `center` is measured, with the pointer at `at`: at the pointer, or for one the
+    /// pen goes round, on the circle beside it.
+    pub(super) fn circle_rim(&self, center: DVec2, at: DVec2) -> DVec2 {
+        match self.pen_stroke.shape {
+            Shape::Circle { radius, .. } => center + (at - center).try_normalize().unwrap_or(DVec2::X) * radius,
+            _ => at,
+        }
+    }
+
+    /// The way an arc from `a` sets off: straight on from a line that ends there when the pen went about that way (the
+    /// cosine between them over `about`).
+    fn smooth_start(&self, a: DVec2, dir: DVec2, about: f64) -> DVec2 {
         let Some(sk) = self.session.active_sketch() else { return dir };
         sk.entities
             .iter()
@@ -90,7 +152,7 @@ impl Workspace {
                 shapecraft_doc::SketchEntity::Line { a: p, b: q } if p.distance(a) < 1e-6 => (p - q).try_normalize(),
                 _ => None,
             })
-            .find(|on| on.dot(dir) > 0.8)
+            .find(|on| on.dot(dir) > about)
             .unwrap_or(dir)
     }
 
@@ -128,7 +190,7 @@ pub(super) fn tangent_arc(a: DVec2, dir: DVec2, end: DVec2) -> Option<(DVec2, DV
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::super::in_app::{button, frame_after, sketch_with};
+    use super::super::in_app::{button, frame_after, look_from, screen, sketch_with};
     use super::{Wiggle, tangent_arc};
     use crate::workspace::{Tool, Workspace};
     use egui::{Event, Pos2, pos2};
@@ -218,5 +280,101 @@ mod tests {
         assert!(matches!(made.as_slice(), [SketchEntity::Line { .. }]), "{made:?}");
         let (made, _) = drawn(&once, false);
         assert!(!made.iter().any(|e| matches!(e, SketchEntity::Arc { .. })), "turned off: {made:?}");
+    }
+
+    /// Points on screen round `c`, from the right, through `deg`.
+    fn round(c: Pos2, r: f32, deg: f32) -> Vec<Pos2> {
+        (0..=60).map(|k| (deg * k as f32 / 60.0).to_radians()).map(|a| c + r * egui::vec2(a.cos(), a.sin())).collect()
+    }
+
+    /// Where a point of the screen is in the open sketch.
+    fn flat(ws: &Workspace, p: Pos2) -> DVec2 {
+        ws.sketch_plane().unwrap().to_local(ws.sketch_cursor_raw(p).unwrap())
+    }
+
+    #[test]
+    fn a_loop_is_a_circle_where_it_was_drawn_and_a_bend_an_arc() {
+        let c = pos2(700.0, 380.0);
+        let (mut ws, ctx) = sketch_with(&[]);
+        look_from(&ctx, &mut ws, shapecraft_render::StandardView::Top);
+        ws.pen_input = true;
+        ws.tool = Tool::Line { first: None, last: None };
+        let steps = ws.session.undo_depth();
+        stroke(&ctx, &mut ws, &round(c, 110.0, 358.0));
+        let made = ws.session.active_sketch().unwrap().entities.clone();
+        let [SketchEntity::Circle { center, radius }] = made[..] else { panic!("{made:?}") };
+        let (middle, rim) = (flat(&ws, c), flat(&ws, c + egui::vec2(110.0, 0.0)));
+        let r = middle.distance(rim);
+        assert!(center.distance(middle) < 0.05 * r && (radius - r).abs() < 0.05 * r, "{center} {radius}, drawn {middle} {r}");
+        assert!(matches!(ws.tool, Tool::Line { first: None, last: None }), "Line is ready again: {:?}", ws.tool);
+        assert_eq!(ws.session.undo_depth(), steps + 1, "one undo takes it back");
+        // The next stroke starts afresh: a bend beside it is an arc through its middle.
+        let bend = round(pos2(400.0, 300.0), 90.0, 130.0);
+        stroke(&ctx, &mut ws, &bend);
+        let made = ws.session.active_sketch().unwrap().entities.clone();
+        assert!(matches!(made[..], [SketchEntity::Circle { .. }, SketchEntity::Arc { .. }]), "{made:?}");
+        let (on, r) = (flat(&ws, bend[30]), flat(&ws, bend[0]).distance(flat(&ws, pos2(400.0, 300.0))));
+        let near = made[1].outline().iter().map(|p| p.distance(on)).fold(f64::INFINITY, f64::min);
+        assert!(near < 0.08 * r, "{near} off the stroke's middle, radius {r}");
+    }
+
+    #[test]
+    fn a_flick_of_a_few_frames_is_still_a_circle() {
+        let (mut ws, ctx) = sketch_with(&[]);
+        look_from(&ctx, &mut ws, shapecraft_render::StandardView::Top);
+        ws.pen_input = true;
+        ws.tool = Tool::Line { first: None, last: None };
+        let pts = round(pos2(700.0, 380.0), 60.0, 358.0);
+        frame_after(&ctx, &mut ws, vec![Event::PointerMoved(pts[0])], 0.01);
+        frame_after(&ctx, &mut ws, vec![button(pts[0], true)], 0.01);
+        for few in pts[1..].chunks(15) {
+            frame_after(&ctx, &mut ws, few.iter().map(|p| Event::PointerMoved(*p)).collect(), 0.016);
+        }
+        frame_after(&ctx, &mut ws, vec![button(pts[60], false)], 0.01);
+        let made = &ws.session.active_sketch().unwrap().entities;
+        assert!(matches!(made[..], [SketchEntity::Circle { .. }]), "{made:?}");
+    }
+
+    #[test]
+    fn a_circle_drawn_as_it_looks_in_a_tilted_view_is_that_circle() {
+        let (mut ws, ctx) = sketch_with(&[]);
+        ws.pen_input = true;
+        ws.tool = Tool::Line { first: None, last: None };
+        let (middle, r) = (dvec2(2.0, -3.0), 9.0);
+        let pts: Vec<Pos2> = (0..=60).map(|k| screen(&ws, middle + DVec2::from_angle(k as f64 * 0.104) * r)).collect();
+        stroke(&ctx, &mut ws, &pts);
+        let made = ws.session.active_sketch().unwrap().entities.clone();
+        let [SketchEntity::Circle { center, radius }] = made[..] else { panic!("{made:?}") };
+        assert!(center.distance(middle) < 0.05 * r && (radius - r).abs() < 0.05 * r, "{center} {radius}");
+    }
+
+    #[test]
+    fn the_shape_shows_before_the_pen_lifts_and_a_mouse_only_draws_lines() {
+        let loop_ = round(pos2(700.0, 380.0), 110.0, 358.0);
+        for pen in [true, false] {
+            let (mut ws, ctx) = sketch_with(&[]);
+            ws.pen_input = pen;
+            ws.tool = Tool::Line { first: None, last: None };
+            frame_after(&ctx, &mut ws, vec![Event::PointerMoved(loop_[0])], 0.01);
+            frame_after(&ctx, &mut ws, vec![button(loop_[0], true)], 0.01);
+            let mut seen = Vec::new();
+            for p in &loop_[1..] {
+                frame_after(&ctx, &mut ws, vec![Event::PointerMoved(*p)], 0.008);
+                seen.push(match ws.tool {
+                    Tool::Line { .. } => 'l',
+                    Tool::Arc { .. } => 'a',
+                    Tool::Circle { .. } => 'c',
+                    _ => '?',
+                });
+            }
+            let seen: String = seen.into_iter().collect();
+            assert!(ws.session.active_sketch().unwrap().entities.is_empty(), "nothing is made until the pen lifts");
+            if pen {
+                let (arc, circle) = (seen.find('a').unwrap(), seen.find('c').unwrap());
+                assert!(arc < 20 && arc < circle && circle < 58, "{seen}");
+            } else {
+                assert!(seen.chars().all(|c| c == 'l'), "{seen}");
+            }
+        }
     }
 }

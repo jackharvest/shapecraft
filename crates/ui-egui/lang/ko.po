@@ -1747,6 +1747,26 @@ msgstr "“{}”을(를) 열지 못했습니다: {}"
 msgid "Device"
 msgstr "장치"
 
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw a bend through three points of the circle in one stroke, or tap the three points."
+msgstr "원 위의 세 점을 지나는 곡선을 한 번에 그리거나 세 점을 탭하세요."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw along the middle of the slot, turn sharply out to its side, then lift the pen."
+msgstr "슬롯의 가운데를 따라 그리다가 옆으로 날카롭게 꺾은 다음 펜을 떼세요."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw one axis from the center in one stroke. The other one gets half as long."
+msgstr "가운데에서 한 축을 한 번에 그리세요. 다른 축은 그 절반 길이가 됩니다."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw the arc in one stroke: it bends the way the pen goes."
+msgstr "호를 한 번에 그리세요. 펜이 가는 대로 휩니다."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw two sides in one stroke, with a corner between them, then lift the pen."
+msgstr "모서리를 사이에 두고 두 변을 한 번에 그린 다음 펜을 떼세요."
+
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Invert Pan"
 msgstr "이동 반전"
@@ -1790,6 +1810,14 @@ msgstr "SpaceMouse를 찾을 수 없음"
 #: crates/ui-egui/src/workspace/panels/right_popover.rs
 msgid "Play Saved Views"
 msgstr "저장된 뷰 재생"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on."
+msgstr "펜을 한 점에서 다음 점까지 끈 다음 떼세요. 이어 그리려면 곡선의 끝에서 시작하세요."
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Pull the pen from one point to the next, then lift it. Start at an end of the curve to go on. Tap a point for its handles."
+msgstr "펜을 한 점에서 다음 점까지 끈 다음 떼세요. 이어 그리려면 곡선의 끝에서 시작하세요. 점을 탭하면 핸들이 나타납니다."
 
 #: crates/ui-egui/src/workspace/tour.rs
 msgid "Save at least two views first"
@@ -2426,6 +2454,10 @@ msgstr "단면선을 그리세요. 참조점이 정렬을 돕습니다"
 #: crates/ui-egui/src/tutorials.rs
 msgid "Draw a strip along the back edge"
 msgstr "뒤쪽 모서리를 따라 띠를 그리세요"
+
+#: crates/ui-egui/src/workspace/panels/popups.rs
+msgid "Draw it in one stroke: press, pull it to its size, then lift the pen."
+msgstr "한 번에 그리세요. 펜을 대고 원하는 크기까지 끈 다음 떼세요."
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Draw lines with the pen. A round stroke draws a circle; a quick back and forth makes an arc."
@@ -4271,13 +4303,6 @@ msgstr "모델링"
 msgid "More"
 msgstr "더 보기"
 
-msgid "More options, like a right-click."
-msgstr "오른쪽 클릭 같은 추가 옵션."
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "More options, like a right-click (so does the button, on a stylus that has one)."
-msgstr "오른쪽 클릭 같은 추가 옵션(버튼이 있는 스타일러스는 버튼으로도 됩니다)."
-
 #: crates/ui-egui/src/onboarding.rs
 msgid "More options."
 msgstr "추가 옵션."
@@ -5041,10 +5066,6 @@ msgstr "칠한 면의 색상을 유지합니다"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan"
 msgstr "이동"
-
-#: crates/ui-egui/src/onboarding.rs
-msgid "Pan, and pinch to zoom."
-msgstr "이동하고, 두 손가락으로 확대."
 
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Pan:"
@@ -9588,3 +9609,15 @@ msgstr "스케치 열의 선택 버튼으로 도구 내려놓기"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "스케치 도구의 평면을 선택하면 뷰가 그쪽으로 회전"
+
+#: crates/ui-egui/src/menubar.rs
+msgid "Save a Copy for Older Versions"
+msgstr "이전 버전용 사본 저장"
+
+#: crates/ui-egui/src/app.rs
+msgid "Draw something first: there's nothing to copy yet."
+msgstr "먼저 무언가를 그리세요. 아직 복사할 내용이 없습니다."
+
+#: crates/ui-egui/src/app.rs
+msgid "Saved a copy beside this project: {}"
+msgstr "이 프로젝트 옆에 사본을 저장했습니다: {}"

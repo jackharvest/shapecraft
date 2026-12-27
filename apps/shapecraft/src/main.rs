@@ -11,6 +11,8 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows_pen;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -97,6 +99,8 @@ fn run() -> anyhow::Result<()> {
     // The menus' address for the desktop's global menu, before the window opens.
     #[cfg(target_os = "linux")]
     linux::announce_menus();
+    #[cfg(windows)]
+    windows_pen::listen();
     let run = |pass: &[&'static str], opts: Options| {
         let wgpu_options = graphics::configuration(&choice, &saved.gpu, pass);
         let native = eframe::NativeOptions { viewport: viewport.clone(), wgpu_options, ..Default::default() };
@@ -111,6 +115,8 @@ fn run() -> anyhow::Result<()> {
                 let app = linux::Desktop::new(app);
                 #[cfg(target_os = "macos")]
                 let app = MacApp(app);
+                #[cfg(windows)]
+                let app = windows_pen::Desktop::new(app);
                 Ok(Box::new(app))
             }),
         )

@@ -1418,7 +1418,12 @@ impl Landing {
                 action = Some(act);
             }
         }
-        (action, y + 34.0 + rows(2) * 239.0 - 20.0 + 16.0)
+        y += 34.0 + rows(2) * 239.0 - 20.0 + 53.0;
+        heading(y, "Pen and Touch");
+        if crate::workspace::guide::home_card(ui, place(0, y)) {
+            action = Some(LandingAction::Menu(crate::menubar::MenuAction::App(crate::menubar::AppAction::PenGuide)));
+        }
+        (action, y + 34.0 + 239.0 - 20.0 + 16.0)
     }
 
     /// A tutorial's card: its title and what it teaches over a picture of what it makes. Returns whether it was pressed.

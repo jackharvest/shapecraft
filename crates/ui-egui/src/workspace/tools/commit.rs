@@ -419,9 +419,10 @@ impl Workspace {
                     self.tool = Tool::Idle;
                 }
             }
-            // Return takes the point under the pointer as the last one (s11-069).
+            // Return takes the point under the pointer as the last one (s11-069). A pen off the glass points at none.
+            Tool::Spline { .. } if self.end_pen_curve() => {}
             Tool::Spline { mut points, control } => {
-                if let Some(c) = self.sketch_cursor()
+                if let Some(c) = self.sketch_cursor().filter(|_| !self.pen_lifted())
                     && points.last().is_some_and(|l| l.distance(c) > 1e-6)
                 {
                     points.push(c);
@@ -444,13 +445,14 @@ impl Workspace {
             }
             // Slot: Return on a typed value fixes it, and the pointer goes on aiming; Return with nothing
             // typed goes on (the length to the radius, the radius to the finished slot). With the radius fixed, the
-            // length is the live value again.
+            // length is the live value again. With nothing typed a pen off the glass gives neither: its next tap does.
             Tool::Slot { middle, a: Some(a), b, length, radius } => {
                 let v = typed.map(f64::abs).filter(|v| *v > 1e-6);
+                let aim = self.sketch_cursor().filter(|_| !self.pen_lifted());
                 match (b, v) {
                     (None, Some(v)) => self.tool = Tool::Slot { middle, a: Some(a), b, length: Some(v), radius },
                     (None, None) => {
-                        if let (Some(_), Some(cursor)) = (length, self.sketch_cursor()) {
+                        if let (Some(_), Some(cursor)) = (length, aim) {
                             let b = Some(slot_end(middle, a, cursor, length));
                             self.tool = Tool::Slot { middle, a: Some(a), b, length, radius };
                         }
@@ -463,7 +465,7 @@ impl Workspace {
                         self.tool = Tool::Slot { middle, a: Some(a), b, length: Some(v), radius };
                     }
                     (Some(b), None) => {
-                        if let Some(r) = radius.or_else(|| self.sketch_cursor().map(|c| slot_radius(a, b, c))) {
+                        if let Some(r) = radius.or_else(|| aim.map(|c| slot_radius(a, b, c))) {
                             self.add_slot(middle, a, b, r, length, radius.is_some());
                         }
                     }
@@ -730,7 +732,7 @@ impl Workspace {
 
     /// What you just drew keeps its dimensions up but isn't picked (Delete stays grey, and the
     /// second Escape leaves the sketch).
-    fn select_new_entity(&mut self, v: &serde_json::Value) {
+    pub(in crate::workspace) fn select_new_entity(&mut self, v: &serde_json::Value) {
         let Some(sketch) = v["sketch"].as_u64() else { return };
         // A shape made of several elements (a rectangle's four sides) is selected whole.
         let entities: Vec<u64> = match v["entities"].as_array() {
@@ -858,9 +860,14 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn finish_spline(&mut self, points: Vec<DVec2>, control: bool) {
+        // What the pen draws is finished as it lifts.
+        if self.drop_pen_stroke() {
+            return;
+        }
         if points.len() >= 2 {
             let pts: Vec<[f64; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
-            let params = if control { json!({ "points": pts, "control": true }) } else { json!({ "points": pts }) };
+            // (One that comes back to its first point runs on smoothly there.)
+            let params = if control { json!({ "points": pts, "control": true }) } else { json!({ "points": pts, "closed": true }) };
             if let Some(v) = self.run("spline", params) {
                 self.select_new_entity(&v);
             }

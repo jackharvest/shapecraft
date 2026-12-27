@@ -64,6 +64,17 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             run: break_curve,
         },
         CommandSpec {
+            id: "add_spline_point",
+            label: "New Spline Point",
+            menu: "",
+            shortcut: None,
+            help: "Add a point to a spline, on the curve where it's nearest to the spot given (a control-point spline keeps its shape and gets one more control point), or make it longer from one of its ends",
+            params: r#"{"entity": n, "at": [u,v], "end": "first"|"last"? (the curve goes on from that end to the spot instead; the handles set on it let go, on its other end it closes, and "anchor": false: on the origin it isn't held there), "sketch": id?}  (delete one by selecting it and running delete)"#,
+            modifies: true,
+            enabled: in_sketch,
+            run: super::spline_points::add,
+        },
+        CommandSpec {
             id: "exit_sketching",
             label: "Exit Sketching",
             menu: "",
@@ -434,7 +445,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "Sketch/Spline/Fit",
             shortcut: Some("I"),
             help: "Click the points it should pass through (or, with control, the points that pull it); Return ends it",
-            params: r#"{"points": [[u,v], …], "control": false}  (2–1000 points; control: they're control points)"#,
+            params: r#"{"points": [[u,v], …], "control": false, "handles": [[du,dv] | null, …]? (tangent handles, from each point to its handle's end), "closed": bool? (with the last point on the first one: no corner there)}  (2–1000 points; control: they're control points, without handles)"#,
             modifies: true,
             enabled: in_sketch,
             run: |s, p| {
@@ -449,7 +460,12 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 if p.bool_or("control", false) {
                     return add_entity(s, p, SketchEntity::ControlSpline { poles: points });
                 }
-                add_entity(s, p, SketchEntity::Spline { points })
+                let handles: Vec<Option<DVec2>> = if p.has("handles") { p.parse("handles")? } else { Vec::new() };
+                if !sound_spline(&points, &handles) {
+                    return Err(EngineError::BadParams("those handles aren't possible".into()));
+                }
+                let closed = shapecraft_doc::is_loop(&points, p.bool_or("closed", false));
+                add_entity(s, p, SketchEntity::Spline { points, handles, closed })
             },
         },
         CommandSpec {
@@ -458,7 +474,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             menu: "",
             shortcut: None,
             help: "Replace a sketch element, e.g. after editing one of its dimensions (several at once with \"entities\")",
-            params: r#"{"sketch": id, "entity": n, "value": {"type": "line", "a": [u,v], "b": [u,v]} | …} | {"sketch": id, "entities": [[n, value], …]}; "hold": [n, 0|1]? (a line's or arc's end, dropped there: it links to the body edge or corner it's on); "keep_sizes": bool? (dimensions on the elements keep their values, as drags ask; without it they take the new sizes)"#,
+            params: r#"{"sketch": id, "entity": n, "value": {"type": "line", "a": [u,v], "b": [u,v]} | {"type": "spline", "points": [[u,v], …], "handles": [[du,dv] | null, …]? (tangent handles, from each point to its handle's end), "closed": bool? (no corner where the last point is the first one)} | …} | {"sketch": id, "entities": [[n, value], …]}; "hold": [n, 0|1]? (a line's or arc's end, dropped there: it links to the body edge or corner it's on); "keep_sizes": bool? (dimensions on the elements keep their values, as drags ask; without it they take the new sizes)"#,
             modifies: true,
             enabled: |_| true,
             run: set_entity,
@@ -484,6 +500,15 @@ pub(super) fn commands() -> Vec<CommandSpec> {
     ]
 }
 
+/// Whether a spline can have these points and handles.
+fn sound_spline(points: &[DVec2], handles: &[Option<DVec2>]) -> bool {
+    let set = handles.iter().flatten().count();
+    (2..=1000).contains(&points.len())
+        && handles.len() <= points.len()
+        && points.len() + set <= shapecraft_kernel::spline::MOST
+        && handles.iter().flatten().all(|h| (1e-9..1e7).contains(&h.length()))
+}
+
 fn set_entity(s: &mut Session, p: &Params) -> Result<Value> {
     let id = p.id("sketch")?;
     let edits: Vec<(f64, SketchEntity)> =
@@ -499,7 +524,8 @@ fn set_entity(s: &mut Session, p: &Params) -> Result<Value> {
             SketchEntity::Polygon { radius, sides, .. } => *radius > 1e-9 && (3..=SketchEntity::MAX_SIDES).contains(sides),
             SketchEntity::Ellipse { rx, ry, .. } => *rx > 1e-9 && *ry > 1e-9,
             SketchEntity::Arc { a, mid, b } => shapecraft_doc::circle_through(*a, *mid, *b).is_some(),
-            SketchEntity::Spline { points } | SketchEntity::ControlSpline { poles: points } => (2..=1000).contains(&points.len()),
+            SketchEntity::Spline { points, handles, .. } => sound_spline(points, handles),
+            SketchEntity::ControlSpline { poles } => (2..=1000).contains(&poles.len()),
             SketchEntity::Text { text, size, .. } => {
                 !text.is_empty() && text.chars().count() <= shapecraft_doc::text::MAX_CHARS && *size > 1e-6
             }
@@ -731,7 +757,7 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
             let m = at_angle(tm);
             [SketchEntity::Arc { a, mid: at_angle(tm / 2.0), b: m }, SketchEntity::Arc { a: m, mid: at_angle((tm + tb) / 2.0), b }]
         }
-        SketchEntity::Spline { points } if points.len() >= 2 => {
+        SketchEntity::Spline { points, handles, closed } if points.len() >= 2 => {
             // Into the span nearest the point, then split there: the two halves share it.
             let (k, m) = points
                 .windows(2)
@@ -742,6 +768,13 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
                 })
                 .min_by(|x, y| x.1.distance(at).total_cmp(&y.1.distance(at)))
                 .ok_or_else(|| EngineError::NotAvailable("that spline is too short".into()))?;
+            if shapecraft_doc::is_loop(&points, closed) {
+                // A closed one stays one curve, which starts and ends there. (As a pattern's copy it's no copy any more.)
+                sketch.patterns.retain(|p| !p.copies.iter().flatten().any(|c| *c as usize == i));
+                sketch.spline_opens(i as u32, k, m);
+                s.selection.retain(|pk| !matches!(pk, Pick::SketchEntity { sketch, .. } if *sketch == id));
+                return Ok(json!({ "sketch": id.0, "entities": [i] }));
+            }
             let mut first: Vec<DVec2> = points[..=k].to_vec();
             let mut second: Vec<DVec2> = points[k + 1..].to_vec();
             if first.last().is_none_or(|l| l.distance(m) > 1e-9) {
@@ -753,7 +786,17 @@ fn break_curve(s: &mut Session, p: &Params) -> Result<Value> {
             if first.len() < 2 || second.len() < 2 {
                 return Err(EngineError::NotAvailable("pick a point inside the spline".into()));
             }
-            [SketchEntity::Spline { points: first }, SketchEntity::Spline { points: second }]
+            // Handles set at other points stay on them; the one at the break goes, as observed.
+            let kept = |half: &[DVec2]| -> Vec<Option<DVec2>> {
+                let of = |q: &DVec2| points.iter().position(|p| p == q && p.distance(m) > 1e-9).and_then(|i| *handles.get(i)?);
+                let kept: Vec<_> = half.iter().map(of).collect();
+                if kept.iter().any(Option::is_some) { kept } else { Vec::new() }
+            };
+            let (one, two) = (kept(&first), kept(&second));
+            [
+                SketchEntity::Spline { points: first, handles: one, closed: false },
+                SketchEntity::Spline { points: second, handles: two, closed: false },
+            ]
         }
         _ => return Err(EngineError::NotAvailable("only lines, arcs and splines can be broken".into())),
     };
@@ -1651,7 +1694,7 @@ fn place_offset(s: &mut Session, id: ItemId, (source, copy): (Element, Element),
     Ok(json!({ "constraint": index }))
 }
 
-fn target_sketch(s: &Session, p: &Params) -> Result<ItemId> {
+pub(super) fn target_sketch(s: &Session, p: &Params) -> Result<ItemId> {
     p.opt_id("sketch").or(s.active_sketch).ok_or_else(|| EngineError::NotAvailable("start a sketch first".into()))
 }
 
@@ -2208,7 +2251,11 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
         if edges.len() > 10_000 {
             return Err(EngineError::BadParams("too many edges".into()));
         }
-        let added = offset_body_edges(s, id, &edges, distance)?;
+        let (exact, edges_of) = (exact_offset(s, p), |exact| offset_body_edges(s, id, &edges, distance, exact));
+        let added = edges_of(exact)?;
+        if exact && edges_of(false).ok().as_ref() != Some(&added) {
+            log_exact(s, p);
+        }
         let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
         if sketch.entities.len() + added.len() > 100_000 {
             return Err(EngineError::BadParams("too many curves".into()));
@@ -2251,7 +2298,11 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
     }
     let dimension = p.bool_or("dimension", false);
     let at = if dimension && p.has("at") { Some(p.vec2("at")?) } else { None };
-    let added = offset_entities(s, id, &entities, region, distance)?;
+    let exact = exact_offset(s, p);
+    let added = offset_entities(s, id, &entities, region, distance, exact)?;
+    if exact && offset_entities(s, id, &entities, region, distance, false).ok().as_ref() != Some(&added) {
+        log_exact(s, p);
+    }
     let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
     if sketch.entities.len() + added.len() > 100_000 {
         return Err(EngineError::BadParams("too many curves".into()));
@@ -2266,6 +2317,22 @@ fn offset_edge(s: &mut Session, p: &Params) -> Result<Value> {
     }
     s.selection = (first..first + n).map(|entity| Pick::SketchEntity { sketch: id, entity }).collect();
     Ok(json!({ "sketch": id.0, "entities": (first..first + n).collect::<Vec<_>>() }))
+}
+
+/// Whether an offset follows its curve all along ([`shapecraft_doc::sketch_offset`]). Steps from before it did, which don't
+/// say so, replay as they were: later steps name what they made by number.
+fn exact_offset(s: &Session, p: &Params) -> bool {
+    !s.replaying || p.bool_or("exact", false)
+}
+
+/// Notes in the step that its offset is an exact one, where that made a difference.
+fn log_exact(s: &mut Session, p: &Params) {
+    if s.replaying {
+        return;
+    }
+    let mut logged = s.log_params.take().unwrap_or_else(|| p.all().clone());
+    logged["exact"] = json!(true);
+    s.log_params = Some(logged);
 }
 
 /// Holds the curves from `first` on at `distance` from the sources they were offset from, with one dimension on the
@@ -2429,11 +2496,12 @@ fn offset_body_edge(s: &mut Session, p: &Params) -> Result<Value> {
         .ok_or_else(|| EngineError::NotAvailable("that edge can't be offset".into()))?;
     // Into the face: whichever side brings the curve's middle nearer the face's middle.
     let center = plane.to_local(fp.origin);
-    let middle = |e: &SketchEntity| {
-        let o = e.outline();
+    let middle = |e: &Vec<SketchEntity>| {
+        let o: Vec<DVec2> = e.iter().flat_map(|e| e.outline()).collect();
         o.get(o.len() / 2).copied().unwrap_or(DVec2::ZERO)
     };
-    let pick = |d: f64| shapecraft_doc::sketch_ops::offset(&curve, d);
+    let exact = exact_offset(s, p);
+    let pick = |d: f64| offset_one(&curve, d, exact);
     let (a, b) = (pick(distance), pick(-distance));
     let inward = match (a, b) {
         (Some(a), Some(b)) => {
@@ -2443,10 +2511,13 @@ fn offset_body_edge(s: &mut Session, p: &Params) -> Result<Value> {
         (Some(e), None) | (None, Some(e)) => e,
         (None, None) => return Err(EngineError::NotAvailable("that offset would collapse the curve".into())),
     };
+    if exact && ![distance, -distance].iter().any(|d| offset_one(&curve, *d, false).as_ref() == Some(&inward)) {
+        log_exact(s, p);
+    }
     let id = s.doc.alloc_id();
     let name = s.doc.next_sketch_name();
     let mut sketch = Sketch::new(id, name.clone(), plane, on_body);
-    sketch.entities.push(inward);
+    sketch.entities.extend(inward);
     s.doc.sketches.push(sketch);
     s.selection.clear();
     Ok(json!({ "sketch": id.0, "name": name }))
@@ -2526,14 +2597,22 @@ fn face_outline(s: &Session, sketch: ItemId, body: ItemId, face: u32) -> Vec<Ske
 }
 
 /// Offset Edge on body edges lying on the sketch's plane: their offset, connected ones offset as one chain.
-pub fn offset_body_edges(s: &Session, sketch: ItemId, edges: &[(ItemId, u32)], distance: f64) -> Result<Vec<SketchEntity>> {
+pub fn offset_body_edges(s: &Session, sketch: ItemId, edges: &[(ItemId, u32)], distance: f64, exact: bool) -> Result<Vec<SketchEntity>> {
     let sk = s.doc.sketch(sketch).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", sketch.0)))?;
-    offset_curves_of(s, sk, body_edge_entities(s, sketch, edges)?, distance)
+    offset_curves_of(s, sk, body_edge_entities(s, sketch, edges)?, distance, exact)
 }
 
 /// What Offset Edge adds to a sketch: a region's outline offset as a whole, a connected chain of curves with
 /// joined corners, or each curve on its own. Positive is outwards (or to the left of a lone line).
-pub fn offset_entities(s: &Session, sketch: ItemId, entities: &[u32], region: Option<u32>, distance: f64) -> Result<Vec<SketchEntity>> {
+/// `exact`: a spline's copy is true all along it, not only at its points.
+pub fn offset_entities(
+    s: &Session,
+    sketch: ItemId,
+    entities: &[u32],
+    region: Option<u32>,
+    distance: f64,
+    exact: bool,
+) -> Result<Vec<SketchEntity>> {
     let sk = s.doc.sketch(sketch).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", sketch.0)))?;
     if let Some(r) = region {
         let face = &sk.region(r).ok_or_else(|| EngineError::BadParams(format!("no region {r}")))?.face;
@@ -2543,11 +2622,16 @@ pub fn offset_entities(s: &Session, sketch: ItemId, entities: &[u32], region: Op
         .iter()
         .map(|&i| sk.entities.get(i as usize).cloned().ok_or_else(|| EngineError::BadParams(format!("no sketch curve {i}"))))
         .collect::<Result<_>>()?;
-    offset_curves_of(s, sk, picked, distance)
+    offset_curves_of(s, sk, picked, distance, exact)
+}
+
+/// One curve's offset.
+fn offset_one(e: &SketchEntity, d: f64, exact: bool) -> Option<Vec<SketchEntity>> {
+    if exact { shapecraft_doc::sketch_offset::offset_exact(e, d) } else { shapecraft_doc::sketch_ops::offset(e, d).map(|e| vec![e]) }
 }
 
 /// Curves in `sk`'s plane offset: connected ones as one chain with joined corners, else each on its own.
-fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distance: f64) -> Result<Vec<SketchEntity>> {
+fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distance: f64, exact: bool) -> Result<Vec<SketchEntity>> {
     if picked.len() >= 2 {
         let mut one = sk.clone();
         one.entities = picked.clone();
@@ -2559,13 +2643,14 @@ fn offset_curves_of(s: &Session, sk: &Sketch, picked: Vec<SketchEntity>, distanc
             }
         }
     }
-    picked
-        .iter()
-        .map(|e| {
-            shapecraft_doc::sketch_ops::offset(e, distance)
-                .ok_or_else(|| EngineError::NotAvailable("that offset would collapse the curve (or it's an ellipse)".into()))
-        })
-        .collect()
+    let mut out = Vec::new();
+    for e in &picked {
+        out.extend(
+            offset_one(e, distance, exact)
+                .ok_or_else(|| EngineError::NotAvailable("that offset would collapse the curve (or it's an ellipse)".into()))?,
+        );
+    }
+    Ok(out)
 }
 
 /// Points along the 3D arc a → mid → b.

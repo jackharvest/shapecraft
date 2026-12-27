@@ -174,8 +174,9 @@ fn close_on_escape(ui: &Ui) -> bool {
 /// The ? popover under the title bar: What's New, the manual (shortcuts, navigation) and command search.
 pub(super) fn help(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
     let w = 300.0;
-    let r = Rect::from_min_size(pos2(full.right() - w - 8.0, full.top() + Tokens::TITLEBAR_H + 2.0), vec2(w, 318.0));
+    let r = Rect::from_min_size(pos2(full.right() - w - 8.0, full.top() + Tokens::TITLEBAR_H + 2.0), vec2(w, 354.0));
     let mut action = None;
+    let mut guide = false;
     let shown = egui::Area::new(ui.scope_id().with("help-pop")).fixed_pos(r.min).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
         let (r, _) = ui.allocate_exact_size(r.size(), Sense::click());
         let p = ui.painter().clone();
@@ -231,31 +232,29 @@ pub(super) fn help(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
             }
         }
         y += 82.0;
-        let search = Rect::from_min_size(pos2(left, y), vec2(w - 28.0, 30.0));
-        let resp = ui.interact(search, ui.scope_id().with("help-search"), Sense::click());
-        p.rect_filled(search, radius(7), if resp.hovered() { theme::c(0x48484b) } else { theme::c(0x3a3a3d) });
-        icons::paint(
-            &p,
-            Rect::from_center_size(pos2(search.left() + 16.0, search.center().y), vec2(13.0, 13.0)),
-            Icon::Search,
-            Tokens::text(),
-        );
-        p.text(
-            pos2(search.left() + 32.0, search.center().y),
-            Align2::LEFT_CENTER,
-            crate::i18n::tr("Search Commands"),
-            theme::body(12.0),
-            Tokens::text_strong(),
-        );
-        if resp.clicked() {
-            action = Some(UiAction::Search);
+        for (k, (icon, label)) in [(Icon::Pencil, "Pen and Touch Guide"), (Icon::Search, "Search Commands")].into_iter().enumerate() {
+            let row = Rect::from_min_size(pos2(left, y + k as f32 * 36.0), vec2(w - 28.0, 30.0));
+            let resp = ui.interact(row, ui.scope_id().with(("help-row", k)), Sense::click());
+            p.rect_filled(row, radius(7), if resp.hovered() { theme::c(0x48484b) } else { theme::c(0x3a3a3d) });
+            icons::paint(&p, Rect::from_center_size(pos2(row.left() + 16.0, row.center().y), vec2(13.0, 13.0)), icon, Tokens::text());
+            p.text(
+                pos2(row.left() + 32.0, row.center().y),
+                Align2::LEFT_CENTER,
+                crate::i18n::tr(label),
+                theme::body(12.0),
+                Tokens::text_strong(),
+            );
+            if resp.clicked() {
+                (guide, action) = (k == 0, (k == 1).then_some(UiAction::Search));
+            }
         }
-        y += 46.0;
-        let _ = y;
     });
     let outside = !ws.just_opened()
         && ui.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p)));
-    if let Some(a) = action {
+    if guide {
+        ws.help_open = false;
+        ws.app_request = Some(crate::menubar::AppAction::PenGuide);
+    } else if let Some(a) = action {
         ws.help_open = false;
         ws.ui_action(a);
     } else if outside || close_on_escape(ui) {
@@ -442,7 +441,7 @@ const PAGE_WORDS: &[(usize, &str)] = &[
     (3, "rendering quality tessellation coarser moving level of detail"),
     (4, "import advanced"),
     (5, "graphics gpu metal vulkan opengl kernel"),
-    (6, "tablet ipad iphone pen pencil browser touch"),
+    (6, "tablet ipad iphone pen pencil browser touch side button eraser back undo"),
     (7, "plugins generative render"),
     (8, "sync cloud icloud dropbox drive onedrive work folder backup"),
     (9, "advanced kernel arris occt report problem log"),
@@ -1313,10 +1312,26 @@ fn tablet_tab(ui: &mut Ui, r: Rect, s: &mut Settings) {
     y += 22.0;
     check(ui, pos2(col, y), "pref-pen-arcs", &mut s.pen_arcs, "A quick back and forth with Line switches to an arc, and back");
     y += 22.0;
+    check(ui, pos2(col, y), "pref-pen-wheel", &mut s.pen_wheel, "Hold still for a wheel of actions around the tip");
+    y += 22.0;
     check(ui, pos2(col, y), "pref-pen-hold", &mut s.pen_hold_menu, "Hold still, then lift, for more options (like a right-click)");
     y += 22.0;
     check(ui, pos2(col, y), "pref-plane-squares", &mut s.touch_plane_squares, "Show the plane squares when starting a sketch");
     y += 22.0;
+    // A pen on this computer's own screen (Surface Pen).
+    if cfg!(windows) && !crate::tablet::on_tablet() {
+        y += 4.0;
+        row_label(&p, col, y, "Side Button:");
+        popup(ui, pos2(col, y), 130.0, "pref-pen-side", &mut s.pen_side_button, &["Undo", "Right-click", "Erase", "Nothing"]);
+        y += 28.0;
+        row_label(&p, col, y, "Pressed Twice:");
+        let twice = ["Search Commands", "Action Wheel", "Right-click", "Undo", "Redo", "Zoom to Fit", "Nothing"];
+        popup(ui, pos2(col, y), 130.0, "pref-pen-twice", &mut s.pen_side_twice, &twice);
+        y += 28.0;
+        row_label(&p, col, y, "Back of the Pen:");
+        popup(ui, pos2(col, y), 130.0, "pref-pen-back", &mut s.pen_back, &["Erase", "Undo", "Draw", "Nothing"]);
+        y += 24.0;
+    }
     sep(y);
     y += 24.0;
     if crate::tablet::on_tablet() {

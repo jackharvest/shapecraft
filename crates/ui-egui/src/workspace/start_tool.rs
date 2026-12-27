@@ -202,9 +202,9 @@ impl Workspace {
                     self.start_sketch_on(json!({ "construction": plane.0 }));
                 } else {
                     self.session.selection.clear();
-                    // On a touch screen Line/Arc is armed at once with no plane yet (iPad): the pencil's first
-                    // stroke picks the floor or the face under it and draws.
-                    self.pending_tool = crate::tablet::touch_ui().then_some(ToolKind::Line);
+                    // On a touch screen, or with a pen, Line/Arc is armed at once with no plane yet (iPad): the pencil's
+                    // first stroke picks the floor or the face under it and draws.
+                    self.pending_tool = (crate::tablet::touch_ui() || self.pen_input).then_some(ToolKind::Line);
                     self.enter_plane_pick();
                 }
             }

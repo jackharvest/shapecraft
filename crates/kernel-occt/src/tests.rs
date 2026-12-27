@@ -234,6 +234,28 @@ fn ellipse_and_closed_spline_regions() {
     assert_eq!(k().planar_regions(frame(), &s).unwrap().len(), 1);
 }
 
+/// However tall the spline, what it closes with one line is a region: under its curve, and nothing of the outside.
+#[test]
+fn a_tall_spline_and_a_line_close_a_region() {
+    let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    for tall in [2.0, 12.0, 14.0, 20.0, 60.0, 900.0] {
+        for sign in [1.0, -1.0] {
+            let points = vec![p(0.0, 0.0), p(12.0, tall * sign), p(30.0, 0.0)];
+            let fit = shapecraft_kernel::spline::fit(&points).unwrap();
+            let at = |i: u32| fit.point(f64::from(i) / 20_000.0);
+            let under: f64 = (0..20_000).map(|i| at(i).truncate().perp_dot(at(i + 1).truncate())).sum::<f64>().abs() / 2.0;
+            let line = PlanarCurve::Line { a: p(30.0, 0.0), b: p(0.0, 0.0) };
+            let (r, late) = k().planar_regions_late(frame(), &[PlanarCurve::Spline { points }, line.clone()]).unwrap();
+            assert_eq!((r.len(), late), (1, usize::from(tall > 13.0)), "{tall}");
+            let area = k().mass_props(&r[0]).unwrap().area;
+            assert!((area - under).abs() < under * 1e-5, "{tall}: {area} for {under}");
+        }
+    }
+    // Left open, it closes nothing.
+    let open = [PlanarCurve::Spline { points: vec![p(0.0, 0.0), p(12.0, 60.0), p(30.0, 0.0)] }];
+    assert!(k().planar_regions(frame(), &open).unwrap().is_empty());
+}
+
 #[test]
 fn scale_uniform_and_per_axis() {
     let a = k().make_box(DVec3::ZERO, DVec3::new(10.0, 10.0, 10.0)).unwrap();

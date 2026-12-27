@@ -37,7 +37,7 @@ impl Out {
             SketchEntity::Ellipse { center, rx, ry, angle } => {
                 ok(*center) && rx.is_finite() && ry.is_finite() && *rx > 1e-9 && *ry > 1e-9 && angle.is_finite()
             }
-            SketchEntity::Spline { points } => points.len() >= 2 && points.iter().all(|p| ok(*p)),
+            SketchEntity::Spline { points, .. } => points.len() >= 2 && points.iter().all(|p| ok(*p)),
             SketchEntity::ControlSpline { poles } => poles.len() >= 2 && poles.iter().all(|p| ok(*p)),
             _ => true,
         };
@@ -171,7 +171,7 @@ pub fn read_dxf(text: &str) -> Result<Vec<SketchEntity>, String> {
                             .map(|k| t0 + (t1 - t0) * k as f64 / 24.0)
                             .map(|t| c + rot.rotate(DVec2::new(rx * t.cos(), ry * t.sin())))
                             .collect();
-                        out.push(SketchEntity::Spline { points })?;
+                        out.push(SketchEntity::Spline { points, handles: Vec::new(), closed: false })?;
                     }
                 }
             }
@@ -179,7 +179,7 @@ pub fn read_dxf(text: &str) -> Result<Vec<SketchEntity>, String> {
                 let fit: Vec<DVec2> = all(g, 11).into_iter().zip(all(g, 21)).map(|(x, y)| DVec2::new(x, y) * scale).collect();
                 let poles: Vec<DVec2> = all(g, 10).into_iter().zip(all(g, 20)).map(|(x, y)| DVec2::new(x, y) * scale).collect();
                 if fit.len() >= 2 {
-                    out.push(SketchEntity::Spline { points: fit })?;
+                    out.push(SketchEntity::Spline { points: fit, handles: Vec::new(), closed: false })?;
                 } else if poles.len() == 2 {
                     out.push(SketchEntity::Line { a: poles[0], b: poles[1] })?;
                 } else if poles.len() >= 3 {
