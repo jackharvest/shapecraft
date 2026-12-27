@@ -3,8 +3,10 @@
 #include <BOPAlgo_GlueEnum.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
@@ -20,6 +22,7 @@
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <GProp_GProps.hxx>
 #include <Geom2d_Curve.hxx>
@@ -46,6 +49,8 @@
 
 namespace {
 
+using Stop = bool (*)();
+
 // How far the fillet may lie off the base and off the wall's far edge, in mm.
 constexpr double kOff = 1e-3;
 
@@ -55,6 +60,19 @@ double volume(const TopoDS_Shape& s) {
   GProp_GProps p;
   BRepGProp::VolumeProperties(s, p);
   return p.Mass();
+}
+
+double area(const TopoDS_Shape& s) {
+  GProp_GProps p;
+  BRepGProp::SurfaceProperties(s, p);
+  return p.Mass();
+}
+
+Bnd_Box box_of(const TopoDS_Shape& s) {
+  Bnd_Box box;
+  BRepBndLib::Add(s, box);
+  box.Enlarge(kOff);
+  return box;
 }
 
 // The one solid in `s`; false when there are none or several.
@@ -206,8 +224,19 @@ bool worst_gap(const TopoDS_Face& face, const Rest& rest, const Base& base, doub
   return true;
 }
 
+// Whether the fillet goes on the same way as the edge it rests on, from one section to the next. Where the ball's
+// contact has passed the middle of a round pocket it runs backwards, and the fillet would cross itself.
+bool goes_along(const Geom_TrimmedCurve& from, const Geom_TrimmedCurve& to) {
+  const auto step = [&](double k) {
+    return gp_Vec(from.Value(from.FirstParameter() + k * (from.LastParameter() - from.FirstParameter())),
+                  to.Value(to.FirstParameter() + k * (to.LastParameter() - to.FirstParameter())));
+  };
+  const gp_Vec edge = step(0.0);
+  return edge.Dot(step(0.5)) > 0 && edge.Dot(step(1.0)) > 0;
+}
+
 // The fillet's face along one far edge, through as many sections as it takes to lie within kOff.
-bool fillet_face(const Rest& rest, const Base& base, double radius, TopoDS_Face& out) {
+bool fillet_face(const Rest& rest, const Base& base, double radius, Stop stop, TopoDS_Face& out) {
   const BRepAdaptor_Curve curve(rest.edge);
   const double first = curve.FirstParameter(), last = curve.LastParameter();
   const bool closed = BRep_Tool::IsClosed(rest.edge);
@@ -215,14 +244,22 @@ bool fillet_face(const Rest& rest, const Base& base, double radius, TopoDS_Face&
     BRepOffsetAPI_ThruSections through(Standard_False, n == 1, 1e-6);
     through.CheckCompatibility(Standard_False);
     TopoDS_Wire start;
+    Handle(Geom_TrimmedCurve) start_arc, before;
     for (int i = 0; i <= n; ++i) {
+      if (stop()) return false;
       TopoDS_Wire wire = start;  // a closed edge ends on the very wire it started with
+      Handle(Geom_TrimmedCurve) arc = start_arc;
       if (!closed || i < n) {
-        Handle(Geom_TrimmedCurve) arc;
         if (!section(rest, base, first + (last - first) * i / n, radius, arc)) return false;
         wire = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(arc));
       }
-      if (i == 0) start = wire;
+      if (i == 0) {
+        start = wire;
+        start_arc = arc;
+      } else if (!goes_along(*before, *arc)) {
+        return false;
+      }
+      before = arc;
       through.AddWire(wire);
     }
     through.Build();
@@ -265,11 +302,11 @@ bool walls_and_rests(const TopTools_IndexedMapOfShape& loop, const FacesOf& face
 
 // What the fillet adds, as a solid: the fillet's faces, the walls it covers, and the strip of the base under it.
 bool added_material(const Base& base, const TopTools_IndexedMapOfShape& walls, const std::vector<Rest>& rests, double radius,
-                    TopoDS_Shape& out) {
+                    Stop stop, TopoDS_Shape& out) {
   BRepBuilderAPI_Sewing sides(kOff);
   for (const Rest& rest : rests) {
     TopoDS_Face face;
-    if (!fillet_face(rest, base, radius, face)) return false;
+    if (!fillet_face(rest, base, radius, stop, face)) return false;
     sides.Add(face);
   }
   for (int i = 1; i <= walls.Extent(); ++i) sides.Add(walls(i).Reversed());
@@ -303,13 +340,17 @@ bool added_material(const Base& base, const TopTools_IndexedMapOfShape& walls, c
 }
 
 // Cuts the added material off at the ends of the base it reaches: flat faces across an outside edge of the base.
-bool cut_at_ends(const TopTools_IndexedMapOfShape& loop, const FacesOf& faces_of, const Base& base, TopoDS_Shape& added) {
+bool cut_at_ends(const TopTools_IndexedMapOfShape& loop, const FacesOf& faces_of, const Base& base, Stop stop,
+                 TopTools_IndexedMapOfShape& ends, TopoDS_Shape& added) {
   const TopoDS_Shape whole = added;
-  TopTools_IndexedMapOfShape edges, ends;
+  const Bnd_Box whole_box = box_of(whole);
+  TopTools_IndexedMapOfShape edges;
   TopExp::MapShapes(base.face, TopAbs_EDGE, edges);
   for (int i = 1; i <= edges.Extent(); ++i) {
     const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
     if (loop.Contains(edge) || BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, base.face)) continue;
+    if (stop()) return false;
+    if (box_of(edge).IsOut(whole_box)) continue;
     const BRepExtrema_DistShapeShape gap(edge, whole);
     if (!gap.IsDone()) return false;
     if (gap.Value() > kOff) continue;
@@ -328,8 +369,30 @@ bool cut_at_ends(const TopTools_IndexedMapOfShape& loop, const FacesOf& faces_of
     if (ends.Contains(end)) continue;
     ends.Add(end);
     const TopoDS_Face plane = BRepBuilderAPI_MakeFace(flat.Plane()).Face();
-    BRepAlgoAPI_Cut op(added, BRepPrimAPI_MakeHalfSpace(plane, p.Translated(out)).Solid());
+    const TopoDS_Solid beyond = BRepPrimAPI_MakeHalfSpace(plane, p.Translated(out)).Solid();
+    // At an inside corner the base goes on beyond this end, and the fillet on it would be cut away too.
+    BRepAlgoAPI_Common rest_of_base(base.face, beyond);
+    if (!rest_of_base.IsDone() || rest_of_base.HasErrors() || area(rest_of_base.Shape()) > 1e-6 * area(base.face)) return false;
+    BRepAlgoAPI_Cut op(added, beyond);
     if (!op.IsDone() || op.HasErrors() || !one_solid(op.Shape(), added)) return false;
+  }
+  return true;
+}
+
+// Whether nothing else of the body reaches into the added material. The join can't tell: it takes for granted that the
+// two only touch.
+bool clear_of_body(const TopoDS_Shape& body, const Base& base, const TopTools_IndexedMapOfShape& walls,
+                   const TopTools_IndexedMapOfShape& ends, Stop stop, const TopoDS_Shape& added) {
+  const Bnd_Box added_box = box_of(added);
+  const double touch = 1e-6 * area(added);
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(body, TopAbs_FACE, faces);
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    const TopoDS_Shape& face = faces(i);
+    if (face.IsSame(base.face) || walls.Contains(face) || ends.Contains(face) || box_of(face).IsOut(added_box)) continue;
+    if (stop()) return false;
+    BRepAlgoAPI_Common inside(face, added);
+    if (!inside.IsDone() || inside.HasErrors() || area(inside.Shape()) > touch) return false;
   }
   return true;
 }
@@ -350,24 +413,26 @@ bool joined(const TopoDS_Shape& body, const TopoDS_Shape& added, TopoDS_Shape& o
   if (!op.IsDone() || op.HasErrors()) return false;
   op.SimplifyResult();
   if (!one_solid(op.Shape(), out) || !BRepCheck_Analyzer(out).IsValid()) return false;
-  // Less than both together: the fillet ran into another part of the body.
+  // Anything but both together: the join went wrong.
   const double body_volume = volume(body), added_volume = volume(added);
   return std::fabs(volume(out) - body_volume - added_volume) <= 1e-6 * body_volume + 1e-4 * added_volume;
 }
 
 bool fillet_on(const TopoDS_Shape& body, const TopTools_IndexedMapOfShape& loop, const FacesOf& faces_of, const TopoDS_Face& face,
-               double radius, TopoDS_Shape& out) {
+               double radius, Stop stop, TopoDS_Shape& out) {
   const Base base(face);
-  TopTools_IndexedMapOfShape walls;
+  TopTools_IndexedMapOfShape walls, ends;
   std::vector<Rest> rests;
   TopoDS_Shape added;
-  return walls_and_rests(loop, faces_of, face, walls, rests) && added_material(base, walls, rests, radius, added) &&
-         cut_at_ends(loop, faces_of, base, added) && joined(body, added, out);
+  return walls_and_rests(loop, faces_of, face, walls, rests) && added_material(base, walls, rests, radius, stop, added) &&
+         cut_at_ends(loop, faces_of, base, stop, ends, added) && clear_of_body(body, base, walls, ends, stop, added) && !stop() &&
+         joined(body, added, out);
 }
 
 }  // namespace
 
-bool wide_fillet(const TopoDS_Shape& body, const std::vector<TopoDS_Edge>& picked, double radius, TopoDS_Shape& out) {
+bool wide_fillet(const TopoDS_Shape& body, const std::vector<TopoDS_Edge>& picked, double radius, bool (*stop)(),
+                 TopoDS_Shape& out) {
   // OCCT's fillet follows the edges that run on smoothly from the picked ones.
   BRepFilletAPI_MakeFillet chain(body);
   for (const TopoDS_Edge& edge : picked) chain.Add(radius, edge);
@@ -383,7 +448,7 @@ bool wide_fillet(const TopoDS_Shape& body, const std::vector<TopoDS_Edge>& picke
       const TopTools_ListOfShape& sides = faces_of.FindFromKey(loop(i));
       all_round = std::any_of(sides.begin(), sides.end(), [&](const TopoDS_Shape& f) { return f.IsSame(face); });
     }
-    if (all_round && fillet_on(body, loop, faces_of, TopoDS::Face(face), radius, out)) return true;
+    if (all_round && fillet_on(body, loop, faces_of, TopoDS::Face(face), radius, stop, out)) return true;
   }
   return false;
 }

@@ -2368,10 +2368,12 @@ int sk_fillet_edges(const SkShape* s, const uint32_t* ids, size_t n, double radi
     }
     try {
       TopoDS_Shape wide;
-      if (wide_fillet(s->shape, picked, radius, wide)) return put_checked(out, wide, s->shape, too_large, true);
+      // Checked in there, and it may well add more than put_checked allows.
+      if (wide_fillet(s->shape, picked, radius, stop_now, wide)) return put(out, wide);
     } catch (const Standard_Failure&) {
       // Neither way works.
     }
+    if (stop_now()) return fail(g_cancel.load() ? "canceled" : "stopped: it took longer than its time limit");
     return fail(too_large);
   });
 }

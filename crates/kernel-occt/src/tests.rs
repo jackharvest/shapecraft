@@ -2701,3 +2701,94 @@ fn a_large_fillet_stops_at_a_base_or_a_wall() {
         assert_eq!(error.as_deref(), Some("This radius doesn't fit on those edges."), "{what}");
     }
 }
+
+fn assert_radius_refused(part: &Shape, at: DVec3, radius: f64) {
+    let error = k().fillet_edges(part, &[edge_near(part, at)], radius).err().map(|e| e.to_string());
+    assert_eq!(error.as_deref(), Some("This radius doesn't fit on those edges."), "at {radius}");
+}
+
+/// A block of 100 × 100 × 20 (top at z = 0) with `pocket` taken out of it.
+fn block_without(pocket: &Shape) -> Shape {
+    let block = k().make_box(DVec3::new(-50.0, -50.0, -20.0), DVec3::new(100.0, 100.0, 20.0)).unwrap();
+    k().boolean(BoolOp::Subtract, &block, pocket).unwrap()
+}
+
+#[test]
+fn a_large_fillet_never_runs_through_an_arm_over_the_plate() {
+    let v = DVec3::new;
+    let arm = k().make_box(v(24.0, -5.0, 2.0), v(26.0, 10.0, 6.0)).unwrap();
+    let post = k().make_box(v(45.0, -5.0, -5.0), v(5.0, 10.0, 13.0)).unwrap();
+    let part = unite(&unite(&round_boss(), &post), &arm);
+    for radius in [12.0, 15.0, 25.0, 30.0] {
+        assert_radius_refused(&part, DVec3::ZERO, radius);
+    }
+}
+
+#[test]
+fn a_large_fillet_in_a_round_pocket_stops_at_the_axis() {
+    let floor = DVec3::new(0.0, 0.0, -10.0);
+    let part = block_without(&k().extrude_circle(floor, 20.0, DVec3::Z * 10.0).unwrap());
+    let round = k().fillet_edges(&part, &[edge_near(&part, floor)], 24.0).unwrap();
+    // The profile under the ball, turned about the pocket's axis.
+    let center = 20.0 - (24.0f64.powi(2) - 14.0f64.powi(2)).sqrt();
+    let step = (20.0 - center) / 100_000.0;
+    let want: f64 = (0..100_000)
+        .map(|i| center + (f64::from(i) + 0.5) * step)
+        .map(|x| std::f64::consts::TAU * x * (24.0 - (576.0 - (x - center).powi(2)).sqrt()) * step)
+        .sum();
+    assert_near(volume(&round) - volume(&part), want, 0.5);
+    for radius in [26.0, 30.0, 40.0, 60.0] {
+        assert_radius_refused(&part, floor, radius);
+    }
+}
+
+#[test]
+fn a_large_fillet_is_refused_where_a_pockets_sides_meet() {
+    // Two round ends of radius 20 around (±30, 0), joined by a neck 12.9 wide.
+    let p = |x: f64, y: f64| DVec3::new(x, y, -10.0);
+    let (tx, ty) = (15.0, 700f64.sqrt() / 2.0);
+    let neck = 700f64.sqrt() - 20.0;
+    let outline = [
+        PlanarCurve::Arc { a: p(tx, ty), mid: p(50.0, 0.0), b: p(tx, -ty) },
+        PlanarCurve::Arc { a: p(tx, -ty), mid: p(0.0, -neck), b: p(-tx, -ty) },
+        PlanarCurve::Arc { a: p(-tx, -ty), mid: p(-50.0, 0.0), b: p(-tx, ty) },
+        PlanarCurve::Arc { a: p(-tx, ty), mid: p(0.0, neck), b: p(tx, ty) },
+    ];
+    let frame = PlaneFrame { origin: p(0.0, 0.0), ..frame() };
+    let faces = k().planar_regions(frame, &outline).unwrap();
+    assert_eq!(faces.len(), 1);
+    let part = block_without(&k().prism(&faces[0], DVec3::Z * 10.0).unwrap());
+    assert_radius_refused(&part, p(50.0, 0.0), 15.0);
+}
+
+#[test]
+fn a_large_fillet_is_not_cut_where_the_plate_goes_on() {
+    let v = DVec3::new;
+    let part = k().boolean(BoolOp::Subtract, &round_boss(), &k().make_box(v(25.0, 25.0, -20.0), v(50.0, 50.0, 40.0)).unwrap()).unwrap();
+    for radius in [40.0, 60.0] {
+        assert_radius_refused(&part, DVec3::ZERO, radius);
+    }
+}
+
+#[test]
+fn a_large_fillet_may_add_more_than_half_the_part() {
+    let plate = k().make_box(DVec3::new(-50.0, -50.0, -2.0), DVec3::new(100.0, 100.0, 2.0)).unwrap();
+    let part = unite(&plate, &k().extrude_circle(DVec3::ZERO, 20.0, DVec3::Z * 10.0).unwrap());
+    // As much as on a thicker plate.
+    for (radius, want) in [(60.0, 18_844.0), (100.0, 26_923.3)] {
+        let round = k().fillet_edges(&part, &[edge_near(&part, DVec3::ZERO)], radius).unwrap();
+        assert_near(volume(&round) - volume(&part), want, 1.0);
+    }
+}
+
+#[test]
+fn a_large_fillet_stops_at_its_time_limit() {
+    let part = round_boss();
+    let edge = edge_near(&part, DVec3::ZERO);
+    let k = k();
+    k.time_limit(Some(1e-9));
+    let out = k.fillet_edges(&part, &[edge], 25.0);
+    k.time_limit(None);
+    let error = out.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(error.contains("time limit"), "{error:?}");
+}
