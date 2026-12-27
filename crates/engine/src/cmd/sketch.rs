@@ -874,7 +874,8 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
     let to_side = match kind {
         "angle" => match angle_side(s, p)? {
             AngleSide::Edge { side, line } => Some((side, line)),
-            AngleSide::Gone => return Ok(json!({ "kind": "Angle" })),
+            // (A value that is no angle fails the step, with the side there or not: letting go would hide it.)
+            AngleSide::Gone => return angle_value(p).map(|_| json!({ "kind": "Angle" })),
             AngleSide::SketchLines => None,
         },
         _ => None,
@@ -912,10 +913,7 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
         // checks the rest.
         "angle" => {
             use shapecraft_doc::constraints::{angle_rays, holds_at, points, segment_of, share_corner, with_point};
-            let value = p.f64("value")?;
-            if !(value.is_finite() && value > 1e-6 && value < 180.0 - 1e-6) {
-                return Err(EngineError::BadParams("an angle must be between 0° and 180°".into()));
-            }
+            let value = angle_value(p)?;
             let segment = |entity| Element::Segment { entity, index: 0 };
             let (side, line) = match (to_side, &ents[..]) {
                 (Some(both), _) => both,
@@ -1069,6 +1067,16 @@ enum AngleSide {
     Edge { side: Element, line: Element },
     /// A body's edge that a replay doesn't find any more.
     Gone,
+}
+
+/// The angle a command gives, in degrees.
+fn angle_value(p: &Params) -> Result<f64> {
+    let value = p.f64("value")?;
+    if value.is_finite() && value > 1e-6 && value < 180.0 - 1e-6 {
+        Ok(value)
+    } else {
+        Err(EngineError::BadParams("an angle must be between 0° and 180°".into()))
+    }
 }
 
 fn angle_side(s: &Session, p: &Params) -> Result<AngleSide> {

@@ -3374,3 +3374,19 @@ fn a_dragged_neighbor_keeps_the_links_when_the_board_grows() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn a_variable_that_is_no_angle_is_refused_and_drops_no_links() {
+    let (mut s, edge) = line_and_side(false);
+    side_distance(&mut s, Element::Point { entity: 0, index: 0 }, edge, 40.0).unwrap();
+    variable_angle(&mut s, edge, 30.0);
+    let sketch = s.active_sketch.unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    let was = s.doc.sketch(sketch).unwrap().clone();
+    for value in [0.0, 180.0, 200.0, -30.0] {
+        let error = s.execute("set_variable", &json!({"name": "q", "value": value, "kind": "angle"})).map(|_| value).unwrap_err();
+        assert!(error.to_string().contains("between 0° and 180°"), "{value}: {error}");
+        assert_eq!(s.doc.sketch(sketch).unwrap().constraints, was.constraints, "{value}");
+        assert_eq!(s.doc.variables[0].expr, "30");
+    }
+}
