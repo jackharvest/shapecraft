@@ -670,6 +670,26 @@ pub(crate) fn carried(was: &SketchEntity, to: &SketchEntity, now: &SketchEntity)
     with_ends(to, ends)
 }
 
+/// The line that a recorded step (`was` → `to`) makes of `now`, turned as `now` has been since, for a step that left its
+/// direction alone or reversed it. An end the step left alone stays where it is now, else the middle is where the step put it.
+fn turned_since(was: &SketchEntity, to: &SketchEntity, now: &SketchEntity) -> Option<SketchEntity> {
+    use SketchEntity::Line;
+    let (&Line { a: was_a, b: was_b }, &Line { a: to_a, b: to_b }, &Line { a, b }) = (was, to, now) else { return None };
+    let (from, along, dir) = ((was_b - was_a).try_normalize()?, to_b - to_a, (b - a).try_normalize()?);
+    if from.perp_dot(along.try_normalize()?).abs() > 1e-6 {
+        return None;
+    }
+    let along = dir * from.dot(along);
+    let start = if was_a.distance(to_a) < 1e-6 {
+        a
+    } else if was_b.distance(to_b) < 1e-6 {
+        b - along
+    } else {
+        to_a.midpoint(to_b) - along / 2.0
+    };
+    Some(Line { a: start, b: start + along })
+}
+
 /// How close two points of these curves are to be at one spot, as for the solver.
 fn near(entities: &[SketchEntity]) -> f64 {
     // (Without the centers: a nearly straight arc's is far away.)
@@ -806,7 +826,7 @@ pub(crate) fn edit(s: &mut Session, p: &Params, sketch: ItemId, edits: &[(u32, S
         None
     } else if s.replaying {
         let joins = parsed(joins).unwrap_or_default();
-        carried_on(&sk.entities, was, edits).map(|carried| {
+        carried_on(&sk.entities, &sk.constraints, was, edits).map(|carried| {
             let holds: Option<Vec<Constraint>> = parsed(holds);
             // (The sizes to a body's edge are taken from the links, which name the edges as they are numbered now.)
             let on_edges: Vec<Constraint> = holds.iter().flatten().filter(|c| body_link(c).is_none()).cloned().collect();
@@ -866,13 +886,37 @@ fn dropped_on(
 }
 
 /// The curves with what a recorded command made of some of them, which were as `was` has them before it. `None` when the
-/// two don't go together.
-fn carried_on(entities: &[SketchEntity], was: Option<&Value>, to: &[(u32, SketchEntity)]) -> Option<Vec<SketchEntity>> {
+/// two don't go together. A line with an angle turns with it, and what the command left joined to its ends comes along:
+/// from a line put askew, the solver could find the other angle that the two sides make.
+fn carried_on(
+    entities: &[SketchEntity],
+    constraints: &[Constraint],
+    was: Option<&Value>,
+    to: &[(u32, SketchEntity)],
+) -> Option<Vec<SketchEntity>> {
     let was = parsed(was).filter(|was: &Vec<(u32, SketchEntity)>| was.iter().map(|w| w.0).eq(to.iter().map(|e| e.0)))?;
+    let near = near(entities);
     let mut entities = entities.to_vec();
+    let has_angle = |k: u32| constraints.iter().any(|c| matches!(c, Constraint::Angle { .. }) && c.entities().contains(&k));
+    let mut moved: Vec<(DVec2, DVec2)> = Vec::new();
     for ((k, was), (_, to)) in was.iter().zip(to) {
         let slot = entities.get_mut(*k as usize)?;
-        *slot = Some(carried(was, to, slot)).filter(sound).unwrap_or_else(|| to.clone());
+        let turned = if has_angle(*k) { turned_since(was, to, slot).filter(sound) } else { None };
+        if let Some(line) = &turned {
+            moved.extend(points(to).into_iter().zip(points(line)));
+        }
+        *slot = turned.or_else(|| Some(carried(was, to, slot)).filter(sound)).unwrap_or_else(|| to.clone());
+    }
+    if moved.is_empty() {
+        return Some(entities);
+    }
+    for (k, to) in to.iter().filter(|(_, e)| !matches!(e, SketchEntity::Text { .. })) {
+        let slot = entities.get_mut(*k as usize)?;
+        for (index, at) in (0..).zip(points(to)) {
+            if let Some((_, spot)) = moved.iter().find(|(from, _)| from.distance(at) <= near) {
+                *slot = Some(with_end(slot, index, *spot)).filter(sound).unwrap_or_else(|| slot.clone());
+            }
+        }
     }
     Some(entities)
 }
@@ -889,7 +933,7 @@ pub(crate) fn start_where_left(s: &mut Session, p: &Params, sketch: ItemId) -> O
     let links_off = s.links_off;
     let sk = s.doc.sketch_mut(sketch)?;
     // (Without any links the curves are where they were drawn, so these are too.)
-    let carried = if links_off { Some(with_curves(&sk.entities, &to)) } else { carried_on(&sk.entities, was, &to) };
+    let carried = if links_off { Some(with_curves(&sk.entities, &to)) } else { carried_on(&sk.entities, &sk.constraints, was, &to) };
     let carried = carried.filter(|es| whole(es, &to))?;
     Some(std::mem::replace(&mut sk.entities, carried))
 }

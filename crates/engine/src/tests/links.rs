@@ -3198,3 +3198,91 @@ fn an_angle_recorded_without_its_value_still_rebuilds() {
     assert_heading(&s, 0, 30.0);
     assert_eq!((links(&s), angles(&s)), (1, vec![30.0]));
 }
+
+/// What a later step does to line 0, which has an angle to `edge`.
+#[derive(Clone, Copy, Debug)]
+enum Later {
+    Length(f64),
+    Distance,
+    Drag,
+}
+
+fn change_later(s: &mut Session, edge: u32, later: Later) {
+    match later {
+        Later::Length(value) => s.execute("constrain", &json!({"kind": "distance", "entities": [0], "value": value})).unwrap(),
+        Later::Distance => side_distance(s, Element::Point { entity: 0, index: 0 }, edge, 50.0).unwrap(),
+        Later::Drag => {
+            let (a, b) = (end_uv(s, 0, 0), end_uv(s, 0, 1) + (end_uv(s, 0, 1) - end_uv(s, 0, 0)) * 0.8);
+            let line = json!({"type": "line", "a": a.to_array(), "b": b.to_array()});
+            let sketch = s.active_sketch.unwrap().0;
+            s.execute("set_entity", &json!({"sketch": sketch, "entity": 0, "value": line, "keep_sizes": true})).unwrap()
+        }
+    };
+}
+
+const LATER: [Later; 5] = [Later::Length(10.0), Later::Length(45.0), Later::Length(90.0), Later::Distance, Later::Drag];
+
+#[test]
+fn a_line_changed_after_its_angle_follows_the_variable() {
+    let mut wrong = Vec::new();
+    for across in [false, true] {
+        for later in LATER {
+            for (from, to) in [(30.0, 80.0), (30.0, 89.0), (30.0, 100.0), (30.0, 150.0), (150.0, 30.0)] {
+                let (mut s, edge) = line_and_side(across);
+                variable_angle(&mut s, edge, from);
+                change_later(&mut s, edge, later);
+                let (long, start) = (end_uv(&s, 0, 0).distance(end_uv(&s, 0, 1)), heading(&s, 0));
+                for value in [to, from] {
+                    turn_variable(&mut s, value);
+                    let turned = if across { from - value } else { value - from };
+                    let off = (heading(&s, 0) - start - turned + 180.0).rem_euclid(360.0) - 180.0;
+                    let length = end_uv(&s, 0, 0).distance(end_uv(&s, 0, 1));
+                    // (A distance can stretch a line whose length isn't typed.)
+                    let stretched = !matches!(later, Later::Distance) && (length - long).abs() > 1e-4;
+                    if off.abs() > 1e-5 || stretched || angles(&s) != [value] {
+                        wrong.push(format!("{across} {later:?} {from} to {to}, at {value}: {off:.2} off, {length:.2} long, not {long:.2}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_line_changed_after_its_angle_follows_the_side() {
+    let mut wrong = Vec::new();
+    for later in LATER {
+        let (mut s, edge) = turned_board(false, 10.0, 25.0);
+        side_angle(&mut s, 0, edge, 30.0).unwrap();
+        change_later(&mut s, edge, later);
+        let from = heading(&s, 0);
+        for angle in [50.0, 5.0, 10.0] {
+            turn_to(&mut s, angle);
+            no_errors(&s);
+            reopen(&mut s);
+            let off = (heading(&s, 0) - from - (angle - 10.0) + 180.0).rem_euclid(360.0) - 180.0;
+            if off.abs() > 1e-5 || angles(&s) != [30.0] {
+                wrong.push(format!("{later:?} at {angle}: {off:.2} off, {:?}", angles(&s)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_joined_line_stays_joined_when_a_line_changed_after_its_angle_turns() {
+    for at in [0, 1] {
+        let (mut s, edge) = line_and_side(false);
+        let from = end_uv(&s, 0, at);
+        let to = from + DVec2::new(5.0, 30.0);
+        s.execute("line", &json!({"a": from.to_array(), "b": to.to_array()})).unwrap();
+        variable_angle(&mut s, edge, 30.0);
+        change_later(&mut s, edge, Later::Length(45.0));
+        for value in [100.0, 30.0] {
+            turn_variable(&mut s, value);
+            assert_heading(&s, 0, value);
+            assert!(end_uv(&s, 0, at).distance(end_uv(&s, 1, 0)) < 1e-6, "{at} {value}");
+        }
+    }
+}
