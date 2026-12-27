@@ -193,7 +193,7 @@ fn nearest(s: &Session, shape: &Shape, candidates: impl IntoIterator<Item = u32>
 }
 
 /// For each edge of `shape`, the faces it bounds (for a shape an earlier pass made, which has no mesh yet).
-fn edge_faces(s: &Session, shape: &Shape) -> Result<Vec<Vec<u32>>> {
+pub(super) fn edge_faces(s: &Session, shape: &Shape) -> Result<Vec<Vec<u32>>> {
     let mut by_edge = vec![Vec::new(); s.kernel.edge_count(shape)? as usize];
     for f in 0..s.kernel.face_count(shape)? {
         for e in s.kernel.face_edges(shape, f)? {
