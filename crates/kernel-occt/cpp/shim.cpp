@@ -4,6 +4,7 @@
 // ever leaves this file.
 
 #include "fault.hpp"
+#include "wide_fillet.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -2351,14 +2352,27 @@ int sk_fillet_edges(const SkShape* s, const uint32_t* ids, size_t n, double radi
   return guard([&] {
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(s->shape, TopAbs_EDGE, edges);
-    BRepFilletAPI_MakeFillet mk(s->shape);
+    std::vector<TopoDS_Edge> picked;
     for (size_t i = 0; i < n; ++i) {
       if (ids[i] >= uint32_t(edges.Extent())) return fail("no such edge");
-      mk.Add(radius, TopoDS::Edge(edges(int(ids[i]) + 1)));
+      picked.push_back(TopoDS::Edge(edges(int(ids[i]) + 1)));
     }
-    mk.Build();
-    if (!mk.IsDone()) return fail("fillet failed (radius too large?)");
-    return put_checked(out, mk.Shape(), s->shape, "fillet failed (radius too large?)", true);
+    const char* too_large = "fillet failed (radius too large?)";
+    try {
+      BRepFilletAPI_MakeFillet mk(s->shape);
+      for (const TopoDS_Edge& e : picked) mk.Add(radius, e);
+      mk.Build();
+      if (mk.IsDone() && put_checked(out, mk.Shape(), s->shape, too_large, true) == 0) return 0;
+    } catch (const Standard_Failure&) {
+      // Tried below, as when it isn't done.
+    }
+    try {
+      TopoDS_Shape wide;
+      if (wide_fillet(s->shape, picked, radius, wide)) return put_checked(out, wide, s->shape, too_large, true);
+    } catch (const Standard_Failure&) {
+      // Neither way works.
+    }
+    return fail(too_large);
   });
 }
 
