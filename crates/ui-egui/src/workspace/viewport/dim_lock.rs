@@ -479,6 +479,8 @@ mod tests {
     fn an_angle_with_a_side_is_kept_retyped_and_deleted_by_clicks() {
         for on in [true, false] {
             let (mut ws, ctx, picks) = line_before_a_box(on);
+            // Clear of the constraint chips, which are wider where shortcuts are spelled out ("Shift" for ⇧).
+            ws.camera.target.x += 10.0;
             ws.session.selection = picks.to_vec();
             frame(&ctx, &mut ws, Vec::new());
             let at = |ws: &Workspace| {
