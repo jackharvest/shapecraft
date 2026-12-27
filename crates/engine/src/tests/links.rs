@@ -3286,3 +3286,91 @@ fn a_joined_line_stays_joined_when_a_line_changed_after_its_angle_turns() {
         }
     }
 }
+
+/// A body step while the sketch is open shortens the edge that a dimension runs to.
+#[test]
+fn a_dimension_to_an_edge_cut_short_since_stays_deleted_or_moved() {
+    let mut wrong = Vec::new();
+    for corner in [200.0, -200.0] {
+        for kind in ["angle", "point_distance"] {
+            for (delete, by_index) in [(true, false), (true, true), (false, false)] {
+                let (mut s, edge) = line_and_side(false);
+                if kind == "angle" {
+                    side_angle(&mut s, 0, edge, 30.0).unwrap();
+                } else {
+                    side_distance(&mut s, Element::Point { entity: 0, index: 0 }, edge, 30.0).unwrap();
+                }
+                let upright = edges_where(&s, 0, |p| (p[0] - corner).abs() < 1e-3 && (p[1] + 100.0).abs() < 1e-3);
+                let body = s.doc.bodies[0].id.0;
+                s.execute("fillet", &json!({"body": body, "edges": upright, "radius": 5})).unwrap();
+                let elements = s.active_sketch().unwrap().constraints.last().unwrap().elements();
+                let named = json!({"kind": kind, "elements": elements});
+                if by_index {
+                    let index = s.active_sketch().unwrap().constraints.len() - 1;
+                    s.execute("delete_constraint", &json!({"index": index})).unwrap();
+                } else if delete {
+                    s.execute("delete_constraint", &named).unwrap();
+                } else {
+                    let mut moved = named;
+                    (moved["along"], moved["out"]) = (json!(0.3), json!(12.0));
+                    s.execute("place_dimension", &moved).unwrap();
+                }
+                // (Read off the model after every step: the change is in a step of its own, after the fillet.)
+                let sketch = s.active_sketch.unwrap();
+                let to_body = |s: &Session| s.doc.sketch(sketch).unwrap().constraints.iter().filter(|c| c.on_body()).count();
+                let placed = |s: &Session| {
+                    s.doc.sketch(sketch).unwrap().constraints.iter().any(|c| match c {
+                        Constraint::PointDistance { spot: Some(at), .. } => (at.along, at.out) == (0.3, 12.0),
+                        Constraint::Angle { spot: Some(at), .. } => (at.along, at.out) == (0.3, 12.0),
+                        _ => false,
+                    })
+                };
+                assert_eq!((to_body(&s), placed(&s)), if delete { (0, false) } else { (1, true) });
+                s.execute("exit_sketching", &json!({})).unwrap();
+                s.execute("edit_step", &json!({"step": 0, "params": {"width": 300}})).unwrap();
+                no_errors(&s);
+                if (to_body(&s), placed(&s)) != if delete { (0, false) } else { (1, true) } {
+                    wrong.push(format!(
+                        "{corner} {kind}, deleted {delete}, by index {by_index}: {} links, placed {}",
+                        to_body(&s),
+                        placed(&s)
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Line 0 from the board's corner has an angle to its front edge, and the free end of line 1, joined to it, is dragged.
+#[test]
+fn a_dragged_neighbor_keeps_the_links_when_the_board_grows() {
+    let mut wrong = Vec::new();
+    for [length, width] in [[600.0, 260.0], [800.0, 400.0], [600.0, 200.0], [300.0, 150.0], [400.0, 200.0]] {
+        let mut s = session();
+        board(&mut s);
+        let turned = |degrees: f64, long: f64| DVec2::from_angle(degrees.to_radians()) * long;
+        let joint = DVec2::new(-200.0, -100.0) + turned(20.0, 60.0);
+        draw(&mut s, [-200.0, -100.0], joint.to_array());
+        draw(&mut s, joint.to_array(), (joint + turned(70.0, 40.0)).to_array());
+        let edge = front_edge(&s, 20.0);
+        side_angle(&mut s, 0, edge, 30.0).unwrap();
+        side_angle(&mut s, 1, edge, 70.0).unwrap();
+        let (a, b) = (end_uv(&s, 1, 0), end_uv(&s, 1, 1) + DVec2::new(12.0, 25.0));
+        let line = json!({"type": "line", "a": a.to_array(), "b": b.to_array()});
+        let sketch = s.active_sketch.unwrap().0;
+        s.execute("set_entity", &json!({"sketch": sketch, "entity": 1, "value": line, "keep_sizes": true})).unwrap();
+        let (kept, was) = (links(&s), angles(&s));
+        edit_first_step(&mut s, json!({"length": length, "width": width}));
+        let joined = end_uv(&s, 0, 1).distance(end_uv(&s, 1, 0)) < 1e-5;
+        if (links(&s), angles(&s)) != (kept, was.clone()) || !joined || (heading(&s, 0) - 30.0).abs() > 1e-5 {
+            wrong.push(format!(
+                "{length} x {width}: {} of {kept} links, {:?} not {was:?}, {:.2}, joined {joined}",
+                links(&s),
+                angles(&s),
+                heading(&s, 0)
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

@@ -316,7 +316,8 @@ pub(crate) fn angle_left(s: &Session, p: &Params, sketch: ItemId, line: Element)
 }
 
 /// The elements that a command on a kept dimension names, `None` when a replay finds one of them gone. The History keeps
-/// which body edges they are, so that the dimension is found again wherever the body puts them.
+/// which body edges they are, so that the dimension is found again wherever the body puts them. An edge that the sketch
+/// has is taken as it has it: a later step of the body can have changed its shape.
 pub(crate) fn dimension_elements(s: &mut Session, p: &Params, sketch: ItemId) -> Result<Option<Vec<Element>>> {
     let key = if s.replaying && p.has("holds") { "holds" } else { "elements" };
     let elements: Vec<Element> = p.parse(key)?;
@@ -325,7 +326,9 @@ pub(crate) fn dimension_elements(s: &mut Session, p: &Params, sketch: ItemId) ->
         if on_body && s.links_off {
             return Ok(None);
         }
-        return Ok(elements.into_iter().map(|el| now(s, sketch, el)).collect());
+        let kept: Vec<Element> = s.doc.sketch(sketch).into_iter().flat_map(|sk| &sk.constraints).flat_map(Constraint::elements).collect();
+        let as_kept = |el: Element| kept.iter().copied().find(|k| same_element(*k, el)).or_else(|| now(s, sketch, el));
+        return Ok(elements.into_iter().map(as_kept).collect());
     }
     log(s, p, &["holds"], if on_body { Map::from_iter([("holds".into(), json!(elements))]) } else { Map::new() });
     Ok(Some(elements))
@@ -671,21 +674,22 @@ pub(crate) fn carried(was: &SketchEntity, to: &SketchEntity, now: &SketchEntity)
 }
 
 /// The line that a recorded step (`was` → `to`) makes of `now`, turned as `now` has been since, for a step that left its
-/// direction alone or reversed it. An end the step left alone stays where it is now, else the middle is where the step put it.
+/// direction alone or reversed it. Its length changes by as much, in proportion. An end the step left alone stays where it
+/// is now, else the middle moves as it did in the step.
 fn turned_since(was: &SketchEntity, to: &SketchEntity, now: &SketchEntity) -> Option<SketchEntity> {
     use SketchEntity::Line;
     let (&Line { a: was_a, b: was_b }, &Line { a: to_a, b: to_b }, &Line { a, b }) = (was, to, now) else { return None };
-    let (from, along, dir) = ((was_b - was_a).try_normalize()?, to_b - to_a, (b - a).try_normalize()?);
+    let (from, along, dir) = ((was_b - was_a).try_normalize()?, to_b - to_a, b - a);
     if from.perp_dot(along.try_normalize()?).abs() > 1e-6 {
         return None;
     }
-    let along = dir * from.dot(along);
+    let along = dir * (from.dot(along) / was_a.distance(was_b));
     let start = if was_a.distance(to_a) < 1e-6 {
         a
     } else if was_b.distance(to_b) < 1e-6 {
         b - along
     } else {
-        to_a.midpoint(to_b) - along / 2.0
+        a.midpoint(b) + to_a.midpoint(to_b) - was_a.midpoint(was_b) - along / 2.0
     };
     Some(Line { a: start, b: start + along })
 }
@@ -1091,6 +1095,17 @@ fn alike(a: &Constraint, b: &Constraint) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b) && a.elements().iter().zip(&b.elements()).all(same)
 }
 
+/// Whether two body edges are in the same place, whatever their numbers: the steps after a sketch opened again can have
+/// numbered the edges afresh.
+pub fn edge_in_place(x: Element, y: Element) -> bool {
+    match (x, y) {
+        (Element::BodyEdge { body, shape, far, .. }, Element::BodyEdge { body: b, shape: s, far: f, .. }) => {
+            (body, far) == (b, f) && same_place(&shape, &s)
+        }
+        _ => false,
+    }
+}
+
 /// Whether two elements are the same, a body's edge whatever shape it has now.
 pub(crate) fn same_element(x: Element, y: Element) -> bool {
     match (x, y) {
@@ -1115,8 +1130,8 @@ pub(crate) fn to_delete(s: &mut Session, p: &Params, sketch: ItemId, index: f64)
     let mut plain_ones = constraints.iter().enumerate().filter(|(_, c)| !c.on_body());
     if s.replaying {
         if let Some([a, b]) = parsed::<[Element; 2]>(holds) {
-            let Some(b) = now(s, sketch, b) else { return Ok(None) };
-            return Ok(constraints.iter().position(|c| matches!(*c, Constraint::PointDistance { a: x, b: y, .. } if (x, y) == (a, b))));
+            let same = |x, y| x == a && same_element(y, b);
+            return Ok(constraints.iter().position(|c| matches!(*c, Constraint::PointDistance { a: x, b: y, .. } if same(x, y))));
         }
         if let Some([was]) = parsed::<[Constraint; 1]>(holds) {
             return Ok(constraints.iter().position(|c| same_link(c, &was)));
