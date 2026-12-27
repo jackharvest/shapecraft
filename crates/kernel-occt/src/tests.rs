@@ -2543,8 +2543,7 @@ fn a_fillet_larger_than_its_wall_ends_on_the_walls_far_edge() {
 
     assert_eq!(k().face_count(&round).unwrap(), 8);
     assert_near(volume(&round), 9_315_779.0, 2.0);
-    let (was, now) = (k().bounds(&part).unwrap(), k().bounds(&round).unwrap());
-    assert!((was.min - now.min).abs().max_element() < 0.01 && (was.max - now.max).abs().max_element() < 0.01, "{was:?} {now:?}");
+    assert_same_bounds(&part, &round);
     let flat = |f: &u32| k().face_plane(&round, *f).unwrap().is_some_and(|p| p.normal.y.abs() > 0.99);
     let front: Vec<u32> = (0..8).filter(flat).collect();
     assert_eq!(front.len(), 1);
@@ -2650,5 +2649,55 @@ fn a_fillet_that_nearly_uses_up_its_wall_works_or_is_refused() {
             Ok(round) => assert!((9_299_000.0..9_302_600.0).contains(&volume(&round)), "at {radius}"),
             Err(e) => assert_eq!(e.to_string(), "This radius doesn't fit on those edges.", "at {radius}"),
         }
+    }
+}
+
+fn assert_same_bounds(a: &Shape, b: &Shape) {
+    let (a, b) = (k().bounds(a).unwrap(), k().bounds(b).unwrap());
+    assert!((a.min - b.min).abs().max_element() < 0.01 && (a.max - b.max).abs().max_element() < 0.01, "{a:?} {b:?}");
+}
+
+#[test]
+fn a_large_fillet_is_cut_off_at_the_ends_of_the_column() {
+    let part = column_with_slot();
+    let edge = edge_near(&part, SLOT_SIDE);
+    for (radius, want) in [(240.0, 9_458_899.0), (289.0, 9_474_586.0), (340.0, 9_488_326.0), (380.0, 9_497_742.0)] {
+        let round = k().fillet_edges(&part, &[edge], radius).unwrap();
+        // Faces with such free edges are measured less finely.
+        assert_near(volume(&round), want, 100.0);
+        assert_same_bounds(&part, &round);
+    }
+}
+
+#[test]
+fn a_large_fillet_is_cut_off_at_the_sides_of_a_plate() {
+    let part = round_boss();
+    for (radius, want) in [(60.0, 18_844.0), (100.0, 26_923.3)] {
+        let round = k().fillet_edges(&part, &[edge_near(&part, DVec3::ZERO)], radius).unwrap();
+        assert_eq!(k().face_count(&round).unwrap(), 11, "at {radius}");
+        assert_near(volume(&round) - volume(&part), want, 1.0);
+        assert_same_bounds(&part, &round);
+    }
+}
+
+#[test]
+fn only_the_fillet_is_cut_at_an_end() {
+    let v = DVec3::new;
+    let part = unite(&column_with_slot(), &k().make_box(v(-20.0, 20.0, 700.0), v(40.0, 40.0, 200.0)).unwrap());
+    let round = k().fillet_edges(&part, &[edge_near(&part, SLOT_SIDE)], 340.0).unwrap();
+    assert_near(k().bounds(&round).unwrap().max.z, 900.0, 0.01);
+    assert_near(volume(&round) - volume(&part), 263_245.0, 100.0);
+}
+
+#[test]
+fn a_large_fillet_stops_at_a_base_or_a_wall() {
+    let v = DVec3::new;
+    let disc = k().extrude_circle(v(0.0, 0.0, 100.0), 150.0, v(0.0, 0.0, 30.0001)).unwrap();
+    let wall = k().make_box(v(30.0, -50.0, -10.0), v(20.0, 100.0, 40.0)).unwrap();
+    for (what, part, at, radius) in
+        [("a base", unite(&column_with_slot(), &disc), SLOT_SIDE, 340.0), ("a wall", unite(&round_boss(), &wall), DVec3::ZERO, 25.0)]
+    {
+        let error = k().fillet_edges(&part, &[edge_near(&part, at)], radius).err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("This radius doesn't fit on those edges."), "{what}");
     }
 }

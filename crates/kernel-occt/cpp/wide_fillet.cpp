@@ -3,8 +3,10 @@
 #include <BOPAlgo_GlueEnum.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
@@ -15,6 +17,7 @@
 #include <BRepGProp_Face.hxx>
 #include <BRepLib.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GC_MakeArcOfCircle.hxx>
@@ -132,6 +135,8 @@ class Base {
     return gp_Vec(nearest, p).Dot(n) < 0 ? -d : d;
   }
 
+  bool goes_on() const { return any_.IsNull(); }
+
   const TopoDS_Face face;
   const Handle(Geom_Surface) surface;
 
@@ -184,8 +189,8 @@ bool section(const Rest& rest, const Base& base, double t, double radius, Handle
 }
 
 // The largest distance from `face` to the true arcs between its sections, at both ends and the middle of each.
-bool worst_gap(const TopoDS_Face& face, const Rest& rest, const Base& base, double first, double last, double radius, int sections,
-               double& gap) {
+bool worst_gap(const TopoDS_Face& face, const Rest& rest, const Base& base, double first, double last, double radius,
+               int sections, double& gap) {
   ShapeAnalysis_Surface surface(BRep_Tool::Surface(face));
   const int samples = std::min(2 * sections, 64) + 1;
   gap = 0.0;
@@ -297,15 +302,34 @@ bool added_material(const Base& base, const TopTools_IndexedMapOfShape& walls, c
   return true;
 }
 
-// Whether the added material stays clear of the base's other edges.
-bool within_base(const TopTools_IndexedMapOfShape& loop, const Base& base, const TopoDS_Shape& added) {
-  TopTools_IndexedMapOfShape edges;
+// Cuts the added material off at the ends of the base it reaches: flat faces across an outside edge of the base.
+bool cut_at_ends(const TopTools_IndexedMapOfShape& loop, const FacesOf& faces_of, const Base& base, TopoDS_Shape& added) {
+  const TopoDS_Shape whole = added;
+  TopTools_IndexedMapOfShape edges, ends;
   TopExp::MapShapes(base.face, TopAbs_EDGE, edges);
   for (int i = 1; i <= edges.Extent(); ++i) {
     const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
     if (loop.Contains(edge) || BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, base.face)) continue;
-    const BRepExtrema_DistShapeShape gap(edge, added);
-    if (!gap.IsDone() || gap.Value() <= kOff) return false;
+    const BRepExtrema_DistShapeShape gap(edge, whole);
+    if (!gap.IsDone()) return false;
+    if (gap.Value() > kOff) continue;
+    TopoDS_Face end;
+    for (const TopoDS_Shape& f : faces_of.FindFromKey(edge))
+      if (!f.IsSame(base.face)) end = TopoDS::Face(f);
+    if (!base.goes_on() || end.IsNull()) return false;
+    const BRepAdaptor_Surface flat(end);
+    if (flat.GetType() != GeomAbs_Plane) return false;
+    const BRepAdaptor_Curve curve(edge);
+    const double middle = (curve.FirstParameter() + curve.LastParameter()) / 2;
+    gp_Pnt p;
+    gp_Vec up, into, out, unused;
+    if (!beside_edge(base.face, edge, middle, p, up, into) || !beside_edge(end, edge, middle, p, out, unused)) return false;
+    if (out.Dot(into) > -1e-6) return false;  // an inside edge: the body goes on there
+    if (ends.Contains(end)) continue;
+    ends.Add(end);
+    const TopoDS_Face plane = BRepBuilderAPI_MakeFace(flat.Plane()).Face();
+    BRepAlgoAPI_Cut op(added, BRepPrimAPI_MakeHalfSpace(plane, p.Translated(out)).Solid());
+    if (!op.IsDone() || op.HasErrors() || !one_solid(op.Shape(), added)) return false;
   }
   return true;
 }
@@ -338,7 +362,7 @@ bool fillet_on(const TopoDS_Shape& body, const TopTools_IndexedMapOfShape& loop,
   std::vector<Rest> rests;
   TopoDS_Shape added;
   return walls_and_rests(loop, faces_of, face, walls, rests) && added_material(base, walls, rests, radius, added) &&
-         within_base(loop, base, added) && joined(body, added, out);
+         cut_at_ends(loop, faces_of, base, added) && joined(body, added, out);
 }
 
 }  // namespace
