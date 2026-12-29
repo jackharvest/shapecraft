@@ -1024,13 +1024,14 @@ impl ShapeCraftApp {
             args.push("--open".into());
             args.push(dir.into_os_string());
         }
+        // Before the new process starts: it opens the same ports, once, and this one holds them until it ends.
+        self.stop_rebuilds();
+        shapecraft_kernels::wait_idle(REBUILD_QUIT_WAIT);
         crate::graphics::settled();
         let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(args).env(RESTARTED_ENV, "1").spawn());
         if let Err(e) = started {
             log::error!("couldn't restart: {e}");
         }
-        self.stop_rebuilds();
-        shapecraft_kernels::wait_idle(REBUILD_QUIT_WAIT);
         shapecraft_kernels::finish_process(0);
         std::process::exit(0);
     }
@@ -3396,7 +3397,10 @@ impl eframe::App for ShapeCraftApp {
         }
         // Last, with everything saved: `main` ends the process under a rebuild that is still going after this.
         self.stop_rebuilds();
-        shapecraft_kernels::wait_idle(REBUILD_QUIT_WAIT);
+        // A hosted copy ends while the process goes on, and the window may be waiting for it.
+        if !self.hosted {
+            shapecraft_kernels::wait_idle(REBUILD_QUIT_WAIT);
+        }
     }
 }
 
@@ -3619,6 +3623,20 @@ mod tests {
         let mut app = app_with_a_new_project("quit");
         let fork = rebuild_of(&mut app);
         eframe::App::on_exit(&mut app);
+        assert!(fork.models_rebuilt().is_none());
+    }
+
+    #[test]
+    fn a_hosted_copy_ends_without_waiting_for_the_rebuilds_of_others() {
+        let mut app = app_with_a_new_project("hosted");
+        app.hosted = true;
+        let fork = rebuild_of(&mut app);
+        // Another project's rebuild, which nothing told to stop.
+        let _busy = shapecraft_kernels::busy();
+        assert!(!shapecraft_kernels::wait_idle(std::time::Duration::ZERO), "it counts");
+        let started = std::time::Instant::now();
+        eframe::App::on_exit(&mut app);
+        assert!(started.elapsed() < REBUILD_QUIT_WAIT, "took {:?}", started.elapsed());
         assert!(fork.models_rebuilt().is_none());
     }
 }
