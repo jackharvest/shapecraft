@@ -254,22 +254,26 @@ bool same_body(const TopoDS_Shape& fixed, const TopoDS_Shape& raw, const TopoDS_
   return std::abs(volume_of(fixed) - v) <= 1e-6 * v + slack && max_tolerance_of(fixed) <= std::max(1e-3, max_tolerance_of(before));
 }
 
-// Whether all that is wrong with `s` is that the outline of a face has a gap: its edges are joined up, but don't quite
-// meet.
-bool only_an_outline_has_a_gap(const TopoDS_Shape& s) {
+// Whether all that is wrong with `s` are outlines of faces that don't quite meet or that touch themselves. Outlines with
+// loose ends are out: the repair would follow them round and round.
+bool only_outlines_are_off(const TopoDS_Shape& s) {
   const BRepCheck_Analyzer check(s);
   TopTools_IndexedMapOfShape parts;
   TopExp::MapShapes(s, parts);
   for (int i = 1; i <= parts.Extent(); ++i) {
     const TopAbs_ShapeEnum type = parts(i).ShapeType();
-    const Handle(BRepCheck_Result)& result = check.Result(parts(i));
     if (type == TopAbs_WIRE && !BRep_Tool::IsClosed(parts(i))) return false;
+    const auto harmless = [type](const BRepCheck_ListOfStatus& found) {
+      return std::all_of(found.begin(), found.end(), [type](BRepCheck_Status f) {
+        return f == BRepCheck_NoError || (type == TopAbs_FACE && f == BRepCheck_UnorientableShape) ||
+               (type == TopAbs_WIRE && (f == BRepCheck_NotClosed || f == BRepCheck_SelfIntersectingWire));
+      });
+    };
+    const Handle(BRepCheck_Result)& result = check.Result(parts(i));
     if (result.IsNull()) continue;
-    for (BRepCheck_ListIteratorOfListOfStatus it(result->Status()); it.More(); it.Next())
-      if (it.Value() != BRepCheck_NoError && !(type == TopAbs_FACE && it.Value() == BRepCheck_UnorientableShape)) return false;
+    if (!harmless(result->Status())) return false;
     for (result->InitContextIterator(); result->MoreShapeInContext(); result->NextShapeInContext())
-      for (BRepCheck_ListIteratorOfListOfStatus it(result->StatusOnShape()); it.More(); it.Next())
-        if (it.Value() != BRepCheck_NoError && !(type == TopAbs_WIRE && it.Value() == BRepCheck_NotClosed)) return false;
+      if (!harmless(result->StatusOnShape())) return false;
   }
   return true;
 }
@@ -280,7 +284,7 @@ bool only_an_outline_has_a_gap(const TopoDS_Shape& s) {
 // same, or never end.
 bool repaired(const TopoDS_Shape& broken, const TopoDS_Shape& before, TopoDS_Shape& out) {
   try {
-    if (!only_an_outline_has_a_gap(broken)) return false;
+    if (!only_outlines_are_off(broken)) return false;
     ShapeFix_Shape fix(BRepBuilderAPI_Copy(broken).Shape());
     fix.Perform();
     if (!same_body(fix.Shape(), broken, before)) return false;
