@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use shapecraft_doc::{Document, ItemId, Pick, Sketch};
@@ -27,7 +28,7 @@ pub mod progress;
 mod refs;
 pub mod thread;
 pub use cmd::{CommandSpec, body_edge_entities, face_offset, offset_body_edges, offset_entities, registry};
-pub use history::KeptModels;
+pub use history::{KeptModels, replay_steps_run};
 pub use params::Params;
 
 #[derive(Debug, thiserror::Error)]
@@ -83,6 +84,8 @@ pub struct Session {
     /// The model as it stood after each step of the last rebuild, so the next one starts after the steps that
     /// didn't change instead of from an empty document (an import's step reads its whole file again).
     pub(crate) replayed: Arc<Vec<history::Replayed>>,
+    /// Set by [`Session::stop_rebuilds`]; one flag for a session and all its forks.
+    stop: Arc<AtomicBool>,
     /// Where a long command says what it is doing, when something is waiting to show it.
     pub progress: Option<Arc<progress::Progress>>,
     /// A sketch stays shown until every one of its regions has been used (off: until every curve has).
@@ -141,6 +144,7 @@ impl Session {
             renumbered: None,
             log_params: None,
             replayed: Arc::new(Vec::new()),
+            stop: Arc::default(),
             progress: None,
             keep_sketches: false,
             present_slow: false,
@@ -196,6 +200,7 @@ impl Session {
             renumbered: None,
             log_params: None,
             replayed: self.replayed.clone(),
+            stop: self.stop.clone(),
             progress: None,
             keep_sketches: self.keep_sketches,
             present_slow: false,
@@ -233,6 +238,7 @@ impl Session {
             renumbered: None,
             log_params: None,
             replayed: self.replayed.clone(),
+            stop: self.stop.clone(),
             progress: None,
             keep_sketches: self.keep_sketches,
             present_slow: false,
@@ -240,6 +246,23 @@ impl Session {
             looped_links: BTreeSet::new(),
             links_off: false,
         }
+    }
+
+    /// Empties the kept models, as in a project just opened.
+    #[cfg(test)]
+    pub(crate) fn forget_models(&mut self) {
+        self.replayed = Arc::new(Vec::new());
+    }
+
+    /// Tells history rebuilds on this session and every fork of it to stop, for good: for when its project closes
+    /// or the app quits while one runs on another thread.
+    pub fn stop_rebuilds(&self) {
+        // Relaxed: the flag says only "stop", nothing else is read on the strength of it.
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn rebuilds_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
     }
 
     pub fn with_document(kernel: Arc<dyn Kernel>, doc: Document, path: Option<PathBuf>) -> Self {

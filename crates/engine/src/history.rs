@@ -988,7 +988,9 @@ impl Session {
                     let v = |d: glam::DVec3| [d.x, d.y, d.z];
                     obj.insert("at".into(), serde_json::json!({"origin": v(sk.plane.origin), "x": v(sk.plane.x), "y": v(sk.plane.y)}));
                 }
-                #[cfg(test)]
+                if self.rebuilds_stopped() {
+                    return Err(EngineError::NotAvailable("stopped".into()));
+                }
                 STEPS_RUN.with(|n| n.set(n.get() + 1));
                 if let Err(err) = fresh.run_step(step) {
                     step.error = Some(err.to_string());
@@ -1032,14 +1034,12 @@ impl Session {
     }
 }
 
-#[cfg(test)]
 thread_local! {
     static STEPS_RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many steps rebuilds ran (not taken from the kept models) on this thread since the last call.
-#[cfg(test)]
-pub(crate) fn steps_run() -> usize {
+pub fn replay_steps_run() -> usize {
     STEPS_RUN.with(std::cell::Cell::take)
 }
 
@@ -1051,7 +1051,7 @@ const CIRCULAR: &str = "pattern_circular";
 /// The linear pattern's command.
 const LINEAR: &str = "pattern";
 
-/// The models after each step, made on another thread by [`Session::models_rebuilt`].
+/// The models after each step, made on another thread by [`Session::models_rebuilt`] or [`Session::before_rebuilt`].
 #[derive(Clone)]
 pub struct KeptModels(pub(crate) std::sync::Arc<Vec<Replayed>>);
 
@@ -1151,7 +1151,7 @@ impl Session {
 
     /// The bodies each history step makes or changes, found by replaying the history on the side: as slow as the
     /// steps were (an import reads its file again), so a caller that asks often keeps the answer for the revision
-    /// and asks [`Session::related_among`]. `None` when the history can't be replayed.
+    /// and asks [`Session::related_among`]. `None` when the history can't be replayed or rebuilds were stopped.
     pub fn step_touches(&self) -> Option<Vec<Vec<ItemId>>> {
         let steps = &self.doc.history;
         if self.editing_past() || steps.iter().any(|h| h.entries.is_empty()) {
@@ -1168,6 +1168,9 @@ impl Session {
         let mut touches = Vec::with_capacity(steps.len());
         let mut high = fresh.doc.next_id();
         for step in steps {
+            if self.rebuilds_stopped() {
+                return None;
+            }
             // (Unless an item made upstream took them meanwhile: then from the next free id, as usual.)
             let own = step.first_id > 0 && fresh.doc.ids_free(step.first_id, step.ids.max(step.first_id + 1));
             fresh.doc.set_next_id(if own { step.first_id } else { high });
@@ -1349,16 +1352,24 @@ impl Session {
         if let Some(doc) = self.model_before(index) {
             return Some(doc);
         }
-        let steps = self.doc.history.clone();
-        if index == 0 || index >= steps.len() || self.editing_past() {
+        let (doc, kept) = self.before_rebuilt(index)?;
+        if kept.0.len() >= index {
+            self.replayed = kept.0;
+        }
+        Some(doc)
+    }
+
+    /// The model just before the step at `index`, made on a fork from the steps before it, and the models made on
+    /// the way, for [`Session::keep_models`]. Slow on a long history, so it's meant for another thread. `None` for
+    /// the first step or past the last, while a sketch is edited in the past, when those steps can't be replayed or
+    /// when rebuilds were stopped.
+    pub fn before_rebuilt(&self, index: usize) -> Option<(shapecraft_doc::Document, KeptModels)> {
+        if index == 0 || index >= self.doc.history.len() || self.editing_past() {
             return None;
         }
         let mut fork = self.fork();
-        fork.replay(steps[..index].to_vec()).ok()?;
-        if fork.replayed.len() >= index {
-            self.replayed = fork.replayed.clone();
-        }
-        Some(fork.doc)
+        fork.replay(self.doc.history[..index].to_vec()).ok()?;
+        Some((fork.doc, KeptModels(fork.replayed)))
     }
 
     /// The models kept after each step, made again in a fork: a project just opened keeps none. Slow on a long
@@ -1373,9 +1384,9 @@ impl Session {
         Some(KeptModels(fork.replayed))
     }
 
-    /// Keeps models made by [`Session::models_rebuilt`] when more of them, from the first step on, fit the history
-    /// as it is now than of the ones kept now (models made before a step was deleted fit only up to it). Returns
-    /// whether they were kept.
+    /// Keeps models made by [`Session::models_rebuilt`] or [`Session::before_rebuilt`] when more of them, from the
+    /// first step on, fit the history as it is now than of the ones kept now (models made before a step was deleted
+    /// fit only up to it). Returns whether they were kept.
     pub fn keep_models(&mut self, kept: KeptModels) -> bool {
         let take = self.models_fitting(&kept.0) > self.models_fitting(&self.replayed);
         if take {

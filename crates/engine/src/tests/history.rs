@@ -504,9 +504,9 @@ fn a_change_in_a_past_sketch_runs_only_the_later_steps() {
     let sketch = s.active_sketch.unwrap();
     s.execute("extrude", &json!({"sketch": sketch.0, "region": 0, "distance": 5})).unwrap();
     s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
-    crate::history::steps_run();
+    crate::replay_steps_run();
     s.execute("circle", &json!({"center": [10, 5], "radius": 2})).unwrap();
-    assert_eq!(crate::history::steps_run(), 1, "the extrusion, not the sketch's own step");
+    assert_eq!(crate::replay_steps_run(), 1, "the extrusion, not the sketch's own step");
     assert!((volume(&mut s) - 1000.0).abs() > 1e-6, "the extrusion follows the sketch");
 }
 
@@ -523,9 +523,9 @@ fn bodies_shown_while_a_past_sketch_is_edited_are_the_ones_leaving_it_makes() {
     s.execute("extrude", &json!({"sketch": second.0, "region": 0, "distance": 5})).unwrap();
     let step = s.doc.history.iter().rposition(|h| h.kind == "sketch").unwrap();
     s.execute("edit_sketch_step", &json!({"step": step})).unwrap();
-    crate::history::steps_run();
+    crate::replay_steps_run();
     s.execute("circle", &json!({"center": [50, 10], "radius": 2})).unwrap();
-    assert_eq!(crate::history::steps_run(), 1);
+    assert_eq!(crate::replay_steps_run(), 1);
     let (count, shown) = (s.doc.bodies.len(), volume(&mut s));
     s.execute("exit_sketching", &json!({})).unwrap();
     assert_eq!(s.doc.bodies.len(), count);
@@ -1699,4 +1699,44 @@ fn only_a_mirror_has_a_mirrored_look() {
     let step = mirror_across_20(&mut s, json!({}));
     assert!(s.doc.history[step].entries.iter().any(|e| e.command == "mirror"));
     assert!(s.step_result(step).is_some() && s.step_mirrored(step).is_none(), "curves of a sketch");
+}
+
+/// A session with `n` box primitives, a step each.
+fn boxes(n: u32) -> Session {
+    let mut s = session();
+    for i in 0..n {
+        s.execute("primitive", &json!({"kind": "box", "at": [i * 100, 0, 0]})).unwrap();
+    }
+    s
+}
+
+#[test]
+fn the_model_before_a_step_is_made_when_a_later_step_is_from_an_older_version() {
+    let mut s = boxes(3);
+    s.doc.history[2].entries.clear();
+    s.forget_models();
+    let (doc, kept) = s.before_rebuilt(1).expect("the steps before it replay");
+    assert_eq!(doc.bodies.len(), 1);
+    assert!(s.keep_models(kept));
+}
+
+#[test]
+fn the_model_before_a_step_is_none_at_the_ends() {
+    let s = boxes(2);
+    assert!(s.before_rebuilt(0).is_none());
+    assert!(s.before_rebuilt(2).is_none());
+}
+
+#[test]
+fn a_stopped_session_rebuilds_nothing() {
+    let mut s = boxes(3);
+    s.forget_models();
+    let fork = s.fork();
+    // Set on the original: the fork sees it.
+    s.stop_rebuilds();
+    let _ = crate::replay_steps_run();
+    assert!(fork.before_rebuilt(2).is_none());
+    assert!(fork.models_rebuilt().is_none());
+    assert!(fork.step_touches().is_none());
+    assert_eq!(crate::replay_steps_run(), 0);
 }
