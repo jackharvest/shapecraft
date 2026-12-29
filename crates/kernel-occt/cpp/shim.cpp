@@ -246,10 +246,10 @@ double max_tolerance_of(const TopoDS_Shape& s) { return ShapeAnalysis_ShapeToler
 
 // Whether `fixed`, a repair of `raw`, is still the same body: valid, with the same volume and no loose edges. A repair
 // can also make a wrong fillet "valid", with another volume or tolerances of many mm.
-bool same_body(const TopoDS_Shape& fixed, const TopoDS_Shape& raw, const TopoDS_Shape& before) {
+bool same_body(const TopoDS_Shape& fixed, const TopoDS_Shape& raw, const TopoDS_Shape& before, double slack = 0.0) {
   if (fixed.IsNull() || !BRepCheck_Analyzer(fixed).IsValid()) return false;
   const double v = volume_of(raw);
-  return std::abs(volume_of(fixed) - v) <= 1e-6 * v && max_tolerance_of(fixed) <= std::max(1e-3, max_tolerance_of(before));
+  return std::abs(volume_of(fixed) - v) <= 1e-6 * v + slack && max_tolerance_of(fixed) <= std::max(1e-3, max_tolerance_of(before));
 }
 
 // A fillet on corners that are off by a hair (1e-10 to 1e-6 mm, as a solved sketch leaves them) has the right shape,
@@ -267,23 +267,25 @@ bool repaired(const TopoDS_Shape& broken, const TopoDS_Shape& before, TopoDS_Sha
   }
 }
 
-// Whether a flat face of `s` is narrower than 0.0001 mm.
-bool has_strip(const TopoDS_Shape& s) {
+// The area of the flat faces of `s` that are narrower than 0.0001 mm.
+double strip_area(const TopoDS_Shape& s) {
+  double total = 0.0;
   for (TopExp_Explorer e(s, TopAbs_FACE); e.More(); e.Next()) {
     if (BRepAdaptor_Surface(TopoDS::Face(e.Current())).GetType() != GeomAbs_Plane) continue;
     GProp_GProps area, outline;
     BRepGProp::SurfaceProperties(e.Current(), area);
     BRepGProp::LinearProperties(e.Current(), outline);
-    if (area.Mass() <= 1e-4 * outline.Mass() / 2.0) return true;
+    if (area.Mass() <= 1e-4 * outline.Mass() / 2.0) total += area.Mass();
   }
-  return false;
+  return total;
 }
 
 // `filleted` without the strips its rounds left of a face they use up, or as it is when there are none, when `before`
 // had one already, or when they can't be taken out.
 TopoDS_Shape without_strips(const TopoDS_Shape& filleted, const TopoDS_Shape& before) {
   try {
-    if (!has_strip(filleted) || has_strip(before)) return filleted;
+    const double strips = strip_area(filleted);
+    if (strips == 0.0 || strip_area(before) > 0.0) return filleted;
     ShapeFix_FixSmallFace small;
     small.Init(BRepBuilderAPI_Copy(filleted).Shape());
     small.SetPrecision(1e-4);
@@ -293,7 +295,11 @@ TopoDS_Shape without_strips(const TopoDS_Shape& filleted, const TopoDS_Shape& be
     ShapeFix_Shape fix(small.Shape());
     fix.SetPrecision(1e-4);
     fix.Perform();
-    return same_body(fix.Shape(), filleted, before) ? fix.Shape() : filleted;
+    // The rounds now meet with the strip's width between them, within tolerance. The measured volume misses what the
+    // strip bounded: up to its area times the body's size, more than a millionth of a thin plate.
+    Bnd_Box box;
+    BRepBndLib::Add(before, box);
+    return same_body(fix.Shape(), filleted, before, strips * std::sqrt(box.SquareExtent())) ? fix.Shape() : filleted;
   } catch (const Standard_Failure&) {
     return filleted;
   }

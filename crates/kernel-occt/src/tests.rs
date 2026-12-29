@@ -293,6 +293,34 @@ fn half_the_thickness_works_one_edge_after_another() {
 }
 
 #[test]
+fn half_the_thickness_works_far_from_the_origin() {
+    for off in [true, false] {
+        for away in [DVec3::new(1000.0, 0.0, 0.0), DVec3::new(-3000.0, 2000.0, 500.0), DVec3::new(20000.0, 0.0, 0.0)] {
+            let block = k().translate(&thin_block(off), away).unwrap();
+            let long: Vec<DVec3> = block_edges()[..4].iter().map(|&p| p + away).collect();
+            assert_eq!(rounded_without_strips(&block, &long, 5.0).1, 8, "{away} from the origin");
+            assert_eq!(rounded_without_strips(&block, &[long[0], long[2]], 5.0).1, 7, "one end, {away} from the origin");
+        }
+    }
+}
+
+#[test]
+fn half_the_thickness_leaves_no_strip_on_thin_plates() {
+    for thickness in [6.0, 3.0, 1.6, 0.8] {
+        let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, thickness), (0.0, thickness)].map(|(x, z)| DVec3::new(x, 0.0, z));
+        let sides: Vec<PlanarCurve> = (0..4).map(|i| PlanarCurve::Line { a: corners[i], b: corners[(i + 1) % 4] }).collect();
+        // Built as an extruded sketch region is.
+        let region = k().planar_regions(PlaneFrame { origin: DVec3::ZERO, x: DVec3::X, y: DVec3::Z }, &sides).unwrap().remove(0);
+        let plate = k().prism(&region, DVec3::new(0.0, -88.1, 0.0)).unwrap();
+        let long = corners.map(|c| line_near(&plate, c - DVec3::new(0.0, 44.05, 0.0)));
+        for (edges, faces) in [(&long[..], 8), (&long[1..3], 7), (&[long[0], long[3]], 7)] {
+            let f = k().fillet_edges(&plate, edges, thickness / 2.0).unwrap();
+            assert_eq!(k().face_count(&f).unwrap(), faces, "{thickness} mm thick, edges {edges:?}");
+        }
+    }
+}
+
+#[test]
 fn more_than_half_the_thickness_is_refused() {
     let edges = block_edges();
     for off in [true, false] {
