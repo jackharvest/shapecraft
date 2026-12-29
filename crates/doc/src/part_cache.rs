@@ -12,7 +12,8 @@ use shapecraft_kernel::{Kernel, Mesh, Shape};
 
 /// The most the folder keeps; the files longest unused go first.
 const KEEP_BYTES: u64 = 3 << 30;
-const MAGIC: &[u8; 8] = b"SCPARTS1";
+// The number goes up when bodies are meshed differently, so that files with older meshes are made again.
+const MAGIC: &[u8; 8] = b"SCPARTS2";
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
