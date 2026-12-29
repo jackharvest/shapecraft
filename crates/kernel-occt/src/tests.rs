@@ -226,6 +226,86 @@ fn a_wrong_fillet_isnt_repaired_into_a_body() {
     assert_eq!(measure(&body), before, "the body itself is left as it was");
 }
 
+/// The volume and face count of `s` with the edges nearest `at` rounded together, none of its faces a mere strip.
+fn rounded_without_strips(s: &Shape, at: &[DVec3], radius: f64) -> (f64, u32) {
+    let edges: Vec<u32> = at.iter().map(|&p| line_near(s, p)).collect();
+    let f = k().fillet_edges(s, &edges, radius).unwrap_or_else(|e| panic!("{radius} mm on {at:?}: {e}"));
+    let faces = k().face_count(&f).unwrap();
+    let mesh = k().tessellate(&f, 0.1).unwrap();
+    let mut areas = vec![0.0; faces as usize];
+    for (t, &face) in mesh.indices.chunks_exact(3).zip(&mesh.triangle_faces) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| DVec3::from(mesh.positions[i as usize].map(f64::from)));
+        areas[face as usize] += (b - a).cross(c - a).length() / 2.0;
+    }
+    assert!(areas.iter().all(|&a| a >= 0.01), "{radius} mm on {at:?} leaves a strip: {areas:?}");
+    (k().mass_props(&f).unwrap().volume, faces)
+}
+
+fn assert_rounded(got: (f64, u32), volume: f64, faces: u32) {
+    assert!((got.0 - volume).abs() < 0.05 && got.1 == faces, "{got:?}, not {volume} and {faces} faces");
+}
+
+#[test]
+fn the_four_long_edges_together_take_half_the_thickness() {
+    for off in [true, false] {
+        let mut long = block_edges()[..4].to_vec();
+        assert_rounded(rounded_without_strips(&thin_block(off), &long, 5.0), 86209.36, 8);
+        long.reverse();
+        assert_rounded(rounded_without_strips(&thin_block(off), &long, 5.0), 86209.36, 8);
+    }
+}
+
+#[test]
+fn any_edges_together_take_half_the_thickness() {
+    let edges = block_edges();
+    for off in [true, false] {
+        let block = thin_block(off);
+        for (i, &a) in edges.iter().enumerate() {
+            for &b in &edges[i + 1..] {
+                let less = rounded(&block, &[a, b], 4.999).unwrap().0 - rounded_without_strips(&block, &[a, b], 5.0).0;
+                assert!((0.0..=3.0).contains(&less), "{a} and {b}: {less} mm³ less than at 4.999 mm");
+            }
+        }
+        assert_rounded(rounded_without_strips(&block, &[edges[0], edges[2]], 5.0), 87154.68, 7);
+        assert_rounded(rounded_without_strips(&block, &[edges[1], edges[3]], 5.0), 87154.68, 7);
+        assert_rounded(rounded_without_strips(&block, &edges[..8], 5.0), 84159.22, 10);
+        assert_rounded(rounded_without_strips(&block, &edges, 5.0), 84016.16, 18);
+    }
+}
+
+#[test]
+fn long_edges_take_the_whole_thickness() {
+    let edges = block_edges();
+    for off in [true, false] {
+        for &p in &edges[..4] {
+            assert_rounded(rounded_without_strips(&thin_block(off), &[p], 10.0), 86209.36, 6);
+        }
+        assert_rounded(rounded_without_strips(&thin_block(off), &edges[..2], 10.0), 84318.70, 6);
+    }
+}
+
+#[test]
+fn half_the_thickness_works_one_edge_after_another() {
+    for off in [true, false] {
+        let last = block_edges()[..4].iter().fold(thin_block(off), |s, &p| k().fillet_edges(&s, &[line_near(&s, p)], 5.0).unwrap());
+        assert_rounded((k().mass_props(&last).unwrap().volume, k().face_count(&last).unwrap()), 86209.36, 8);
+    }
+}
+
+#[test]
+fn more_than_half_the_thickness_is_refused() {
+    let edges = block_edges();
+    for off in [true, false] {
+        let block = thin_block(off);
+        assert!(rounded(&block, &edges[..4], 5.01).is_err());
+        assert!(rounded(&block, &edges[..8], 5.1).is_err());
+        assert!(rounded(&block, &edges, 5.1).is_err());
+        for &p in &edges[..4] {
+            assert!(rounded(&block, &[p], 10.01).is_err(), "10.01 mm at {p}");
+        }
+    }
+}
+
 #[test]
 fn translate_moves_bounds() {
     let b = k().make_box(DVec3::ZERO, DVec3::ONE).unwrap();
