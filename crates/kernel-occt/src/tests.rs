@@ -98,6 +98,134 @@ fn fillet_one_edge() {
     assert!(k().fillet_edges(&b, &[999], 1.0).is_err());
 }
 
+/// A 100 × 88.1 × 10 mm block standing on y = 0. `off`: its corners as a solved sketch left them, about 1e-8 mm out.
+fn thin_block(off: bool) -> Shape {
+    let corners = if off {
+        [
+            (50.000000001901, 690.00000002543),
+            (-49.99999999779, 690.00000004129),
+            (-49.99999999929, 680.00000002688),
+            (49.999999999302, 680.00000001204),
+        ]
+    } else {
+        [(50.0, 690.0), (-50.0, 690.0), (-50.0, 680.0), (50.0, 680.0)]
+    };
+    k().extrude_polygon(&corners.map(|(x, z)| DVec3::new(x, 0.0, z)), DVec3::new(0.0, 88.1, 0.0)).unwrap()
+}
+
+/// The straight edge of `s` whose middle is nearest `p`.
+fn line_near(s: &Shape, p: DVec3) -> u32 {
+    (0..k().edge_count(s).unwrap())
+        .filter_map(|e| match k().edge_curve(s, e) {
+            Ok(EdgeCurve::Line { a, b }) => Some((e, a.midpoint(b).distance(p))),
+            _ => None,
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+        .0
+}
+
+/// The middles of the block's 12 edges; the first four are the 88.1 mm ones.
+fn block_edges() -> Vec<DVec3> {
+    [
+        (50.0, 44.05, 690.0),
+        (-50.0, 44.05, 690.0),
+        (50.0, 44.05, 680.0),
+        (-50.0, 44.05, 680.0),
+        (0.0, 0.0, 690.0),
+        (0.0, 88.1, 690.0),
+        (0.0, 0.0, 680.0),
+        (0.0, 88.1, 680.0),
+        (50.0, 0.0, 685.0),
+        (-50.0, 0.0, 685.0),
+        (50.0, 88.1, 685.0),
+        (-50.0, 88.1, 685.0),
+    ]
+    .map(DVec3::from)
+    .to_vec()
+}
+
+/// The volume and face count of `s` with the edges nearest `at` rounded together.
+fn rounded(s: &Shape, at: &[DVec3], radius: f64) -> Result<(f64, u32)> {
+    let edges: Vec<u32> = at.iter().map(|&p| line_near(s, p)).collect();
+    let f = k().fillet_edges(s, &edges, radius)?;
+    Ok((k().mass_props(&f)?.volume, k().face_count(&f)?))
+}
+
+/// The block with corners off by a hair takes this fillet, and it comes out as on the exact block.
+fn rounds_as_on_the_exact_block(at: &[DVec3], radius: f64) -> (f64, u32) {
+    let exact = rounded(&thin_block(false), at, radius).unwrap();
+    let off = rounded(&thin_block(true), at, radius).unwrap_or_else(|e| panic!("{radius} mm on {at:?}: {e}"));
+    assert!((off.0 - exact.0).abs() < 0.05 && off.1 == exact.1, "{radius} mm on {at:?}: {off:?}, not {exact:?}");
+    off
+}
+
+#[test]
+fn each_edge_of_a_block_with_corners_off_by_a_hair_takes_a_fillet() {
+    for p in block_edges() {
+        for radius in [1.0, 3.0] {
+            rounds_as_on_the_exact_block(&[p], radius);
+        }
+    }
+}
+
+#[test]
+fn edges_picked_together_take_a_fillet_with_corners_off_by_a_hair() {
+    let edges = block_edges();
+    for (i, &a) in edges.iter().enumerate() {
+        for &b in &edges[i + 1..] {
+            rounds_as_on_the_exact_block(&[a, b], 3.0);
+        }
+    }
+    let mut long = edges[..4].to_vec();
+    assert_eq!(rounds_as_on_the_exact_block(&long, 1.0).1, 10);
+    let (volume, faces) = rounds_as_on_the_exact_block(&long, 3.0);
+    assert_eq!(faces, 10);
+    long.reverse();
+    assert!((rounds_as_on_the_exact_block(&long, 3.0).0 - volume).abs() < 1e-6);
+    rounds_as_on_the_exact_block(&edges, 3.0);
+}
+
+#[test]
+fn edges_filleted_one_after_another_match_all_at_once() {
+    let long = &block_edges()[..4];
+    let block = thin_block(true);
+    let (together, _) = rounded(&block, long, 3.0).unwrap();
+    let last = long.iter().fold(block, |s, &p| k().fillet_edges(&s, &[line_near(&s, p)], 3.0).unwrap());
+    let volume = k().mass_props(&last).unwrap().volume;
+    assert!((volume - together).abs() < 0.05, "{volume} vs {together}");
+    assert_eq!(k().face_count(&last).unwrap(), 10);
+}
+
+#[test]
+fn fillets_that_dont_fit_a_block_off_by_a_hair_are_refused() {
+    let block = thin_block(true);
+    let edges = block_edges();
+    for &p in &edges[..4] {
+        assert!(rounded(&block, &[p], 12.0).is_err(), "12 mm at {p}");
+    }
+    for end in [[edges[0], edges[2]], [edges[1], edges[3]]] {
+        assert!(rounded(&block, &end, 5.1).is_err(), "5.1 mm on both edges at {}", end[0]);
+    }
+}
+
+#[test]
+fn a_wrong_fillet_isnt_repaired_into_a_body() {
+    let measure = |s: &Shape| {
+        let mut tolerance = 0.0;
+        // SAFETY: the shape is alive and the out-pointer valid for the call.
+        check("tolerance", unsafe { ffi::sk_max_tolerance(raw(s).unwrap(), &mut tolerance) }).unwrap();
+        (k().mass_props(s).unwrap().volume, tolerance)
+    };
+    let block = k().make_box(DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0)).unwrap();
+    let pocket = k().extrude_circle(DVec3::new(0.0, 3.0, 2.0), 6.0, DVec3::new(0.0, 0.0, 20.0)).unwrap();
+    let body = k().boolean(BoolOp::Subtract, &block, &pocket).unwrap();
+    let before = measure(&body);
+    // The floor is 2 mm thick there: a repair without limits gives a "valid" body of 196 mm³ from one of 363.5.
+    assert!(k().fillet_edges(&body, &[line_near(&body, DVec3::new(0.0, 5.0, 0.0))], 3.0).is_err());
+    assert_eq!(measure(&body), before, "the body itself is left as it was");
+}
+
 #[test]
 fn translate_moves_bounds() {
     let b = k().make_box(DVec3::ZERO, DVec3::ONE).unwrap();

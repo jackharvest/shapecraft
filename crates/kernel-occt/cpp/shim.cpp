@@ -241,6 +241,28 @@ double volume_of(const TopoDS_Shape& s) {
   return p.Mass();
 }
 
+double max_tolerance_of(const TopoDS_Shape& s) { return ShapeAnalysis_ShapeTolerance().Tolerance(s, 1); }
+
+// A fillet on corners that are off by a hair (1e-10 to 1e-6 mm, as a solved sketch leaves them) has the right shape,
+// but the outline of its round isn't quite closed. `out` is then a repaired copy of `broken`: a copy, because the
+// result shares geometry with `before`. The limits keep out wrong fillets, which the repair can also make "valid", with
+// another volume or tolerances of many mm.
+bool repaired(const TopoDS_Shape& broken, const TopoDS_Shape& before, TopoDS_Shape& out) {
+  try {
+    ShapeFix_Shape fix(BRepBuilderAPI_Copy(broken).Shape());
+    fix.Perform();
+    const TopoDS_Shape fixed = fix.Shape();
+    if (fixed.IsNull() || !BRepCheck_Analyzer(fixed).IsValid()) return false;
+    const double v = volume_of(broken);
+    if (!(std::abs(volume_of(fixed) - v) <= 1e-6 * v)) return false;
+    if (max_tolerance_of(fixed) > std::max(1e-3, max_tolerance_of(before))) return false;
+    out = fixed;
+    return true;
+  } catch (const Standard_Failure&) {
+    return false;
+  }
+}
+
 // Some operations "succeed" with nonsense (a shell wall thicker than the part). Reject results that aren't
 // valid solids or that didn't remove material when they should have.
 // `may_grow`: fillets and chamfers on inside corners (where two merged parts meet) add material, so the result
@@ -248,11 +270,11 @@ double volume_of(const TopoDS_Shape& s) {
 int put_checked(SkShape** out, const TopoDS_Shape& result, const TopoDS_Shape& before, const char* what,
                 bool may_grow = false) {
   if (result.IsNull()) return fail(what);
-  BRepCheck_Analyzer check(result);
-  if (!check.IsValid()) return fail(what);
-  double v = volume_of(result);
+  TopoDS_Shape good = result;
+  if (!BRepCheck_Analyzer(result).IsValid() && !(may_grow && repaired(result, before, good))) return fail(what);
+  double v = volume_of(good);
   if (!(v > 1e-9) || v > volume_of(before) * (may_grow ? 1.5 : 1.0 + 1e-9)) return fail(what);
-  *out = new SkShape{result};
+  *out = new SkShape{good};
   return 0;
 }
 
