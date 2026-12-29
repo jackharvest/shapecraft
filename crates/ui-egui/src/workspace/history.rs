@@ -281,7 +281,12 @@ impl Workspace {
         self.history.models_tried = Some(rev);
         let fork = self.session.fork();
         let (tx, rx) = std::sync::mpsc::channel();
+        // Counted from before the thread starts, so quitting can't miss one that hasn't run yet.
+        let busy = shapecraft_kernels::busy();
         let spawned = std::thread::Builder::new().name("history-models".into()).spawn(move || {
+            // Dropped in reverse: the fork frees its shapes while this still counts.
+            let _busy = busy;
+            let fork = fork;
             // (Nobody waits for an answer once a project closes.)
             let _ = tx.send(fork.models_rebuilt());
         });
@@ -452,7 +457,11 @@ fn touches_found(ws: &mut Workspace, ctx: &egui::Context) -> bool {
         if ws.history.touches.is_none() {
             let fork = ws.session.fork();
             let (tx, rx) = std::sync::mpsc::channel();
+            // Counted and dropped as in `rebuild_models`.
+            let busy = shapecraft_kernels::busy();
             let spawned = std::thread::Builder::new().name("history-touches".into()).spawn(move || {
+                let _busy = busy;
+                let fork = fork;
                 let _ = tx.send(fork.step_touches());
             });
             let state = match spawned {

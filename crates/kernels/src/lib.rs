@@ -56,8 +56,37 @@ pub fn strip_kernel_args(args: &[String]) -> Vec<String> {
     out
 }
 
-/// Call last in `main`: lets the kernel end the process safely (OCCT can't be torn down under a measurement that
-/// is still running). Returns when there's nothing to do.
+#[cfg(feature = "occt")]
+pub use shapecraft_kernel_occt::Busy;
+
+/// Counts one thread's kernel work until dropped; made by [`busy`]. Nothing to count without OCCT.
+#[cfg(not(feature = "occt"))]
+#[must_use = "the work counts only while this is alive"]
+#[derive(Debug)]
+pub struct Busy(());
+
+/// Take it before starting a thread that works in the kernel, and drop it when the thread is done there: until then
+/// [`finish_process`] ends the process without its exit handlers.
+pub fn busy() -> Busy {
+    #[cfg(feature = "occt")]
+    return shapecraft_kernel_occt::busy();
+    #[cfg(not(feature = "occt"))]
+    Busy(())
+}
+
+/// Waits until no [`Busy`] is alive, at most `limit`. Returns whether it came to that.
+pub fn wait_idle(limit: std::time::Duration) -> bool {
+    #[cfg(feature = "occt")]
+    return shapecraft_kernel_occt::wait_idle(limit);
+    #[cfg(not(feature = "occt"))]
+    {
+        let _ = limit;
+        true
+    }
+}
+
+/// Call last in `main`: lets the kernel end the process safely (OCCT can't be torn down under a measurement or a
+/// [`Busy`] thread that is still running). Returns when there's nothing to do.
 pub fn finish_process(code: i32) {
     #[cfg(feature = "occt")]
     shapecraft_kernel_occt::finish_process(code);

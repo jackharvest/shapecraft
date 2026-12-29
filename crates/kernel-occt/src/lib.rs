@@ -208,11 +208,51 @@ pub fn overrunning() -> usize {
     OVERRUNNING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Call last in `main`: while a measurement still runs past its budget, the process ends here at once, since tearing
-/// down OCCT's statics under it would crash on the way out. Otherwise it returns and the process ends as usual.
+/// Threads doing kernel work that the process must not be torn down under ([`busy`]).
+static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counts one thread's kernel work until dropped; made by [`busy`].
+#[must_use = "the work counts only while this is alive"]
+#[derive(Debug)]
+pub struct Busy(());
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        // Release, for the Acquire in `at_work`: whoever sees the work ended sees all it did.
+        BUSY.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Take it before starting a thread that works in the kernel, and drop it when the thread is done there: until then
+/// [`finish_process`] ends the process without its exit handlers.
+pub fn busy() -> Busy {
+    BUSY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Busy(())
+}
+
+fn at_work() -> bool {
+    BUSY.load(std::sync::atomic::Ordering::Acquire) > 0
+}
+
+/// Waits until no [`Busy`] is alive, at most `limit`. Returns whether it came to that.
+pub fn wait_idle(limit: std::time::Duration) -> bool {
+    let started = std::time::Instant::now();
+    while at_work() {
+        let left = limit.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        std::thread::sleep(left.min(std::time::Duration::from_millis(20)));
+    }
+    true
+}
+
+/// Call last in `main`: while a measurement still runs past its budget or a [`Busy`] is alive, the process ends here
+/// at once, since tearing down OCCT's statics under them would crash on the way out. Otherwise it returns and the
+/// process ends as usual.
 pub fn finish_process(code: i32) {
     use std::io::Write;
-    if overrunning() > 0 {
+    if overrunning() > 0 || at_work() {
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
         // SAFETY: ends the process; nothing after it runs.

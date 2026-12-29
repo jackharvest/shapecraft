@@ -20,7 +20,8 @@ use shapecraft_ui::{Options, ShapeCraftApp, crash_log, graphics, system_theme, w
 
 fn main() -> anyhow::Result<()> {
     let result = run();
-    // A measurement left running past its budget would crash the normal way out (OCCT's statics go first).
+    // A measurement left running past its budget, or a rebuild still inside a step, would crash the normal way out
+    // (OCCT's statics go first).
     shapecraft_kernels::finish_process(i32::from(result.is_err()));
     result
 }
@@ -177,8 +178,9 @@ impl eframe::App for MacApp {
 
     fn on_exit(&mut self) {
         self.0.on_exit();
-        // The exit handlers still run (the graphics path counts as settled); OCCT's statics are spared if a measurement
-        // is still going.
+        // A clean end, said here as well: with a measurement or a rebuild still going the process ends without its exit
+        // handlers, which spares OCCT's statics.
+        graphics::settled();
         shapecraft_kernels::finish_process(0);
         std::process::exit(0);
     }

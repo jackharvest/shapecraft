@@ -2469,3 +2469,17 @@ fn shell_circle_to_slot_loft_and_duct() {
     let disc = std::f64::consts::PI * 13.0 * 13.0 * 2.0;
     assert!(((v_top - v_both) - disc).abs() < 20.0, "bottom disc diff={} expected={disc}", v_top - v_both);
 }
+
+#[test]
+fn busy_guards_are_counted_until_dropped() {
+    use std::time::Duration;
+    assert!(wait_idle(Duration::ZERO));
+    let a = busy();
+    assert!(!wait_idle(Duration::from_millis(20)));
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        drop(a);
+    });
+    assert!(wait_idle(Duration::from_secs(5)));
+    t.join().unwrap();
+}
