@@ -2499,6 +2499,16 @@ fn farthest_off(mesh: &shapecraft_kernel::Mesh, off: impl Fn(DVec3) -> f64) -> f
     far
 }
 
+/// The height of the mesh's thinnest triangle over its longest side.
+fn thinnest_triangle(mesh: &shapecraft_kernel::Mesh) -> f64 {
+    let at = |i: u32| DVec3::from(mesh.positions[i as usize].map(f64::from));
+    let height = |t: &[u32; 3]| {
+        let [a, b, c] = t.map(at);
+        (b - a).cross(c - a).length() / (b - a).length().max((c - b).length()).max((a - c).length())
+    };
+    mesh.indices.as_chunks::<3>().0.iter().map(height).fold(f64::INFINITY, f64::min)
+}
+
 fn z_axis() -> shapecraft_kernel::Axis {
     shapecraft_kernel::Axis { origin: DVec3::ZERO, dir: DVec3::Z }
 }
@@ -2512,8 +2522,11 @@ fn a_tube_with_a_row_of_slots_is_meshed_round() {
     let body = slotted(&k().boolean(BoolOp::Subtract, &outer, &inner).unwrap(), 100.0);
     let turned = k().rotate(&body, z_axis(), 1.0).unwrap();
     // Every triangle still faces outwards: turned over, some would take their share away.
-    let (meshed, exact) = (k().mesh_within(&body, 0.02, 0.2).unwrap().mass_props().volume, k().mass_props(&body).unwrap().volume);
+    let mesh = k().mesh_within(&body, 0.02, 0.2).unwrap();
+    let (meshed, exact) = (mesh.mass_props().volume, k().mass_props(&body).unwrap().volume);
     assert!((meshed - exact).abs() < exact * 0.002, "{meshed} mm³ of {exact}");
+    let thinnest = thinnest_triangle(&mesh);
+    assert!(thinnest > 5e-5, "a triangle only {thinnest} mm high");
     for (name, shape) in [("as made", &body), ("turned", &turned)] {
         for radius in [63.0, 65.0] {
             let off = |p: DVec3| (p.truncate().length() - radius).abs();

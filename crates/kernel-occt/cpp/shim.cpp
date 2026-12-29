@@ -967,8 +967,11 @@ void follow_cylinder(const TopoDS_Face& face) {
     }
   }
   auto round = [&](int a, int b) { return std::abs(tri->UVNode(a).X() - tri->UVNode(b).X()); };
-  auto turn = [&](int a, int b, int c) {
-    return gp_Vec2d(tri->UVNode(a), tri->UVNode(b)).Crossed(gp_Vec2d(tri->UVNode(a), tri->UVNode(c)));
+  // How far c lies off the line from a to b, on the unrolled cylinder; to its right when negative.
+  const double radius = BRepAdaptor_Surface(face, Standard_False).Cylinder().Radius();
+  auto height = [&](int a, int b, int c) {
+    const gp_Vec2d side(tri->UVNode(a), tri->UVNode(b));
+    return side.Crossed(gp_Vec2d(tri->UVNode(a), tri->UVNode(c))) * radius / std::hypot(side.X() * radius, side.Y());
   };
   bool swapped = false;
   while (!todo.empty()) {
@@ -982,8 +985,9 @@ void follow_cylinder(const TopoDS_Face& face) {
     const int a = t[x][k], b = t[x][(k + 1) % 3], c = t[x][(k + 2) % 3];
     const int d = t[y][0] + t[y][1] + t[y][2] - a - b;
     if (round(c, d) > round(a, b) - 1e-9 || sides.count(key(c, d))) continue;
-    const double way = turn(a, b, c);
-    if (turn(c, a, d) * way <= 0.0 || turn(d, b, c) * way <= 0.0) continue;
+    // Three corners in a line (cutouts that end at the same angle) would make a triangle without an area.
+    const double way = height(a, b, c) > 0.0 ? 1.0 : -1.0;
+    if (!(height(d, c, a) * way > 1e-4 && height(c, d, b) * way > 1e-4)) continue;
     t[x] = {c, a, d};
     t[y] = {d, b, c};
     sides.erase(it);
