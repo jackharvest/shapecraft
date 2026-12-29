@@ -123,6 +123,7 @@
 #include <ShapeFix_Wire.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressScope.hxx>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <condition_variable>
@@ -873,34 +874,12 @@ int sk_bounds(const SkShape* s, double* min, double* max) {
 }  // extern "C"
 
 namespace {
-// Whether a triangle on a cylinder cuts across the inside of it. OCCT's mesher puts no points inside such a face, so
-// between two cutouts close together (a row of slots round a tube) it can join the far ends of the strip left there.
-bool strays(const TopoDS_Face& face, const Handle(Poly_Triangulation)& tri, double deflection) {
-  const BRepAdaptor_Surface surface(TopoDS::Face(face.Located(TopLoc_Location())), Standard_False);
-  if (surface.GetType() != GeomAbs_Cylinder) return false;
-  const gp_Lin axis(surface.Cylinder().Axis());
-  const double radius = surface.Cylinder().Radius();
-  for (int i = 1; i <= tri->NbTriangles(); ++i) {
-    int n[3];
-    tri->Triangle(i).Get(n[0], n[1], n[2]);
-    for (int k = 0; k < 3; ++k) {
-      const gp_Pnt mid((tri->Node(n[k]).XYZ() + tri->Node(n[(k + 1) % 3]).XYZ()) / 2.0);
-      if (std::abs(axis.Distance(mid) - radius) > deflection * 3.0) return true;
-    }
-  }
-  return false;
-}
-
 // Meshes the shape at `deflection`. OCCT's mesher can take minutes on some free-form faces, most of it on going back
 // over the inside of each for triangles that stray, and can't be stopped inside one. So that (`check`) is left for
 // bodies a first mesh without it shows to be light; on heavy ones the triangles are small as they are. A try that
 // runs past its time stops between faces, and the next starts over, coarser and turning further from point to point:
 // the faces it was at have half a mesh, and nothing says which they are. The last try has no limit.
-// A body whose triangles stray on a cylinder is gone back over too: a mesh found to stray is never settled for, but
-// where free-form faces make going back too slow.
 void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
-  bool strayed = false, curved = false;
-  long most = 0;
   auto mesh = [&](double coarser, double turn, double seconds, bool check) {
     IMeshTools_Parameters params;
     params.Deflection = deflection * coarser;
@@ -908,7 +887,6 @@ void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
     params.Relative = Standard_False;
     params.InParallel = Standard_True;
     params.ControlSurfaceDeflection = check;
-    params.EnableControlSurfaceDeflectionAllSurfaces = check && strayed;
     if (seconds <= 0.0) {
       BRepMesh_IncrementalMesh(shape, params);
       return true;
@@ -920,17 +898,6 @@ void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
     });
     if (stopped) BRepTools::Clean(shape);
     return !stopped;
-  };
-  auto look = [&](double coarser) {
-    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
-      const TopoDS_Face& f = TopoDS::Face(ex.Current());
-      TopLoc_Location loc;
-      Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(f, loc);
-      if (!tri.IsNull()) most = std::max(most, long(tri->NbTriangles()));
-      const GeomAbs_SurfaceType kind = BRepAdaptor_Surface(f, Standard_False).GetType();
-      curved = curved || kind >= GeomAbs_BezierSurface;
-      strayed = strayed || (!tri.IsNull() && strays(f, tri, deflection * coarser));
-    }
   };
   constexpr double kSeconds = 10.0, kDenseSeconds = 45.0, kLightSeconds = 1.5;
   constexpr long kLightTriangles = 25000;  // in one face
@@ -945,19 +912,22 @@ void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
   }
   if (mesh(1.0, 1.0, kSeconds, false)) {
     const double took = now_s() - started;
-    look(1.0);
-    if (!curved && !strayed) return;
-    if (curved && (took > kLightSeconds || most > kLightTriangles)) return;
+    long most = 0;
+    bool curved = false;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+      const TopoDS_Face& f = TopoDS::Face(ex.Current());
+      TopLoc_Location loc;
+      Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(f, loc);
+      if (!tri.IsNull()) most = std::max(most, long(tri->NbTriangles()));
+      // Only these are gone back over.
+      const GeomAbs_SurfaceType kind = BRepAdaptor_Surface(f, Standard_False).GetType();
+      curved = curved || kind >= GeomAbs_BezierSurface;
+    }
+    if (!curved || took > kLightSeconds || most > kLightTriangles) return;
     BRepTools::Clean(shape);
-    if (mesh(1.0, 1.0, kSeconds, true) || (!strayed && mesh(1.0, 1.0, kSeconds, false))) return;
+    if (mesh(1.0, 1.0, kSeconds, true) || mesh(1.0, 1.0, kSeconds, false)) return;
   }
-  if (!strayed && mesh(4.0, 2.0, kSeconds, false)) {
-    look(4.0);
-    if (!strayed || curved) return;
-    BRepTools::Clean(shape);
-  }
-  if (strayed && mesh(4.0, 2.0, kSeconds, true)) return;
-  mesh(64.0, 3.5, 0.0, strayed && !curved);
+  if (!mesh(4.0, 2.0, kSeconds, false)) mesh(64.0, 3.5, 0.0, false);
 }
 
 // Display meshing may not run on for good: OCCT's mesher can, on a face it can't settle, and nothing stops it inside
@@ -976,6 +946,56 @@ bool meshed_at(const TopoDS_Shape& shape, double deflection) {
   return any;
 }
 
+// OCCT's mesher puts no points inside a cylinder, so between two cutouts close together (a row of slots round a tube) it
+// can join the far ends of the strip left there, by triangles that cut across the inside. Swaps the side two triangles
+// share for the other diagonal of the four corners wherever that one goes less far round: same points, same outline.
+void follow_cylinder(const TopoDS_Face& face) {
+  TopLoc_Location loc;
+  const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
+  if (tri.IsNull() || !tri->HasUVNodes() || BRepAdaptor_Surface(face, Standard_False).GetType() != GeomAbs_Cylinder) return;
+  std::vector<std::array<int, 3>> t(size_t(tri->NbTriangles()));
+  std::map<std::pair<int, int>, std::array<int, 2>> sides;  // the triangles on either side, -1 for none
+  std::vector<std::pair<int, int>> todo;
+  auto key = [](int a, int b) { return std::make_pair(std::min(a, b), std::max(a, b)); };
+  for (int i = 0; i < int(t.size()); ++i) {
+    tri->Triangle(i + 1).Get(t[i][0], t[i][1], t[i][2]);
+    for (int k = 0; k < 3; ++k) {
+      const auto [it, fresh] = sides.try_emplace(key(t[i][k], t[i][(k + 1) % 3]), std::array<int, 2>{i, -1});
+      if (fresh) continue;
+      it->second[1] = i;
+      todo.push_back(it->first);
+    }
+  }
+  auto round = [&](int a, int b) { return std::abs(tri->UVNode(a).X() - tri->UVNode(b).X()); };
+  auto turn = [&](int a, int b, int c) {
+    return gp_Vec2d(tri->UVNode(a), tri->UVNode(b)).Crossed(gp_Vec2d(tri->UVNode(a), tri->UVNode(c)));
+  };
+  bool swapped = false;
+  while (!todo.empty()) {
+    const std::pair<int, int> side = todo.back();
+    todo.pop_back();
+    const auto it = sides.find(side);
+    if (it == sides.end() || it->second[1] < 0) continue;
+    const auto [x, y] = it->second;
+    int k = 0;
+    while (key(t[x][k], t[x][(k + 1) % 3]) != side) ++k;
+    const int a = t[x][k], b = t[x][(k + 1) % 3], c = t[x][(k + 2) % 3];
+    const int d = t[y][0] + t[y][1] + t[y][2] - a - b;
+    if (round(c, d) > round(a, b) - 1e-9 || sides.count(key(c, d))) continue;
+    const double way = turn(a, b, c);
+    if (turn(c, a, d) * way <= 0.0 || turn(d, b, c) * way <= 0.0) continue;
+    t[x] = {c, a, d};
+    t[y] = {d, b, c};
+    sides.erase(it);
+    sides[key(c, d)] = {x, y};
+    for (int& s : sides[key(a, d)]) if (s == y) s = x;
+    for (int& s : sides[key(b, c)]) if (s == x) s = y;
+    for (const auto& next : {key(a, c), key(a, d), key(b, c), key(b, d)}) todo.push_back(next);
+    swapped = true;
+  }
+  if (swapped) for (int i = 0; i < int(t.size()); ++i) tri->SetTriangle(i + 1, Poly_Triangle(t[i][0], t[i][1], t[i][2]));
+}
+
 // The shape meshed, on a copy that shares its geometry: the triangles are taken from there and go with it. Left on the
 // shape itself they'd stay for as long as the body does, a second and larger copy of every mesh on screen.
 TopoDS_Shape meshed_copy(const TopoDS_Shape& shape, double deflection, double angle) {
@@ -991,6 +1011,7 @@ TopoDS_Shape meshed_copy(const TopoDS_Shape& shape, double deflection, double an
   std::thread([job, deflection, angle] {
     const int code = guard([&] {
       mesh_in_time(job->copy, deflection, angle);
+      for (TopExp_Explorer ex(job->copy, TopAbs_FACE); ex.More(); ex.Next()) follow_cylinder(TopoDS::Face(ex.Current()));
       return 0;
     });
     std::lock_guard<std::mutex> lock(job->m);
