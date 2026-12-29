@@ -376,6 +376,33 @@ fn a_radius_too_large_for_round_sides_is_refused() {
 }
 
 #[test]
+fn rounding_the_top_of_a_prism_to_a_point_ends_and_never_adds_material() {
+    for sides in 3..=6 {
+        let corners: Vec<DVec3> = (0..sides)
+            .map(|i| {
+                let angle = f64::from(i) * std::f64::consts::TAU / f64::from(sides);
+                DVec3::new(20.0 * angle.cos(), 20.0 * angle.sin(), 0.0)
+            })
+            .collect();
+        let prism = k().extrude_polygon(&corners, DVec3::new(0.0, 0.0, 30.0)).unwrap();
+        let volume = k().mass_props(&prism).unwrap().volume;
+        // The radius at which nothing is left of the top.
+        let radius = 20.0 * (std::f64::consts::PI / f64::from(sides)).cos();
+        let outline = |z: f64| -> Vec<u32> {
+            let next = corners.iter().cycle().skip(1);
+            corners.iter().zip(next).map(|(a, b)| line_near(&prism, a.midpoint(*b) + DVec3::Z * z)).collect()
+        };
+        let top = outline(30.0);
+        let both = [outline(0.0), top.clone()].concat();
+        for edges in [&top, &both] {
+            for f in [k().fillet_edges(&prism, edges, radius), k().chamfer_edges(&prism, edges, radius)].into_iter().flatten() {
+                assert!(k().mass_props(&f).unwrap().volume < volume, "{sides} sides, {} edges", edges.len());
+            }
+        }
+    }
+}
+
+#[test]
 fn more_than_half_the_thickness_is_refused() {
     let edges = block_edges();
     for off in [true, false] {

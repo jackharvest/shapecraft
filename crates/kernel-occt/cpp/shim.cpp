@@ -47,7 +47,8 @@
 #include <Standard_Version.hxx>
 #include <cstring>
 #include <memory>
-#include <BOPAlgo_ArgumentAnalyzer.hxx>
+#include <BRepCheck_ListOfStatus.hxx>
+#include <BRepCheck_Result.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
@@ -253,32 +254,36 @@ bool same_body(const TopoDS_Shape& fixed, const TopoDS_Shape& raw, const TopoDS_
   return std::abs(volume_of(fixed) - v) <= 1e-6 * v + slack && max_tolerance_of(fixed) <= std::max(1e-3, max_tolerance_of(before));
 }
 
-// Whether faces of `s` cut through each other, as the rounds of a radius that is far too large do.
-bool cuts_itself(const TopoDS_Shape& s) {
-  BOPAlgo_ArgumentAnalyzer check;
-  check.SetShape1(s);
-  check.SelfInterMode() = Standard_True;
-  check.ArgumentTypeMode() = Standard_False;
-  check.SmallEdgeMode() = Standard_False;
-  check.RebuildFaceMode() = Standard_False;
-  check.TangentMode() = Standard_False;
-  check.MergeVertexMode() = Standard_False;
-  check.MergeEdgeMode() = Standard_False;
-  check.ContinuityMode() = Standard_False;
-  check.CurveOnSurfaceMode() = Standard_False;
-  check.Perform();
-  return check.HasFaulty();
+// Whether all that is wrong with `s` is that the outline of a face has a gap: its edges are joined up, but don't quite
+// meet.
+bool only_an_outline_has_a_gap(const TopoDS_Shape& s) {
+  const BRepCheck_Analyzer check(s);
+  TopTools_IndexedMapOfShape parts;
+  TopExp::MapShapes(s, parts);
+  for (int i = 1; i <= parts.Extent(); ++i) {
+    const TopAbs_ShapeEnum type = parts(i).ShapeType();
+    const Handle(BRepCheck_Result)& result = check.Result(parts(i));
+    if (type == TopAbs_WIRE && !BRep_Tool::IsClosed(parts(i))) return false;
+    if (result.IsNull()) continue;
+    for (BRepCheck_ListIteratorOfListOfStatus it(result->Status()); it.More(); it.Next())
+      if (it.Value() != BRepCheck_NoError && !(type == TopAbs_FACE && it.Value() == BRepCheck_UnorientableShape)) return false;
+    for (result->InitContextIterator(); result->MoreShapeInContext(); result->NextShapeInContext())
+      for (BRepCheck_ListIteratorOfListOfStatus it(result->StatusOnShape()); it.More(); it.Next())
+        if (it.Value() != BRepCheck_NoError && !(type == TopAbs_WIRE && it.Value() == BRepCheck_NotClosed)) return false;
+  }
+  return true;
 }
 
 // A fillet on corners that are off by a hair (1e-10 to 1e-6 mm, as a solved sketch leaves them) has the right shape,
 // but the outline of its round isn't quite closed. `out` is then a repaired copy of `broken`: a copy, because the
-// result shares geometry with `before`. A wrong fillet can also be made "valid" with its volume unchanged: it then cuts
-// through itself.
+// result shares geometry with `before`. A fillet with any other fault is wrong: the repair can make it "valid" all the
+// same, or never end.
 bool repaired(const TopoDS_Shape& broken, const TopoDS_Shape& before, TopoDS_Shape& out) {
   try {
+    if (!only_an_outline_has_a_gap(broken)) return false;
     ShapeFix_Shape fix(BRepBuilderAPI_Copy(broken).Shape());
     fix.Perform();
-    if (!same_body(fix.Shape(), broken, before) || cuts_itself(fix.Shape())) return false;
+    if (!same_body(fix.Shape(), broken, before)) return false;
     out = fix.Shape();
     return true;
   } catch (const Standard_Failure&) {
@@ -311,15 +316,12 @@ bool without_strips(TopoDS_Shape& filleted, const TopoDS_Shape& before) {
     small.SetMaxTolerance(1e-3);
     small.Perform();
     if (small.Shape().IsNull()) return false;
-    ShapeFix_Shape fix(small.Shape());
-    fix.SetPrecision(1e-4);
-    fix.Perform();
     // The rounds now meet with the strip's width between them, within tolerance. The measured volume misses what the
     // strip bounded: up to its area times the body's size, more than a millionth of a thin plate.
     Bnd_Box box;
     BRepBndLib::Add(before, box);
-    if (!same_body(fix.Shape(), filleted, before, strips * std::sqrt(box.SquareExtent()))) return false;
-    filleted = fix.Shape();
+    if (!same_body(small.Shape(), filleted, before, strips * std::sqrt(box.SquareExtent()))) return false;
+    filleted = small.Shape();
     return true;
   } catch (const Standard_Failure&) {
     return false;
