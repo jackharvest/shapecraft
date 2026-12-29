@@ -742,18 +742,6 @@ int sk_same_faces(const SkShape* a, const SkShape* b, int* same) {
   });
 }
 
-int sk_fillet_all_edges(const SkShape* s, double radius, SkShape** out) {
-  return guard([&] {
-    BRepFilletAPI_MakeFillet mk(s->shape);
-    TopTools_IndexedMapOfShape edges;
-    TopExp::MapShapes(s->shape, TopAbs_EDGE, edges);
-    for (int i = 1; i <= edges.Extent(); ++i) mk.Add(radius, TopoDS::Edge(edges(i)));
-    mk.Build();
-    if (!mk.IsDone()) return fail("fillet failed (radius too large?)");
-    return put_checked(out, mk.Shape(), s->shape, "fillet failed (radius too large?)", true);
-  });
-}
-
 namespace {
 
 // Whether a shape's B-spline surfaces are so dense (knot spans times the points each span takes) that integrating

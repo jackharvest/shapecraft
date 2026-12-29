@@ -24,7 +24,6 @@ unsafe extern "C" {
     pub fn sk_extrude_polygon(xyz: *const f64, n: usize, dx: f64, dy: f64, dz: f64, out: *mut *mut SkShape) -> i32;
     pub fn sk_extrude_circle(cx: f64, cy: f64, cz: f64, r: f64, dx: f64, dy: f64, dz: f64, out: *mut *mut SkShape) -> i32;
     pub fn sk_boolean(op: i32, a: *const SkShape, b: *const SkShape, out: *mut *mut SkShape) -> i32;
-    pub fn sk_fillet_all_edges(s: *const SkShape, radius: f64, out: *mut *mut SkShape) -> i32;
     pub fn sk_mass_props(s: *const SkShape, mode: i32, volume: *mut f64, area: *mut f64, centroid: *mut f64, meshed: *mut i32) -> i32;
     pub fn sk_is_valid(s: *const SkShape, valid: *mut i32) -> i32;
     pub fn sk_copy(s: *const SkShape, out: *mut *mut SkShape) -> i32;

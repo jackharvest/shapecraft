@@ -270,6 +270,8 @@ fn any_edges_together_take_half_the_thickness() {
         assert_rounded(rounded_without_strips(&block, &[edges[1], edges[3]], 5.0), 87154.68, 7);
         assert_rounded(rounded_without_strips(&block, &edges[..8], 5.0), 84159.22, 10);
         assert_rounded(rounded_without_strips(&block, &edges, 5.0), 84016.16, 18);
+        let whole = k().fillet_all_edges(&block, 5.0).unwrap();
+        assert_rounded((k().mass_props(&whole).unwrap().volume, k().face_count(&whole).unwrap()), 84016.16, 18);
     }
 }
 
