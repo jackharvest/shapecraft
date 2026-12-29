@@ -2521,3 +2521,19 @@ fn a_tube_with_a_row_of_slots_is_meshed_round() {
         }
     }
 }
+
+/// A long grille takes the mesher longer than it gets for one try: what it falls back to is coarser, but still round.
+#[test]
+fn a_tube_with_very_many_slots_is_meshed_round() {
+    let outer = k().extrude_circle(DVec3::ZERO, 65.0, DVec3::Z * 770.0).unwrap();
+    let inner = k().extrude_circle(DVec3::ZERO, 63.0, DVec3::Z * 770.0).unwrap();
+    let tube = k().boolean(BoolOp::Subtract, &outer, &inner).unwrap();
+    let bars: Vec<Shape> =
+        (0..150).map(|i| k().make_box(DVec3::new(-50.0, 0.0, 10.0 + 5.0 * f64::from(i)), DVec3::new(100.0, 90.0, 3.0)).unwrap()).collect();
+    let body = k().boolean_many(BoolOp::Subtract, &tube, &bars).unwrap();
+    let mesh = k().mesh_within(&body, 0.02, 0.2).unwrap();
+    for radius in [63.0, 65.0] {
+        let far = farthest_off(&mesh, |p| (p.truncate().length() - radius).abs());
+        assert!(far < 0.24, "radius {radius}: {far} mm off");
+    }
+}

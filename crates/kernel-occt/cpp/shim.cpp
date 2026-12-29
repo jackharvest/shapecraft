@@ -896,8 +896,11 @@ bool strays(const TopoDS_Face& face, const Handle(Poly_Triangulation)& tri, doub
 // bodies a first mesh without it shows to be light; on heavy ones the triangles are small as they are. A try that
 // runs past its time stops between faces, and the next starts over, coarser and turning further from point to point:
 // the faces it was at have half a mesh, and nothing says which they are. The last try has no limit.
+// A body whose triangles stray on a cylinder is gone back over too: a mesh found to stray is never settled for, but
+// where free-form faces make going back too slow.
 void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
-  bool strayed = false;
+  bool strayed = false, curved = false;
+  long most = 0;
   auto mesh = [&](double coarser, double turn, double seconds, bool check) {
     IMeshTools_Parameters params;
     params.Deflection = deflection * coarser;
@@ -918,6 +921,17 @@ void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
     if (stopped) BRepTools::Clean(shape);
     return !stopped;
   };
+  auto look = [&](double coarser) {
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+      const TopoDS_Face& f = TopoDS::Face(ex.Current());
+      TopLoc_Location loc;
+      Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(f, loc);
+      if (!tri.IsNull()) most = std::max(most, long(tri->NbTriangles()));
+      const GeomAbs_SurfaceType kind = BRepAdaptor_Surface(f, Standard_False).GetType();
+      curved = curved || kind >= GeomAbs_BezierSurface;
+      strayed = strayed || (!tri.IsNull() && strays(f, tri, deflection * coarser));
+    }
+  };
   constexpr double kSeconds = 10.0, kDenseSeconds = 45.0, kLightSeconds = 1.5;
   constexpr long kLightTriangles = 25000;  // in one face
   const double started = now_s();
@@ -931,24 +945,19 @@ void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
   }
   if (mesh(1.0, 1.0, kSeconds, false)) {
     const double took = now_s() - started;
-    long most = 0;
-    bool curved = false;
-    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
-      const TopoDS_Face& f = TopoDS::Face(ex.Current());
-      TopLoc_Location loc;
-      Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(f, loc);
-      if (!tri.IsNull()) most = std::max(most, long(tri->NbTriangles()));
-      // Only these are gone back over.
-      const GeomAbs_SurfaceType kind = BRepAdaptor_Surface(f, Standard_False).GetType();
-      curved = curved || kind >= GeomAbs_BezierSurface;
-      strayed = strayed || (!tri.IsNull() && strays(f, tri, deflection));
-    }
+    look(1.0);
     if (!curved && !strayed) return;
     if (curved && (took > kLightSeconds || most > kLightTriangles)) return;
     BRepTools::Clean(shape);
-    if (mesh(1.0, 1.0, kSeconds, true) || mesh(1.0, 1.0, kSeconds, false)) return;
+    if (mesh(1.0, 1.0, kSeconds, true) || (!strayed && mesh(1.0, 1.0, kSeconds, false))) return;
   }
-  if (!mesh(4.0, 2.0, kSeconds, false)) mesh(64.0, 3.5, 0.0, false);
+  if (!strayed && mesh(4.0, 2.0, kSeconds, false)) {
+    look(4.0);
+    if (!strayed || curved) return;
+    BRepTools::Clean(shape);
+  }
+  if (strayed && mesh(4.0, 2.0, kSeconds, true)) return;
+  mesh(64.0, 3.5, 0.0, strayed && !curved);
 }
 
 // Display meshing may not run on for good: OCCT's mesher can, on a face it can't settle, and nothing stops it inside
