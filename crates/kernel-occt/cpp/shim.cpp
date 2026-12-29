@@ -873,12 +873,31 @@ int sk_bounds(const SkShape* s, double* min, double* max) {
 }  // extern "C"
 
 namespace {
+// Whether a triangle on a cylinder cuts across the inside of it. OCCT's mesher puts no points inside such a face, so
+// between two cutouts close together (a row of slots round a tube) it can join the far ends of the strip left there.
+bool strays(const TopoDS_Face& face, const Handle(Poly_Triangulation)& tri, double deflection) {
+  const BRepAdaptor_Surface surface(TopoDS::Face(face.Located(TopLoc_Location())), Standard_False);
+  if (surface.GetType() != GeomAbs_Cylinder) return false;
+  const gp_Lin axis(surface.Cylinder().Axis());
+  const double radius = surface.Cylinder().Radius();
+  for (int i = 1; i <= tri->NbTriangles(); ++i) {
+    int n[3];
+    tri->Triangle(i).Get(n[0], n[1], n[2]);
+    for (int k = 0; k < 3; ++k) {
+      const gp_Pnt mid((tri->Node(n[k]).XYZ() + tri->Node(n[(k + 1) % 3]).XYZ()) / 2.0);
+      if (std::abs(axis.Distance(mid) - radius) > deflection * 3.0) return true;
+    }
+  }
+  return false;
+}
+
 // Meshes the shape at `deflection`. OCCT's mesher can take minutes on some free-form faces, most of it on going back
 // over the inside of each for triangles that stray, and can't be stopped inside one. So that (`check`) is left for
 // bodies a first mesh without it shows to be light; on heavy ones the triangles are small as they are. A try that
 // runs past its time stops between faces, and the next starts over, coarser and turning further from point to point:
 // the faces it was at have half a mesh, and nothing says which they are. The last try has no limit.
 void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
+  bool strayed = false;
   auto mesh = [&](double coarser, double turn, double seconds, bool check) {
     IMeshTools_Parameters params;
     params.Deflection = deflection * coarser;
@@ -886,6 +905,7 @@ void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
     params.Relative = Standard_False;
     params.InParallel = Standard_True;
     params.ControlSurfaceDeflection = check;
+    params.EnableControlSurfaceDeflectionAllSurfaces = check && strayed;
     if (seconds <= 0.0) {
       BRepMesh_IncrementalMesh(shape, params);
       return true;
@@ -921,8 +941,10 @@ void mesh_in_time(const TopoDS_Shape& shape, double deflection, double angle) {
       // Only these are gone back over.
       const GeomAbs_SurfaceType kind = BRepAdaptor_Surface(f, Standard_False).GetType();
       curved = curved || kind >= GeomAbs_BezierSurface;
+      strayed = strayed || (!tri.IsNull() && strays(f, tri, deflection));
     }
-    if (!curved || took > kLightSeconds || most > kLightTriangles) return;
+    if (!curved && !strayed) return;
+    if (curved && (took > kLightSeconds || most > kLightTriangles)) return;
     BRepTools::Clean(shape);
     if (mesh(1.0, 1.0, kSeconds, true) || mesh(1.0, 1.0, kSeconds, false)) return;
   }
