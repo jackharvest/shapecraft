@@ -323,6 +323,59 @@ fn half_the_thickness_leaves_no_strip_on_thin_plates() {
 }
 
 #[test]
+fn half_the_thickness_leaves_no_strip_whichever_way_the_block_was_drawn() {
+    // Where the sketch started and which way it went round decide the order of the block's edges.
+    for start in 0..4 {
+        for reversed in [false, true] {
+            let mut corners = [(50.0, 690.0), (-50.0, 690.0), (-50.0, 680.0), (50.0, 680.0)].map(|(x, z)| DVec3::new(x, 0.0, z));
+            corners.rotate_left(start);
+            if reversed {
+                corners.reverse();
+            }
+            let sides: Vec<PlanarCurve> = (0..4).map(|i| PlanarCurve::Line { a: corners[i], b: corners[(i + 1) % 4] }).collect();
+            let region = k().planar_regions(PlaneFrame { origin: DVec3::ZERO, x: DVec3::X, y: DVec3::Z }, &sides).unwrap().remove(0);
+            let block = k().prism(&region, DVec3::new(0.0, 88.1, 0.0)).unwrap();
+            let f = k().fillet_all_edges(&block, 5.0).unwrap();
+            assert_rounded((k().mass_props(&f).unwrap().volume, k().face_count(&f).unwrap()), 84016.16, 18);
+        }
+    }
+}
+
+#[test]
+fn a_radius_too_large_for_round_sides_is_refused() {
+    let line = |a: (f64, f64), b: (f64, f64)| PlanarCurve::Line { a: DVec3::new(a.0, a.1, 0.0), b: DVec3::new(b.0, b.1, 0.0) };
+    let arc = |a: (f64, f64), m: (f64, f64), b: (f64, f64)| {
+        let [a, mid, b] = [a, m, b].map(|(x, y)| DVec3::new(x, y, 0.0));
+        PlanarCurve::Arc { a, mid, b }
+    };
+    let slot = [
+        line((-15.0, -10.0), (15.0, -10.0)),
+        arc((15.0, -10.0), (25.0, 0.0), (15.0, 10.0)),
+        line((15.0, 10.0), (-15.0, 10.0)),
+        arc((-15.0, 10.0), (-25.0, 0.0), (-15.0, -10.0)),
+    ];
+    let slot = k().prism(&k().planar_regions(frame(), &slot).unwrap().remove(0), DVec3::new(0.0, 0.0, 10.0)).unwrap();
+    let round = |r: f64, h: f64| k().extrude_circle(DVec3::ZERO, r, DVec3::new(0.0, 0.0, h)).unwrap();
+    for (name, body, height) in
+        [("disc", round(20.0, 10.0), 10.0), ("small disc", round(10.0, 5.0), 5.0), ("rod", round(10.0, 18.0), 18.0), ("slot", slot, 10.0)]
+    {
+        // The outlines of the top and the bottom.
+        let rims: Vec<u32> = (0..k().edge_count(&body).unwrap())
+            .filter(|&e| {
+                let (_, center) = k().measure(&body, SubShape::Edge(e)).unwrap();
+                center.z.abs() < 1e-6 || (center.z - height).abs() < 1e-6
+            })
+            .collect();
+        for part in [0.51, 0.55, 0.6, 0.7, 0.75, 0.8, 0.9, 0.99, 1.0] {
+            let size = part * height;
+            assert!(k().fillet_edges(&body, &rims, size).is_err(), "{name}: fillet {size} mm");
+            assert!(k().chamfer_edges(&body, &rims, size).is_err(), "{name}: chamfer {size} mm");
+        }
+        assert!(k().fillet_edges(&body, &rims, 0.45 * height).is_ok(), "{name}: a radius that fits");
+    }
+}
+
+#[test]
 fn more_than_half_the_thickness_is_refused() {
     let edges = block_edges();
     for off in [true, false] {
