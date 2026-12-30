@@ -4942,6 +4942,10 @@ msgstr "{} aberto em {}"
 msgid "Opening the issue on GitHub."
 msgstr "Abrindo a issue no GitHub."
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Opening {}…"
+msgstr "Abrindo {}…"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
 msgstr "Abrindo sua pasta de projetos…"
@@ -9588,3 +9592,7 @@ msgstr "O botão Selecionar na coluna do esboço larga a ferramenta"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Escolher um plano para uma ferramenta de esboço gira a vista para ele"
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "{}: its earlier model couldn't be rebuilt, so it opens without handles"
+msgstr "{}: não foi possível reconstruir o modelo anterior, então abre sem alças"

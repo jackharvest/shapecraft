@@ -1447,6 +1447,7 @@ impl Workspace {
         self.history.open_depth = Some((step, self.session.undo_depth()));
         self.history.editing = None;
         self.card.hidden = !self.settings.card_on_history_edit;
+        self.card.no_model_said = false;
     }
 
     pub fn active_sketch_name(&self) -> Option<String> {
@@ -1741,7 +1742,7 @@ impl Workspace {
             || self.import_sheet.is_some()
             || self.import_prefs.is_some()
             || self.importing.is_some()
-            || self.working.is_some()
+            || self.working_card_up()
             || self.prefs_open
             || self.nav_presets.is_some()
             || self.variables_dialog.is_some()
@@ -1761,7 +1762,7 @@ impl Workspace {
                 nested(ui, "import-sheet", self.import_sheet.is_some(), |ui| import_project::dialog(self, ui, full));
                 nested(ui, "import-prefs", self.import_prefs.is_some(), |ui| import_prefs::dialog(self, ui, full));
                 nested(ui, "importing", self.importing.is_some(), |ui| importing::card(self, ui, full));
-                nested(ui, "working", self.working.is_some(), |ui| working::card(self, ui, full));
+                nested(ui, "working", self.working_card_up(), |ui| working::card(self, ui, full));
                 let shot = self.screenshotting && !self.visualizing && self.drawings.is_none();
                 nested(ui, "screenshot", shot, |ui| shot_dialog::dialog(self, ui, full));
                 let vid = self.video_dialog.is_some() || self.video_job.is_some();

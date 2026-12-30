@@ -414,6 +414,11 @@ impl Workspace {
         let (i, rev, since) = self.history.waiting?;
         (rev == self.session.content_revision && self.history.open == Some(i)).then_some((i, since))
     }
+
+    /// The waiting step once it has waited longer than a moment: the Working card names it.
+    pub(in crate::workspace) fn opening_step(&self) -> Option<(usize, Instant)> {
+        self.waiting_step().filter(|(_, since)| since.elapsed() >= self.heavy_wait)
+    }
 }
 
 /// Whether `at` lies on what step `step` shows: the faces it made (a pattern: its copies, what it cut and
@@ -435,6 +440,14 @@ pub(crate) fn on_step(ws: &mut Workspace, step: usize, at: glam::DVec3) -> bool 
 }
 
 impl HistoryUi {
+    /// A job takes the slot and doesn't end until what comes back is dropped.
+    #[cfg(test)]
+    pub(in crate::workspace) fn hold_slot(&mut self) -> Box<dyn std::any::Any> {
+        let (tx, rx) = channel::<Answer>();
+        self.running = Some(Running { job: Job::Before(usize::MAX), rev: u64::MAX, replayed: None, started: Instant::now(), rx });
+        Box::new(tx)
+    }
+
     /// The bodies a step made or changed, as they are now (when the models after each step aren't kept): from the
     /// touches History found for its filter.
     pub(crate) fn touched_now(&self, step: usize, doc: &shapecraft_doc::Document) -> Option<Vec<std::sync::Arc<shapecraft_kernel::Mesh>>> {

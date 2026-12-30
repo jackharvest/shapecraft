@@ -4942,6 +4942,10 @@ msgstr "{} ouvert dans {}"
 msgid "Opening the issue on GitHub."
 msgstr "Ouverture du ticket sur GitHub."
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Opening {}…"
+msgstr "Ouverture de {}…"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
 msgstr "Ouverture de votre dossier de projets…"
@@ -9588,3 +9592,7 @@ msgstr "Le bouton Sélectionner de la colonne d'esquisse pose l'outil"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Choisir un plan pour un outil d'esquisse tourne la vue vers lui"
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "{}: its earlier model couldn't be rebuilt, so it opens without handles"
+msgstr "{} : le modèle précédent n'a pas pu être reconstruit, l'étape s'ouvre donc sans poignées"

@@ -4942,6 +4942,10 @@ msgstr ""
 msgid "Opening the issue on GitHub."
 msgstr ""
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Opening {}…"
+msgstr ""
+
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
 msgstr ""
@@ -9587,4 +9591,8 @@ msgstr ""
 
 #: crates/ui-egui/src/workspace/badges.rs
 msgid "r - Inner Radius"
+msgstr ""
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "{}: its earlier model couldn't be rebuilt, so it opens without handles"
 msgstr ""

@@ -57,6 +57,8 @@ pub struct CardUi {
     /// The open step's card is put away by its tool's button on the toolbar, or by Show on History Edit being off. Set
     /// anew for each step opened.
     pub(super) hidden: bool,
+    /// It was said that the open step's earlier model can't be made. Set anew for each step opened.
+    pub(super) no_model_said: bool,
     /// The rollback made to edit a field of a Mirror step. Kept here, so it is taken back whatever becomes of the tool.
     mirror_at: Option<step_picks::RolledBack>,
     /// What a Mirror step's card goes on with once the History is rebuilt.
@@ -1296,11 +1298,12 @@ fn show_value(kind: FieldKind, v: f64, units: shapecraft_doc::Units) -> String {
     }
 }
 
-/// The step open from History, with its tool on the canvas or only its card, when that card can show now.
+/// The step open from History, with its tool on the canvas or only its card, when that card can show now. One that waits
+/// for the model before it has none yet, unless its tool is up already.
 pub(in crate::workspace) fn carded_step(ws: &Workspace) -> Option<usize> {
     let step = match ws.tool.opened_step() {
         Some((i, _)) => Some(i),
-        None => ws.history.open.filter(|_| matches!(ws.tool, Tool::Idle) || ws.edits_mirror_step()),
+        None => ws.history.open.filter(|_| matches!(ws.tool, Tool::Idle) && !awaits_model(ws) || ws.edits_mirror_step()),
     };
     step.filter(|&i| ws.show_history && ws.drawings.is_none() && !ws.visualizing && step_rows(ws, i).is_some())
 }
@@ -1353,6 +1356,7 @@ pub(super) fn show(ws: &mut Workspace, ui: &mut Ui) {
     sync_circular_step(ws);
     sync_linear_step(ws);
     sync_rotate_step(ws);
+    say_no_model(ws);
     if !matches!(&ws.tool, Tool::RotateAxis(t) if t.step.is_some()) {
         ws.card.rotate_wait = None;
     }
@@ -3449,6 +3453,17 @@ pub(super) fn awaits_model(ws: &Workspace) -> bool {
                 && ws.model_before_made(i).is_none()
                 && ws.session.model_before(i).is_none()
         })
+}
+
+/// Says once per opening why an open step has no handles: the model before it can't be made.
+fn say_no_model(ws: &mut Workspace) {
+    let Some(i) = ws.history.open.filter(|&i| !ws.card.no_model_said && matches!(ws.tool, Tool::Idle) && ws.model_before_failed(i)) else {
+        return;
+    };
+    let doc = &ws.session.doc;
+    let Some(label) = doc.history.iter().chain(&doc.future).nth(i).map(|h| h.label.clone()) else { return };
+    ws.card.no_model_said = true;
+    ws.toast(format!("{label}: its earlier model couldn't be rebuilt, so it opens without handles"));
 }
 
 /// An Extrude step opened from History comes up on the canvas as the tool, its arrow on the profile (as observed): a
@@ -9477,7 +9492,7 @@ mod cut_tests {
 /// The model before an opened step comes from the background: what starts, what waits and what is dropped.
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod background_tests {
+pub(in crate::workspace) mod background_tests {
     use super::*;
     use crate::workspace::history::Job;
     use shapecraft_engine::Session;
@@ -9490,7 +9505,7 @@ mod background_tests {
 
     /// A workspace whose job is over before it goes: the test process can end right after, and its exit handlers can't
     /// run while a thread is in the kernel.
-    struct Opened(Workspace);
+    pub(in crate::workspace) struct Opened(Workspace);
 
     impl std::ops::Deref for Opened {
         type Target = Workspace;
@@ -9513,7 +9528,7 @@ mod background_tests {
     }
 
     /// The project saved and loaded again: no models are kept after its steps. `change` works on the loaded document.
-    fn just_opened(mut s: Session, change: impl FnOnce(&mut shapecraft_doc::Document)) -> Opened {
+    pub(in crate::workspace) fn just_opened(mut s: Session, change: impl FnOnce(&mut shapecraft_doc::Document)) -> Opened {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("shapecraft-just-opened-{}-{n}", std::process::id()));
@@ -9528,7 +9543,7 @@ mod background_tests {
     }
 
     /// A 20 × 20 × 10 block with a rounded edge (step 2) and a small box beside it, repeated along X by the last step.
-    fn patterned() -> Session {
+    pub(in crate::workspace) fn patterned() -> Session {
         let mut s = session();
         s.execute("sketch", &json!({"plane": "xy"})).unwrap();
         s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 20]})).unwrap();
@@ -9543,20 +9558,21 @@ mod background_tests {
         s
     }
 
-    fn patterned_opened() -> Opened {
+    pub(in crate::workspace) fn patterned_opened() -> Opened {
         just_opened(patterned(), |_| {})
     }
 
-    fn last_step(ws: &Workspace) -> usize {
+    pub(in crate::workspace) fn last_step(ws: &Workspace) -> usize {
         ws.session.all_steps().len() - 1
     }
 
     /// The step card's part of a frame.
-    fn frame(ws: &mut Workspace) {
+    pub(in crate::workspace) fn frame(ws: &mut Workspace) {
         step_tool(ws);
         sync_circular_step(ws);
         sync_linear_step(ws);
         sync_rotate_step(ws);
+        say_no_model(ws);
     }
 
     /// A whole frame's work on the history, in the window's order: the view first, then the step's card.
@@ -9565,7 +9581,7 @@ mod background_tests {
         frame(ws);
     }
 
-    fn wait_for_job(ws: &mut Workspace) {
+    pub(in crate::workspace) fn wait_for_job(ws: &mut Workspace) {
         let until = Instant::now() + Duration::from_secs(30);
         while ws.job_running().is_some() {
             assert!(Instant::now() < until, "the job never ended");
@@ -9841,7 +9857,7 @@ mod background_tests {
     }
 
     /// The same history at a new revision, as `change` leaves it, with no models kept.
-    fn forget_models(ws: &mut Workspace, change: impl FnOnce(&mut shapecraft_doc::Document)) {
+    pub(in crate::workspace) fn forget_models(ws: &mut Workspace, change: impl FnOnce(&mut shapecraft_doc::Document)) {
         let mut doc = ws.session.doc.clone();
         change(&mut doc);
         let mut fresh = Session::with_document(ws.session.kernel.clone(), doc, None);
@@ -9864,7 +9880,7 @@ mod background_tests {
         (ws, step)
     }
 
-    fn params(ws: &Workspace, step: usize) -> Value {
+    pub(in crate::workspace) fn params(ws: &Workspace, step: usize) -> Value {
         ws.session.all_steps()[step].entries[0].params.clone()
     }
 

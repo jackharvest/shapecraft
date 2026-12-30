@@ -4942,6 +4942,10 @@ msgstr "{} otvorené v {}"
 msgid "Opening the issue on GitHub."
 msgstr "Otvára sa hlásenie na GitHube."
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Opening {}…"
+msgstr "Otvára sa {}…"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
 msgstr "Otvára sa priečinok projektov…"
@@ -9588,3 +9592,7 @@ msgstr "Tlačidlo Vybrať v stĺpci skice odloží nástroj"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Výber roviny pre nástroj skice na ňu natočí pohľad"
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "{}: its earlier model couldn't be rebuilt, so it opens without handles"
+msgstr "{}: predchádzajúci model sa nepodarilo prestavať, preto sa otvorí bez úchytov"

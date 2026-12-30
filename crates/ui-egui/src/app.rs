@@ -2845,8 +2845,8 @@ impl ShapeCraftApp {
                 }
                 other => {
                     let Some(ws) = self.ws.as_deref_mut() else { continue };
-                    // The project waits while an import runs on its own thread (#22).
-                    if ws.importing.is_some() || ws.working.is_some() {
+                    // The project waits while an import runs on its own thread (#22), and behind the Working card.
+                    if ws.importing.is_some() || ws.working_card_up() {
                         continue;
                     }
                     match other {
