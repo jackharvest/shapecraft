@@ -374,7 +374,9 @@ impl Workspace {
             self.take_answer(running, Answer::default());
             return false;
         }
-        match running.rx.recv_timeout(wait) {
+        // (With no wait the answer always comes with a later frame, however quick the job was.)
+        let answered = if wait.is_zero() { Err(RecvTimeoutError::Timeout) } else { running.rx.recv_timeout(wait) };
+        match answered {
             Err(RecvTimeoutError::Timeout) => self.history.running = Some(running),
             // (A thread that ended without an answer found nothing.)
             got => self.take_answer(running, got.unwrap_or_default()),

@@ -10198,17 +10198,21 @@ pub(in crate::workspace) mod background_tests {
     #[test]
     fn a_running_job_counts_as_kernel_work() {
         let mut ws = patterned_opened();
-        assert!(ws.start_job(Job::Models));
+        let until = Instant::now() + Duration::from_secs(30);
         let mut seen = 0;
-        loop {
-            let idle = shapecraft_kernels::wait_idle(Duration::ZERO);
-            ws.take_job(&egui::Context::default());
-            // (Only a job still running after the count was read says anything.)
-            if ws.job_running().is_none() {
-                break;
+        // (A job can be over before the first look at it: then another is started.)
+        while seen == 0 && Instant::now() < until {
+            assert!(ws.start_job(Job::Models));
+            loop {
+                let idle = shapecraft_kernels::wait_idle(Duration::ZERO);
+                ws.take_job(&egui::Context::default());
+                // (Only a job still running after the count was read says anything.)
+                if ws.job_running().is_none() {
+                    break;
+                }
+                assert!(!idle);
+                seen += 1;
             }
-            assert!(!idle);
-            seen += 1;
         }
         assert!(seen > 0, "it was seen running");
     }
