@@ -3569,6 +3569,7 @@ fn step_tool(ws: &mut Workspace) {
         return;
     }
     let Some(e) = h.entries.first() else { return };
+    // (A kind whose tool asks for the model before the step is listed in `needs_model_before` too.)
     if matches!(h.kind.as_str(), "fillet" | "chamfer") {
         fillet_step_tool(ws, i, h.kind == "chamfer", &e.params);
         return;

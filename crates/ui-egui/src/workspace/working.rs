@@ -604,7 +604,7 @@ mod tests {
         ws.open_history_step(step);
         assert_eq!(step_card::carded_step(&ws), None, "not even before it is asked for");
         frame(&mut ws);
-        let shown = ws.card_shown().expect("the card is up");
+        let shown = ws.card_shown().unwrap();
         assert_eq!(shown.label, format!("Opening {}", ws.session.all_steps()[step].label));
         assert!(shown.cancel);
         assert_eq!(step_card::carded_step(&ws), None, "the step's own card waits");
@@ -875,6 +875,7 @@ mod tests {
     }
 
     /// The pointer on the row of `step`, which waits for its look behind another job.
+    #[allow(clippy::panic)]
     fn preparing(ws: &mut Workspace, w: &mut Window, step: usize) -> egui::Pos2 {
         for y in (60..880).step_by(8) {
             let row = pos2(1300.0, y as f32);

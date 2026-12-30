@@ -1715,7 +1715,7 @@ fn the_model_before_a_step_is_made_when_a_later_step_is_from_an_older_version() 
     let mut s = boxes(3);
     s.doc.history[2].entries.clear();
     s.forget_models();
-    let (doc, kept) = s.before_rebuilt(1).expect("the steps before it replay");
+    let (doc, kept) = s.before_rebuilt(1).unwrap();
     assert_eq!(doc.bodies.len(), 1);
     assert!(s.keep_models(kept));
 }
@@ -1752,7 +1752,7 @@ fn a_kept_model_is_the_one_a_rebuild_up_to_the_step_makes() {
     s.execute("fillet", &json!({"body": first.0, "radius": 1, "edges": [0]})).unwrap();
     s.execute("primitive", &json!({"kind": "box", "at": [0, 200, 0]})).unwrap();
     s.forget_models();
-    let models = s.models_rebuilt().expect("replays");
+    let models = s.models_rebuilt().unwrap();
     let seen = |d: &shapecraft_doc::Document| {
         let bodies: Vec<_> = d.bodies.iter().map(|b| (b.id, b.name.clone(), b.visible, b.mesh.positions.clone())).collect();
         let sketches: Vec<_> = d.sketches.iter().map(|k| (k.id, k.name.clone(), k.visible, k.curves().len())).collect();
@@ -1760,8 +1760,8 @@ fn a_kept_model_is_the_one_a_rebuild_up_to_the_step_makes() {
         (d.name.clone(), d.next_id(), d.name_counters(), bodies, sketches, steps)
     };
     for i in 1..s.doc.history.len() {
-        let (doc, _) = s.before_rebuilt(i).expect("replays");
-        assert_eq!(seen(models.before(i).expect("kept")), seen(&doc), "step {i}");
+        let (doc, _) = s.before_rebuilt(i).unwrap();
+        assert_eq!(seen(models.before(i).unwrap()), seen(&doc), "step {i}");
     }
     assert!(models.before(0).is_none());
     assert!(models.before(s.doc.history.len() + 1).is_none());

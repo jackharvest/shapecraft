@@ -3560,11 +3560,21 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    fn app_with_a_new_project(name: &str) -> ShapeCraftApp {
+    /// A test's projects folder, gone when the test ends, also when it fails.
+    struct Projects(PathBuf);
+
+    impl Drop for Projects {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// (The folder comes first, so that it goes after the app does.)
+    fn app_with_a_new_project(name: &str) -> (Projects, ShapeCraftApp) {
         let root = std::env::temp_dir().join(format!("shapecraft-rebuild-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let opts = Options {
-            projects_root: root,
+            projects_root: root.clone(),
             control_port: None,
             open: None,
             new_project: true,
@@ -3572,7 +3582,8 @@ mod tests {
             settings_file: None,
             hosted: false,
         };
-        ShapeCraftApp::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), opts, &egui::Context::default())
+        let app = ShapeCraftApp::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), opts, &egui::Context::default());
+        (Projects(root), app)
     }
 
     /// A fork of the open project's session as a rebuild thread holds it, with a step whose model isn't kept.
@@ -3590,7 +3601,7 @@ mod tests {
 
     #[test]
     fn closing_a_project_stops_its_rebuilds() {
-        let mut app = app_with_a_new_project("close");
+        let (_projects, mut app) = app_with_a_new_project("close");
         let fork = rebuild_of(&mut app);
         app.close_project();
         assert!(app.workspace().is_none());
@@ -3599,7 +3610,7 @@ mod tests {
 
     #[test]
     fn a_project_that_takes_anothers_place_stops_only_the_earlier_rebuilds() {
-        let mut app = app_with_a_new_project("replace");
+        let (_projects, mut app) = app_with_a_new_project("replace");
         let fork = rebuild_of(&mut app);
         app.opened(PathBuf::from("other"), Ok(shapecraft_doc::Document::new("Other")));
         assert!(fork.models_rebuilt().is_none());
@@ -3609,7 +3620,7 @@ mod tests {
     #[test]
     fn leaving_a_tutorial_step_stops_its_rebuilds() {
         use crate::workspace::tutorial::Request;
-        let mut app = app_with_a_new_project("tutorial");
+        let (_projects, mut app) = app_with_a_new_project("tutorial");
         app.start_tutorial("coaster", 0);
         for request in [Request::Retry, Request::Quit] {
             let fork = rebuild_of(&mut app);
@@ -3620,7 +3631,7 @@ mod tests {
 
     #[test]
     fn quitting_stops_the_rebuilds() {
-        let mut app = app_with_a_new_project("quit");
+        let (_projects, mut app) = app_with_a_new_project("quit");
         let fork = rebuild_of(&mut app);
         eframe::App::on_exit(&mut app);
         assert!(fork.models_rebuilt().is_none());
@@ -3628,7 +3639,7 @@ mod tests {
 
     #[test]
     fn a_hosted_copy_ends_without_waiting_for_the_rebuilds_of_others() {
-        let mut app = app_with_a_new_project("hosted");
+        let (_projects, mut app) = app_with_a_new_project("hosted");
         app.hosted = true;
         let fork = rebuild_of(&mut app);
         // Another project's rebuild, which nothing told to stop.

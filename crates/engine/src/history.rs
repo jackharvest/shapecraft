@@ -1038,7 +1038,9 @@ thread_local! {
     static STEPS_RUN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// How many steps rebuilds ran (not taken from the kept models) on this thread since the last call.
+/// How many steps rebuilds ran (not taken from the kept models) on this thread since the last call. Public only for the
+/// tests of the window's crate.
+#[doc(hidden)]
 pub fn replay_steps_run() -> usize {
     STEPS_RUN.with(std::cell::Cell::take)
 }
