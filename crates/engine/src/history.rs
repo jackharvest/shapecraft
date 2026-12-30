@@ -1055,6 +1055,15 @@ const LINEAR: &str = "pattern";
 #[derive(Clone)]
 pub struct KeptModels(pub(crate) std::sync::Arc<Vec<Replayed>>);
 
+impl KeptModels {
+    /// The model just before the step at `index` of the history these were made for, by its place alone: a replay can
+    /// change a step (a sketch saved without its plane gets it), and then [`Session::model_before`] doesn't find it. The
+    /// caller sees to it that the history is still that one. `None` for the first step and past the models kept.
+    pub fn before(&self, index: usize) -> Option<&shapecraft_doc::Document> {
+        self.0.get(index.checked_sub(1)?).map(|r| &r.doc)
+    }
+}
+
 /// The model as it stood after one step of a rebuild, and what the step came out as.
 #[derive(Clone)]
 pub(crate) struct Replayed {

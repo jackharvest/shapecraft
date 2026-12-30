@@ -9783,10 +9783,9 @@ pub(in crate::workspace) mod background_tests {
         assert!(ws.waiting_step().is_none_or(|(_, since)| since > first), "a new wait");
     }
 
-    /// A sketch on a face saved without its plane: the models made don't fit the history as saved, so the one before
-    /// the step is handed over by its place, once.
-    #[test]
-    fn a_step_after_a_sketch_saved_without_its_plane_gets_its_handles() {
+    /// A sketch on a face saved without its plane, then an extrude, a fillet and a chamfer, just opened: the models made
+    /// don't fit the history as saved.
+    fn unfitting_opened() -> Opened {
         let mut s = session();
         s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 10})).unwrap();
         let body = s.doc.bodies[0].id;
@@ -9797,15 +9796,23 @@ pub(in crate::workspace) mod background_tests {
         s.execute("sketch", &json!({"body": body.0, "face": top})).unwrap();
         s.execute("rectangle", &json!({"corner": [-4, -4], "opposite": [4, 4]})).unwrap();
         let sketch = s.active_sketch.unwrap().0;
-        s.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 5, "result": "new"})).unwrap();
+        let block =
+            s.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 5, "result": "new"})).unwrap().value["body"].clone();
         s.active_sketch = None;
         s.execute("fillet", &json!({"body": body.0, "radius": 1, "edges": [0]})).unwrap();
+        s.execute("chamfer", &json!({"body": block, "distance": 1, "edges": [0]})).unwrap();
         s.selection.clear();
-        let mut ws = just_opened(s, |doc| {
+        just_opened(s, |doc| {
             let e = doc.history[1].entries.first_mut().unwrap();
             assert!(e.command == "sketch" && e.params.get("body").is_some());
             e.params.as_object_mut().unwrap().remove("at");
-        });
+        })
+    }
+
+    /// Models that don't fit the history as saved still hand over the one before the step, by its place, once.
+    #[test]
+    fn a_step_after_a_sketch_saved_without_its_plane_gets_its_handles() {
+        let mut ws = unfitting_opened();
         let step = last_step(&ws);
         ws.open_history_step(step);
         frame(&mut ws);
@@ -9817,6 +9824,75 @@ pub(in crate::workspace) mod background_tests {
             assert!(ws.model_before_ready(step).is_some());
             assert_eq!(job(&ws), None, "handed over once, not made again");
         }
+    }
+
+    /// The models a hovered row had made serve the steps opened after it, though they don't fit the history: it isn't
+    /// replayed again.
+    #[test]
+    fn a_step_hovered_then_opened_replays_the_history_once() {
+        let mut ws = unfitting_opened();
+        let step = last_step(&ws);
+        ws.history.hovered = Some((step, ws.now));
+        ws.refresh_step_look(&egui::Context::default());
+        assert_eq!(job(&ws), Some(Job::Models));
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert_eq!(ws.waiting_step().map(|(i, _)| i), Some(step));
+        wait_for_job(&mut ws);
+        assert!(ws.session.model_before(step).is_none(), "its models don't fit the history");
+        for step in [step, step - 1] {
+            ws.open_history_step(step);
+            // (The first frame puts the other step's tool away.)
+            for _ in 0..2 {
+                frame(&mut ws);
+                assert_eq!(job(&ws), None, "nothing is made again");
+            }
+            assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step));
+            assert!(ws.waiting_step().is_none());
+        }
+    }
+
+    /// Models made for the history as it was before a change don't serve, whether they came before the change or after.
+    #[test]
+    fn models_that_dont_fit_go_when_the_history_changes() {
+        for lands_first in [true, false] {
+            let mut ws = unfitting_opened();
+            let step = last_step(&ws);
+            assert!(ws.start_job(Job::Models));
+            if lands_first {
+                wait_for_job(&mut ws);
+                assert!(ws.model_before_made(step).is_some());
+            }
+            forget_models(&mut ws, |doc| doc.history[0].entries[0].params["height"] = json!(12));
+            wait_for_job(&mut ws);
+            assert!(ws.model_before_made(step).is_none());
+            assert!(ws.model_before_ready(step).is_none());
+            assert_eq!(job(&ws), Some(Job::Before(step)));
+            wait_for_job(&mut ws);
+            let doc = ws.model_before_ready(step).unwrap();
+            let top = doc.bodies[0].mesh.positions.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+            assert!((top - 12.0).abs() < 1e-3, "{top}");
+        }
+    }
+
+    /// Only the models after the first 256 steps are kept: the one before a later step is handed over on its own.
+    #[test]
+    fn a_step_past_the_models_kept_gets_its_handles() {
+        let (ws, _) = chamfered_opened();
+        let s = ws.session.fork();
+        let mut ws = just_opened(s, |doc| {
+            let mut idle = doc.history[1].clone();
+            idle.suppressed = true;
+            doc.history.splice(2..2, std::iter::repeat_n(idle, 256));
+        });
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step));
+        assert!(ws.model_before_ready(step).is_some());
+        assert_eq!(job(&ws), None, "handed over once, not made again");
     }
 
     /// A step from an older version later in the history doesn't keep an earlier one from opening.

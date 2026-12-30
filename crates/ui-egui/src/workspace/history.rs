@@ -36,9 +36,8 @@ pub struct HistoryUi {
     touches_checked: u64,
     /// The one job working on the history on another thread.
     running: Option<Running>,
-    /// The models before steps that a [`Job::Before`] made at a content revision, by the step's place; `None` where
-    /// none could be made.
-    before: (u64, std::collections::BTreeMap<usize, Option<shapecraft_doc::Document>>),
+    /// The models jobs made for the history as it is.
+    made: MadeModels,
     /// The step that waits for the model before it, at which content revision, and since when.
     waiting: Option<(usize, u64, Instant)>,
     /// The content revision the models were last made again for, whatever came of it: tried once per revision.
@@ -385,6 +384,7 @@ impl Workspace {
 
     /// Takes in the answer of a job that has ended.
     pub(in crate::workspace) fn take_job(&mut self, ctx: &egui::Context) {
+        self.made_models();
         // A wait that is over doesn't lend its start to the next one.
         if self.waiting_step().is_none() {
             self.history.waiting = None;
@@ -402,6 +402,18 @@ impl Workspace {
     /// Keeps the models a job made as far as they fit the history as it is now, and what else it found if the history
     /// is still the one it worked on.
     fn take_answer(&mut self, running: Running, answer: Answer) {
+        if running.rev == self.session.content_revision {
+            let made = self.made_models();
+            // (A job makes them only when the last ones don't reach far enough.)
+            if answer.models.is_some() {
+                made.after.clone_from(&answer.models);
+            }
+            if let Job::Before(i) = running.job
+                && made.before(i).is_none()
+            {
+                made.others.insert(i, answer.before);
+            }
+        }
         if answer.models.is_some_and(|k| self.session.keep_models(k)) {
             // Steps that had no look may have one now.
             self.history.looks.retain(|_, (_, l)| !l.is_empty());
@@ -411,15 +423,7 @@ impl Workspace {
             self.card.step_tool_for = None;
         }
         match running.job {
-            Job::Before(i) if running.rev == self.session.content_revision => {
-                if self.history.before.0 != running.rev {
-                    self.history.before = (running.rev, Default::default());
-                }
-                self.history.before.1.insert(i, answer.before);
-                if waits == Some(i) {
-                    self.history.waiting = None;
-                }
-            }
+            Job::Before(i) if running.rev == self.session.content_revision && waits == Some(i) => self.history.waiting = None,
             Job::Touches => {
                 self.history.touches = running.replayed.filter(|r| *r == Replayed::of(&self.session)).map(|r| (r, answer.touches))
             }
@@ -428,6 +432,15 @@ impl Workspace {
             }
             Job::Before(_) | Job::Look(_) | Job::Models => {}
         }
+    }
+
+    /// The models jobs made for the history as it is; the ones for an earlier one are let go of.
+    fn made_models(&mut self) -> &mut MadeModels {
+        let rev = self.session.content_revision;
+        if self.history.made.rev != rev {
+            self.history.made = MadeModels { rev, ..Default::default() };
+        }
+        &mut self.history.made
     }
 
     /// The job running on another thread, and since when.
@@ -444,7 +457,7 @@ impl Workspace {
         if found.is_none() && !self.model_before_failed(i) && self.model_before_made(i).is_none() {
             self.start_job(Job::Before(i));
         }
-        found = found.or_else(|| self.model_before_made(i).cloned().flatten());
+        found = found.or_else(|| self.model_before_made(i).flatten().cloned());
         self.history.waiting = if found.is_some() || self.model_before_failed(i) {
             None
         } else {
@@ -454,10 +467,15 @@ impl Workspace {
         found
     }
 
-    /// What a job made of the model before step `i` for the model as it is; `None` when none has ended yet.
-    pub(in crate::workspace) fn model_before_made(&self, i: usize) -> Option<&Option<shapecraft_doc::Document>> {
-        let (rev, made) = &self.history.before;
-        made.get(&i).filter(|_| *rev == self.session.content_revision)
+    /// What jobs made of the model before step `i` for the model as it is: `Some(None)` when it can't be made, `None` when
+    /// no job has got to it yet.
+    pub(in crate::workspace) fn model_before_made(&self, i: usize) -> Option<Option<&shapecraft_doc::Document>> {
+        let made = &self.history.made;
+        // (The models go on to the one after the last step, which is before none.)
+        if made.rev != self.session.content_revision || i >= self.session.doc.history.len() {
+            return None;
+        }
+        made.before(i)
     }
 
     /// Whether the model before step `i` can't be made: a job tried for the model as it is, or the step is behind the
@@ -608,6 +626,25 @@ pub(in crate::workspace) enum Job {
     Touches,
     /// A step's look, from the models kept.
     Look(usize),
+}
+
+/// The models jobs made for the history at one content revision, found by a step's place.
+#[derive(Default)]
+struct MadeModels {
+    rev: u64,
+    /// The models after each step from the last job that made them, also when they don't fit the history as saved and the
+    /// session doesn't take them ([`shapecraft_engine::Session::keep_models`]).
+    after: Option<shapecraft_engine::KeptModels>,
+    /// The models before the steps those don't reach; `None` where none could be made.
+    others: std::collections::BTreeMap<usize, Option<shapecraft_doc::Document>>,
+}
+
+impl MadeModels {
+    /// The model before step `i`; `Some(None)` when it can't be made.
+    fn before(&self, i: usize) -> Option<Option<&shapecraft_doc::Document>> {
+        let kept = self.after.as_ref().and_then(|m| m.before(i)).map(Some);
+        kept.or_else(|| self.others.get(&i).map(Option::as_ref))
+    }
 }
 
 /// A job that hasn't answered yet.

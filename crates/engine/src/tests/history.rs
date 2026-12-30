@@ -1740,3 +1740,29 @@ fn a_stopped_session_rebuilds_nothing() {
     assert!(fork.step_touches().is_none());
     assert_eq!(crate::replay_steps_run(), 0);
 }
+
+/// Read by place, the models kept hand over what a rebuild up to the step hands over.
+#[test]
+fn a_kept_model_is_the_one_a_rebuild_up_to_the_step_makes() {
+    let mut s = boxes(3);
+    let first = s.doc.bodies[0].id;
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("circle", &json!({"center": [0, 300], "radius": 5})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("fillet", &json!({"body": first.0, "radius": 1, "edges": [0]})).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 200, 0]})).unwrap();
+    s.forget_models();
+    let models = s.models_rebuilt().expect("replays");
+    let seen = |d: &shapecraft_doc::Document| {
+        let bodies: Vec<_> = d.bodies.iter().map(|b| (b.id, b.name.clone(), b.visible, b.mesh.positions.clone())).collect();
+        let sketches: Vec<_> = d.sketches.iter().map(|k| (k.id, k.name.clone(), k.visible, k.curves().len())).collect();
+        let steps: Vec<_> = d.history.iter().map(|h| h.label.clone()).collect();
+        (d.name.clone(), d.next_id(), d.name_counters(), bodies, sketches, steps)
+    };
+    for i in 1..s.doc.history.len() {
+        let (doc, _) = s.before_rebuilt(i).expect("replays");
+        assert_eq!(seen(models.before(i).expect("kept")), seen(&doc), "step {i}");
+    }
+    assert!(models.before(0).is_none());
+    assert!(models.before(s.doc.history.len() + 1).is_none());
+}
