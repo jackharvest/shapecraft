@@ -3211,16 +3211,22 @@ fn apply(ws: &mut Workspace, source: Source, key: &'static str, value: Value) {
                 params.insert("distance2".into(), json!(d1));
                 // The face the first distance runs along: the edge's first face on the model before the step.
                 if face.is_none()
-                    && let (Some(body), Some(edge), Some(doc)) = (
+                    && let (Some(body), Some(edge)) = (
                         e.params.get("body").and_then(Value::as_u64),
                         e.params.get("edges").and_then(Value::as_array).and_then(|l| l.first()).and_then(Value::as_u64),
-                        ws.model_before_ready(i),
                     )
-                    && let Some(b) = doc.body(shapecraft_doc::ItemId(body))
-                    && let Some(k) = b.mesh.edge_ids.iter().position(|x| *x as u64 == edge)
-                    && let Some(f) = b.mesh.edge_faces.get(k).map(|f| f[0]).filter(|f| *f != u32::MAX)
                 {
-                    params.insert("face".into(), json!(f));
+                    let doc = ws.model_before_ready(i);
+                    // Still being made: without the face the two distances could end up on the wrong sides.
+                    if doc.is_none() && !ws.model_before_failed(i) {
+                        return;
+                    }
+                    if let Some(b) = doc.as_ref().and_then(|d| d.body(shapecraft_doc::ItemId(body)))
+                        && let Some(k) = b.mesh.edge_ids.iter().position(|x| *x as u64 == edge)
+                        && let Some(f) = b.mesh.edge_faces.get(k).map(|f| f[0]).filter(|f| *f != u32::MAX)
+                    {
+                        params.insert("face".into(), json!(f));
+                    }
                 }
             } else {
                 params.insert("distance2".into(), Value::Null);
@@ -9822,13 +9828,7 @@ mod background_tests {
         wait_for_job(&mut ws);
         frame(&mut ws);
         assert!(matches!(ws.tool, Tool::Pattern(_)));
-        // The same history with no models kept, at a new revision, its step changed.
-        let mut doc = ws.session.doc.clone();
-        doc.history[step].entries[0].params["count"] = json!(5);
-        let mut fresh = Session::with_document(ws.session.kernel.clone(), doc, None);
-        fresh.revision = ws.session.revision + 1;
-        fresh.content_revision = ws.session.content_revision + 1;
-        ws.session = fresh;
+        forget_models(&mut ws, |doc| doc.history[step].entries[0].params["count"] = json!(5));
         frame(&mut ws);
         assert_eq!(job(&ws), Some(Job::Before(step)));
         assert_eq!(ws.waiting_step().map(|(i, _)| i), Some(step));
@@ -9838,6 +9838,120 @@ mod background_tests {
         assert!(matches!(&ws.tool, Tool::Pattern(t) if t.dirs.iter().any(|d| d.count == 5)), "built again from the step");
         assert_eq!(ws.session.undo_depth(), 0, "the step itself is left alone");
         assert!(ws.waiting_step().is_none());
+    }
+
+    /// The same history at a new revision, as `change` leaves it, with no models kept.
+    fn forget_models(ws: &mut Workspace, change: impl FnOnce(&mut shapecraft_doc::Document)) {
+        let mut doc = ws.session.doc.clone();
+        change(&mut doc);
+        let mut fresh = Session::with_document(ws.session.kernel.clone(), doc, None);
+        fresh.revision = ws.session.revision + 1;
+        fresh.content_revision = ws.session.content_revision + 1;
+        ws.session = fresh;
+    }
+
+    /// Two boxes, an edge of the first one chamfered by the last step, just opened.
+    fn chamfered_opened() -> (Opened, usize) {
+        let mut s = session();
+        for x in [0, 40] {
+            s.execute("primitive", &json!({"kind": "box", "at": [x, 0, 0], "length": 10, "width": 10, "height": 10})).unwrap();
+        }
+        let body = s.doc.bodies[0].id.0;
+        s.execute("chamfer", &json!({"body": body, "distance": 1, "edges": [0]})).unwrap();
+        s.selection.clear();
+        let ws = just_opened(s, |_| {});
+        let step = last_step(&ws);
+        (ws, step)
+    }
+
+    fn params(ws: &Workspace, step: usize) -> Value {
+        ws.session.all_steps()[step].entries[0].params.clone()
+    }
+
+    /// The Type a chamfer step's card shows.
+    fn shown_type(ws: &Workspace, step: usize) -> &'static str {
+        let (_, rows, _) = step_rows(ws, step).unwrap();
+        rows.iter().find_map(|r| if let Row::Choice("Type", _, shown, _) = r { Some(*shown) } else { None }).unwrap()
+    }
+
+    /// Lets an edit that went to the background land.
+    fn wait_for_edit(ws: &mut Workspace) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while ws.poll_working(&egui::Context::default()) {
+            assert!(Instant::now() < until, "the edit never ended");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Two-Distance needs the face its first distance runs along: until the model that has it comes, the step stays as
+    /// it was, on its card too.
+    #[test]
+    fn a_chamfer_becomes_two_distance_only_with_its_face() {
+        let (mut ws, step) = chamfered_opened();
+        ws.open_history_step(step);
+        let (was, undo) = (params(&ws, step), ws.session.undo_depth());
+        apply(&mut ws, Source::Step(step), "type", json!("two"));
+        wait_for_edit(&mut ws);
+        assert_eq!((params(&ws, step), ws.session.undo_depth()), (was, undo));
+        assert_eq!(shown_type(&ws, step), "Equal Distance");
+        assert_eq!(ws.waiting_step().map(|(i, _)| i), Some(step));
+        wait_for_job(&mut ws);
+        apply(&mut ws, Source::Step(step), "type", json!("two"));
+        wait_for_edit(&mut ws);
+        let now = params(&ws, step);
+        assert_eq!(now["distance2"], json!(1.0));
+        assert!(now["face"].is_u64(), "{now}");
+        assert_eq!((ws.session.undo_depth(), shown_type(&ws, step)), (undo + 1, "Two-Distance"));
+    }
+
+    /// Behind the breakpoint there is no model before the step to wait for: the edit goes through without the face.
+    #[test]
+    fn a_chamfer_whose_model_cant_be_made_still_becomes_two_distance() {
+        let (mut ws, step) = chamfered_opened();
+        ws.session.execute("set_breakpoint", &json!({"before": step})).unwrap();
+        // (The breakpoint takes a row of its own.)
+        let step = step + 1;
+        assert!(ws.model_before_ready(step).is_none());
+        wait_for_job(&mut ws);
+        assert!(ws.model_before_failed(step));
+        apply(&mut ws, Source::Step(step), "type", json!("two"));
+        wait_for_edit(&mut ws);
+        let now = params(&ws, step);
+        assert_eq!(now["distance2"], json!(1.0));
+        assert!(now.get("face").is_none(), "{now}");
+    }
+
+    /// The × on a circular pattern's body waits for the model too, and works once it is there.
+    #[test]
+    fn a_circular_patterns_body_is_let_go_of_only_with_its_model() {
+        let mut s = session();
+        for x in [20, 40] {
+            s.execute("primitive", &json!({"kind": "box", "at": [x, 0, 0], "length": 4, "width": 4, "height": 4})).unwrap();
+        }
+        let items: Vec<u64> = s.doc.bodies.iter().map(|b| b.id.0).collect();
+        s.execute("pattern_circular", &json!({"items": items, "origin": [0, 0, 0], "axis": [0, 0, 1], "count": 3})).unwrap();
+        s.selection.clear();
+        let mut ws = just_opened(s, |_| {});
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        let held = |ws: &Workspace| if let Tool::CircularPattern(t) = &ws.tool { t.items.len() } else { 0 };
+        assert_eq!(held(&ws), 2);
+        forget_models(&mut ws, |_| {});
+        let (was, undo) = (params(&ws, step), ws.session.undo_depth());
+        circular_drop(&mut ws, 0, 1);
+        assert_eq!(ws.waiting_step().map(|(i, _)| i), Some(step));
+        frame(&mut ws);
+        wait_for_edit(&mut ws);
+        assert_eq!((held(&ws), params(&ws, step), ws.session.undo_depth()), (2, was, undo));
+        wait_for_job(&mut ws);
+        circular_drop(&mut ws, 0, 1);
+        assert_eq!(held(&ws), 1);
+        frame(&mut ws);
+        wait_for_edit(&mut ws);
+        assert_eq!(params(&ws, step)["items"], json!([items[0]]));
     }
 
     /// An edit on an open step that finds the slot busy still ends its wait, though the step's tool is up.
