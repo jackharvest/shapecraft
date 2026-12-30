@@ -5568,6 +5568,10 @@ msgstr "Настройки…"
 msgid "Prefix Text"
 msgstr "Текст перед"
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Preparing {}…"
+msgstr "Подготавливается {}…"
+
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Press "
 msgstr "Нажмите "

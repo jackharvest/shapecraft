@@ -49,9 +49,9 @@ pub struct Working {
 
 /// What the Working card shows: what is worked on, since when, and whether it can be canceled.
 pub(super) struct CardShown {
-    label: String,
+    pub(super) label: String,
     started: Instant,
-    cancel: bool,
+    pub(super) cancel: bool,
 }
 
 /// What a preview thread sends back: the document, and a pulled History step's look as rebuilt.
@@ -210,18 +210,22 @@ impl Workspace {
         }
     }
 
-    /// The Working card, for a step at work in the background or else an open step that waits for the model before it.
+    /// The Working card, for a step at work in the background, else an open step that waits for the model before it, else
+    /// a hovered row that waits for its look (nothing to cancel: it goes with the pointer).
     pub(super) fn card_shown(&self) -> Option<CardShown> {
         if let Some(w) = &self.working {
             return Some(CardShown { label: w.label.clone(), started: w.started, cancel: true });
         }
-        let (i, started) = self.opening_step()?;
+        let (verb, (i, started), cancel) = match (self.opening_step(), self.preparing_step()) {
+            (Some(opening), _) => ("Opening", opening, true),
+            (None, preparing) => ("Preparing", preparing?, false),
+        };
         let doc = &self.session.doc;
         let step = doc.history.iter().chain(&doc.future).nth(i)?;
-        Some(CardShown { label: format!("Opening {}", step.label), started, cancel: true })
+        Some(CardShown { label: format!("{verb} {}", step.label), started, cancel })
     }
 
-    /// Whether the Working card is up: it holds the clicks and the keys.
+    /// Whether the Working card is up and holds the clicks and the keys (a hovered row's doesn't).
     pub(crate) fn working_card_up(&self) -> bool {
         self.working.is_some() || self.opening_step().is_some()
     }
@@ -295,8 +299,8 @@ impl Workspace {
     }
 }
 
-/// The card while a step works in the background, or an open one waits for its model: what's running, for how long, and
-/// Cancel (Escape too). The model stays in view behind it.
+/// The card while a step works in the background, or one waits for its model or its look: what's running, for how long,
+/// and Cancel (Escape too) where there is something to cancel. The model stays in view behind it.
 pub(super) fn card(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
     let Some(CardShown { label, started, cancel }) = ws.card_shown() else { return };
     let secs = started.elapsed().as_secs_f32();
@@ -868,10 +872,81 @@ mod tests {
         assert_eq!(step_card::carded_step(&ws), Some(step));
     }
 
+    /// The pointer on the row of `step`, which waits for its look behind another job.
+    fn preparing(ws: &mut Workspace, w: &mut Window, step: usize) -> egui::Pos2 {
+        for y in (60..880).step_by(8) {
+            let row = pos2(1300.0, y as f32);
+            w.frame(ws, vec![egui::Event::PointerMoved(row)]);
+            w.frame(ws, Vec::new());
+            if ws.history.hovered.is_some_and(|(i, seen)| i == step && seen == ws.now) {
+                w.frame(ws, Vec::new());
+                assert!(ws.card_shown().is_some_and(|c| c.label.starts_with("Preparing ") && !c.cancel));
+                return row;
+            }
+        }
+        panic!("no row for step {step}");
+    }
+
+    /// The card for a hovered row is only a picture: clicks and keys go where they always do.
+    #[test]
+    fn the_card_for_a_hovered_row_holds_no_clicks_or_keys() {
+        let mut ws = patterned_opened();
+        let step = step_of_kind(&ws, "extrude");
+        let slot = ws.history.hold_slot();
+        let mut w = Window::default();
+        w.frame(&mut ws, Vec::new());
+        let on_card = pos2(700.0, 750.0);
+        let under = w.ctx.layer_id_at(on_card);
+        let row = preparing(&mut ws, &mut w, step);
+        assert!(!ws.working_card_up());
+        assert_eq!(w.ctx.layer_id_at(on_card), under, "nothing of it is in the pointer's way");
+        let body = ws.session.doc.bodies[0].id;
+        ws.session.selection = vec![shapecraft_doc::Pick::Body { body }];
+        w.frame(&mut ws, Vec::new());
+        assert!(ws.card_shown().is_some());
+        w.frame(&mut ws, press(egui::Key::Escape));
+        assert!(ws.session.selection.is_empty(), "Escape clears the selection");
+        assert!(ws.card_shown().is_some(), "and leaves the card");
+        w.click(&mut ws, row);
+        assert_eq!(ws.history.open, Some(step), "a click opens the row");
+        drop(slot);
+    }
+
+    #[test]
+    fn the_card_for_a_hovered_row_goes_with_the_pointer() {
+        let mut ws = patterned_opened();
+        let step = step_of_kind(&ws, "extrude");
+        let slot = ws.history.hold_slot();
+        let mut w = Window::default();
+        preparing(&mut ws, &mut w, step);
+        w.frame(&mut ws, vec![egui::Event::PointerMoved(pos2(700.0, 450.0))]);
+        for _ in 0..3 {
+            w.frame(&mut ws, Vec::new());
+        }
+        assert!(ws.card_shown().is_none());
+        drop(slot);
+    }
+
+    /// An edit at work, then a step that opens, then a hovered row.
+    #[test]
+    fn a_hovered_rows_card_comes_after_the_others() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        let slot = ws.history.hold_slot();
+        ws.history.hovered = Some((step_of_kind(&ws, "extrude"), ws.now));
+        ws.refresh_step_look(&egui::Context::default());
+        assert!(ws.card_shown().unwrap().label.starts_with("Preparing "));
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert!(ws.preparing_step().is_some());
+        assert!(ws.card_shown().unwrap().label.starts_with("Opening "));
+        drop(slot);
+    }
+
     #[test]
     fn the_cards_texts_are_listed_for_translation() {
         let texts = include_str!("../../lang/shapecraft.pot");
-        for key in ["Opening {}…", "{}: its earlier model couldn't be rebuilt, so it opens without handles"] {
+        for key in ["Opening {}…", "Preparing {}…", "{}: its earlier model couldn't be rebuilt, so it opens without handles"] {
             assert!(texts.contains(&format!("msgid \"{key}\"\n")), "{key}");
         }
     }

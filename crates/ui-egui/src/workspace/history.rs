@@ -63,8 +63,11 @@ pub struct HistoryUi {
     filter_menu: Option<egui::Pos2>,
     /// The step under the pointer, and the frame that saw it: the view shows what that step made.
     pub hovered: Option<(usize, f64)>,
-    /// What the hovered step took away, worked out once per step and model: (step, revision, pieces).
-    pub(crate) removed: Option<(usize, u64, StepLook)>,
+    /// The steps' looks and the content revision each was worked out at, once per step and model. An empty one: the step
+    /// has none, or the models it comes from aren't kept.
+    pub(crate) looks: std::collections::HashMap<usize, (u64, StepLook)>,
+    /// The hovered row that waits for its look, at which content revision, and since when.
+    preparing: Option<(usize, u64, Instant)>,
     /// History groups shown open (a new group starts closed).
     pub open_groups: std::collections::BTreeSet<u32>,
     /// The group whose row was clicked (drawn blue; its chevron opens it).
@@ -92,6 +95,13 @@ pub(crate) struct StepLook {
     pub was: Vec<[glam::DVec3; 3]>,
     /// The edges of the solid a step made, drawn over everything like its faces.
     pub outline: Vec<[glam::DVec3; 2]>,
+}
+
+impl StepLook {
+    /// Nothing the view would draw as the step's own.
+    fn is_empty(&self) -> bool {
+        self.made.is_empty() && self.gone.is_empty()
+    }
 }
 
 pub(in crate::workspace) fn triangles(m: &shapecraft_kernel::Mesh) -> impl Iterator<Item = (usize, [glam::DVec3; 3])> + '_ {
@@ -190,7 +200,7 @@ fn pattern_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook>
 }
 
 /// What a step took away, and the faces of its result that lie on that (the ones it made). `None` when it took
-/// nothing away, so the step's whole result is shown.
+/// nothing away, so the step's whole result is shown. Slow on a big step, so never on the window's thread.
 pub(crate) fn step_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> {
     if let Some(look) = pattern_look(s, step).or_else(|| rotate_look(s, step)).or_else(|| mirror_look(s, step)) {
         return Some(look);
@@ -235,7 +245,6 @@ impl Workspace {
     /// before it. Never a sketch, a suppressed or failed step, or one
     /// after the breakpoint.
     pub(in crate::workspace) fn shown_step(&self) -> Option<usize> {
-        let hovered = self.history.hovered.filter(|(_, seen)| self.now - seen < 0.1).map(|(i, _)| i);
         let modeling =
             self.show_history && self.drawings.is_none() && !self.visualizing && !self.printing && self.session.active_sketch.is_none();
         let open = self
@@ -244,38 +253,81 @@ impl Workspace {
             .map(|(i, _)| i)
             .or(self.history.open.filter(|_| matches!(self.tool, super::tools::Tool::Idle)))
             .filter(|_| modeling && self.edited_before().is_none());
-        let step = hovered.or(open)?;
+        let step = self.hovered_row().or(open)?;
         let h = self.session.doc.history.get(step)?;
         (h.kind != "sketch" && !h.suppressed && h.error.is_none()).then_some(step)
     }
 
-    /// The shown step and the look the view draws for it: from the rebuild of its pull while one is shown, else as
-    /// worked out for the model as it is.
+    /// The History row under the pointer.
+    fn hovered_row(&self) -> Option<usize> {
+        self.history.hovered.filter(|(_, seen)| self.now - seen < 0.1).map(|(i, _)| i)
+    }
+
+    /// The shown step and the look the view draws for it, once it is there: from the rebuild of its pull while one is
+    /// shown, else as worked out for the model as it is.
     pub(in crate::workspace) fn shown_look(&self) -> Option<(usize, &StepLook)> {
         let step = self.shown_step()?;
         if let Some((s, l)) = self.preview.as_ref().and_then(|p| p.look.as_ref()).filter(|(s, _)| *s == step) {
             return Some((*s, l));
         }
-        self.history.removed.as_ref().filter(|(s, r, _)| *s == step && *r == self.session.content_revision).map(|(s, _, l)| (*s, l))
+        self.look_kept(step).map(|l| (step, l))
     }
 
-    /// Works out the shown step's look once per step and model (a selection doesn't change it), before the view
-    /// draws it.
+    /// Step `step`'s look as worked out for the model as it is.
+    fn look_kept(&self, step: usize) -> Option<&StepLook> {
+        self.history.looks.get(&step).filter(|(r, _)| *r == self.session.content_revision).map(|(_, l)| l)
+    }
+
+    /// Sees to the shown step's look, once per step and model (a selection doesn't change it), before the view draws it.
     pub(in crate::workspace) fn refresh_step_look(&mut self, ctx: &egui::Context) {
         self.take_job(ctx);
-        let Some(step) = self.shown_step() else { return };
         let rev = self.session.content_revision;
-        if self.history.removed.as_ref().is_none_or(|(s, r, _)| *s != step || *r != rev) {
-            self.history.removed = Some((step, rev, step_look(&self.session, step).unwrap_or_default()));
+        self.history.looks.retain(|_, (r, _)| *r == rev);
+        let asked = Instant::now();
+        let waits = self.shown_step().filter(|&step| !self.look_settled(step, ctx));
+        self.history.preparing = waits.filter(|&step| self.hovered_row() == Some(step)).map(|step| {
+            let since = self.history.preparing.filter(|(s, r, _)| (*s, *r) == (step, rev)).map_or(asked, |(.., since)| since);
+            (step, rev, since)
+        });
+        if self.history.preparing.is_some() {
+            // (The pointer counts as gone from its row after 0.1 s without a frame.)
+            ctx.request_repaint();
         }
-        // No look of its own: its models are made again, and if they can't be, the bodies it touched stand in, found by
-        // History's filter replay. (A body too big to work out quickly has no look either, with its models kept:
-        // nothing to make again.)
-        let empty = self.history.removed.as_ref().is_some_and(|(_, _, l)| l.made.is_empty() && l.gone.is_empty());
-        if empty && self.session.step_result(step).is_none() {
-            self.rebuild_models(ctx);
-            touches_found(self, ctx);
+    }
+
+    /// Whether what the view shows for step `step` is all it will get, starting the work on it otherwise. With no look
+    /// of its own, its models are made again, and if they can't be, the bodies it touched stand in, found by History's
+    /// filter replay. (A body too big to work out quickly has no look either, with its models kept: nothing to make
+    /// again.)
+    fn look_settled(&mut self, step: usize, ctx: &egui::Context) -> bool {
+        let Some(look) = self.look_ready(step) else { return false };
+        if !look.is_empty() || self.session.step_result(step).is_some() {
+            return true;
         }
+        self.rebuild_models(ctx);
+        let touched = touches_found(self, ctx);
+        touched && self.history.models_tried == Some(self.session.content_revision) && !matches!(self.job_running(), Some((Job::Models, _)))
+    }
+
+    /// Step `step`'s look for the model as it is, empty when it has none. `None` while it's being worked out on another
+    /// thread, or has to wait for the job that runs there.
+    pub(in crate::workspace) fn look_ready(&mut self, step: usize) -> Option<&StepLook> {
+        if self.look_kept(step).is_none() {
+            if self.session.step_result(step).is_some() {
+                self.start_job(Job::Look(step));
+            } else {
+                // Looks come from the models kept: without them there is none until they're made again.
+                self.history.looks.insert(step, (self.session.content_revision, StepLook::default()));
+            }
+        }
+        self.look_kept(step)
+    }
+
+    /// The row under the pointer once it has waited longer than a moment for its look: the card names it.
+    pub(in crate::workspace) fn preparing_step(&self) -> Option<(usize, Instant)> {
+        let (step, rev, since) = self.history.preparing?;
+        let waits = rev == self.session.content_revision && self.hovered_row() == Some(step) && since.elapsed() >= self.heavy_wait;
+        waits.then_some((step, since))
     }
 
     /// The models after each step aren't kept (a project just opened): they're made again on another thread, once
@@ -297,7 +349,7 @@ impl Workspace {
         let rev = self.session.content_revision;
         let wait = match job {
             Job::Before(_) => self.heavy_wait,
-            Job::Touches => self.heavy_wait.min(super::working::PREVIEW_INLINE),
+            Job::Touches | Job::Look(_) => self.heavy_wait.min(super::working::PREVIEW_INLINE),
             Job::Models => Duration::ZERO,
         };
         if job == Job::Models {
@@ -349,8 +401,8 @@ impl Workspace {
     /// is still the one it worked on.
     fn take_answer(&mut self, running: Running, answer: Answer) {
         if answer.models.is_some_and(|k| self.session.keep_models(k)) {
-            // The shown step's look is worked out again.
-            self.history.removed = None;
+            // Steps that had no look may have one now.
+            self.history.looks.retain(|_, (_, l)| !l.is_empty());
         }
         let waits = self.waiting_step().map(|(i, _)| i);
         if waits.is_some() && matches!(self.tool, super::tools::Tool::Idle) {
@@ -369,7 +421,10 @@ impl Workspace {
             Job::Touches => {
                 self.history.touches = running.replayed.filter(|r| *r == Replayed::of(&self.session)).map(|r| (r, answer.touches))
             }
-            Job::Before(_) | Job::Models => {}
+            Job::Look(i) if running.rev == self.session.content_revision => {
+                self.history.looks.insert(i, (running.rev, answer.look));
+            }
+            Job::Before(_) | Job::Look(_) | Job::Models => {}
         }
     }
 
@@ -423,14 +478,12 @@ impl Workspace {
 }
 
 /// Whether `at` lies on what step `step` shows: the faces it made (a pattern: its copies, what it cut and
-/// the bodies it worked on too), else its whole result. A step that shows nothing has nothing to be on. What it made is worked out once per step and model, as History's hover does.
+/// the bodies it worked on too), else its whole result. A step that shows nothing has nothing to be on, nor has one whose
+/// look isn't there yet ([`Workspace::look_ready`]).
 pub(crate) fn on_step(ws: &mut Workspace, step: usize, at: glam::DVec3) -> bool {
-    let rev = ws.session.content_revision;
-    if ws.history.removed.as_ref().is_none_or(|(s, r, _)| *s != step || *r != rev) {
-        ws.history.removed = Some((step, rev, step_look(&ws.session, step).unwrap_or_default()));
-    }
-    let shown = |l: &StepLook| -> Vec<[glam::DVec3; 3]> { [&l.made, &l.faint, &l.was, &l.gone].into_iter().flatten().copied().collect() };
-    let made = ws.history.removed.as_ref().map(|(.., l)| shown(l)).filter(|m| !m.is_empty());
+    let Some(l) = ws.look_ready(step) else { return false };
+    let shown: Vec<[glam::DVec3; 3]> = [&l.made, &l.faint, &l.was, &l.gone].into_iter().flatten().copied().collect();
+    let made = Some(shown).filter(|m| !m.is_empty());
     let tris: Vec<[glam::DVec3; 3]> = made.unwrap_or_else(|| {
         ws.session.step_result(step).unwrap_or_default().iter().flat_map(|m| triangles(m).map(|(_, t)| t).collect::<Vec<_>>()).collect()
     });
@@ -554,6 +607,8 @@ pub(in crate::workspace) enum Job {
     Models,
     /// What each step makes or changes, for History's filters.
     Touches,
+    /// A step's look, from the models kept.
+    Look(usize),
 }
 
 /// A job that hasn't answered yet.
@@ -573,6 +628,7 @@ struct Answer {
     models: Option<shapecraft_engine::KeptModels>,
     before: Option<shapecraft_doc::Document>,
     touches: Option<Touches>,
+    look: StepLook,
 }
 
 impl Answer {
@@ -585,6 +641,7 @@ impl Answer {
             }
             Job::Models => Self { models: fork.models_rebuilt(), ..Self::default() },
             Job::Touches => Self { touches: fork.step_touches(), ..Self::default() },
+            Job::Look(i) => Self { look: step_look(fork, i).unwrap_or_default(), ..Self::default() },
         }
     }
 }
@@ -1902,7 +1959,7 @@ mod look_tests {
     }
 
     fn made(ws: &Workspace) -> Vec<glam::DVec3> {
-        ws.history.removed.as_ref().map(|(_, _, l)| l.made.iter().flatten().copied().collect()).unwrap_or_default()
+        ws.shown_look().map(|(_, l)| l.made.iter().flatten().copied().collect()).unwrap_or_default()
     }
 
     fn made_x_range(ws: &Workspace) -> (f64, f64) {
@@ -1947,8 +2004,7 @@ mod look_tests {
         let mut ws = fixture();
         ws.history.open = Some(3);
         refresh(&mut ws);
-        let outline: Vec<glam::DVec3> =
-            ws.history.removed.as_ref().map(|(_, _, l)| l.outline.iter().flatten().copied().collect()).unwrap_or_default();
+        let outline: Vec<glam::DVec3> = look(&ws).outline.iter().flatten().copied().collect();
         let (lo, hi) = outline.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p.x), h.max(p.x)));
         assert!((lo - 15.0).abs() < 1e-3 && (hi - 30.0).abs() < 1e-3, "the block's edges, inside the box too: {lo}..{hi}");
     }
@@ -1979,9 +2035,9 @@ mod look_tests {
         let mut ws = fixture();
         ws.history.open = Some(3);
         refresh(&mut ws);
-        let first = ws.history.removed.as_ref().map(|(_, _, l)| l.made.as_ptr());
+        let first = look(&ws).made.as_ptr();
         refresh(&mut ws);
-        assert_eq!(ws.history.removed.as_ref().map(|(_, _, l)| l.made.as_ptr()), first, "kept, not made again");
+        assert_eq!(look(&ws).made.as_ptr(), first, "kept, not made again");
     }
 
     /// The same project as just opened: no models kept after each step.
@@ -2107,13 +2163,13 @@ mod look_tests {
         let mut ws = fixture();
         ws.history.open = Some(3);
         refresh(&mut ws);
-        let first = ws.history.removed.as_ref().map(|(_, _, l)| l.made.as_ptr());
+        let first = look(&ws).made.as_ptr();
         let rev = ws.session.revision;
         ws.session.selection = vec![shapecraft_doc::Pick::Face { body: ws.session.doc.bodies[0].id, face: 0 }];
         ws.session.record_selection(Vec::new(), None);
         assert_ne!(ws.session.revision, rev, "a selection step");
         refresh(&mut ws);
-        assert_eq!(ws.history.removed.as_ref().map(|(_, _, l)| l.made.as_ptr()), first, "kept, not made again");
+        assert_eq!(look(&ws).made.as_ptr(), first, "kept, not made again");
     }
 
     /// A 4 × 4 × 10 block at x 28..32 patterned 4 times round Z, one of its copies landing in a 20 × 20 × 10 post;
@@ -2136,7 +2192,7 @@ mod look_tests {
     }
 
     fn look(ws: &Workspace) -> &StepLook {
-        &ws.history.removed.as_ref().unwrap().2
+        ws.shown_look().unwrap().1
     }
 
     #[test]
@@ -2200,7 +2256,7 @@ mod look_tests {
         let open = sizes(&ws);
         ws.history.open = None;
         ws.history.hovered = Some((step, ws.now));
-        ws.history.removed = None;
+        ws.history.looks.clear();
         refresh(&mut ws);
         assert_eq!(sizes(&ws), open);
     }
@@ -2312,6 +2368,236 @@ mod look_tests {
         ws.history.hovered = Some((step, ws.now));
         refresh_until_kept(&mut ws);
         assert!(!look(&ws).faint.is_empty());
+    }
+
+    /// The same with the step open, in whole frames: the model before it comes first, then the models after every step.
+    #[test]
+    fn an_open_reopened_circular_pattern_gets_its_look_once_models_are_made_again() {
+        let (ws, step) = ring(json!({"result": "union"}));
+        let mut ws = reopened(ws);
+        ws.open_history_step(step);
+        let ctx = egui::Context::default();
+        let until = Instant::now() + Duration::from_secs(30);
+        while ws.shown_look().is_none_or(|(_, l)| l.faint.is_empty()) {
+            assert!(Instant::now() < until, "its look never came");
+            let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0)));
+            let time = Some(ws.now + 0.05);
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect, time, ..Default::default() }, |ui| ws.ui(ui, None));
+            out.textures_delta.clear();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step), "its handles are there too");
+        assert!(!look(&ws).made.is_empty());
+    }
+
+    use super::super::step_card::background_tests::{Opened, just_opened, patterned, wait_for_job};
+
+    /// A 20 × 20 × 10 block with a hole cut by a small box, and another box repeated along X, just opened.
+    fn cut_and_patterned() -> Opened {
+        let mut s = shapecraft_engine::Session::new(std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Looks");
+        for (at, size) in [([0, 0, 0], 20), ([0, 0, 0], 6), ([0, 40, 0], 4)] {
+            s.execute("primitive", &json!({"kind": "box", "at": at, "length": size, "width": size, "height": 10})).unwrap();
+        }
+        let ids: Vec<u64> = s.doc.bodies.iter().map(|b| b.id.0).collect();
+        s.execute("subtract", &json!({"target": ids[0], "tools": [ids[1]]})).unwrap();
+        s.execute("pattern", &json!({"items": [ids[2]], "direction": [1, 0, 0], "spacing": 10, "count": 3})).unwrap();
+        s.selection.clear();
+        just_opened(s, |_| {})
+    }
+
+    /// The same with the models after each step kept, and jobs waited for.
+    fn with_kept_models() -> Opened {
+        let mut ws = cut_and_patterned();
+        assert!(ws.start_job(Job::Models));
+        wait_for_job(&mut ws);
+        assert!(ws.session.step_result(pattern_step(&ws)).is_some());
+        ws
+    }
+
+    fn step_of(ws: &Workspace, kind: &str) -> usize {
+        ws.session.all_steps().iter().position(|h| h.kind == kind).unwrap()
+    }
+
+    fn subtract_step(ws: &Workspace) -> usize {
+        step_of(ws, "subtract")
+    }
+
+    fn pattern_step(ws: &Workspace) -> usize {
+        step_of(ws, "pattern")
+    }
+
+    fn hover(ws: &mut Workspace, step: usize) {
+        ws.history.hovered = Some((step, ws.now));
+        refresh(ws);
+    }
+
+    fn looking(ws: &Workspace) -> Option<usize> {
+        ws.job_running().and_then(|(job, _)| if let Job::Look(i) = job { Some(*i) } else { None })
+    }
+
+    #[test]
+    fn hovering_a_row_works_out_its_look_off_this_thread() {
+        let mut ws = with_kept_models();
+        let step = subtract_step(&ws);
+        hover(&mut ws, step);
+        assert!(ws.shown_look().is_none(), "nothing yet, and nothing worked out here");
+        assert_eq!(looking(&ws), Some(step));
+        let shown = ws.card_shown().unwrap();
+        assert_eq!(shown.label, format!("Preparing {}", ws.session.all_steps()[step].label));
+        assert!(!shown.cancel && !ws.working_card_up());
+        wait_for_job(&mut ws);
+        refresh(&mut ws);
+        assert!(!look(&ws).gone.is_empty());
+        assert!(ws.card_shown().is_none());
+    }
+
+    #[test]
+    fn a_look_is_kept_for_each_step() {
+        let mut ws = with_kept_models();
+        let (a, b) = (subtract_step(&ws), pattern_step(&ws));
+        for s in [a, b] {
+            hover(&mut ws, s);
+            wait_for_job(&mut ws);
+        }
+        for s in [a, b, a] {
+            hover(&mut ws, s);
+            assert!(ws.job_running().is_none(), "still kept");
+            assert_eq!(ws.shown_look().map(|(i, _)| i), Some(s));
+            assert!(ws.card_shown().is_none());
+        }
+    }
+
+    #[test]
+    fn a_look_that_lands_for_a_row_no_longer_hovered_is_kept_not_shown() {
+        let mut ws = with_kept_models();
+        let (a, b) = (subtract_step(&ws), pattern_step(&ws));
+        hover(&mut ws, a);
+        ws.now += 0.2;
+        ws.history.hovered = Some((b, ws.now));
+        wait_for_job(&mut ws);
+        assert!(ws.history.looks.contains_key(&a));
+        assert!(ws.shown_look().is_none());
+        refresh(&mut ws);
+        assert_eq!(looking(&ws), Some(b), "the row under the pointer is next");
+    }
+
+    /// Rows the pointer has left get no work of their own.
+    #[test]
+    fn a_row_the_pointer_left_is_not_worked_on() {
+        let mut ws = with_kept_models();
+        let (a, b) = (subtract_step(&ws), pattern_step(&ws));
+        let slot = ws.history.hold_slot();
+        hover(&mut ws, a);
+        assert_eq!(ws.preparing_step().map(|(i, _)| i), Some(a), "it waits its turn");
+        hover(&mut ws, b);
+        assert_eq!(ws.preparing_step().map(|(i, _)| i), Some(b));
+        ws.now += 0.2;
+        assert!(ws.preparing_step().is_none(), "the pointer left");
+        drop(slot);
+        refresh(&mut ws);
+        refresh(&mut ws);
+        assert!(ws.job_running().is_none() && ws.history.looks.is_empty());
+    }
+
+    #[test]
+    fn an_edit_forgets_the_looks() {
+        let mut ws = with_kept_models();
+        let (a, b) = (subtract_step(&ws), pattern_step(&ws));
+        for s in [a, b] {
+            hover(&mut ws, s);
+            wait_for_job(&mut ws);
+        }
+        assert_eq!(ws.history.looks.len(), 2);
+        ws.history.hovered = None;
+        ws.session.execute("edit_step", &json!({"step": b, "params": {"count": 4}})).unwrap();
+        refresh(&mut ws);
+        assert!(ws.history.looks.is_empty());
+    }
+
+    #[test]
+    fn a_look_made_for_an_older_history_is_dropped() {
+        let mut ws = with_kept_models();
+        let (a, b) = (subtract_step(&ws), pattern_step(&ws));
+        hover(&mut ws, a);
+        assert_eq!(looking(&ws), Some(a));
+        ws.session.execute("edit_step", &json!({"step": b, "params": {"count": 4}})).unwrap();
+        wait_for_job(&mut ws);
+        assert!(ws.history.looks.is_empty());
+    }
+
+    /// In a project just opened the models come first: one wait, from when the pointer came to the row.
+    #[test]
+    fn the_card_is_up_while_the_models_are_made_first() {
+        let mut ws = cut_and_patterned();
+        let step = subtract_step(&ws);
+        hover(&mut ws, step);
+        assert!(matches!(ws.job_running(), Some((Job::Models, _))));
+        let since = ws.preparing_step().unwrap().1;
+        assert!(ws.card_shown().unwrap().label.starts_with("Preparing "));
+        wait_for_job(&mut ws);
+        refresh(&mut ws);
+        assert_eq!(looking(&ws), Some(step));
+        assert_eq!(ws.preparing_step(), Some((step, since)));
+        wait_for_job(&mut ws);
+        refresh(&mut ws);
+        assert!(ws.card_shown().is_none() && !look(&ws).gone.is_empty());
+    }
+
+    #[test]
+    fn a_short_wait_for_a_look_shows_no_card() {
+        let mut ws = with_kept_models();
+        let slot = ws.history.hold_slot();
+        ws.heavy_wait = Duration::from_secs(3600);
+        let step = subtract_step(&ws);
+        hover(&mut ws, step);
+        assert!(ws.shown_look().is_none() && ws.card_shown().is_none());
+        drop(slot);
+    }
+
+    /// The history can't be replayed: the card goes once everything was tried, and nothing starts again.
+    #[test]
+    fn a_look_that_cant_be_made_ends_the_card() {
+        let mut ws = just_opened(patterned(), |doc| doc.history[0].entries.clear());
+        let step = ws.session.all_steps().len() - 1;
+        hover(&mut ws, step);
+        assert!(ws.card_shown().is_some());
+        for _ in 0..3 {
+            wait_for_job(&mut ws);
+            hover(&mut ws, step);
+            assert_eq!(looking(&ws), None, "no models to make it from");
+        }
+        assert!(ws.job_running().is_none(), "nothing goes on starting");
+        assert!(ws.preparing_step().is_none() && ws.card_shown().is_none());
+    }
+
+    /// A step that only moved a body has no look of its own: its whole result shows, worked out once.
+    #[test]
+    fn a_step_without_a_look_is_tried_once() {
+        let mut ws = with_kept_models();
+        let body = ws.session.doc.bodies[0].id.0;
+        ws.session.execute("translate", &json!({"items": [body], "by": [50, 0, 0]})).unwrap();
+        let step = ws.session.all_steps().len() - 1;
+        hover(&mut ws, step);
+        assert_eq!(looking(&ws), Some(step));
+        wait_for_job(&mut ws);
+        for _ in 0..3 {
+            hover(&mut ws, step);
+            assert!(ws.job_running().is_none() && ws.card_shown().is_none());
+        }
+        assert!(look(&ws).made.is_empty() && look(&ws).gone.is_empty());
+        assert!(ws.session.step_result(step).is_some_and(|m| !m.is_empty()));
+    }
+
+    #[test]
+    fn nothing_is_on_a_step_until_its_look_is_there() {
+        let mut ws = with_kept_models();
+        let step = subtract_step(&ws);
+        // On the wall of the hole.
+        let at = glam::DVec3::new(3.0, 0.0, 5.0);
+        assert!(!on_step(&mut ws, step, at));
+        assert_eq!(looking(&ws), Some(step));
+        wait_for_job(&mut ws);
+        assert!(on_step(&mut ws, step, at));
     }
 
     /// A Ø40 × 30 cylinder with a rib on its +X side, the rib's faces repeated 6 times round Z.

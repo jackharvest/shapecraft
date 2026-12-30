@@ -8893,7 +8893,7 @@ mod cut_tests {
         ws.show_history = true;
         ws.history.open = (!hovered).then_some(step);
         ws.history.hovered = hovered.then_some((step, ws.now));
-        ws.history.removed = None;
+        ws.history.looks.clear();
         ws.refresh_step_look(&egui::Context::default());
         ws.shown_look().filter(|(s, _)| *s == step).map(|(_, l)| l.clone()).unwrap()
     }

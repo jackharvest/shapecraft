@@ -5568,6 +5568,10 @@ msgstr "환경설정…"
 msgid "Prefix Text"
 msgstr "앞에 붙일 글자"
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Preparing {}…"
+msgstr "{} 준비 중…"
+
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Press "
 msgstr "누를 키: "

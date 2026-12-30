@@ -1171,7 +1171,10 @@ impl Workspace {
         if self.open_step_alone()
             && let Some(step) = self.history.open
         {
-            if self.pick_at(c).is_some_and(|(_, at)| crate::workspace::history::on_step(self, step, at)) {
+            // (Until the step's look is there nobody can tell: a click on the model does nothing.)
+            if let Some((_, at)) = self.pick_at(c)
+                && (self.look_ready(step).is_none() || crate::workspace::history::on_step(self, step, at))
+            {
                 return;
             }
             self.accept_open_step();
@@ -5511,8 +5514,28 @@ mod open_step_click_tests {
     fn the_steps_look_is_worked_out_once_for_its_clicks() {
         let (mut ws, step) = opened();
         click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
-        let rev = ws.session.revision;
-        assert!(ws.history.removed.as_ref().is_some_and(|(s, r, _)| *s == step && *r == rev));
+        let made = |ws: &Workspace| ws.history.looks.get(&step).map(|(_, l)| l.made.as_ptr());
+        let first = made(&ws);
+        assert!(first.is_some());
+        click(&mut ws, DVec3::new(12.0, 10.0, 10.0));
+        assert_eq!(made(&ws), first, "kept, not made again");
+    }
+
+    /// Until the step's look is there nobody can tell whether a click is on it: it does nothing, and the next one counts.
+    #[test]
+    fn a_click_that_comes_before_the_look_leaves_the_step_open() {
+        let (mut ws, step) = opened();
+        ws.history.looks.clear();
+        let slot = ws.history.hold_slot();
+        let on_another_body = DVec3::new(50.0, 50.0, 10.0);
+        click(&mut ws, on_another_body);
+        assert_eq!(ws.history.open, Some(step));
+        assert!(ws.session.selection.is_empty());
+        drop(slot);
+        ws.take_job(&egui::Context::default());
+        click(&mut ws, on_another_body);
+        assert!(ws.history.open.is_none());
+        assert_eq!(ws.session.selection.len(), 1);
     }
 
     #[test]

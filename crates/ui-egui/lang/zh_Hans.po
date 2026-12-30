@@ -5568,6 +5568,10 @@ msgstr "偏好设置…"
 msgid "Prefix Text"
 msgstr "前缀文字"
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Preparing {}…"
+msgstr "正在准备 {}…"
+
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Press "
 msgstr "请按 "

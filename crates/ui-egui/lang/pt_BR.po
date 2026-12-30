@@ -5568,6 +5568,10 @@ msgstr "Preferências…"
 msgid "Prefix Text"
 msgstr "Texto antes"
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Preparing {}…"
+msgstr "Preparando {}…"
+
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Press "
 msgstr "Pressione "

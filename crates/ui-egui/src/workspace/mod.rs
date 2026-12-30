@@ -1770,6 +1770,11 @@ impl Workspace {
                 prefs::modals(self, ui, full);
             });
         }
+        if !self.working_card_up() && self.preparing_step().is_some() {
+            // A hovered row's card is only a picture: the pointer goes through it.
+            let layer = egui::Area::new(ui.scope_id().with("preparing-card")).order(egui::Order::Foreground).interactable(false);
+            layer.fixed_pos(full.min).show(ui.ctx(), |ui| working::card(self, ui, full));
+        }
         if self.help_open {
             prefs::help(self, ui, full);
         }
