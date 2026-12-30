@@ -59,10 +59,22 @@ pub struct CardUi {
     pub(super) hidden: bool,
     /// It was said that the open step's earlier model can't be made. Set anew for each step opened.
     pub(super) no_model_said: bool,
+    /// An edit of the open step that waits for the model before it, with the step and the content revision it is for.
+    /// Dropped for each step opened.
+    pub(super) held_edit: Option<(usize, u64, HeldEdit)>,
     /// The rollback made to edit a field of a Mirror step. Kept here, so it is taken back whatever becomes of the tool.
     mirror_at: Option<step_picks::RolledBack>,
     /// What a Mirror step's card goes on with once the History is rebuilt.
     mirror_next: Option<MirrorNext>,
+}
+
+/// An edit that needs the model before the open step.
+#[derive(Clone, Copy)]
+pub(super) enum HeldEdit {
+    /// A chamfer's Type goes to Two-Distance.
+    TwoDistance,
+    /// The × on a circular pattern's chip: its row and place there.
+    LetGo { row: usize, k: usize },
 }
 
 /// A field of a Mirror step to edit.
@@ -2323,7 +2335,10 @@ fn circular_drop(ws: &mut Workspace, row: usize, k: usize) {
     // An opened step's tool works on the model as it was before the step.
     let mut base = ws.session.fork();
     if let Some((i, _)) = t.step {
-        let Some(doc) = ws.model_before_ready(i) else { return };
+        let Some(doc) = ws.model_before_ready(i) else {
+            hold_edit(ws, i, HeldEdit::LetGo { row, k });
+            return;
+        };
         base.doc = doc;
     }
     base.selection = picks.clone();
@@ -3206,6 +3221,7 @@ fn apply(ws: &mut Workspace, source: Source, key: &'static str, value: Value) {
         }
         // A chamfer step's Type: Two-Distance starts its second distance at the first; Equal Distance drops it.
         Source::Step(i) if key == "type" => {
+            ws.card.held_edit = None;
             let all = ws.session.all_steps();
             let Some(e) = all.get(i).and_then(|h| h.entries.first()) else { return };
             let d1 = e.params.get("distance").and_then(Value::as_f64).unwrap_or(1.0);
@@ -3223,6 +3239,7 @@ fn apply(ws: &mut Workspace, source: Source, key: &'static str, value: Value) {
                     let doc = ws.model_before_ready(i);
                     // Still being made: without the face the two distances could end up on the wrong sides.
                     if doc.is_none() && !ws.model_before_failed(i) {
+                        hold_edit(ws, i, HeldEdit::TwoDistance);
                         return;
                     }
                     if let Some(b) = doc.as_ref().and_then(|d| d.body(shapecraft_doc::ItemId(body)))
@@ -3456,6 +3473,27 @@ pub(super) fn awaits_model(ws: &Workspace) -> bool {
         })
 }
 
+/// Keeps an edit of the open step until the model it waits for is there.
+fn hold_edit(ws: &mut Workspace, i: usize, edit: HeldEdit) {
+    if ws.waiting_step().is_some_and(|(s, _)| s == i) {
+        ws.card.held_edit = Some((i, ws.session.content_revision, edit));
+    }
+}
+
+/// Makes the edit that waited, once the model came or can't be made. It goes when the step closes or the history changes.
+fn make_held_edit(ws: &mut Workspace) {
+    let Some((i, rev, edit)) = ws.card.held_edit else { return };
+    if ws.history.open != Some(i) || rev != ws.session.content_revision {
+        ws.card.held_edit = None;
+    } else if ws.waiting_step().is_none() && ws.working.is_none() {
+        ws.card.held_edit = None;
+        match edit {
+            HeldEdit::TwoDistance => apply(ws, Source::Step(i), "type", json!("two")),
+            HeldEdit::LetGo { row, k } => circular_drop(ws, row, k),
+        }
+    }
+}
+
 /// Says once per opening why an open step has no handles: the model before it can't be made. (Not behind the breakpoint,
 /// where there is none to make.)
 fn say_no_model(ws: &mut Workspace) {
@@ -3477,6 +3515,7 @@ fn step_tool(ws: &mut Workspace) {
     {
         ws.model_before_ready(i);
     }
+    make_held_edit(ws);
     if let Some((i, _)) = ws.tool.opened_step()
         && ws.history.open != Some(i)
     {
@@ -9978,7 +10017,7 @@ pub(in crate::workspace) mod background_tests {
     }
 
     /// Two-Distance needs the face its first distance runs along: until the model that has it comes, the step stays as
-    /// it was, on its card too.
+    /// it was, on its card too. Then it becomes Two-Distance by itself.
     #[test]
     fn a_chamfer_becomes_two_distance_only_with_its_face() {
         let (mut ws, step) = chamfered_opened();
@@ -9989,13 +10028,52 @@ pub(in crate::workspace) mod background_tests {
         assert_eq!((params(&ws, step), ws.session.undo_depth()), (was, undo));
         assert_eq!(shown_type(&ws, step), "Equal Distance");
         assert_eq!(ws.waiting_step().map(|(i, _)| i), Some(step));
+        frame(&mut ws);
         wait_for_job(&mut ws);
-        apply(&mut ws, Source::Step(step), "type", json!("two"));
+        frame(&mut ws);
         wait_for_edit(&mut ws);
         let now = params(&ws, step);
         assert_eq!(now["distance2"], json!(1.0));
         assert!(now["face"].is_u64(), "{now}");
         assert_eq!((ws.session.undo_depth(), shown_type(&ws, step)), (undo + 1, "Two-Distance"));
+        frame(&mut ws);
+        wait_for_edit(&mut ws);
+        assert_eq!(ws.session.undo_depth(), undo + 1, "made once");
+    }
+
+    /// Cancel, another choice of Type and a change of the history each drop the edit that waits for the model.
+    #[test]
+    fn an_edit_that_waits_for_the_model_is_dropped_with_its_reason() {
+        let two = |ws: &mut Workspace, step| {
+            ws.open_history_step(step);
+            apply(ws, Source::Step(step), "type", json!("two"));
+            assert_eq!(ws.waiting_step().map(|(i, _)| i), Some(step));
+        };
+        let settle = |ws: &mut Workspace| {
+            for _ in 0..3 {
+                wait_for_job(ws);
+                frame(ws);
+                wait_for_edit(ws);
+            }
+        };
+        let (mut ws, step) = chamfered_opened();
+        two(&mut ws, step);
+        ws.cancel_opening();
+        ws.open_history_step(step);
+        settle(&mut ws);
+        assert_eq!(shown_type(&ws, step), "Equal Distance", "canceled, then opened again");
+
+        let (mut ws, step) = chamfered_opened();
+        two(&mut ws, step);
+        apply(&mut ws, Source::Step(step), "type", json!("equal"));
+        settle(&mut ws);
+        assert_eq!(shown_type(&ws, step), "Equal Distance", "Equal Distance picked after it");
+
+        let (mut ws, step) = chamfered_opened();
+        two(&mut ws, step);
+        forget_models(&mut ws, |_| {});
+        settle(&mut ws);
+        assert_eq!(shown_type(&ws, step), "Equal Distance", "the history changed");
     }
 
     /// Behind the breakpoint there is no model before the step to wait for: the edit goes through without the face.
@@ -10015,7 +10093,7 @@ pub(in crate::workspace) mod background_tests {
         assert!(now.get("face").is_none(), "{now}");
     }
 
-    /// The × on a circular pattern's body waits for the model too, and works once it is there.
+    /// The × on a circular pattern's body waits for the model too, and is made once it is there.
     #[test]
     fn a_circular_patterns_body_is_let_go_of_only_with_its_model() {
         let mut s = session();
@@ -10041,11 +10119,14 @@ pub(in crate::workspace) mod background_tests {
         wait_for_edit(&mut ws);
         assert_eq!((held(&ws), params(&ws, step), ws.session.undo_depth()), (2, was, undo));
         wait_for_job(&mut ws);
-        circular_drop(&mut ws, 0, 1);
-        assert_eq!(held(&ws), 1);
         frame(&mut ws);
         wait_for_edit(&mut ws);
-        assert_eq!(params(&ws, step)["items"], json!([items[0]]));
+        assert_eq!((params(&ws, step)["items"].clone(), ws.session.undo_depth()), (json!([items[0]]), undo + 1));
+        for _ in 0..2 {
+            wait_for_job(&mut ws);
+            frame(&mut ws);
+        }
+        assert_eq!((held(&ws), ws.session.undo_depth()), (1, undo + 1), "made once, on the canvas too");
     }
 
     /// An edit on an open step that finds the slot busy still ends its wait, though the step's tool is up.

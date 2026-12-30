@@ -1448,6 +1448,7 @@ impl Workspace {
         self.history.editing = None;
         self.card.hidden = !self.settings.card_on_history_edit;
         self.card.no_model_said = false;
+        self.card.held_edit = None;
     }
 
     pub fn active_sketch_name(&self) -> Option<String> {
