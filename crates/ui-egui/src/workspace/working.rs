@@ -984,7 +984,7 @@ mod tests {
     fn the_cards_texts_are_listed_for_translation() {
         let texts = include_str!("../../lang/shapecraft.pot");
         for key in ["Opening {}…", "Preparing {}…", "{}: its earlier model couldn't be rebuilt, so it opens without handles"] {
-            assert!(texts.contains(&format!("msgid \"{key}\"\n")), "{key}");
+            assert!(texts.lines().any(|l| l == format!("msgid \"{key}\"")), "{key}");
         }
     }
 }
