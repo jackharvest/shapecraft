@@ -1173,7 +1173,7 @@ impl Workspace {
         {
             // (Until the step's look is there nobody can tell: a click on the model does nothing.)
             if let Some((_, at)) = self.pick_at(c)
-                && (self.look_ready(step).is_none() || crate::workspace::history::on_step(self, step, at))
+                && (self.look_to_come(step) || crate::workspace::history::on_step(self, step, at))
             {
                 return;
             }
@@ -5520,6 +5520,61 @@ mod open_step_click_tests {
         click(&mut ws, DVec3::new(12.0, 10.0, 10.0));
         assert_eq!(made(&ws), first, "kept, not made again");
     }
+
+    /// The two blocks of [`opened`] in a project just opened, no models kept, `step` open. `change` works on the document.
+    fn reopened(step: usize, change: impl FnOnce(&mut shapecraft_doc::Document)) -> Opened {
+        let (ws, _) = opened();
+        let mut ws = just_opened(ws.session, change);
+        frame(&egui::Context::default(), &mut ws, Vec::new());
+        ws.open_history_step(step);
+        ws
+    }
+
+    /// The models a look comes from are still to be made again: a click on the step's own body does nothing yet.
+    #[test]
+    fn a_click_that_comes_before_the_models_leaves_the_step_open() {
+        for busy in [false, true] {
+            let mut ws = reopened(1, |_| {});
+            assert_eq!(ws.session.all_steps()[1].kind, "extrude");
+            let slot = busy.then(|| ws.history.hold_slot());
+            frame(&egui::Context::default(), &mut ws, Vec::new());
+            assert!(busy || matches!(ws.job_running(), Some((Job::Models, _))));
+            click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+            assert_eq!(ws.history.open, Some(1), "another job runs: {busy}");
+            drop(slot);
+        }
+    }
+
+    /// The history can't be replayed: once that is known, a click is on nothing the step made and closes it.
+    #[test]
+    fn a_click_closes_a_step_whose_models_cant_be_made() {
+        let mut ws = reopened(1, |doc| doc.history[0].entries.clear());
+        ws.refresh_step_look(&egui::Context::default());
+        wait_for_job(&mut ws);
+        click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        assert_eq!(ws.history.open, None);
+    }
+
+    /// A click asks for the models itself when nothing else did, so the next ones count.
+    #[test]
+    fn a_click_that_waits_for_the_models_starts_them() {
+        let mut ws = reopened(1, |_| {});
+        click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        assert!(matches!(ws.job_running(), Some((Job::Models, _))));
+        assert_eq!(ws.history.open, Some(1));
+    }
+
+    /// A step that never shows a look has none to wait for.
+    #[test]
+    fn a_click_closes_a_suppressed_step_at_once() {
+        let mut ws = reopened(3, |doc| doc.history[3].suppressed = true);
+        click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        assert_eq!(ws.history.open, None);
+        assert!(ws.job_running().is_none());
+    }
+
+    use crate::workspace::history::Job;
+    use crate::workspace::step_card::background_tests::{Opened, just_opened, wait_for_job};
 
     /// Until the step's look is there nobody can tell whether a click is on it: it does nothing, and the next one counts.
     #[test]

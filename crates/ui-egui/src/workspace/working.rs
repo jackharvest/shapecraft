@@ -569,12 +569,14 @@ mod tests {
     }
 
     impl Window {
-        fn frame(&mut self, ws: &mut Workspace, events: Vec<egui::Event>) {
+        /// Draws a frame and says how soon the window wants the next one.
+        fn frame(&mut self, ws: &mut Workspace, events: Vec<egui::Event>) -> Duration {
             let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0)));
             self.time += 0.05;
             let input = egui::RawInput { screen_rect, events, time: Some(self.time), ..Default::default() };
             let mut out = self.ctx.run_ui(input, |ui| ws.ui(ui, None));
             out.textures_delta.clear();
+            out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap()
         }
 
         fn click(&mut self, ws: &mut Workspace, pos: egui::Pos2) {
@@ -910,6 +912,39 @@ mod tests {
         w.click(&mut ws, row);
         assert_eq!(ws.history.open, Some(step), "a click opens the row");
         drop(slot);
+    }
+
+    /// A sketch on a face saved without its plane: no models fit the history. The bodies the hovered step touched are
+    /// tinted when they are found, with the pointer at rest and only the frames the window asks for.
+    #[test]
+    fn the_touched_bodies_show_with_the_pointer_at_rest() {
+        let (mut ws, body, top) = block();
+        ws.session.execute("sketch", &json!({"body": body, "face": top})).unwrap();
+        ws.session.execute("rectangle", &json!({"corner": [-4, -4], "opposite": [4, 4]})).unwrap();
+        let sketch = ws.session.active_sketch.unwrap().0;
+        ws.session.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 5, "result": "new"})).unwrap();
+        ws.session.active_sketch = None;
+        ws.session.selection.clear();
+        let mut ws = just_opened(ws.session, |doc| {
+            doc.history[2].entries[0].params.as_object_mut().unwrap().remove("at").unwrap();
+        });
+        let step = last_step(&ws);
+        let mut w = Window::default();
+        let slot = ws.history.hold_slot();
+        preparing(&mut ws, &mut w, step);
+        drop(slot);
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut asked = w.frame(&mut ws, Vec::new());
+        while asked <= Duration::from_secs(1) {
+            assert!(Instant::now() < until, "the window never came to rest");
+            std::thread::sleep(asked);
+            w.time += asked.as_secs_f64();
+            asked = w.frame(&mut ws, Vec::new());
+        }
+        assert!(ws.job_running().is_none() && ws.session.step_result(step).is_none());
+        assert!(ws.history.touched_now(step, &ws.session.doc).is_some_and(|m| !m.is_empty()));
+        assert!(ws.shown_look().is_some(), "still under the pointer");
+        assert!(ws.card_shown().is_none());
     }
 
     #[test]
