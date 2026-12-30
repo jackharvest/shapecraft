@@ -311,6 +311,11 @@ impl Workspace {
         if !look.is_empty() || !self.can_have_look(step) || self.session.step_result(step).is_some() {
             return false;
         }
+        // The model before it was made and couldn't be kept (it doesn't fit the history as saved, or is past the ones kept):
+        // the models made again wouldn't be either.
+        if matches!(self.model_before_made(step), Some(Some(_))) && self.session.model_before(step).is_none() {
+            return false;
+        }
         let rev = self.session.content_revision;
         if self.history.models_tried != Some(rev) {
             self.start_job(Job::Models);

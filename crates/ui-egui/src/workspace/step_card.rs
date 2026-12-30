@@ -9867,6 +9867,25 @@ pub(in crate::workspace) mod background_tests {
         }
     }
 
+    /// Models that don't fit the history give the open step no look however often they're made: once its earlier model is
+    /// there they aren't made again, and a click waits for nothing.
+    #[test]
+    fn an_open_step_doesnt_wait_for_a_look_its_models_cant_give() {
+        let mut ws = unfitting_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert_eq!(job(&ws), Some(Job::Before(step)));
+        wait_for_job(&mut ws);
+        for _ in 0..3 {
+            frame(&mut ws);
+            ws.refresh_step_look(&egui::Context::default());
+            assert_ne!(job(&ws), Some(Job::Models));
+        }
+        assert!(ws.tool.opened_step().is_some());
+        assert!(!ws.look_to_come(step));
+    }
+
     /// The models a hovered row had made serve the steps opened after it, though they don't fit the history: it isn't
     /// replayed again.
     #[test]
