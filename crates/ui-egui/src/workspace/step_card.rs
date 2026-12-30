@@ -38,7 +38,7 @@ pub struct CardUi {
     /// The tool the card last saw, so Show on Tool Start opens it once per tool.
     seen_tool: Option<&'static str>,
     /// The opened step (and model) the canvas tool was last set up for, so letting it go doesn't bring it back.
-    step_tool_for: Option<(usize, u64)>,
+    pub(super) step_tool_for: Option<(usize, u64)>,
     /// An opened circular pattern step: its parameters when its canvas tool was last built from them, and what the
     /// tool asked for then (only what the tool changes since goes into the step).
     circular_base: Option<(usize, Value, Value)>,
@@ -2319,7 +2319,7 @@ fn circular_drop(ws: &mut Workspace, row: usize, k: usize) {
     // An opened step's tool works on the model as it was before the step.
     let mut base = ws.session.fork();
     if let Some((i, _)) = t.step {
-        let Some(doc) = ws.session.model_before_rebuilt(i) else { return };
+        let Some(doc) = ws.model_before_ready(i) else { return };
         base.doc = doc;
     }
     base.selection = picks.clone();
@@ -3214,7 +3214,7 @@ fn apply(ws: &mut Workspace, source: Source, key: &'static str, value: Value) {
                     && let (Some(body), Some(edge), Some(doc)) = (
                         e.params.get("body").and_then(Value::as_u64),
                         e.params.get("edges").and_then(Value::as_array).and_then(|l| l.first()).and_then(Value::as_u64),
-                        ws.session.model_before_rebuilt(i),
+                        ws.model_before_ready(i),
                     )
                     && let Some(b) = doc.body(shapecraft_doc::ItemId(body))
                     && let Some(k) = b.mesh.edge_ids.iter().position(|x| *x as u64 == edge)
@@ -3413,10 +3413,48 @@ pub(super) fn edge_end(ws: &mut Workspace, apply: bool) {
     }
 }
 
+/// Whether open step `i` is yet to be tried on the canvas, with nothing else going on there.
+fn step_tool_due(ws: &Workspace, i: usize) -> bool {
+    let busy = !matches!(ws.tool, Tool::Idle)
+        || ws.edge_edit.is_some()
+        || ws.cut_edit.is_some()
+        || ws.pick_edit.is_some()
+        || ws.drawings.is_some()
+        || ws.visualizing
+        || ws.session.active_sketch.is_some();
+    !busy && ws.card.step_tool_for != Some((i, ws.session.revision))
+}
+
+/// Whether a step's canvas tool works on the model before the step.
+fn needs_model_before(h: &shapecraft_doc::HistoryStep) -> bool {
+    let Some(e) = h.entries.first() else { return false };
+    !h.suppressed
+        && h.error.is_none()
+        && (matches!(h.kind.as_str(), "fillet" | "chamfer" | "shell" | "pattern" | "pattern_circular")
+            || h.kind == "rotate" && history::by_axis_tool(&e.params))
+}
+
+/// Whether the open step waits for the model before it, or is about to ask for it: that one is made first.
+pub(super) fn awaits_model(ws: &Workspace) -> bool {
+    ws.waiting_step().is_some()
+        || ws.history.open.is_some_and(|i| {
+            step_tool_due(ws, i)
+                && ws.session.all_steps().get(i).is_some_and(needs_model_before)
+                && ws.model_before_made(i).is_none()
+                && ws.session.model_before(i).is_none()
+        })
+}
+
 /// An Extrude step opened from History comes up on the canvas as the tool, its arrow on the profile (as observed): a
 /// pull or a typed value changes the step, Done keeps that, Cancel takes it back. Steps made from a face, or reaching
 /// Through All or To an Object, keep to the card.
 fn step_tool(ws: &mut Workspace) {
+    // A step whose model couldn't be asked for while another job ran asks again (an edit of an open step waits too).
+    if let Some((i, _)) = ws.waiting_step()
+        && ws.job_running().is_none()
+    {
+        ws.model_before_ready(i);
+    }
     if let Some((i, _)) = ws.tool.opened_step()
         && ws.history.open != Some(i)
     {
@@ -3499,14 +3537,7 @@ fn step_tool(ws: &mut Workspace) {
         ws.card.step_tool_for = None;
         return;
     };
-    let busy = !matches!(ws.tool, Tool::Idle)
-        || ws.edge_edit.is_some()
-        || ws.cut_edit.is_some()
-        || ws.pick_edit.is_some()
-        || ws.drawings.is_some()
-        || ws.visualizing
-        || ws.session.active_sketch.is_some();
-    if busy || ws.card.step_tool_for == Some((i, ws.session.revision)) {
+    if !step_tool_due(ws, i) {
         return;
     }
     ws.card.step_tool_for = Some((i, ws.session.revision));
@@ -3537,7 +3568,7 @@ fn step_tool(ws: &mut Workspace) {
         let (Some(body), Some(th), Some(doc)) = (
             params.get("body").and_then(Value::as_u64).map(shapecraft_doc::ItemId),
             params.get("thickness").and_then(Value::as_f64),
-            ws.session.model_before_rebuilt(i),
+            ws.model_before_ready(i),
         ) else {
             return;
         };
@@ -3595,7 +3626,7 @@ fn fillet_step_tool(ws: &mut Workspace, i: usize, chamfer: bool, params: &Value)
         .map(|l| l.iter().filter_map(|v| v.as_u64().map(|n| n as u32)).collect())
         .unwrap_or_default();
     let size = params.get(if chamfer { "distance" } else { "radius" }).and_then(Value::as_f64);
-    let (Some(size), Some(doc)) = (size, ws.session.model_before_rebuilt(i)) else { return };
+    let (Some(size), Some(doc)) = (size, ws.model_before_ready(i)) else { return };
     if edges.is_empty() {
         return;
     }
@@ -3620,7 +3651,7 @@ fn fillet_step_tool(ws: &mut Workspace, i: usize, chamfer: bool, params: &Value)
 /// A Pattern - Circular step opened from History: its tool on the model as it was before the step, with the step's
 /// bodies or faces, axis and settings.
 fn circular_step_tool(ws: &mut Workspace, i: usize, params: &Value) {
-    let (Some(p), Some(doc)) = (step_circular(ws, i), ws.session.model_before_rebuilt(i)) else { return };
+    let (Some(p), Some(doc)) = (step_circular(ws, i), ws.model_before_ready(i)) else { return };
     let all = ws.session.all_steps();
     let Some(h) = all.get(i) else { return };
     let mut base = ws.session.fork();
@@ -3656,7 +3687,7 @@ fn circular_step_tool(ws: &mut Workspace, i: usize, params: &Value) {
 /// directions as the card shows them, the gizmo where the step keeps it. An older step along a direction off the
 /// world axes has the gizmo turned to it, as Direction #1.
 fn linear_step_tool(ws: &mut Workspace, i: usize) {
-    let (Some(p), Some(doc)) = (step_linear(ws, i), ws.session.model_before_rebuilt(i)) else { return };
+    let (Some(p), Some(doc)) = (step_linear(ws, i), ws.model_before_ready(i)) else { return };
     let all = ws.session.all_steps();
     let Some(h) = all.get(i) else { return };
     let mut base = ws.session.fork();
@@ -3730,6 +3761,11 @@ fn linear_refresh(ws: &mut Workspace, i: usize) {
     linear_step_tool(ws, i);
     if let Tool::Pattern(t) = &mut ws.tool {
         t.step = Some((i, depth));
+    }
+    // Still waiting for its model: built again when that comes.
+    if ws.waiting_step().is_some() {
+        ws.card.linear_base = None;
+        return;
     }
     // Built or not, this version of the step is the new starting point.
     linear_base(ws, i);
@@ -3866,6 +3902,11 @@ fn circular_refresh(ws: &mut Workspace, i: usize) {
         t.step = Some((i, depth));
         t.picking_center = picking;
     }
+    // Still waiting for its model: built again when that comes.
+    if ws.waiting_step().is_some() {
+        ws.card.circular_base = None;
+        return;
+    }
     // Built or not, this version of the step is the new starting point.
     circular_base(ws, i);
 }
@@ -3903,7 +3944,7 @@ pub(super) fn sync_circular_step(ws: &mut Workspace) {
 /// A turn made with Rotate Around Axis, opened from History: its tool on the model as it was before the step, with the
 /// step's bodies, faces and edges (each with its cube badge), axis, angle and Copy.
 fn rotate_step_tool(ws: &mut Workspace, i: usize, params: &Value) {
-    let Some(doc) = ws.session.model_before_rebuilt(i) else { return };
+    let Some(doc) = ws.model_before_ready(i) else { return };
     let all = ws.session.all_steps();
     let Some(h) = all.get(i) else { return };
     let Some(slot) = step_picks::step_slots(h).first() else { return };
@@ -4014,6 +4055,10 @@ fn rotate_refresh(ws: &mut Workspace, i: usize) {
     if let Tool::RotateAxis(t) = &mut ws.tool {
         t.step = Some((i, depth));
         t.editing = editing;
+    }
+    // Still waiting for its model: built again when that comes.
+    if ws.waiting_step().is_some() {
+        return;
     }
     // Built or not, this version of the step is the new starting point.
     rotate_base(ws, i);
@@ -9420,5 +9465,488 @@ mod cut_tests {
         step_picks::take_world_axis(&mut ws, 0);
         let ed = ws.pick_edit.as_ref().unwrap();
         assert_eq!((ed.line, ed.count()), (None, 0));
+    }
+}
+
+/// The model before an opened step comes from the background: what starts, what waits and what is dropped.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod background_tests {
+    use super::*;
+    use crate::workspace::history::Job;
+    use shapecraft_engine::Session;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    fn session() -> Session {
+        Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Background")
+    }
+
+    /// A workspace whose job is over before it goes: the test process can end right after, and its exit handlers can't
+    /// run while a thread is in the kernel.
+    struct Opened(Workspace);
+
+    impl std::ops::Deref for Opened {
+        type Target = Workspace;
+        fn deref(&self) -> &Workspace {
+            &self.0
+        }
+    }
+
+    impl std::ops::DerefMut for Opened {
+        fn deref_mut(&mut self) -> &mut Workspace {
+            &mut self.0
+        }
+    }
+
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            self.session.stop_rebuilds();
+            wait_for_job(self);
+        }
+    }
+
+    /// The project saved and loaded again: no models are kept after its steps. `change` works on the loaded document.
+    fn just_opened(mut s: Session, change: impl FnOnce(&mut shapecraft_doc::Document)) -> Opened {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("shapecraft-just-opened-{}-{n}", std::process::id()));
+        s.execute("save", &json!({"path": dir.to_string_lossy()})).unwrap();
+        let mut doc = shapecraft_doc::project::load(s.kernel.as_ref(), &dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        change(&mut doc);
+        let mut ws = Workspace::new(Session::with_document(s.kernel.clone(), doc, None), crate::settings::Settings::default());
+        ws.show_history = true;
+        ws.heavy_wait = Duration::ZERO;
+        Opened(ws)
+    }
+
+    /// A 20 × 20 × 10 block with a rounded edge (step 2) and a small box beside it, repeated along X by the last step.
+    fn patterned() -> Session {
+        let mut s = session();
+        s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 20]})).unwrap();
+        let sketch = s.active_sketch.unwrap().0;
+        let block = s.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 10})).unwrap().value["body"].clone();
+        s.active_sketch = None;
+        s.execute("fillet", &json!({"body": block, "radius": 2, "edges": [0]})).unwrap();
+        s.execute("primitive", &json!({"kind": "box", "at": [0, 40, 0], "length": 4, "width": 4, "height": 4})).unwrap();
+        let small = s.doc.bodies.last().unwrap().id.0;
+        s.execute("pattern", &json!({"items": [small], "direction": [1, 0, 0], "spacing": 10, "count": 3})).unwrap();
+        s.selection.clear();
+        s
+    }
+
+    fn patterned_opened() -> Opened {
+        just_opened(patterned(), |_| {})
+    }
+
+    fn last_step(ws: &Workspace) -> usize {
+        ws.session.all_steps().len() - 1
+    }
+
+    /// The step card's part of a frame.
+    fn frame(ws: &mut Workspace) {
+        step_tool(ws);
+        sync_circular_step(ws);
+        sync_linear_step(ws);
+        sync_rotate_step(ws);
+    }
+
+    /// A whole frame's work on the history, in the window's order: the view first, then the step's card.
+    fn whole_frame(ws: &mut Workspace) {
+        ws.refresh_step_look(&egui::Context::default());
+        frame(ws);
+    }
+
+    fn wait_for_job(ws: &mut Workspace) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while ws.job_running().is_some() {
+            assert!(Instant::now() < until, "the job never ended");
+            std::thread::sleep(Duration::from_millis(2));
+            ws.take_job(&egui::Context::default());
+        }
+    }
+
+    fn job(ws: &Workspace) -> Option<Job> {
+        ws.job_running().map(|(job, _)| *job)
+    }
+
+    #[test]
+    fn opening_a_step_replays_nothing_on_this_thread() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        let _ = shapecraft_engine::replay_steps_run();
+        frame(&mut ws);
+        assert_eq!(shapecraft_engine::replay_steps_run(), 0);
+        assert_eq!(job(&ws), Some(Job::Before(step)));
+        assert_eq!(ws.waiting_step().map(|(i, _)| i), Some(step));
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert_eq!(shapecraft_engine::replay_steps_run(), 0);
+        assert!(matches!(ws.tool, Tool::Pattern(_)), "the handles come when the model lands");
+        assert!(ws.waiting_step().is_none());
+    }
+
+    /// Every kind of step whose tool works on the model before it gets it from the background.
+    #[test]
+    fn each_kind_that_needs_the_model_before_it_waits_for_it() {
+        let block = |s: &mut Session| {
+            s.execute("primitive", &json!({"kind": "box", "at": [20, 0, 0], "length": 10, "width": 10, "height": 10})).unwrap();
+            s.doc.bodies[0].id.0
+        };
+        for kind in ["fillet", "chamfer", "shell", "pattern", "pattern_circular", "rotate"] {
+            let mut s = session();
+            let body = block(&mut s);
+            let params = match kind {
+                "fillet" => json!({"body": body, "radius": 1, "edges": [0]}),
+                "chamfer" => json!({"body": body, "distance": 1, "edges": [0]}),
+                "shell" => json!({"body": body, "thickness": 1, "faces": [0]}),
+                "pattern" => json!({"items": [body], "direction": [0, 1, 0], "spacing": 20, "count": 2}),
+                "pattern_circular" => json!({"items": [body], "origin": [0, 0, 0], "axis": [0, 0, 1], "count": 4}),
+                _ => json!({"items": [body], "origin": [0, 0, 0], "axis": [0, 0, 1], "angle": 10, "tool": "axis"}),
+            };
+            s.execute(kind, &params).unwrap();
+            s.selection.clear();
+            let mut ws = just_opened(s, |_| {});
+            let step = last_step(&ws);
+            ws.open_history_step(step);
+            ws.refresh_step_look(&egui::Context::default());
+            assert_eq!(job(&ws), None, "{kind}: the look's rebuild doesn't go first");
+            frame(&mut ws);
+            assert_eq!(job(&ws), Some(Job::Before(step)), "{kind}");
+            wait_for_job(&mut ws);
+            frame(&mut ws);
+            assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step), "{kind}");
+        }
+    }
+
+    #[test]
+    fn only_one_job_runs_at_a_time() {
+        let mut ws = patterned_opened();
+        assert!(ws.start_job(Job::Models));
+        assert!(!ws.start_job(Job::Touches));
+        assert!(!ws.start_job(Job::Before(2)));
+        assert_eq!(job(&ws), Some(Job::Models));
+    }
+
+    /// A step opened while another job runs keeps waiting since it was opened, and gets its handles.
+    #[test]
+    fn a_step_opened_during_another_job_gets_its_handles() {
+        for other in [Job::Models, Job::Touches, Job::Before(2)] {
+            let mut ws = patterned_opened();
+            let step = last_step(&ws);
+            assert!(ws.start_job(other));
+            ws.open_history_step(step);
+            frame(&mut ws);
+            let (waits, since) = ws.waiting_step().unwrap();
+            assert_eq!((waits, job(&ws)), (step, Some(other)));
+            wait_for_job(&mut ws);
+            // Its own job, unless the one that ended left its model.
+            frame(&mut ws);
+            if let Some((_, now)) = ws.waiting_step() {
+                assert_eq!(now, since, "{other:?}: one wait");
+            }
+            wait_for_job(&mut ws);
+            frame(&mut ws);
+            assert!(matches!(ws.tool, Tool::Pattern(_)), "{other:?}");
+            assert!(ws.waiting_step().is_none(), "{other:?}");
+        }
+    }
+
+    /// The model before the open step is made first; the models after every step go on from there.
+    #[test]
+    fn the_open_steps_model_comes_before_the_whole_history() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        whole_frame(&mut ws);
+        assert_eq!(job(&ws), Some(Job::Before(step)));
+        wait_for_job(&mut ws);
+        whole_frame(&mut ws);
+        assert!(matches!(ws.tool, Tool::Pattern(_)));
+        assert_eq!(job(&ws), Some(Job::Models));
+        assert!(ws.session.model_before(step).is_some(), "it starts from the models kept on the way");
+        wait_for_job(&mut ws);
+        assert!(ws.session.step_result(step).is_some());
+    }
+
+    #[test]
+    fn a_step_that_needs_no_earlier_model_doesnt_hold_the_rebuild_up() {
+        let mut ws = patterned_opened();
+        ws.open_history_step(1);
+        assert_eq!(ws.session.all_steps()[1].kind, "extrude");
+        whole_frame(&mut ws);
+        assert_eq!(job(&ws), Some(Job::Models));
+        assert!(matches!(ws.tool, Tool::Extrude(_)) && ws.waiting_step().is_none());
+    }
+
+    /// A model that can't be made is asked for once per revision, ends the wait and lets the other jobs run.
+    #[test]
+    fn a_step_whose_model_cant_be_made_waits_no_longer() {
+        let mut ws = just_opened(patterned(), |doc| doc.history[0].entries.clear());
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        whole_frame(&mut ws);
+        assert_eq!(job(&ws), Some(Job::Before(step)));
+        assert!(!ws.model_before_failed(step), "not known yet");
+        wait_for_job(&mut ws);
+        assert!(ws.model_before_failed(step) && ws.waiting_step().is_none());
+        whole_frame(&mut ws);
+        assert_eq!(job(&ws), Some(Job::Models), "the rebuild isn't held up");
+        for _ in 0..4 {
+            wait_for_job(&mut ws);
+            whole_frame(&mut ws);
+            assert_ne!(job(&ws), Some(Job::Before(step)), "not tried again at this revision");
+        }
+        assert_eq!(job(&ws), None, "nothing goes on starting");
+        assert!(matches!(ws.tool, Tool::Idle) && ws.model_before_failed(step));
+    }
+
+    #[test]
+    fn a_model_made_for_an_older_history_is_dropped() {
+        let mut ws = patterned_opened();
+        // (A project just opened has nothing to undo.)
+        ws.session.execute("primitive", &json!({"kind": "box", "at": [0, 80, 0]})).unwrap();
+        let step = last_step(&ws) - 1;
+        ws.history.open = Some(step);
+        assert!(ws.model_before_ready(step).is_none());
+        assert!(ws.waiting_step().is_some());
+        ws.session.execute("undo", &json!({})).unwrap();
+        assert!(ws.waiting_step().is_none(), "the history changed");
+        wait_for_job(&mut ws);
+        assert!(!ws.model_before_failed(step));
+        assert!(matches!(ws.tool, Tool::Idle));
+    }
+
+    /// The failure of a rebuild for an older history says nothing about this one.
+    #[test]
+    fn a_failure_for_an_older_history_is_dropped() {
+        let mut ws = just_opened(patterned(), |doc| doc.history[0].entries.clear());
+        let step = last_step(&ws);
+        assert!(ws.model_before_ready(step).is_none());
+        ws.session.execute("primitive", &json!({"kind": "box", "at": [0, 80, 0]})).unwrap();
+        wait_for_job(&mut ws);
+        assert!(!ws.model_before_failed(step));
+    }
+
+    /// A step added while the rebuild runs: what it made for the steps before is kept.
+    #[test]
+    fn a_rebuild_is_kept_when_a_step_is_added_meanwhile() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        assert!(ws.start_job(Job::Models));
+        ws.session.execute("primitive", &json!({"kind": "box", "at": [0, 80, 0]})).unwrap();
+        assert!(ws.session.model_before(step).is_none());
+        wait_for_job(&mut ws);
+        assert!(ws.session.model_before(step).is_some());
+    }
+
+    #[test]
+    fn closing_the_step_ends_its_wait() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        let (_, first) = ws.waiting_step().unwrap();
+        ws.history.open = None;
+        assert!(ws.waiting_step().is_none());
+        ws.take_job(&egui::Context::default());
+        frame(&mut ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        // (Unless the model came in between.)
+        assert!(ws.waiting_step().is_none_or(|(_, since)| since > first), "a new wait");
+    }
+
+    /// A sketch on a face saved without its plane: the models made don't fit the history as saved, so the one before
+    /// the step is handed over by its place, once.
+    #[test]
+    fn a_step_after_a_sketch_saved_without_its_plane_gets_its_handles() {
+        let mut s = session();
+        s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 10})).unwrap();
+        let body = s.doc.bodies[0].id;
+        let shape = s.doc.bodies[0].shape.clone();
+        let top = (0..s.kernel.face_count(&shape).unwrap())
+            .find(|f| s.kernel.face_plane(&shape, *f).unwrap().is_some_and(|p| p.normal.z > 0.9))
+            .unwrap();
+        s.execute("sketch", &json!({"body": body.0, "face": top})).unwrap();
+        s.execute("rectangle", &json!({"corner": [-4, -4], "opposite": [4, 4]})).unwrap();
+        let sketch = s.active_sketch.unwrap().0;
+        s.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 5, "result": "new"})).unwrap();
+        s.active_sketch = None;
+        s.execute("fillet", &json!({"body": body.0, "radius": 1, "edges": [0]})).unwrap();
+        s.selection.clear();
+        let mut ws = just_opened(s, |doc| {
+            let e = doc.history[1].entries.first_mut().unwrap();
+            assert!(e.command == "sketch" && e.params.get("body").is_some());
+            e.params.as_object_mut().unwrap().remove("at");
+        });
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(ws.tool.opened_step().is_some());
+        assert!(ws.session.model_before(step).is_none(), "its models don't fit the history");
+        for _ in 0..3 {
+            assert!(ws.model_before_ready(step).is_some());
+            assert_eq!(job(&ws), None, "handed over once, not made again");
+        }
+    }
+
+    /// A step from an older version later in the history doesn't keep an earlier one from opening.
+    #[test]
+    fn a_step_opens_though_a_later_one_cant_be_replayed() {
+        let mut ws = just_opened(patterned(), |doc| {
+            let last = doc.history.len() - 1;
+            doc.history[last].entries.clear();
+        });
+        let step = ws.session.all_steps().iter().position(|h| h.kind == "fillet").unwrap();
+        ws.open_history_step(step);
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(matches!(ws.tool, Tool::Fillet(_)));
+    }
+
+    /// An opened pattern whose model has to be made again: an undo rebuilds the tool when it comes, without
+    /// touching the step meanwhile.
+    #[test]
+    fn an_open_steps_tool_is_built_again_when_its_model_comes() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(matches!(ws.tool, Tool::Pattern(_)));
+        // The same history with no models kept, at a new revision, its step changed.
+        let mut doc = ws.session.doc.clone();
+        doc.history[step].entries[0].params["count"] = json!(5);
+        let mut fresh = Session::with_document(ws.session.kernel.clone(), doc, None);
+        fresh.revision = ws.session.revision + 1;
+        fresh.content_revision = ws.session.content_revision + 1;
+        ws.session = fresh;
+        frame(&mut ws);
+        assert_eq!(job(&ws), Some(Job::Before(step)));
+        assert_eq!(ws.waiting_step().map(|(i, _)| i), Some(step));
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(matches!(&ws.tool, Tool::Pattern(t) if t.dirs.iter().any(|d| d.count == 5)), "built again from the step");
+        assert_eq!(ws.session.undo_depth(), 0, "the step itself is left alone");
+        assert!(ws.waiting_step().is_none());
+    }
+
+    /// An edit on an open step that finds the slot busy still ends its wait, though the step's tool is up.
+    #[test]
+    fn a_wait_ends_with_the_steps_tool_up() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        ws.tool = Tool::PickPlane { hovered: None };
+        assert!(ws.start_job(Job::Before(1)));
+        assert!(ws.model_before_ready(step).is_none());
+        for _ in 0..2 {
+            wait_for_job(&mut ws);
+            frame(&mut ws);
+        }
+        assert!(ws.waiting_step().is_none());
+        assert!(ws.model_before_ready(step).is_some());
+    }
+
+    /// The handles let go stay away when a later job ends.
+    #[test]
+    fn a_job_that_ends_doesnt_bring_let_go_handles_back() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        whole_frame(&mut ws);
+        assert_eq!(job(&ws), Some(Job::Models));
+        ws.tool = Tool::Idle;
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(matches!(ws.tool, Tool::Idle));
+    }
+
+    /// Quitting waits for the rebuild: it counts as kernel work while it runs.
+    #[test]
+    fn a_running_job_counts_as_kernel_work() {
+        let mut ws = patterned_opened();
+        assert!(ws.start_job(Job::Models));
+        let mut seen = 0;
+        loop {
+            let idle = shapecraft_kernels::wait_idle(Duration::ZERO);
+            ws.take_job(&egui::Context::default());
+            // (Only a job still running after the count was read says anything.)
+            if ws.job_running().is_none() {
+                break;
+            }
+            assert!(!idle);
+            seen += 1;
+        }
+        assert!(seen > 0, "it was seen running");
+    }
+
+    /// The source without its `#[cfg(test)]` items, wherever they stand: each ends at the first line that closes it at
+    /// its own indentation (the source is formatted).
+    fn without_tests(src: &str) -> String {
+        let indent = |l: &str| l.len() - l.trim_start().len();
+        let mut out = String::new();
+        let mut lines = src.lines();
+        while let Some(line) = lines.next() {
+            if line.trim() != "#[cfg(test)]" {
+                out.push_str(line);
+                out.push('\n');
+                continue;
+            }
+            let depth = indent(line);
+            let over = |l: &str| indent(l) == depth && !l.trim().starts_with(['#', '/']) && l.ends_with([';', ',', '}']);
+            for skipped in lines.by_ref() {
+                if over(skipped) {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn only_test_items_are_left_out_of_the_source() {
+        let src = "a();\n#[cfg(test)]\nmod x;\nb();\n#[cfg(test)]\n#[allow(y)]\nmod t {\n    fn f() {\n    }\n}\nimpl Z {\n    #[cfg(test)]\n    fn g() {\n        h();\n    }\n    fn c() {}\n}\n";
+        assert_eq!(without_tests(src), "a();\nb();\nimpl Z {\n    fn c() {}\n}\n");
+    }
+
+    #[test]
+    fn the_window_code_never_replays_the_history_itself() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workspace");
+        let mut files = Vec::new();
+        sources(&root, &mut files);
+        assert!(files.iter().any(|f| f.ends_with("viewport/clicks.rs")), "subfolders too");
+        for f in files {
+            let code = without_tests(&std::fs::read_to_string(&f).unwrap());
+            let name = f.strip_prefix(&root).unwrap().display();
+            assert!(!code.contains("model_before_rebuilt("), "{name} calls model_before_rebuilt outside its tests");
+            // history.rs asks for these on the background's fork, once each.
+            for call in [".before_rebuilt(", ".models_rebuilt(", ".step_touches(", ".related_steps("] {
+                let allowed = usize::from(f.ends_with("workspace/history.rs") && call != ".related_steps(");
+                assert_eq!(code.matches(call).count(), allowed, "{name}: {call}");
+            }
+        }
     }
 }

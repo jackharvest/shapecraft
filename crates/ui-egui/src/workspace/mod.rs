@@ -1776,6 +1776,10 @@ impl Workspace {
             panels::viewer_welcome(self, ui, full);
         }
         self.keyboard(ui);
+        // A job on the history may have started anywhere in the frame: the next one looks for its answer.
+        if self.job_running().is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
         if std::mem::take(&mut self.copy_shot) {
             match self.copy_screenshot(ui.ctx()) {
                 Ok(()) => self.toast("Screenshot copied"),
