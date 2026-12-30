@@ -3444,24 +3444,25 @@ fn needs_model_before(h: &shapecraft_doc::HistoryStep) -> bool {
             || h.kind == "rotate" && history::by_axis_tool(&e.params))
 }
 
-/// Whether the open step waits for the model before it, or is about to ask for it: that one is made first.
+/// Whether the open step waits for the model before it, or is about to ask for it: that one is made first. (Behind the
+/// breakpoint there is none to wait for.)
 pub(super) fn awaits_model(ws: &Workspace) -> bool {
     ws.waiting_step().is_some()
         || ws.history.open.is_some_and(|i| {
             step_tool_due(ws, i)
-                && ws.session.all_steps().get(i).is_some_and(needs_model_before)
+                && ws.session.doc.history.get(i).is_some_and(needs_model_before)
                 && ws.model_before_made(i).is_none()
                 && ws.session.model_before(i).is_none()
         })
 }
 
-/// Says once per opening why an open step has no handles: the model before it can't be made.
+/// Says once per opening why an open step has no handles: the model before it can't be made. (Not behind the breakpoint,
+/// where there is none to make.)
 fn say_no_model(ws: &mut Workspace) {
     let Some(i) = ws.history.open.filter(|&i| !ws.card.no_model_said && matches!(ws.tool, Tool::Idle) && ws.model_before_failed(i)) else {
         return;
     };
-    let doc = &ws.session.doc;
-    let Some(label) = doc.history.iter().chain(&doc.future).nth(i).map(|h| h.label.clone()) else { return };
+    let Some(label) = ws.session.doc.history.get(i).map(|h| h.label.clone()) else { return };
     ws.card.no_model_said = true;
     ws.toast(format!("{label}: its earlier model couldn't be rebuilt, so it opens without handles"));
 }

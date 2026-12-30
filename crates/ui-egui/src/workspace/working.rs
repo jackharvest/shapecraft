@@ -230,6 +230,7 @@ impl Workspace {
     /// there for the next step opened.
     pub(super) fn cancel_opening(&mut self) {
         self.history.open = None;
+        self.history.editing = None;
         self.card.step_tool_for = None;
         if self.tool.opened_step().is_some() {
             self.tool = super::tools::Tool::Idle;
@@ -696,8 +697,9 @@ mod tests {
         assert!(ws.card_shown().is_some_and(|c| c.label.starts_with("Opening ")));
         assert_eq!(step_card::carded_step(&ws), Some(step), "its card stays where it is");
         let before = (params(&ws, step), ws.session.undo_depth(), ws.session.content_revision);
+        ws.history.editing = Some((step, "count", "5".into(), false));
         ws.cancel_opening();
-        assert!(matches!(ws.tool, Tool::Idle));
+        assert!(matches!(ws.tool, Tool::Idle) && ws.history.editing.is_none());
         wait_for_job(&mut ws);
         frame(&mut ws);
         assert_eq!((ws.history.open, matches!(ws.tool, Tool::Idle)), (None, true));
@@ -804,6 +806,58 @@ mod tests {
         assert_eq!(said(&ws), 2, "opened again");
     }
 
+    /// The open step shows its card only: nothing waits for a model, and nothing is said.
+    fn assert_only_its_card(ws: &Workspace, step: usize, when: &str) {
+        assert_eq!(step_card::carded_step(ws), Some(step), "{when}");
+        assert!(matches!(ws.tool, Tool::Idle), "{when}");
+        assert!(ws.card_shown().is_none() && ws.waiting_step().is_none(), "{when}");
+        assert!(ws.toasts.is_empty(), "{when}: {}", ws.toasts[0].text);
+    }
+
+    /// Behind the breakpoint there is no model before a step: it opens at once with its card, whatever runs.
+    #[test]
+    fn a_step_behind_the_breakpoint_opens_at_once_with_only_its_card() {
+        for busy in [false, true] {
+            let mut ws = patterned_opened();
+            let step = last_step(&ws);
+            ws.session.execute("set_breakpoint", &json!({"before": step})).unwrap();
+            // (The breakpoint takes a row of its own.)
+            let step = step + 1;
+            assert_eq!(ws.session.all_steps()[step].kind, "pattern");
+            let slot = busy.then(|| ws.history.hold_slot());
+            ws.open_history_step(step);
+            assert_only_its_card(&ws, step, "before the first frame");
+            for _ in 0..3 {
+                frame(&mut ws);
+                assert_only_its_card(&ws, step, if busy { "another job runs" } else { "the slot is free" });
+                assert_eq!(ws.job_running().is_some(), busy, "no model is asked for");
+            }
+            drop(slot);
+        }
+    }
+
+    /// The breakpoint moved above the open row: the same, though the row holds a step that has handles elsewhere.
+    #[test]
+    fn a_breakpoint_moved_above_the_open_row_leaves_its_card() {
+        for busy in [false, true] {
+            let mut ws = patterned_opened();
+            // The box, which has only a card. The breakpoint's own row moves the fillet before it down to its place.
+            let row = step_of_kind(&ws, "primitive");
+            ws.open_history_step(row);
+            frame(&mut ws);
+            let slot = busy.then(|| ws.history.hold_slot());
+            ws.session.execute("set_breakpoint", &json!({"before": row - 1})).unwrap();
+            assert_eq!(ws.session.all_steps()[row].kind, "fillet");
+            assert_only_its_card(&ws, row, "before the first frame");
+            for _ in 0..3 {
+                frame(&mut ws);
+                assert_only_its_card(&ws, row, if busy { "another job runs" } else { "the slot is free" });
+                assert_eq!(ws.job_running().is_some(), busy, "no model is asked for");
+            }
+            drop(slot);
+        }
+    }
+
     #[test]
     fn a_step_that_needs_no_earlier_model_opens_at_once() {
         let mut ws = patterned_opened();
@@ -815,7 +869,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cards_texts_have_translations_around_the_name() {
+    fn the_cards_texts_are_listed_for_translation() {
         let texts = include_str!("../../lang/shapecraft.pot");
         for key in ["Opening {}…", "{}: its earlier model couldn't be rebuilt, so it opens without handles"] {
             assert!(texts.contains(&format!("msgid \"{key}\"\n")), "{key}");

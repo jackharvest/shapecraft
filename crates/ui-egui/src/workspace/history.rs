@@ -384,7 +384,7 @@ impl Workspace {
     pub(in crate::workspace) fn model_before_ready(&mut self, i: usize) -> Option<shapecraft_doc::Document> {
         let asked = Instant::now();
         let mut found = self.session.model_before(i);
-        if found.is_none() && self.model_before_made(i).is_none() {
+        if found.is_none() && !self.model_before_failed(i) && self.model_before_made(i).is_none() {
             self.start_job(Job::Before(i));
         }
         found = found.or_else(|| self.model_before_made(i).cloned().flatten());
@@ -403,9 +403,10 @@ impl Workspace {
         made.get(&i).filter(|_| *rev == self.session.content_revision)
     }
 
-    /// Whether the model before step `i` can't be made: a job tried for the model as it is.
+    /// Whether the model before step `i` can't be made: a job tried for the model as it is, or the step is behind the
+    /// breakpoint, where there is none.
     pub(in crate::workspace) fn model_before_failed(&self, i: usize) -> bool {
-        matches!(self.model_before_made(i), Some(None))
+        i >= self.session.doc.history.len() || matches!(self.model_before_made(i), Some(None))
     }
 
     /// The open step that waits for the model before it, and since when. The wait is over when the model comes or can't
