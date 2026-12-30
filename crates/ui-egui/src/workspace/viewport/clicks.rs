@@ -1171,11 +1171,18 @@ impl Workspace {
         if self.open_step_alone()
             && let Some(step) = self.history.open
         {
-            // (Until the step's look is there nobody can tell: a click on the model does nothing.)
-            if let Some((_, at)) = self.pick_at(c)
-                && (self.look_to_come(step) || crate::workspace::history::on_step(self, step, at))
-            {
-                return;
+            if let Some((_, at)) = self.pick_at(c) {
+                // Until the step's look is there nobody can tell: a click on the model only says so.
+                if self.look_to_come(step) {
+                    if let Some(h) = self.session.doc.history.get(step) {
+                        let text = format!("Preparing {}…", h.label);
+                        crate::workspace::step_card::say_once(self, text);
+                    }
+                    return;
+                }
+                if crate::workspace::history::on_step(self, step, at) {
+                    return;
+                }
             }
             self.accept_open_step();
         }
@@ -5543,6 +5550,29 @@ mod open_step_click_tests {
             assert_eq!(ws.history.open, Some(1), "another job runs: {busy}");
             drop(slot);
         }
+    }
+
+    /// A click that does nothing yet says what it waits for, once however often it is made.
+    #[test]
+    fn a_click_that_comes_too_early_says_the_step_is_being_prepared() {
+        let mut ws = reopened(1, |_| {});
+        let slot = ws.history.hold_slot();
+        for _ in 0..3 {
+            click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        }
+        let said: Vec<&str> = ws.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(said, [format!("Preparing {}…", ws.session.all_steps()[1].label)]);
+        drop(slot);
+        ws.take_job(&egui::Context::default());
+        ws.toasts.clear();
+        ws.refresh_step_look(&egui::Context::default());
+        for _ in 0..2 {
+            wait_for_job(&mut ws);
+            ws.refresh_step_look(&egui::Context::default());
+        }
+        click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        assert_eq!(ws.history.open, Some(1));
+        assert!(ws.toasts.is_empty(), "nothing to wait for any more");
     }
 
     /// The history can't be replayed: once that is known, a click is on nothing the step made and closes it.

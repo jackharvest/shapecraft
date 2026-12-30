@@ -2552,7 +2552,7 @@ fn mirror_done(ws: &mut Workspace, then: Option<MirrorField>) {
 }
 
 /// A message, in place of the same one still up.
-fn say_once(ws: &mut Workspace, text: String) {
+pub(super) fn say_once(ws: &mut Workspace, text: String) {
     ws.toasts.retain(|t| t.text != text);
     ws.toast(text);
 }
