@@ -3448,6 +3448,7 @@ fn step_tool_due(ws: &Workspace, i: usize) -> bool {
         || ws.pick_edit.is_some()
         || ws.drawings.is_some()
         || ws.visualizing
+        || ws.printing
         || ws.session.active_sketch.is_some();
     !busy && ws.card.step_tool_for != Some((i, ws.session.revision))
 }
@@ -9933,6 +9934,37 @@ pub(in crate::workspace) mod background_tests {
         assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step));
         assert!(ws.model_before_ready(step).is_some());
         assert_eq!(job(&ws), None, "handed over once, not made again");
+    }
+
+    /// Cancel while the model is made again after an edit takes the edit back, as Escape does once the handles are there.
+    #[test]
+    fn cancel_while_waiting_after_an_edit_takes_the_edit_back() {
+        let (mut ws, step) = chamfered_opened();
+        ws.open_history_step(step);
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        let (was, undo) = (params(&ws, step), ws.session.undo_depth());
+        apply(&mut ws, Source::Step(step), "distance", json!(2.0));
+        wait_for_edit(&mut ws);
+        assert_eq!((params(&ws, step)["distance"].as_f64(), ws.session.undo_depth()), (Some(2.0), undo + 1));
+        ws.cancel_opening();
+        assert_eq!((params(&ws, step), ws.session.undo_depth(), ws.history.open), (was, undo, None));
+    }
+
+    /// The Print workspace has no step handles: a model that comes there waits for the way back.
+    #[test]
+    fn a_step_gets_its_handles_after_print_not_in_it() {
+        let (mut ws, step) = chamfered_opened();
+        ws.open_history_step(step);
+        frame(&mut ws);
+        ws.printing = true;
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(matches!(ws.tool, Tool::Idle));
+        ws.printing = false;
+        frame(&mut ws);
+        assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step));
     }
 
     /// A step from an older version later in the history doesn't keep an earlier one from opening.

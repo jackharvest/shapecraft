@@ -551,7 +551,7 @@ impl Workspace {
 
     /// Escape: leaves the running tool, then clears the selection.
     /// Takes the open History step back to how it was when its card opened: card edits and pulls alike.
-    fn undo_open_step(&mut self) {
+    pub(super) fn undo_open_step(&mut self) {
         let Some((step, depth)) = self.history.open_depth.take() else { return };
         if self.history.open != Some(step) {
             return;

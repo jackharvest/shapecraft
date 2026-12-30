@@ -230,9 +230,10 @@ impl Workspace {
         self.working.is_some() || self.opening_step().is_some()
     }
 
-    /// Cancel for a step that is opening: it closes, and the model stays as it is. The job runs on: what it makes is
-    /// there for the next step opened.
+    /// Cancel for a step that is opening: it closes, and the model is as it was when it opened (edits made since are
+    /// taken back). The job runs on: what it makes is there for the next step opened.
     pub(super) fn cancel_opening(&mut self) {
+        self.undo_open_step();
         self.history.open = None;
         self.history.editing = None;
         self.card.step_tool_for = None;
