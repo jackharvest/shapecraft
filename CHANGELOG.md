@@ -20,8 +20,8 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
   pen draws as before. Thanks [@ldvara](https://github.com/ldvara) (#264).
 
 ### Changed
-- **Starting a sketch on a face that has one goes on with that sketch,** from the Sketch button and the drawing tools
-  alike, and the view turns to it. Thanks [@KayXin](https://github.com/KayXin) (#234).
+- **Sketching on a picked profile opens its sketch and turns the view to it,** from the Sketch button, the drawing tools
+  and Space alike. Thanks [@KayXin](https://github.com/KayXin) (#234).
 - **Opening or hovering a History step no longer freezes the window:** the work happens in the background, and Escape
   stops it. Thanks [@jmtscaff](https://github.com/jmtscaff) (#263).
 
