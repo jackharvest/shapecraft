@@ -19,6 +19,7 @@ mod history;
 mod lighting_anim;
 mod links;
 mod meshes;
+mod origins;
 mod print;
 mod project;
 mod shapr;

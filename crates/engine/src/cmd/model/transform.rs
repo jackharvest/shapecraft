@@ -224,14 +224,15 @@ fn lift_curves(s: &mut Session, (sketch, ents): (ItemId, Vec<u32>), copy: bool, 
         let entities: Vec<SketchEntity> = (0..n).filter(|&i| map[i].is_some()).map(|i| old.entities[i].clone()).collect();
         let at = |e: u32| map.get(e as usize).copied().flatten();
         let constraints: Vec<Constraint> = old.constraints.iter().filter_map(|c| c.remapped(&at)).collect();
-        let construction = old.construction.iter().filter_map(|&e| at(e)).collect();
+        let marks = |of: &std::collections::BTreeSet<u32>| of.iter().filter_map(|&e| at(e)).collect();
+        let (construction, lost) = (marks(&old.construction), marks(&old.lost));
         let starts: Vec<shapecraft_doc::Element> = old.starts.iter().filter_map(|e| e.remapped(&at)).collect();
-        (entities, constraints, construction, starts)
+        (entities, constraints, construction, lost, starts)
     };
     let id = s.doc.alloc_id();
     let name = s.doc.next_sketch_name();
     let mut new = shapecraft_doc::Sketch::new(id, name.clone(), moved, None);
-    let (entities, constraints, construction, starts) = side(&lifted);
+    let (entities, constraints, construction, lost, starts) = side(&lifted);
     new.entities = entities;
     new.starts = starts;
     // The origin stays behind on the old plane.
@@ -240,6 +241,7 @@ fn lift_curves(s: &mut Session, (sketch, ents): (ItemId, Vec<u32>), copy: bool, 
         .filter(|c| !c.on_body() && !c.elements().iter().any(|e| matches!(e, shapecraft_doc::Element::Origin { .. })))
         .collect();
     new.construction = construction;
+    new.lost = lost;
     new.drop_broken();
     // Copy: the curves stay where they were too; only the new sketch is added.
     if copy {
@@ -250,7 +252,7 @@ fn lift_curves(s: &mut Session, (sketch, ents): (ItemId, Vec<u32>), copy: bool, 
         s.selection = (0..a).map(|entity| Pick::SketchEntity { sketch: id, entity }).collect();
         return Ok(json!({ "sketch": id.0, "name": name, "entities": (0..a).collect::<Vec<_>>() }));
     }
-    let (entities, constraints, construction, starts) = side(&kept);
+    let (entities, constraints, construction, lost, starts) = side(&kept);
     let at = |e: &u32| kept.get(*e as usize).copied().flatten();
     let patterns: Vec<shapecraft_doc::SketchPattern> = old
         .patterns
@@ -267,6 +269,7 @@ fn lift_curves(s: &mut Session, (sketch, ents): (ItemId, Vec<u32>), copy: bool, 
         sk.entities = entities;
         sk.constraints = constraints;
         sk.construction = construction;
+        sk.lost = lost;
         sk.patterns = patterns;
         sk.starts = starts;
         sk.drop_broken();
