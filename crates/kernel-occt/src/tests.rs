@@ -98,6 +98,324 @@ fn fillet_one_edge() {
     assert!(k().fillet_edges(&b, &[999], 1.0).is_err());
 }
 
+/// A 100 × 88.1 × 10 mm block standing on y = 0. `off`: its corners as a solved sketch left them, about 1e-8 mm out.
+fn thin_block(off: bool) -> Shape {
+    let corners = if off {
+        [
+            (50.000000001901, 690.00000002543),
+            (-49.99999999779, 690.00000004129),
+            (-49.99999999929, 680.00000002688),
+            (49.999999999302, 680.00000001204),
+        ]
+    } else {
+        [(50.0, 690.0), (-50.0, 690.0), (-50.0, 680.0), (50.0, 680.0)]
+    };
+    k().extrude_polygon(&corners.map(|(x, z)| DVec3::new(x, 0.0, z)), DVec3::new(0.0, 88.1, 0.0)).unwrap()
+}
+
+/// The straight edge of `s` whose middle is nearest `p`.
+fn line_near(s: &Shape, p: DVec3) -> u32 {
+    (0..k().edge_count(s).unwrap())
+        .filter_map(|e| match k().edge_curve(s, e) {
+            Ok(EdgeCurve::Line { a, b }) => Some((e, a.midpoint(b).distance(p))),
+            _ => None,
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+        .0
+}
+
+/// The middles of the block's 12 edges; the first four are the 88.1 mm ones.
+fn block_edges() -> Vec<DVec3> {
+    [
+        (50.0, 44.05, 690.0),
+        (-50.0, 44.05, 690.0),
+        (50.0, 44.05, 680.0),
+        (-50.0, 44.05, 680.0),
+        (0.0, 0.0, 690.0),
+        (0.0, 88.1, 690.0),
+        (0.0, 0.0, 680.0),
+        (0.0, 88.1, 680.0),
+        (50.0, 0.0, 685.0),
+        (-50.0, 0.0, 685.0),
+        (50.0, 88.1, 685.0),
+        (-50.0, 88.1, 685.0),
+    ]
+    .map(DVec3::from)
+    .to_vec()
+}
+
+/// The volume and face count of `s` with the edges nearest `at` rounded together.
+fn rounded(s: &Shape, at: &[DVec3], radius: f64) -> Result<(f64, u32)> {
+    let edges: Vec<u32> = at.iter().map(|&p| line_near(s, p)).collect();
+    let f = k().fillet_edges(s, &edges, radius)?;
+    Ok((k().mass_props(&f)?.volume, k().face_count(&f)?))
+}
+
+/// The block with corners off by a hair takes this fillet, and it comes out as on the exact block.
+fn rounds_as_on_the_exact_block(at: &[DVec3], radius: f64) -> (f64, u32) {
+    let exact = rounded(&thin_block(false), at, radius).unwrap();
+    let off = rounded(&thin_block(true), at, radius).unwrap_or_else(|e| panic!("{radius} mm on {at:?}: {e}"));
+    assert!((off.0 - exact.0).abs() < 0.05 && off.1 == exact.1, "{radius} mm on {at:?}: {off:?}, not {exact:?}");
+    off
+}
+
+#[test]
+fn each_edge_of_a_block_with_corners_off_by_a_hair_takes_a_fillet() {
+    for p in block_edges() {
+        for radius in [1.0, 3.0] {
+            rounds_as_on_the_exact_block(&[p], radius);
+        }
+    }
+}
+
+#[test]
+fn edges_picked_together_take_a_fillet_with_corners_off_by_a_hair() {
+    let edges = block_edges();
+    for (i, &a) in edges.iter().enumerate() {
+        for &b in &edges[i + 1..] {
+            rounds_as_on_the_exact_block(&[a, b], 3.0);
+        }
+    }
+    let mut long = edges[..4].to_vec();
+    assert_eq!(rounds_as_on_the_exact_block(&long, 1.0).1, 10);
+    let (volume, faces) = rounds_as_on_the_exact_block(&long, 3.0);
+    assert_eq!(faces, 10);
+    long.reverse();
+    assert!((rounds_as_on_the_exact_block(&long, 3.0).0 - volume).abs() < 1e-6);
+    rounds_as_on_the_exact_block(&edges, 3.0);
+}
+
+#[test]
+fn edges_filleted_one_after_another_match_all_at_once() {
+    let long = &block_edges()[..4];
+    let block = thin_block(true);
+    let (together, _) = rounded(&block, long, 3.0).unwrap();
+    let last = long.iter().fold(block, |s, &p| k().fillet_edges(&s, &[line_near(&s, p)], 3.0).unwrap());
+    let volume = k().mass_props(&last).unwrap().volume;
+    assert!((volume - together).abs() < 0.05, "{volume} vs {together}");
+    assert_eq!(k().face_count(&last).unwrap(), 10);
+}
+
+#[test]
+fn fillets_that_dont_fit_a_block_off_by_a_hair_are_refused() {
+    let block = thin_block(true);
+    let edges = block_edges();
+    for &p in &edges[..4] {
+        assert!(rounded(&block, &[p], 12.0).is_err(), "12 mm at {p}");
+    }
+    for end in [[edges[0], edges[2]], [edges[1], edges[3]]] {
+        assert!(rounded(&block, &end, 5.1).is_err(), "5.1 mm on both edges at {}", end[0]);
+    }
+}
+
+#[test]
+fn a_wrong_fillet_isnt_repaired_into_a_body() {
+    let measure = |s: &Shape| {
+        let mut tolerance = 0.0;
+        // SAFETY: the shape is alive and the out-pointer valid for the call.
+        check("tolerance", unsafe { ffi::sk_max_tolerance(raw(s).unwrap(), &mut tolerance) }).unwrap();
+        (k().mass_props(s).unwrap().volume, tolerance)
+    };
+    let block = k().make_box(DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0)).unwrap();
+    let pocket = k().extrude_circle(DVec3::new(0.0, 3.0, 2.0), 6.0, DVec3::new(0.0, 0.0, 20.0)).unwrap();
+    let body = k().boolean(BoolOp::Subtract, &block, &pocket).unwrap();
+    let before = measure(&body);
+    // The floor is 2 mm thick there: a repair without limits gives a "valid" body of 196 mm³ from one of 363.5.
+    assert!(k().fillet_edges(&body, &[line_near(&body, DVec3::new(0.0, 5.0, 0.0))], 3.0).is_err());
+    assert_eq!(measure(&body), before, "the body itself is left as it was");
+}
+
+/// The volume and face count of `s` with the edges nearest `at` rounded together, none of its faces a mere strip.
+fn rounded_without_strips(s: &Shape, at: &[DVec3], radius: f64) -> (f64, u32) {
+    let edges: Vec<u32> = at.iter().map(|&p| line_near(s, p)).collect();
+    let f = k().fillet_edges(s, &edges, radius).unwrap_or_else(|e| panic!("{radius} mm on {at:?}: {e}"));
+    let faces = k().face_count(&f).unwrap();
+    let mesh = k().tessellate(&f, 0.1).unwrap();
+    let mut areas = vec![0.0; faces as usize];
+    for (t, &face) in mesh.indices.chunks_exact(3).zip(&mesh.triangle_faces) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| DVec3::from(mesh.positions[i as usize].map(f64::from)));
+        areas[face as usize] += (b - a).cross(c - a).length() / 2.0;
+    }
+    assert!(areas.iter().all(|&a| a >= 0.01), "{radius} mm on {at:?} leaves a strip: {areas:?}");
+    (k().mass_props(&f).unwrap().volume, faces)
+}
+
+fn assert_rounded(got: (f64, u32), volume: f64, faces: u32) {
+    assert!((got.0 - volume).abs() < 0.05 && got.1 == faces, "{got:?}, not {volume} and {faces} faces");
+}
+
+#[test]
+fn the_four_long_edges_together_take_half_the_thickness() {
+    for off in [true, false] {
+        let mut long = block_edges()[..4].to_vec();
+        assert_rounded(rounded_without_strips(&thin_block(off), &long, 5.0), 86209.36, 8);
+        long.reverse();
+        assert_rounded(rounded_without_strips(&thin_block(off), &long, 5.0), 86209.36, 8);
+    }
+}
+
+#[test]
+fn any_edges_together_take_half_the_thickness() {
+    let edges = block_edges();
+    for off in [true, false] {
+        let block = thin_block(off);
+        for (i, &a) in edges.iter().enumerate() {
+            for &b in &edges[i + 1..] {
+                let less = rounded(&block, &[a, b], 4.999).unwrap().0 - rounded_without_strips(&block, &[a, b], 5.0).0;
+                assert!((0.0..=3.0).contains(&less), "{a} and {b}: {less} mm³ less than at 4.999 mm");
+            }
+        }
+        assert_rounded(rounded_without_strips(&block, &[edges[0], edges[2]], 5.0), 87154.68, 7);
+        assert_rounded(rounded_without_strips(&block, &[edges[1], edges[3]], 5.0), 87154.68, 7);
+        assert_rounded(rounded_without_strips(&block, &edges[..8], 5.0), 84159.22, 10);
+        assert_rounded(rounded_without_strips(&block, &edges, 5.0), 84016.16, 18);
+        let whole = k().fillet_all_edges(&block, 5.0).unwrap();
+        assert_rounded((k().mass_props(&whole).unwrap().volume, k().face_count(&whole).unwrap()), 84016.16, 18);
+    }
+}
+
+#[test]
+fn long_edges_take_the_whole_thickness() {
+    let edges = block_edges();
+    for off in [true, false] {
+        for &p in &edges[..4] {
+            assert_rounded(rounded_without_strips(&thin_block(off), &[p], 10.0), 86209.36, 6);
+        }
+        assert_rounded(rounded_without_strips(&thin_block(off), &edges[..2], 10.0), 84318.70, 6);
+    }
+}
+
+#[test]
+fn half_the_thickness_works_one_edge_after_another() {
+    for off in [true, false] {
+        let last = block_edges()[..4].iter().fold(thin_block(off), |s, &p| k().fillet_edges(&s, &[line_near(&s, p)], 5.0).unwrap());
+        assert_rounded((k().mass_props(&last).unwrap().volume, k().face_count(&last).unwrap()), 86209.36, 8);
+    }
+}
+
+#[test]
+fn half_the_thickness_works_far_from_the_origin() {
+    for off in [true, false] {
+        for away in [DVec3::new(1000.0, 0.0, 0.0), DVec3::new(-3000.0, 2000.0, 500.0), DVec3::new(20000.0, 0.0, 0.0)] {
+            let block = k().translate(&thin_block(off), away).unwrap();
+            let long: Vec<DVec3> = block_edges()[..4].iter().map(|&p| p + away).collect();
+            assert_eq!(rounded_without_strips(&block, &long, 5.0).1, 8, "{away} from the origin");
+            assert_eq!(rounded_without_strips(&block, &[long[0], long[2]], 5.0).1, 7, "one end, {away} from the origin");
+        }
+    }
+}
+
+#[test]
+fn half_the_thickness_leaves_no_strip_on_thin_plates() {
+    for thickness in [6.0, 3.0, 1.6, 0.8] {
+        let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, thickness), (0.0, thickness)].map(|(x, z)| DVec3::new(x, 0.0, z));
+        let sides: Vec<PlanarCurve> = (0..4).map(|i| PlanarCurve::Line { a: corners[i], b: corners[(i + 1) % 4] }).collect();
+        // Built as an extruded sketch region is.
+        let region = k().planar_regions(PlaneFrame { origin: DVec3::ZERO, x: DVec3::X, y: DVec3::Z }, &sides).unwrap().remove(0);
+        let plate = k().prism(&region, DVec3::new(0.0, -88.1, 0.0)).unwrap();
+        let long = corners.map(|c| line_near(&plate, c - DVec3::new(0.0, 44.05, 0.0)));
+        for (edges, faces) in [(&long[..], 8), (&long[1..3], 7), (&[long[0], long[3]], 7)] {
+            let f = k().fillet_edges(&plate, edges, thickness / 2.0).unwrap();
+            assert_eq!(k().face_count(&f).unwrap(), faces, "{thickness} mm thick, edges {edges:?}");
+        }
+    }
+}
+
+#[test]
+fn half_the_thickness_leaves_no_strip_whichever_way_the_block_was_drawn() {
+    // Where the sketch started and which way it went round decide the order of the block's edges.
+    for start in 0..4 {
+        for reversed in [false, true] {
+            let mut corners = [(50.0, 690.0), (-50.0, 690.0), (-50.0, 680.0), (50.0, 680.0)].map(|(x, z)| DVec3::new(x, 0.0, z));
+            corners.rotate_left(start);
+            if reversed {
+                corners.reverse();
+            }
+            let sides: Vec<PlanarCurve> = (0..4).map(|i| PlanarCurve::Line { a: corners[i], b: corners[(i + 1) % 4] }).collect();
+            let region = k().planar_regions(PlaneFrame { origin: DVec3::ZERO, x: DVec3::X, y: DVec3::Z }, &sides).unwrap().remove(0);
+            let block = k().prism(&region, DVec3::new(0.0, 88.1, 0.0)).unwrap();
+            let f = k().fillet_all_edges(&block, 5.0).unwrap();
+            assert_rounded((k().mass_props(&f).unwrap().volume, k().face_count(&f).unwrap()), 84016.16, 18);
+        }
+    }
+}
+
+#[test]
+fn a_radius_too_large_for_round_sides_is_refused() {
+    let line = |a: (f64, f64), b: (f64, f64)| PlanarCurve::Line { a: DVec3::new(a.0, a.1, 0.0), b: DVec3::new(b.0, b.1, 0.0) };
+    let arc = |a: (f64, f64), m: (f64, f64), b: (f64, f64)| {
+        let [a, mid, b] = [a, m, b].map(|(x, y)| DVec3::new(x, y, 0.0));
+        PlanarCurve::Arc { a, mid, b }
+    };
+    let slot = [
+        line((-15.0, -10.0), (15.0, -10.0)),
+        arc((15.0, -10.0), (25.0, 0.0), (15.0, 10.0)),
+        line((15.0, 10.0), (-15.0, 10.0)),
+        arc((-15.0, 10.0), (-25.0, 0.0), (-15.0, -10.0)),
+    ];
+    let slot = k().prism(&k().planar_regions(frame(), &slot).unwrap().remove(0), DVec3::new(0.0, 0.0, 10.0)).unwrap();
+    let round = |r: f64, h: f64| k().extrude_circle(DVec3::ZERO, r, DVec3::new(0.0, 0.0, h)).unwrap();
+    for (name, body, height) in
+        [("disc", round(20.0, 10.0), 10.0), ("small disc", round(10.0, 5.0), 5.0), ("rod", round(10.0, 18.0), 18.0), ("slot", slot, 10.0)]
+    {
+        // The outlines of the top and the bottom.
+        let rims: Vec<u32> = (0..k().edge_count(&body).unwrap())
+            .filter(|&e| {
+                let (_, center) = k().measure(&body, SubShape::Edge(e)).unwrap();
+                center.z.abs() < 1e-6 || (center.z - height).abs() < 1e-6
+            })
+            .collect();
+        for part in [0.51, 0.55, 0.6, 0.7, 0.75, 0.8, 0.9, 0.99, 1.0] {
+            let size = part * height;
+            assert!(k().fillet_edges(&body, &rims, size).is_err(), "{name}: fillet {size} mm");
+            assert!(k().chamfer_edges(&body, &rims, size).is_err(), "{name}: chamfer {size} mm");
+        }
+        assert!(k().fillet_edges(&body, &rims, 0.45 * height).is_ok(), "{name}: a radius that fits");
+    }
+}
+
+#[test]
+fn rounding_the_top_of_a_prism_to_a_point_ends_and_never_adds_material() {
+    for sides in 3..=6 {
+        let corners: Vec<DVec3> = (0..sides)
+            .map(|i| {
+                let angle = f64::from(i) * std::f64::consts::TAU / f64::from(sides);
+                DVec3::new(20.0 * angle.cos(), 20.0 * angle.sin(), 0.0)
+            })
+            .collect();
+        let prism = k().extrude_polygon(&corners, DVec3::new(0.0, 0.0, 30.0)).unwrap();
+        let volume = k().mass_props(&prism).unwrap().volume;
+        // The radius at which nothing is left of the top.
+        let radius = 20.0 * (std::f64::consts::PI / f64::from(sides)).cos();
+        let outline = |z: f64| -> Vec<u32> {
+            let next = corners.iter().cycle().skip(1);
+            corners.iter().zip(next).map(|(a, b)| line_near(&prism, a.midpoint(*b) + DVec3::Z * z)).collect()
+        };
+        let top = outline(30.0);
+        let both = [outline(0.0), top.clone()].concat();
+        for edges in [&top, &both] {
+            for f in [k().fillet_edges(&prism, edges, radius), k().chamfer_edges(&prism, edges, radius)].into_iter().flatten() {
+                assert!(k().mass_props(&f).unwrap().volume < volume, "{sides} sides, {} edges", edges.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn more_than_half_the_thickness_is_refused() {
+    let edges = block_edges();
+    for off in [true, false] {
+        let block = thin_block(off);
+        assert!(rounded(&block, &edges[..4], 5.01).is_err());
+        assert!(rounded(&block, &edges[..8], 5.1).is_err());
+        assert!(rounded(&block, &edges, 5.1).is_err());
+        for &p in &edges[..4] {
+            assert!(rounded(&block, &[p], 10.01).is_err(), "10.01 mm at {p}");
+        }
+    }
+}
+
 #[test]
 fn translate_moves_bounds() {
     let b = k().make_box(DVec3::ZERO, DVec3::ONE).unwrap();

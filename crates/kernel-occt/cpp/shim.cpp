@@ -47,6 +47,8 @@
 #include <Standard_Version.hxx>
 #include <cstring>
 #include <memory>
+#include <BRepCheck_ListOfStatus.hxx>
+#include <BRepCheck_Result.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
@@ -118,6 +120,7 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <TColgp_Array1OfVec.hxx>
 #include <TColStd_HArray1OfBoolean.hxx>
+#include <ShapeFix_FixSmallFace.hxx>
 #include <ShapeFix_Solid.hxx>
 #include <ShapeFix_Shape.hxx>
 #include <ShapeFix_Wire.hxx>
@@ -242,6 +245,94 @@ double volume_of(const TopoDS_Shape& s) {
   return p.Mass();
 }
 
+double max_tolerance_of(const TopoDS_Shape& s) { return ShapeAnalysis_ShapeTolerance().Tolerance(s, 1); }
+
+// Whether `fixed`, a repair of `raw`, is still the same body: valid, with the same volume and no loose edges. A repair
+// can also make a wrong fillet "valid", with another volume or tolerances of many mm.
+bool same_body(const TopoDS_Shape& fixed, const TopoDS_Shape& raw, const TopoDS_Shape& before, double slack = 0.0) {
+  if (fixed.IsNull() || !BRepCheck_Analyzer(fixed).IsValid()) return false;
+  const double v = volume_of(raw);
+  return std::abs(volume_of(fixed) - v) <= 1e-6 * v + slack && max_tolerance_of(fixed) <= std::max(1e-3, max_tolerance_of(before));
+}
+
+// Whether all that is wrong with `s` are outlines of faces that don't quite meet or that touch themselves. Outlines with
+// loose ends are out: the repair would follow them round and round.
+bool only_outlines_are_off(const TopoDS_Shape& s) {
+  const BRepCheck_Analyzer check(s);
+  TopTools_IndexedMapOfShape parts;
+  TopExp::MapShapes(s, parts);
+  for (int i = 1; i <= parts.Extent(); ++i) {
+    const TopAbs_ShapeEnum type = parts(i).ShapeType();
+    if (type == TopAbs_WIRE && !BRep_Tool::IsClosed(parts(i))) return false;
+    const auto harmless = [type](const BRepCheck_ListOfStatus& found) {
+      return std::all_of(found.begin(), found.end(), [type](BRepCheck_Status f) {
+        return f == BRepCheck_NoError || (type == TopAbs_FACE && f == BRepCheck_UnorientableShape) ||
+               (type == TopAbs_WIRE && (f == BRepCheck_NotClosed || f == BRepCheck_SelfIntersectingWire));
+      });
+    };
+    const Handle(BRepCheck_Result)& result = check.Result(parts(i));
+    if (result.IsNull()) continue;
+    if (!harmless(result->Status())) return false;
+    for (result->InitContextIterator(); result->MoreShapeInContext(); result->NextShapeInContext())
+      if (!harmless(result->StatusOnShape())) return false;
+  }
+  return true;
+}
+
+// A fillet on corners that are off by a hair (1e-10 to 1e-6 mm, as a solved sketch leaves them) has the right shape,
+// but the outline of its round isn't quite closed. `out` is then a repaired copy of `broken`: a copy, because the
+// result shares geometry with `before`. A fillet with any other fault is wrong: the repair can make it "valid" all the
+// same, or never end.
+bool repaired(const TopoDS_Shape& broken, const TopoDS_Shape& before, TopoDS_Shape& out) {
+  try {
+    if (!only_outlines_are_off(broken)) return false;
+    ShapeFix_Shape fix(BRepBuilderAPI_Copy(broken).Shape());
+    fix.Perform();
+    if (!same_body(fix.Shape(), broken, before)) return false;
+    out = fix.Shape();
+    return true;
+  } catch (const Standard_Failure&) {
+    return false;
+  }
+}
+
+// The area of the flat faces of `s` that are narrower than 0.0001 mm.
+double strip_area(const TopoDS_Shape& s) {
+  double total = 0.0;
+  for (TopExp_Explorer e(s, TopAbs_FACE); e.More(); e.Next()) {
+    if (BRepAdaptor_Surface(TopoDS::Face(e.Current())).GetType() != GeomAbs_Plane) continue;
+    GProp_GProps area, outline;
+    BRepGProp::SurfaceProperties(e.Current(), area);
+    BRepGProp::LinearProperties(e.Current(), outline);
+    if (area.Mass() <= 1e-4 * outline.Mass() / 2.0) total += area.Mass();
+  }
+  return total;
+}
+
+// Takes the strips its rounds left of a face they use up out of `filleted`. It stays as it is when there are none or
+// `before` had one already, and also, with false returned, when they can't be taken out.
+bool without_strips(TopoDS_Shape& filleted, const TopoDS_Shape& before) {
+  try {
+    const double strips = strip_area(filleted);
+    if (strips == 0.0 || strip_area(before) > 0.0) return true;
+    ShapeFix_FixSmallFace small;
+    small.Init(BRepBuilderAPI_Copy(filleted).Shape());
+    small.SetPrecision(1e-4);
+    small.SetMaxTolerance(1e-3);
+    small.Perform();
+    if (small.Shape().IsNull()) return false;
+    // The rounds now meet with the strip's width between them, within tolerance. The measured volume misses what the
+    // strip bounded: up to its area times the body's size, more than a millionth of a thin plate.
+    Bnd_Box box;
+    BRepBndLib::Add(before, box);
+    if (!same_body(small.Shape(), filleted, before, strips * std::sqrt(box.SquareExtent()))) return false;
+    filleted = small.Shape();
+    return true;
+  } catch (const Standard_Failure&) {
+    return false;
+  }
+}
+
 // Some operations "succeed" with nonsense (a shell wall thicker than the part). Reject results that aren't
 // valid solids or that didn't remove material when they should have.
 // `may_grow`: fillets and chamfers on inside corners (where two merged parts meet) add material, so the result
@@ -249,11 +340,11 @@ double volume_of(const TopoDS_Shape& s) {
 int put_checked(SkShape** out, const TopoDS_Shape& result, const TopoDS_Shape& before, const char* what,
                 bool may_grow = false) {
   if (result.IsNull()) return fail(what);
-  BRepCheck_Analyzer check(result);
-  if (!check.IsValid()) return fail(what);
-  double v = volume_of(result);
+  TopoDS_Shape good = result;
+  if (!BRepCheck_Analyzer(result).IsValid() && !(may_grow && repaired(result, before, good))) return fail(what);
+  double v = volume_of(good);
   if (!(v > 1e-9) || v > volume_of(before) * (may_grow ? 1.5 : 1.0 + 1e-9)) return fail(what);
-  *out = new SkShape{result};
+  *out = new SkShape{good};
   return 0;
 }
 
@@ -676,18 +767,6 @@ int sk_same_faces(const SkShape* a, const SkShape* b, int* same) {
     *same = fa.Extent() == fb.Extent();
     for (int i = 1; *same && i <= fb.Extent(); ++i) *same = fa.Contains(fb(i));
     return 0;
-  });
-}
-
-int sk_fillet_all_edges(const SkShape* s, double radius, SkShape** out) {
-  return guard([&] {
-    BRepFilletAPI_MakeFillet mk(s->shape);
-    TopTools_IndexedMapOfShape edges;
-    TopExp::MapShapes(s->shape, TopAbs_EDGE, edges);
-    for (int i = 1; i <= edges.Extent(); ++i) mk.Add(radius, TopoDS::Edge(edges(i)));
-    mk.Build();
-    if (!mk.IsDone()) return fail("fillet failed (radius too large?)");
-    return put_checked(out, mk.Shape(), s->shape, "fillet failed (radius too large?)", true);
   });
 }
 
@@ -2403,19 +2482,50 @@ int sk_extrude_face(const SkShape* s, uint32_t face, double distance, SkShape** 
   });
 }
 
-int sk_fillet_edges(const SkShape* s, const uint32_t* ids, size_t n, double radius, SkShape** out) {
+// `strip`: whether a strip of a face its rounds use up is left.
+static int fillet_at(const SkShape* s, const uint32_t* ids, size_t n, double radius, bool longest_first, SkShape** out,
+                     bool& strip) {
   return guard([&] {
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(s->shape, TopAbs_EDGE, edges);
-    BRepFilletAPI_MakeFillet mk(s->shape);
+    std::vector<std::pair<double, TopoDS_Edge>> picked;
     for (size_t i = 0; i < n; ++i) {
       if (ids[i] >= uint32_t(edges.Extent())) return fail("no such edge");
-      mk.Add(radius, TopoDS::Edge(edges(int(ids[i]) + 1)));
+      const TopoDS_Edge edge = TopoDS::Edge(edges(int(ids[i]) + 1));
+      GProp_GProps length;
+      if (longest_first) BRepGProp::LinearProperties(edge, length);
+      picked.emplace_back(length.Mass(), edge);
     }
+    std::stable_sort(picked.begin(), picked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    BRepFilletAPI_MakeFillet mk(s->shape);
+    for (const auto& p : picked) mk.Add(radius, p.second);
     mk.Build();
     if (!mk.IsDone()) return fail("fillet failed (radius too large?)");
-    return put_checked(out, mk.Shape(), s->shape, "fillet failed (radius too large?)", true);
+    if (put_checked(out, mk.Shape(), s->shape, "fillet failed (radius too large?)", true)) return 1;
+    strip = !without_strips((*out)->shape, s->shape);
+    return 0;
   });
+}
+
+// Rounds that use up a face exactly (half the thickness on both edges of a side) can't be built: the face would be
+// trimmed to nothing. A hair smaller they can, and the strip that leaves is taken out. Whether it can be depends on the
+// order the edges are added in: when a strip stays, they are added once more with the longest first.
+int sk_fillet_edges(const SkShape* s, const uint32_t* ids, size_t n, double radius, SkShape** out) {
+  std::unique_ptr<SkShape> best;
+  std::string why;
+  for (int attempt = 0; attempt < (radius > 0.01 ? 3 : 1); ++attempt) {
+    if (attempt == 2 && !best) break;
+    SkShape* made = nullptr;
+    bool strip = false;
+    const int failed = fillet_at(s, ids, n, attempt ? radius - 1e-5 : radius, attempt == 2, &made, strip);
+    if (failed && attempt == 0) why = g_error;
+    if (made && (!best || !strip)) best.reset(made);
+    else delete made;
+    if (!failed && !strip) break;
+  }
+  if (!best) return fail(why.c_str());
+  *out = best.release();
+  return 0;
 }
 
 // A fillet whose radius runs from r1 at each edge's start to r2 at its end.

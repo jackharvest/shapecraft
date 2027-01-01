@@ -354,13 +354,8 @@ impl Kernel for OcctKernel {
     }
 
     fn fillet_all_edges(&self, shape: &Shape, radius: f64) -> Result<Shape> {
-        finite("fillet", &[radius])?;
-        if radius <= 0.0 {
-            return Err(KernelError::InvalidInput("fillet radius must be positive".into()));
-        }
-        let s = raw(shape)?;
-        // SAFETY: shape alive for the call.
-        blend_out("fillet", |out| unsafe { ffi::sk_fillet_all_edges(s, radius, out) })
+        let edges: Vec<u32> = (0..self.edge_count(shape)?).collect();
+        self.fillet_edges(shape, &edges, radius)
     }
 
     fn mass_props(&self, shape: &Shape) -> Result<MassProps> {
