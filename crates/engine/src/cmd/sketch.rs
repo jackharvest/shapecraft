@@ -979,6 +979,11 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
     if let Constraint::Distance { a, .. } | Constraint::Radius { a, .. } = c {
         sketch.constraints.retain(|o| !matches!(o, Constraint::Distance { a: b, .. } | Constraint::Radius { a: b, .. } if *b == a));
     }
+    // Curves held equal share one radius: a new one on any of them takes the place of the others'.
+    if let Constraint::Radius { a, .. } = c {
+        let equal = held_equal(&sketch.constraints, a.entity());
+        sketch.constraints.retain(|o| !matches!(o, Constraint::Radius { a: b, .. } if *b != a && equal.contains(&b.entity())));
+    }
     if sketch.constraints.contains(&c) {
         return Err(EngineError::NotAvailable(format!("already {}", c.label().to_lowercase())));
     }
@@ -996,8 +1001,14 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
         Constraint::Distance { a, .. } => {
             about.then(|| solve_centered(sketch, &all, &[a])).flatten().or_else(|| solve_length(&sketch.entities, &all, a))
         }
-        Constraint::Radius { a, .. } => {
-            solve_size(&sketch.entities, &all, a.entity()).or_else(|| solve_added(&sketch.entities, &all, &pinned))
+        Constraint::Radius { a, value, .. } => solve_size(&sketch.entities, &all, a.entity())
+            .or_else(|| solve_smooth(&sketch.entities, &all, a, value))
+            .or_else(|| solve_added(&sketch.entities, &all, &pinned)),
+        Constraint::Tangent { a, b, .. } => {
+            let locks = all.iter().filter_map(|c| if let Constraint::Lock { entity } = c { Some(*entity) } else { None });
+            run_on(&sketch.entities, a, b, &pinned.iter().copied().chain(locks).collect())
+                .and_then(|turned| solve_added(&turned, &all, &pinned))
+                .or_else(|| solve_added(&sketch.entities, &all, &pinned))
         }
         _ => solve_added(&sketch.entities, &all, &pinned),
     }
@@ -1132,6 +1143,87 @@ fn solve_added(entities: &[SketchEntity], all: &[Constraint], pinned: &BTreeSet<
     let with_hosts =
         || if hosts.is_empty() { None } else { solve(entities, all, &(pinned | &hosts)).or_else(|| solve(entities, all, &hosts)) };
     with_hosts().or_else(|| solve(entities, all, pinned)).or_else(|| solve(entities, all, &BTreeSet::new()))
+}
+
+/// Solves a sketch for a new radius on an arc that runs smoothly into two parallel lines without being held to: it stays
+/// smooth, and one of the lines moves for it.
+fn solve_smooth(entities: &[SketchEntity], all: &[Constraint], arc: shapecraft_doc::Element, r: f64) -> Option<Vec<SketchEntity>> {
+    use shapecraft_doc::{Element as El, sketch_ops};
+    let k = arc.entity() as usize;
+    let lines = sketch_ops::tangent_lines(entities, k)?;
+    let locked = |i: usize| all.iter().any(|c| matches!(c, Constraint::Lock { entity } if *entity as usize == i));
+    let moved = sketch_ops::respaced(entities, k, r, usize::from(locked(lines[1].0)))?;
+    let tangent = lines.map(|(line, _)| Constraint::Tangent { a: El::Segment { entity: line as u32, index: 0 }, b: arc, inside: false });
+    if tangent.iter().all(|t| all.contains(t)) {
+        return None;
+    }
+    let held: Vec<Constraint> = tangent.into_iter().chain(all.iter().cloned()).collect();
+    // What lies on the moved curves, such as a line from the arc's center, comes along.
+    let mut joined = shapecraft_doc::constraints::joined(entities, &held);
+    joined.extend(all.last().cloned());
+    let respaced = || {
+        let mut start = entities.to_vec();
+        for (i, e) in moved.iter().filter(|(i, _)| !locked(*i)) {
+            start[*i].clone_from(e);
+        }
+        solve_added(&start, &joined, &BTreeSet::new())
+    };
+    respaced().or_else(|| solve_added(entities, &held, &BTreeSet::new()))
+}
+
+/// The sketch with an arc on the end of a line turned about their shared end, so that it runs on from the line; the line
+/// turns instead when the arc holds `still`. An arc joined to something else keeps its ends and is bent to the line. `None`
+/// when they share no end, both hold still, or a line to turn is joined to something else.
+fn run_on(
+    entities: &[SketchEntity],
+    line: shapecraft_doc::Element,
+    arc: shapecraft_doc::Element,
+    still: &BTreeSet<u32>,
+) -> Option<Vec<SketchEntity>> {
+    use shapecraft_doc::constraints::points;
+    let (l, k) = (line.entity() as usize, arc.entity() as usize);
+    let (SketchEntity::Line { a: p, b: q }, SketchEntity::Arc { a, mid, b }) = (entities.get(l)?, entities.get(k)?) else { return None };
+    let tol = 1e-7 * entities.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length()));
+    let (far, at, end) =
+        [(*p, *q, *a), (*q, *p, *a), (*p, *q, *b), (*q, *p, *b)].into_iter().find(|(_, at, end)| at.distance(*end) < tol)?;
+    let (center, _) = shapecraft_doc::constraints::curve(&entities[k])?;
+    // The way the arc leaves the shared end: square to the radius, on the side its middle lies.
+    let leaves = (at - center).perp();
+    let leaves = if leaves.dot(*mid - end) < 0.0 { -leaves } else { leaves };
+    let turn = leaves.try_normalize()?.angle_to((at - far).try_normalize()?);
+    let (turned, turn) = if !still.contains(&arc.entity()) {
+        (k, turn)
+    } else if !still.contains(&line.entity()) {
+        (l, -turn)
+    } else {
+        return None;
+    };
+    let loose = |p: &DVec2| {
+        p.distance(at) < tol || !entities.iter().enumerate().any(|(i, e)| i != turned && points(e).iter().any(|q| q.distance(*p) < tol))
+    };
+    let mut out = entities.to_vec();
+    if !points(&entities[turned]).iter().all(loose) {
+        if turned != k {
+            return None;
+        }
+        // The arc leaves its chord at half the angle it spans, to the side it's drawn on.
+        let chord = if at.distance(*a) < tol { *b - at } else { *a - at };
+        let along = (at - far).try_normalize()?;
+        let side = (*mid - at).dot(chord.perp());
+        let along = if along.dot(chord.perp()) * side < 0.0 { -along } else { along };
+        let bend = (chord.angle_to(along) / 2.0).tan();
+        if !(0.01..100.0).contains(&bend.abs()) {
+            return None;
+        }
+        out[k] = SketchEntity::Arc { a: *a, mid: at + chord / 2.0 + chord.perp() / 2.0 * bend, b: *b };
+        return Some(out);
+    }
+    let about = |p: &DVec2| at + DVec2::from_angle(turn).rotate(*p - at);
+    out[turned] = match &entities[turned] {
+        SketchEntity::Line { a, b } => SketchEntity::Line { a: about(a), b: about(b) },
+        _ => SketchEntity::Arc { a: about(a), mid: about(mid), b: about(b) },
+    };
+    Some(out)
 }
 
 /// Solves a sketch for a new size on a circle that points are held on: its center stays and they follow.
@@ -2118,23 +2210,14 @@ fn sketch_chamfer(s: &mut Session, p: &Params) -> Result<Value> {
     Ok(json!({ "sketch": id.0, "cuts": added }))
 }
 
-/// A new radius for a sketch fillet: the arc, and every arc held equal to it, rounds the same corner with it.
-fn fillet_radius(s: &mut Session, p: &Params) -> Result<Value> {
+/// `start` and the round curves held equal to it, one Equal after another.
+fn held_equal(constraints: &[Constraint], start: u32) -> Vec<u32> {
     use shapecraft_doc::constraints::Element;
-    let id = target_sketch(s, p)?;
-    let entity = p.f64("entity")?;
-    let r = p.f64("radius")?;
-    if !(r.is_finite() && r > 1e-6 && r < 1e6) {
-        return Err(EngineError::BadParams("the fillet radius must be a positive number".into()));
-    }
-    let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
-    let start = entity.max(0.0) as u32;
-    // The arcs held equal to it, one Equal after another.
     let mut group = vec![start];
     let mut k = 0;
     while k < group.len() && group.len() <= 10_000 {
         let at = group[k];
-        for c in &sketch.constraints {
+        for c in constraints {
             if let Constraint::Equal { a: Element::Curve { entity: x }, b: Element::Curve { entity: y } } = *c {
                 for (from, to) in [(x, y), (y, x)] {
                     if from == at && !group.contains(&to) {
@@ -2145,6 +2228,20 @@ fn fillet_radius(s: &mut Session, p: &Params) -> Result<Value> {
         }
         k += 1;
     }
+    group
+}
+
+/// A new radius for a sketch fillet: the arc, and every arc held equal to it, rounds the same corner with it.
+fn fillet_radius(s: &mut Session, p: &Params) -> Result<Value> {
+    let id = target_sketch(s, p)?;
+    let entity = p.f64("entity")?;
+    let r = p.f64("radius")?;
+    if !(r.is_finite() && r > 1e-6 && r < 1e6) {
+        return Err(EngineError::BadParams("the fillet radius must be a positive number".into()));
+    }
+    let sketch = s.doc.sketch_mut(id).ok_or_else(|| EngineError::BadParams(format!("no sketch {}", id.0)))?;
+    let start = entity.max(0.0) as u32;
+    let group = held_equal(&sketch.constraints, start);
     let mut list = sketch.entities.clone();
     let mut changed = 0;
     for &arc in &group {

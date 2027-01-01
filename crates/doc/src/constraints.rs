@@ -1006,6 +1006,14 @@ pub fn offset_ends(es: &[SketchEntity], c: &Constraint) -> Option<(DVec2, DVec2)
     }
 }
 
+/// How far an arc bows out from the middle of its chord, positive to the left of a -> b.
+fn bow(a: DVec2, mid: DVec2, b: DVec2) -> f64 {
+    let n = (b - a).normalize_or_zero().perp();
+    let m = (a + b) / 2.0;
+    let y = (mid - m).dot(n);
+    circle_through(a, mid, b).map_or(y, |(c, r)| (c - m).dot(n) + r.copysign(y))
+}
+
 /// The numbers that place an element (what the solver may change).
 pub fn params(e: &SketchEntity) -> Vec<f64> {
     match e {
@@ -1013,7 +1021,7 @@ pub fn params(e: &SketchEntity) -> Vec<f64> {
         SketchEntity::Rectangle { min, max } => vec![min.x, min.y, max.x, max.y],
         SketchEntity::Circle { center, radius } => vec![center.x, center.y, *radius],
         SketchEntity::Polygon { center, radius, angle, .. } => vec![center.x, center.y, *radius, *angle],
-        SketchEntity::Arc { a, mid, b } => vec![a.x, a.y, mid.x, mid.y, b.x, b.y],
+        SketchEntity::Arc { a, mid, b } => vec![a.x, a.y, b.x, b.y, bow(*a, *mid, *b)],
         SketchEntity::Ellipse { center, rx, ry, angle } => vec![center.x, center.y, *rx, *ry, *angle],
         SketchEntity::Spline { points } | SketchEntity::ControlSpline { poles: points } => points.iter().flat_map(|p| [p.x, p.y]).collect(),
         SketchEntity::Text { origin, .. } => vec![origin.x, origin.y],
@@ -1030,7 +1038,10 @@ pub fn with_params(e: &SketchEntity, v: &[f64]) -> SketchEntity {
         SketchEntity::Polygon { sides, inner, .. } => {
             SketchEntity::Polygon { center: p(0), radius: s(2), sides: *sides, angle: s(3), inner: *inner }
         }
-        SketchEntity::Arc { .. } => SketchEntity::Arc { a: p(0), mid: p(2), b: p(4) },
+        SketchEntity::Arc { .. } => {
+            let (a, b) = (p(0), p(2));
+            SketchEntity::Arc { a, mid: (a + b) / 2.0 + (b - a).normalize_or_zero().perp() * s(4), b }
+        }
         SketchEntity::Ellipse { .. } => SketchEntity::Ellipse { center: p(0), rx: s(2), ry: s(3), angle: s(4) },
         SketchEntity::Spline { points } => SketchEntity::Spline { points: (0..points.len()).map(|i| p(i * 2)).collect() },
         SketchEntity::ControlSpline { poles } => SketchEntity::ControlSpline { poles: (0..poles.len()).map(|i| p(i * 2)).collect() },
@@ -1466,26 +1477,6 @@ pub fn fully_defined(es: &[SketchEntity], cs: &[Constraint]) -> Vec<bool> {
         }
         rows.extend(block);
     }
-    // An arc's middle point can slide along it without changing the arc: hold it halfway between the ends, so an
-    // arc whose ends and radius are pinned counts as defined.
-    for (i, e) in es.iter().enumerate() {
-        if !matches!(e, SketchEntity::Arc { .. }) {
-            continue;
-        }
-        let gauge = |e: &SketchEntity| match e {
-            SketchEntity::Arc { a, mid, b } => mid.distance(*a) - mid.distance(*b),
-            _ => 0.0,
-        };
-        let p = params(e);
-        let mut row = vec![0.0; n];
-        for k in 0..p.len() {
-            let (mut plus, mut minus) = (p.clone(), p.clone());
-            plus[k] += h;
-            minus[k] -= h;
-            row[offsets[i] + k] = (gauge(&with_params(e, &plus)) - gauge(&with_params(e, &minus))) / (2.0 * h);
-        }
-        rows.push(row);
-    }
     // Reduced row echelon form; a column is pinned down when it's a pivot whose row has no free columns in it.
     let tol = 1e-7;
     let mut pivots: Vec<(usize, usize)> = Vec::new();
@@ -1909,8 +1900,11 @@ fn solve_together(es: &[SketchEntity], cs: &[Constraint], pinned: &BTreeSet<u32>
     let collapsed = |cur: &[SketchEntity]| {
         let short = |e: &SketchEntity| matches!(e, SketchEntity::Line { a, b } if a.distance(*b) < shortest);
         movable.iter().any(|&e| short(&cur[e as usize]) && !short(&es[e as usize]))
+            || !keeps_turns(es, cur, &joined)
             || joined.iter().any(|c| matches!(c, Constraint::Offset { pairs, .. } if pairs.iter().any(|p| way(cur, p) != way(es, p))))
     };
+    let side = |e: &SketchEntity| if let SketchEntity::Arc { a, mid, b } = e { bow(*a, *mid, *b) } else { 0.0 };
+    let flipped = |cur: &[SketchEntity]| movable.iter().any(|&e| side(&cur[e as usize]) * side(&es[e as usize]) < 0.0);
     let h = size * 1e-7;
     let mut mu = 1e-3;
     for _ in 0..200 {
@@ -1959,7 +1953,7 @@ fn solve_together(es: &[SketchEntity], cs: &[Constraint], pinned: &BTreeSet<u32>
             let xn: Vec<f64> = x.iter().zip(&dx).map(|(a, b)| a + b).collect();
             let mut trial = cur.clone();
             write(&mut trial, &xn);
-            if misfit(&trial) < err && trial.iter().all(valid) {
+            if misfit(&trial) < err && trial.iter().all(valid) && !flipped(&trial) {
                 x = xn;
                 cur = trial;
                 mu = (mu * 0.3).max(1e-12);
@@ -1973,6 +1967,44 @@ fn solve_together(es: &[SketchEntity], cs: &[Constraint], pinned: &BTreeSet<u32>
         }
     }
     (misfit(&cur) <= size * 1e-6 && !collapsed(&cur)).then_some(cur)
+}
+
+/// Whether a line runs smoothly on into an arc at a shared end, or turns back there. `None` where they aren't tangent.
+fn runs_on(es: &[SketchEntity], line: (u32, u32), arc: (u32, u32)) -> Option<bool> {
+    let (SketchEntity::Line { a, b }, SketchEntity::Arc { a: p, mid, b: q }) = (es.get(line.0 as usize)?, es.get(arc.0 as usize)?) else {
+        return None;
+    };
+    let along = if line.1 == 0 { *a - *b } else { *b - *a };
+    let (_, _, start, sweep) = arc_frame(*p, *mid, *q)?;
+    let (t, way) = if arc.1 == 0 { (start, sweep.signum()) } else { (start + sweep, -sweep.signum()) };
+    let cos = along.normalize_or_zero().dot(DVec2::from_angle(t).perp() * way);
+    (cos.abs() > 0.99).then_some(cos > 0.0)
+}
+
+/// Whether every arc under `cs` still curves to the side it did `before`, and every line that ran smoothly into an arc
+/// it's tangent to still does (one that turned back there still does too).
+pub fn keeps_turns(before: &[SketchEntity], after: &[SketchEntity], cs: &[Constraint]) -> bool {
+    let side = |es: &[SketchEntity], k: u32| match es.get(k as usize) {
+        Some(SketchEntity::Arc { a, mid, b }) => bow(*a, *mid, *b),
+        _ => 0.0,
+    };
+    let tangent = |line: u32, arc: u32| {
+        cs.iter()
+            .any(|c| matches!(c, Constraint::Tangent { a: Element::Segment { entity, .. }, b, .. } if (*entity, b.entity()) == (line, arc)))
+    };
+    cs.iter().all(|c| {
+        let Constraint::Coincident { a: Element::Point { entity: x, index: i }, b: Element::Point { entity: y, index: j } } = *c else {
+            return true;
+        };
+        let (line, arc) = if tangent(x, y) { ((x, i), (y, j)) } else { ((y, j), (x, i)) };
+        i > 1 || j > 1 || !tangent(line.0, arc.0) || runs_on(before, line, arc).is_none_or(|was| runs_on(after, line, arc) == Some(was))
+    }) && cs.iter().flat_map(|c| c.entities()).all(|k| side(before, k) * side(after, k) >= 0.0)
+}
+
+/// The constraints plus the joins between points that lie together in `es`: solved with these, a sketch started from
+/// elsewhere keeps them.
+pub fn joined(es: &[SketchEntity], cs: &[Constraint]) -> Vec<Constraint> {
+    with_joins(es, cs, es.iter().flat_map(points).fold(1.0f64, |m, p| m.max(p.length())))
 }
 
 /// The constraints plus the joins the sketch holds without saying so: ends drawn onto each other share a spot (a
@@ -3461,5 +3493,85 @@ mod lock_point_tests {
         let cs = vec![lock_point(&es, end(0, 0)).unwrap()];
         assert!(group_move(&es, &cs, &[0].into(), DVec2::new(1.0, 1.0)).is_none());
         assert!(group_move(&es, &cs, &[1].into(), DVec2::new(1.0, 1.0)).is_some());
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    fn p(entity: u32, index: u32) -> Element {
+        Element::Point { entity, index }
+    }
+
+    /// An upright slot 400 long about (0, 200), radius 60: sides 0 and 2, lower arc 1, upper arc 3, centerline 4.
+    fn slot() -> (Vec<SketchEntity>, Vec<Constraint>) {
+        let v = DVec2::new;
+        let es = vec![
+            SketchEntity::Line { a: v(60.0, 400.0), b: v(60.0, 0.0) },
+            SketchEntity::Arc { a: v(60.0, 0.0), mid: v(0.0, -60.0), b: v(-60.0, 0.0) },
+            SketchEntity::Line { a: v(-60.0, 0.0), b: v(-60.0, 400.0) },
+            SketchEntity::Arc { a: v(-60.0, 400.0), mid: v(0.0, 460.0), b: v(60.0, 400.0) },
+            SketchEntity::Line { a: v(0.0, 400.0), b: v(0.0, 0.0) },
+        ];
+        let mut cs: Vec<Constraint> = (0..4).map(|i| Constraint::Coincident { a: p(i, 1), b: p((i + 1) % 4, 0) }).collect();
+        for (line, arc) in [(0, 1), (2, 1), (2, 3), (0, 3)] {
+            cs.push(Constraint::Tangent {
+                a: Element::Segment { entity: line, index: 0 },
+                b: Element::Curve { entity: arc },
+                inside: false,
+            });
+        }
+        cs.push(Constraint::Equal { a: Element::Curve { entity: 1 }, b: Element::Curve { entity: 3 } });
+        cs.push(Constraint::Coincident { a: p(4, 0), b: p(3, 2) });
+        cs.push(Constraint::Coincident { a: p(4, 1), b: p(1, 2) });
+        cs.push(Constraint::Vertical { a: Element::Segment { entity: 4, index: 0 } });
+        (es, cs)
+    }
+
+    #[test]
+    fn a_slot_follows_its_centerline_unchanged() {
+        for x in [20.0, 50.0, 100.0, 200.0] {
+            let (mut es, cs) = slot();
+            es[4] = SketchEntity::Line { a: DVec2::new(x, 400.0), b: DVec2::new(x, 0.0) };
+            let out = solve(&es, &cs, &BTreeSet::from([4])).unwrap();
+            let (SketchEntity::Arc { mid: low, .. }, SketchEntity::Arc { mid: high, .. }) = (&out[1], &out[3]) else { panic!() };
+            assert!(low.distance(DVec2::new(x, -60.0)) < 1e-3 && high.distance(DVec2::new(x, 460.0)) < 1e-3, "{x}: {low} {high}");
+        }
+    }
+
+    #[test]
+    fn a_solve_never_turns_an_arc_over() {
+        let (es, mut cs) = slot();
+        cs.push(Constraint::Radius { a: Element::Curve { entity: 3 }, value: 60.0, spot: None });
+        cs.push(Constraint::Distance { a: Element::Segment { entity: 4, index: 0 }, value: 400.0, along: Along::default(), spot: None });
+        for (x, y) in [(3.0, -243.0), (-67.0, -299.0), (-207.0, -119.0), (100.0, -100.0), (-277.0, 1.0)] {
+            let to = DVec2::new(x, 400.0 + y);
+            let mut moved = es.clone();
+            for (k, i) in [(3, 2), (4, 0)] {
+                moved[k] = with_point(&moved[k], i, to).unwrap();
+            }
+            let mut held = cs.clone();
+            held.push(Constraint::Coincident { a: p(3, 2), b: Element::origin_at(to).unwrap() });
+            if let Some(out) = solve(&moved, &held, &BTreeSet::new()) {
+                assert!(keeps_turns(&es, &out, &cs), "{x} {y}: {out:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_arcs_numbers_give_it_back_with_its_middle_halfway() {
+        for (mid, half) in [(DVec2::new(6.0, 8.0), DVec2::new(0.0, 10.0)), (DVec2::new(6.0, -8.0), DVec2::new(0.0, -10.0))] {
+            let arc = SketchEntity::Arc { a: DVec2::new(-10.0, 0.0), mid, b: DVec2::new(10.0, 0.0) };
+            let SketchEntity::Arc { a, mid, b } = with_params(&arc, &params(&arc)) else { panic!() };
+            assert!(a == DVec2::new(-10.0, 0.0) && b == DVec2::new(10.0, 0.0) && mid.distance(half) < 1e-9, "{mid}");
+        }
+        // Much more than a half circle, and nearly straight.
+        for sweep in [350.0f64, 1.0] {
+            let at = |t: f64| DVec2::from_angle((t * sweep).to_radians()) * 10.0;
+            let arc = SketchEntity::Arc { a: at(0.0), mid: at(0.3), b: at(1.0) };
+            let SketchEntity::Arc { mid, .. } = with_params(&arc, &params(&arc)) else { panic!() };
+            assert!(mid.distance(at(0.5)) < 1e-6, "{sweep}: {mid}");
+        }
     }
 }
