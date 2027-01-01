@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Color32, CornerRadius, Stroke};
 
-pub use fonts::{SEMIBOLD, body, install_fonts, mono, strong};
+pub use fonts::{SEMIBOLD, body, font_language, install_fonts, mono, strong};
 pub use keys::{key_caps, key_text};
 use light::light_of;
 pub use light::{dark_of, paint_themed};

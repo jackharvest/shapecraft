@@ -17,8 +17,22 @@ pub fn strong(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
 
-/// Uses the platform UI font when it's installed (it is never bundled), else egui's default.
+/// The language whose own letters come from the first East Asian font, for [`install_fonts`]; "" for all others, which
+/// differ in nothing.
+pub fn font_language() -> &'static str {
+    match crate::i18n::current() {
+        l @ ("简体中文" | "繁體中文" | "한국어") => l,
+        _ => "",
+    }
+}
+
+/// Uses the platform UI font when it's installed (it is never bundled), else egui's default. To be called again when
+/// [`font_language`] changes.
 pub fn install_fonts(ctx: &egui::Context) {
+    install_fonts_for(ctx, font_language());
+}
+
+fn install_fonts_for(ctx: &egui::Context, language: &str) {
     use egui::epaint::text::{FontData, FontDefinitions, FontTweak, VariationCoords};
     let candidates = [
         "/System/Library/Fonts/SFNS.ttf",
@@ -99,34 +113,36 @@ pub fn install_fonts(ctx: &egui::Context) {
         }
         break;
     }
-    // Japanese, Chinese and Korean names, from the system's own fonts, one per script at most. All of them are in the
-    // one Noto file on Linux. Glyphs are only rasterized when text needs them.
-    let cjk: [&[&str]; 3] = [
-        &[
-            "C:\\Windows\\Fonts\\YuGothR.ttc",
-            "C:\\Windows\\Fonts\\msgothic.ttc",
-            "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
-            "/System/Library/Fonts/Core/HiraginoKakuGothic.ttc",
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-            "/system/fonts/NotoSansCJK-Regular.ttc",
-        ],
-        CHINESE_FONTS,
-        &[
-            "C:\\Windows\\Fonts\\malgun.ttf",
-            "/System/Library/Fonts/AppleSDGothicNeo.ttc",
-            "/System/Library/Fonts/Core/AppleSDGothicNeo.ttc",
-        ],
-    ];
-    for (i, paths) in cjk.iter().enumerate() {
+    // Japanese, Chinese and Korean names, from the system's own fonts, one per script at most. Most characters are in
+    // several of them, each drawn its country's way: those of the app's language come first, or a Chinese label would have
+    // its letters from two fonts (#262). All of them are in the one Noto file on Linux. Glyphs are only rasterized when
+    // text needs them.
+    let (japanese, korean) = ((JAPANESE_FONTS, &[][..]), (KOREAN_FONTS, KOREAN_FACES));
+    let (simplified, traditional) = ((CHINESE_FONTS, CHINESE_FACES), (TRADITIONAL_FONTS, TRADITIONAL_FACES));
+    let cjk = match language {
+        "简体中文" => [simplified, japanese, korean],
+        "繁體中文" => [traditional, japanese, korean],
+        "한국어" => [korean, japanese, simplified],
+        _ => [japanese, simplified, korean],
+    };
+    let ui_baseline = fonts.font_data.get("ui").and_then(|d| baseline((*d.font).as_ref(), d.index));
+    let mut loaded = Vec::new();
+    for (i, (paths, faces)) in cjk.into_iter().enumerate() {
         let Some((path, bytes)) = paths.iter().find_map(|p| std::fs::read(p).ok().map(|b| (*p, b))) else { continue };
+        if loaded.contains(&path) {
+            continue;
+        }
+        loaded.push(path);
         let name = format!("cjk{i}");
-        let index = if i == 1 { ttc_face_index(&bytes, CHINESE_FACES).unwrap_or(0) } else { 0 };
         let mut data = FontData::from_owned(bytes);
-        data.index = index;
-        // Yu Gothic sits high beside Segoe UI (measured: 0.2 em).
-        data.tweak.y_offset_factor = if path.ends_with("YuGothR.ttc") { 0.2 } else { 0.0 };
+        data.index = ttc_face_index((*data.font).as_ref(), faces).unwrap_or(0);
+        // Fonts are centered on each other, not set on one line: each is moved by what its baseline is off then.
+        data.tweak.y_offset_factor = match (ui_baseline, baseline((*data.font).as_ref(), data.index)) {
+            // Yu Gothic sits high beside Segoe UI (measured: 0.2 em).
+            _ if path.ends_with("YuGothR.ttc") => 0.2,
+            (Some(ui), Some(own)) => ui - own,
+            _ => 0.0,
+        };
         fonts.font_data.insert(name.clone(), data.into());
         for family in [FontFamily::Proportional, semibold_family.clone()] {
             if let Some(list) = fonts.families.get_mut(&family) {
@@ -142,6 +158,64 @@ pub fn install_fonts(ctx: &egui::Context) {
     // A missing glyph (a shortcut symbol on a system without it) must never take the app down.
     ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
 }
+
+/// How far below the middle of its line a font's baseline is, in em: what the text layout centers.
+fn baseline(bytes: &[u8], index: u32) -> Option<f32> {
+    use skrifa::MetadataProvider as _;
+    let font = skrifa::FontRef::from_index(bytes, index).ok()?;
+    let m = font.metrics(skrifa::instance::Size::new(1.0), skrifa::instance::LocationRef::default());
+    let at = m.ascent - (m.ascent - m.descent + m.leading) / 2.0;
+    at.is_finite().then_some(at)
+}
+
+const JAPANESE_FONTS: &[&str] = &[
+    "C:\\Windows\\Fonts\\YuGothR.ttc",
+    "C:\\Windows\\Fonts\\msgothic.ttc",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+    "/System/Library/Fonts/Core/HiraginoKakuGothic.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/system/fonts/NotoSansCJK-Regular.ttc",
+];
+
+const KOREAN_FONTS: &[&str] = &[
+    "C:\\Windows\\Fonts\\malgun.ttf",
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    "/System/Library/Fonts/Core/AppleSDGothicNeo.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/system/fonts/NotoSansCJK-Regular.ttc",
+];
+const KOREAN_FACES: &[&str] = &["AppleSDGothicNeo-Regular", "NotoSansCJKkr-Regular"];
+
+const TRADITIONAL_FONTS: &[&str] = &[
+    "C:\\Windows\\Fonts\\msjh.ttc",
+    "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
+    "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved/PingFangUI.ttc",
+    "/System/Library/PrivateFrameworks/FontServices.framework/CorePrivate/PingFangUI.ttc",
+    "/System/Library/Fonts/CorePrivate/PingFangUI.ttc",
+    "/System/Library/Fonts/CoreAddition/PingFang.ttc",
+    "/System/Library/Fonts/Core/PingFang.ttc",
+    "/System/Library/Fonts/STHeiti Light.ttc",
+    "/System/Library/Fonts/Core/STHeiti Light.ttc",
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/System/Library/Fonts/Core/STHeiti Medium.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/system/fonts/NotoSansCJK-Regular.ttc",
+    "C:\\Windows\\Fonts\\msyh.ttc",
+];
+const TRADITIONAL_FACES: &[&str] = &[
+    "PingFangTC-Regular",
+    ".PingFangUITextTC-Default",
+    "MicrosoftJhengHeiRegular",
+    "STHeitiTC-Light",
+    "STHeitiTC-Medium",
+    "NotoSansCJKtc-Regular",
+];
 
 /// System Chinese font paths across Windows, macOS, and iOS/iPadOS (15 through current).
 const CHINESE_FONTS: &[&str] = &[
@@ -159,11 +233,22 @@ const CHINESE_FONTS: &[&str] = &[
     "/System/Library/Fonts/Core/STHeiti Light.ttc",
     "/System/Library/Fonts/STHeiti Medium.ttc",
     "/System/Library/Fonts/Core/STHeiti Medium.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/system/fonts/NotoSansCJK-Regular.ttc",
 ];
 
 /// Preferred PostScript face names inside a Chinese `.ttc` collection, in priority order.
-const CHINESE_FACES: &[&str] =
-    &["PingFangSC-Regular", ".PingFangUITextSC-Default", "PingFangSC-Medium", "HiraginoSansGB-W3", "STHeitiSC-Light", "STHeitiSC-Medium"];
+const CHINESE_FACES: &[&str] = &[
+    "PingFangSC-Regular",
+    ".PingFangUITextSC-Default",
+    "PingFangSC-Medium",
+    "HiraginoSansGB-W3",
+    "STHeitiSC-Light",
+    "STHeitiSC-Medium",
+    "NotoSansCJKsc-Regular",
+];
 
 /// Finds the face index of the highest-priority PostScript name in a TrueType Collection (`.ttc`).
 fn ttc_face_index(bytes: &[u8], preferred: &[&str]) -> Option<u32> {
@@ -289,14 +374,7 @@ mod tests {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
         // Only run the glyph check on hosts that actually have a Chinese system font installed.
-        let has_zh = CHINESE_FONTS.iter().any(|p| std::path::Path::new(p).exists())
-            || [
-                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-                "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-            ]
-            .iter()
-            .any(|p| std::path::Path::new(p).exists());
+        let has_zh = CHINESE_FONTS.iter().any(|p| std::path::Path::new(p).exists());
         if !has_zh {
             return;
         }
@@ -319,5 +397,25 @@ mod tests {
         }
         ctx.end_pass().textures_delta.clear();
         assert!(missing.is_empty(), "missing {} Chinese glyphs: {:?}", missing.len(), &missing[..missing.len().min(20)]);
+    }
+
+    /// #262: the characters of a label stand on one line, whichever fonts they come from, in each language.
+    #[test]
+    fn letters_of_different_fonts_stand_on_one_line() {
+        for language in ["简体中文", "繁體中文", "日本語", "한국어", "English"] {
+            let ctx = egui::Context::default();
+            install_fonts_for(&ctx, language);
+            ctx.begin_pass(egui::RawInput::default());
+            ctx.fonts_mut(|fonts| {
+                // (設 and 设, 语 and 語: some are in the Japanese font, some only in a Chinese one.)
+                let job = egui::text::LayoutJob::simple("搜索设置語言语应用程序版".into(), body(40.0), egui::Color32::WHITE, f32::INFINITY);
+                let galley = fonts.layout_job(job);
+                let bottoms: Vec<f32> = galley.rows[0].glyphs.iter().map(|g| g.pos.y + g.uv_rect.offset.y + g.uv_rect.size.y).collect();
+                let (lo, hi) = bottoms.iter().fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(*y), h.max(*y)));
+                // (Their shapes end up to 0.08 em apart.)
+                assert!(hi - lo < 4.5, "{language}: {bottoms:?}");
+            });
+            ctx.end_pass().textures_delta.clear();
+        }
     }
 }

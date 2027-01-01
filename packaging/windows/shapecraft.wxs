@@ -37,6 +37,11 @@
     <Property Id="SCMACHINECOPY">
       <RegistrySearch Id="MachineCopy" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\shapecraft.exe" Type="raw" />
     </Property>
+    <!-- The names other installers use for the folder on the command line work too (#265); INSTALLFOLDER wins. -->
+    <SetProperty Id="INSTALLFOLDER" Action="FolderFromINSTALLDIR" Value="[INSTALLDIR]" Before="SetINSTALLFOLDER" Sequence="both"
+                 Condition="INSTALLDIR AND NOT INSTALLFOLDER" />
+    <SetProperty Id="INSTALLFOLDER" Action="FolderFromAPPLICATIONFOLDER" Value="[APPLICATIONFOLDER]" Before="SetINSTALLFOLDER" Sequence="both"
+                 Condition="APPLICATIONFOLDER AND NOT INSTALLDIR AND NOT INSTALLFOLDER" />
     <SetProperty Id="INSTALLFOLDER" Value="[SCINSTALLEDFOLDER]" Before="CostFinalize" Sequence="both"
                  Condition="SCINSTALLEDFOLDER AND NOT INSTALLFOLDER AND (ALLUSERS = 1 OR SCUSERCOPY OR NOT SCMACHINECOPY)" />
 

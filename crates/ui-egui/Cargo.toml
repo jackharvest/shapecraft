@@ -24,6 +24,8 @@ egui = "0.37"
 egui-wgpu = "0.37"
 wgpu = "30"
 png = "0.18"
+# The line metrics of the system's fonts, read as egui reads them.
+skrifa = "0.44"
 dirs = "6"
 # Tablet access (Preferences ▸ Tablet, `--serve`): the browser page talks over a WebSocket; frames go out as JPEG/PNG.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
