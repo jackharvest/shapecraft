@@ -1108,6 +1108,11 @@ mod error_text_tests {
     fn a_failure_says_what_failed_once() {
         let doubled = KernelError::Operation { op: "offset", message: "offset failed for this distance".into() };
         assert_eq!(doubled.to_string(), "The face can't move that far without breaking the body.");
+        // #256: an error without a word of its own. #259: what only the other kernel can do.
+        let wordless = KernelError::Operation { op: "sweep", message: String::new() };
+        assert!(wordless.to_string().starts_with("The profile doesn't fit along this path."), "{wordless}");
+        let math = KernelError::Operation { op: "fillet", message: "no closed form for +f0 (plane) against +f7 (cylinder)".into() };
+        assert_eq!(math.to_string(), "Needs the Open CASCADE kernel (Preferences ▸ Advanced)");
         let odd = KernelError::Operation { op: "mirror", message: "mirror failed".into() };
         assert_eq!(odd.to_string(), "mirror failed");
         let stopped = KernelError::Operation { op: "offset", message: "stopped: it took longer than its time limit".into() };

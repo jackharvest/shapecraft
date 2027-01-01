@@ -2,6 +2,54 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.15.1
+**Sketches stay linked to the body under them, fillets that fit get made, History steps open as their tool without freezing the window, and fingers turn the view on a Surface.**
+
+### New
+- **Every sketch shape links to the body it's on:** circles, ellipses, polygons, splines, rectangles and slots now follow
+  the body they're drawn or dropped on, as lines and arcs did, and can be unlinked. Thanks
+  [@jmtscaff](https://github.com/jmtscaff) (#242).
+- **An angle between a sketch line and a body's side:** pick both and type the angle. The line turns, the body stays.
+  Thanks [@jmtscaff](https://github.com/jmtscaff) (#246).
+- **Several round edges move together,** and a round wall moves with its edges, in one step. Thanks
+  [@jmtscaff](https://github.com/jmtscaff) (#240).
+- **Offset Face and Plane - Offset steps open as their tool:** the arrow and value come back on the model. An offset can
+  keep its total from an opposite face, a plane can be measured from another start, and the old face shows beside the new
+  one. Thanks [@jmtscaff](https://github.com/jmtscaff) (#244, #247, #251).
+- **Fingers on a Windows touch screen move the view:** one finger turns it, two move and zoom it, and a tap still picks. A
+  pen draws as before. Thanks [@ldvara](https://github.com/ldvara) (#264).
+
+### Changed
+- **Starting a sketch on a face that has one goes on with that sketch,** from the Sketch button and the drawing tools
+  alike, and the view turns to it. Thanks [@KayXin](https://github.com/KayXin) (#234).
+- **Opening or hovering a History step no longer freezes the window:** the work happens in the background, and Escape
+  stops it. Thanks [@jmtscaff](https://github.com/jmtscaff) (#263).
+
+### Fixed
+- **Fillets that fit but were refused:** with sketch corners off by a hair, at exactly half the thickness, or larger than
+  the wall beside the edge. Thanks [@jmtscaff](https://github.com/jmtscaff) (#254, #260).
+- **No fillet worked after joining two round parts:** scraps of the walls they share stayed inside the joined body. It now
+  comes out whole. Thanks [@Rafita3D](https://github.com/Rafita3D) (#258).
+- **Turning a face with Move/Rotate:** "these faces can't be moved on their own" came up when the turning point was a few
+  millionths off the face, as it was after turning the face across from it. Thanks
+  [@jgjd691995](https://github.com/jgjd691995) (#257).
+- **A fillet or other pick stays on its own edge** when earlier steps are suppressed or changed, or its step says the edge
+  is gone. Thanks [@jmtscaff](https://github.com/jmtscaff) (#238).
+- **Slots keep their shape when dragged,** and their arcs take a typed radius. Thanks
+  [@jmtscaff](https://github.com/jmtscaff) (#252).
+- **Show/Hide while sketching** keeps the sketch in one History step, and what you hide stays hidden. Thanks
+  [@jmtscaff](https://github.com/jmtscaff) (#253).
+- **A tube with a row of slots stays round,** without stray surfaces inside. Thanks
+  [@jmtscaff](https://github.com/jmtscaff) (#261).
+- **Chinese, Japanese and Korean text stands on one line:** letters came from two fonts at different heights. Thanks
+  [@liuce2997](https://github.com/liuce2997) (#262).
+- **The Windows installer takes a folder as INSTALLDIR or APPLICATIONFOLDER** as well as INSTALLFOLDER. Thanks
+  [@xiaodong97](https://github.com/xiaodong97) (#265).
+- **A sweep that can't be made says why** instead of "sweep failed:" and nothing more. Thanks
+  [@jgjd691995](https://github.com/jgjd691995) (#256).
+- **The Rust kernel names the kernel that can do it** when it can't round an edge yet, instead of a line of math. Thanks
+  [@Pinstriper](https://github.com/Pinstriper) (#259).
+
 ## 0.15.0
 **Film and architecture studio lighting with real shadows, volumetric fog and soft bloom, plus first-person Walkthrough Mode, a non-destructive Animation Timeline, animated glTF 2.0 export, and direct MP4/WebM/PNG/EXR/GIF video export.**
 
