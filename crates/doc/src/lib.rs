@@ -16,7 +16,9 @@ pub mod sketch_curve;
 pub mod sketch_ops;
 mod sketch_steps;
 pub mod text;
-pub use constraints::{Along, AngleSpot, Constraint, EdgeShape, Element, LineSpot, OffsetPair, OffsetSpot, PlacedDimension, RoundSpot};
+pub use constraints::{
+    Along, AngleSpot, BodySpot, Constraint, EdgeShape, Element, LineSpot, OffsetPair, OffsetSpot, PlacedDimension, RoundSpot,
+};
 pub use expr::{VarKind, Variable};
 pub use sketch::{
     FaceAxes, RectFrame, Region, Sketch, SketchEntity, SketchPattern, SketchPlane, arc_points, bspline_points, circle_through,
@@ -808,7 +810,8 @@ pub struct TopoRef {
     pub dir: Option<[f64; 3]>,
     /// Area or length.
     pub size: f64,
-    /// For an edge a sketch is linked to: the faces beside it, which tell it from an edge that only looks like it.
+    /// For an edge a sketch is linked to: the faces beside it, which tell it from an edge that only looks like it. For a
+    /// face whose middle a sketch is linked to: the other faces that lie on its plane and look the same way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sides: Option<Box<EdgeSides>>,
     /// Where it comes from, which tells it from another one that only looks like it.
@@ -855,11 +858,13 @@ impl Origin {
     }
 }
 
-/// The faces beside an edge, and how many edges could be taken for it.
+/// The faces beside an edge, and how many edges could be taken for it. On a face's [`TopoRef`], the faces that could be
+/// taken for that one, so whoever reads it must also check [`TopoRef::edge`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub faces: Vec<TopoRef>,
-    /// How many edges those faces share, this one included.
+    /// How many edges those faces share, this one included. For a face, how many could be taken for it, itself included; 0
+    /// when only a face in its place will do: it's gone, or there were too many to keep.
     pub shared: u32,
     /// How many of the body's edges run its way; for a curved edge, how many are curved. Cutting the edge in two or
     /// setting it back makes more of them.

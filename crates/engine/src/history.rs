@@ -1612,7 +1612,7 @@ impl Session {
     fn aim(&mut self, e: &mut LogEntry) -> BTreeSet<Gone> {
         let (gone, selection) = crate::refs::remap_picks(self, e);
         self.selection = selection;
-        self.lost_links = crate::refs::remap(self, e);
+        (self.lost_links, self.lost_faces) = crate::refs::remap(self, e);
         self.looped_links = crate::refs::looped(&e.refs);
         if e.command == "project" {
             crate::cmd::follow_projected(self, e);
