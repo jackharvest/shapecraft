@@ -81,3 +81,13 @@ the suite's own.
 
 `update.state`, `update.check`, `update.download`, `app.close` (as the window's close button), and
 `update.answer {choice: update | reopen | not_now | cancel}` for the closing question.
+
+## Installing into another folder on Windows
+
+The installer takes the folder on the command line, under any of the names installers use for it:
+
+```
+msiexec /i shapecraft-<version>-windows-x64.msi INSTALLDIR="D:\Apps\ShapeCraft"
+```
+
+`INSTALLFOLDER` and `APPLICATIONFOLDER` do the same. Updates stay in the folder you chose.

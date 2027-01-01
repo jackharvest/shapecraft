@@ -45,6 +45,12 @@ Close the tab or let the iPad sleep and the copy keeps going: open it again and 
 | Trackpad | Two-finger scroll turns the view, pinch zooms, as on a Mac trackpad. |
 | Mouse | A USB-C or Bluetooth mouse works too: click picks and draws, right-click opens more options. |
 
+## Touch screens on Windows
+
+On a Surface or another Windows computer with a touch screen, fingers move the view in the app itself, without the
+browser: one finger turns it, two move and zoom it, and a tap picks what's under it. A pen stays the pointer, and a palm
+resting beside it does nothing.
+
 ## Files
 
 - **Import**, **Insert ▸ Image**, decals, materials and environments open a sheet: **Choose…** picks from Files,
