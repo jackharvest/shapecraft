@@ -10345,12 +10345,13 @@ mod cut_tests {
         ws.history.open = Some(step);
         let ctx = egui::Context::default();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        ws.refresh_step_look(&ctx);
-        while ws.job_running().is_some() && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        // (As each frame does it: the open step's own model comes first, then its look.)
+        while ws.shown_look().is_none_or(|(_, l)| l.made.is_empty()) && std::time::Instant::now() < until {
             ws.refresh_step_look(&ctx);
+            step_tool(&mut ws);
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        ws.refresh_step_look(&ctx);
+        assert!(matches!(ws.tool, Tool::OffsetFace(_)), "its arrow is up too");
         let (_, look) = ws.shown_look().unwrap();
         let (lo, hi) = span(look.made.iter().flatten());
         assert!(lo.z.abs() < 1e-4 && (hi.z - 22.0).abs() < 1e-4, "the whole body: {lo} {hi}");

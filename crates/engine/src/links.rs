@@ -1532,7 +1532,7 @@ impl<'a> Left<'a> {
         let in_turn = self.in_turn(start.clone(), &self.shapes, &mut settled, dropped, &place).filter(&holds);
         let all: Vec<Constraint> = constraints.iter().filter(|c| body_link(c).is_some()).cloned().collect();
         let kept = |edited: &Edited| all.iter().filter(|c| has_hold(edited, c)).count();
-        let count = in_turn.as_ref().map(&kept);
+        let count = in_turn.as_ref().map(kept);
         if count == Some(all.len())
             || (self.still.is_empty() && self.whole.len() == self.shapes.iter().map(|shape| shape.curves().len()).sum::<usize>())
         {

@@ -1267,14 +1267,14 @@ pub(super) fn shift_faces(
             }
         }
         let d = axis.dir.normalize_or_zero();
+        // (An origin read off the display mesh is a hair off the plane, more the larger the body: #257.)
         if let Some((o, n)) = plane.filter(|_| coplanar)
-            && d.dot(n).abs() < 1e-6
-            && (axis.origin - o).dot(n).abs() < 1e-6
+            && d.dot(n).abs() < 1e-5
+            && (axis.origin - o).dot(n).abs() < 1e-3
         {
-            // Rodrigues: n turned by `angle` about d.
-            let (sin, cos) = angle.sin_cos();
-            let turned = n * cos + d.cross(n) * sin + d * d.dot(n) * (1.0 - cos);
-            if let Ok(Some(moved)) = fit_faces_to_plane(s, &shape, faces, axis.origin, turned) {
+            let t = (axis, angle);
+            let through = axis.origin + spin(o - axis.origin, t);
+            if let Ok(Some(moved)) = fit_faces_to_plane(s, &shape, faces, through, spin(n, t)) {
                 return moved_faces(s, body, &marks, moved);
             }
         }

@@ -633,6 +633,44 @@ auto with_deadline(double seconds, F&& f) {
 int sk_fail_external(const char* msg) { return fail(msg); }
 void sk_quiet_external() { quiet_messenger(); }
 
+namespace {
+
+// Whether an edge of the shape has a face on one side only, as no edge of a closed body does (a seam has its face twice).
+bool has_open_edges(const TopoDS_Shape& s) {
+  TopTools_IndexedDataMapOfShapeListOfShape edge_faces;
+  TopExp::MapShapesAndAncestors(s, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+  for (int i = 1; i <= edge_faces.Extent(); ++i) {
+    const TopoDS_Edge edge = TopoDS::Edge(edge_faces.FindKey(i));
+    if (edge_faces(i).Extent() != 1 || BRep_Tool::Degenerated(edge)) continue;
+    const TopoDS_Face face = TopoDS::Face(edge_faces(i).First());
+    if (BRep_Tool::IsClosed(edge, face)) continue;
+    // (A line that lies loose in a face, as Project leaves it, bounds nothing.)
+    for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next())
+      if (ex.Current().IsSame(edge) && (ex.Current().Orientation() == TopAbs_FORWARD || ex.Current().Orientation() == TopAbs_REVERSED))
+        return true;
+  }
+  return false;
+}
+
+// Joins (0), cuts (1) or intersects (2) two shapes, faces that end up on one surface merged. Null when it can't.
+TopoDS_Shape boolean_once(int op, const TopoDS_Shape& a, const TopoDS_Shape& b, double fuzzy) {
+  auto run = [&](auto&& what) {
+    TopTools_ListOfShape first, second;
+    first.Append(a);
+    second.Append(b);
+    what.SetArguments(first);
+    what.SetTools(second);
+    if (fuzzy > 0.0) what.SetFuzzyValue(fuzzy);
+    what.Build();
+    return what.IsDone() && !what.HasErrors() ? merged_result(what) : TopoDS_Shape();
+  };
+  if (op == 0) return run(BRepAlgoAPI_Fuse());
+  if (op == 1) return run(BRepAlgoAPI_Cut());
+  return run(BRepAlgoAPI_Common());
+}
+
+}  // namespace
+
 extern "C" {
 
 const char* sk_last_error() { return g_error.c_str(); }
@@ -695,30 +733,24 @@ int sk_extrude_circle(double cx, double cy, double cz, double r, double dx, doub
 // op: 0 union, 1 subtract, 2 intersect
 int sk_boolean(int op, const SkShape* a, const SkShape* b, SkShape** out) {
   return guard([&] {
-    TopoDS_Shape r;
-    bool ok = false;
-    if (op == 0) {
-      BRepAlgoAPI_Fuse f(a->shape, b->shape);
-      ok = f.IsDone() && !f.HasErrors();
-      if (ok) {
-        r = merged_result(f);
+    if (op < 0 || op > 2) return fail("unknown boolean op");
+    const TopoDS_Shape r = boolean_once(op, a->shape, b->shape, 0.0);
+    if (r.IsNull()) return fail("boolean failed");
+    if (!has_open_edges(r) || has_open_edges(a->shape) || has_open_edges(b->shape)) return put(out, r);
+    // Two closed bodies made one that isn't: where round walls lie on each other, scraps of them can stay inside, and no
+    // fillet works on that body any more (#258). The other way round, or with a little tolerance, it often comes out whole.
+    auto whole = [](const TopoDS_Shape& s) { return !s.IsNull() && !has_open_edges(s) && BRepCheck_Analyzer(s).IsValid(); };
+    for (const double fuzzy : {0.0, 1e-6, 1e-5, 1e-4}) {
+      for (const bool swapped : {false, true}) {
+        if ((swapped && op == 1) || (!swapped && fuzzy == 0.0) || stop_now()) continue;
+        try {
+          const TopoDS_Shape again = swapped ? boolean_once(op, b->shape, a->shape, fuzzy) : boolean_once(op, a->shape, b->shape, fuzzy);
+          if (whole(again)) return put(out, again);
+        } catch (const Standard_Failure&) {
+          // Not this way either.
+        }
       }
-    } else if (op == 1) {
-      BRepAlgoAPI_Cut c(a->shape, b->shape);
-      ok = c.IsDone() && !c.HasErrors();
-      if (ok) {
-        r = merged_result(c);
-      }
-    } else if (op == 2) {
-      BRepAlgoAPI_Common c(a->shape, b->shape);
-      ok = c.IsDone() && !c.HasErrors();
-      if (ok) {
-        r = merged_result(c);
-      }
-    } else {
-      return fail("unknown boolean op");
     }
-    if (!ok) return fail("boolean failed");
     return put(out, r);
   });
 }

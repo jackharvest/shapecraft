@@ -873,6 +873,29 @@ fn a_face_turned_about_its_own_edge_tilts() {
     assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), n, "still six faces");
 }
 
+/// The gizmo's origin comes from the display mesh, a hair off the face: the face tilts all the same, and then the one
+/// across from it does too (#257).
+#[test]
+fn faces_turned_about_an_origin_a_hair_off_them_tilt_one_after_the_other() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [200, 120]})).unwrap();
+    s.execute("extrude", &json!({"sketch": 1, "region": 0, "distance": 60})).unwrap();
+    let body = s.doc.bodies[0].id;
+    for (up, z) in [(-1.0, 3e-5), (1.0, 60.0 - 2e-5)] {
+        let shape = s.doc.bodies[0].shape.clone();
+        let face = (0..6).find(|f| s.kernel.face_plane(&shape, *f).unwrap().is_some_and(|p| p.normal.z * up > 0.9)).unwrap();
+        let turn = json!({"body": body.0, "faces": [face], "origin": [100.00001, 60, z], "axis": [0, 1, 0], "angle": 8});
+        s.execute("move_faces", &turn).unwrap();
+        assert_eq!(s.kernel.face_count(&s.doc.bodies[0].shape).unwrap(), 6, "still six faces");
+        // Turned about its middle, a face adds as much on one side as it takes on the other.
+        assert!((volume(&mut s) - 200.0 * 120.0 * 60.0).abs() < 2.0, "{}", volume(&mut s));
+        let shape = &s.doc.bodies[0].shape;
+        let turned = (0..6).filter_map(|f| s.kernel.face_plane(shape, f).unwrap()).find(|p| p.normal.z * up > 0.9).unwrap();
+        assert!((turned.normal.z.abs() - 8f64.to_radians().cos()).abs() < 1e-9, "turned by 8°: {}", turned.normal);
+    }
+}
+
 #[test]
 fn moving_an_edge_tilts_the_faces_beside_it() {
     let mut s = session();
@@ -2580,4 +2603,48 @@ fn a_rod_cut_at_a_slant_takes_a_diameter() {
     assert!((wall_radius(&s) - 5.0).abs() < 1e-5);
     s.execute("offset_face", &json!({"body": body.0, "faces": [wall], "distance": 12, "distance_type": "diameter"})).unwrap();
     assert!((wall_radius(&s) - 6.0).abs() < 1e-4, "{}", wall_radius(&s));
+}
+
+/// A slab with round ends on a round plate's own rim, reaching a little into the plate: joined, scraps of the walls they
+/// share stayed inside, and no edge of the body could be rounded any more (#258).
+#[test]
+fn a_slab_on_a_round_plates_rim_joins_closed() {
+    let mut s = session();
+    let mut run = |steps: &[(&str, serde_json::Value)]| {
+        for (command, params) in steps {
+            s.execute(command, params).unwrap();
+        }
+    };
+    run(&[
+        ("sketch", json!({"plane": "xy"})),
+        ("circle", json!({"center": [0, 0], "radius": 15})),
+        ("extrude", json!({"sketch": 1, "region": 0, "distance": 12})),
+        ("sketch", json!({"at": {"origin": [0, 0, 12], "x": [1, 0, 0], "y": [0, 1, 0]}, "body": 2, "face": 2})),
+        ("rectangle", json!({"center": [0, 0], "size": [34, 10]})),
+        ("project", json!({"edges": [{"body": 2, "edge": 2}]})),
+        ("trim", json!({"at": [-12.9377, -7.33026], "entity": 4})),
+        ("trim", json!({"at": [-7.73054, 12.7256], "entity": 4})),
+        ("trim", json!({"at": [-15.8417, -5.0951], "entity": 0})),
+        ("extrude", json!({"sketch": 3, "region": 0, "distance": 25, "result": "new"})),
+        ("sketch", json!({"plane": "yz"})),
+        ("line", json!({"a": [-5, 12], "b": [-3, 37]})),
+        ("line", json!({"a": [-3, 37], "b": [3, 37]})),
+        ("line", json!({"a": [3, 37], "b": [5, 12]})),
+        ("line", json!({"a": [5, 12], "b": [-5, 12]})),
+        ("extrude", json!({"sketch": 5, "region": 0, "distance": 19.9, "sides": "symmetric", "result": "intersect", "from": [4]})),
+        ("sketch", json!({"plane": "xz"})),
+        ("rectangle", json!({"corner": [-9.5, 11.9999], "opposite": [9.5, 31]})),
+        (
+            "extrude",
+            json!({"sketch": 6, "region": 0, "distance": -21.5, "extent": "through_all", "sides": "symmetric", "result": "subtract", "from": [4]}),
+        ),
+        ("fillet", json!({"body": 4, "edges": [20, 23], "radius": 3.4})),
+        ("offset_face", json!({"body": 4, "faces": [10, 3], "distance": 1.4})),
+        ("union", json!({"target": 4, "tools": [2], "keep": "none"})),
+    ]);
+    let joined = s.doc.bodies[0].clone();
+    assert!(s.kernel.is_valid(&joined.shape).unwrap(), "a whole body");
+    let mesh = &joined.mesh;
+    let foot = mesh.edges.iter().position(|l| l.iter().all(|q| (q[0] - 9.5).abs() < 1e-3 && (q[2] - 12.0).abs() < 1e-3)).unwrap();
+    s.execute("fillet", &json!({"body": 4, "edges": [mesh.edge_ids[foot]], "radius": 2})).unwrap();
 }

@@ -49,7 +49,8 @@ pub fn is_not_rims(e: &KernelError) -> bool {
 /// What a failure the kernels only name technically means for the part.
 fn plain_text(op: &str, message: &str) -> Option<&'static str> {
     let m = message.to_ascii_lowercase();
-    let vague = m.contains("failed") || m.contains("degenerate") || m.contains("invalid solid") || m.contains("(+");
+    // (Some OCCT errors carry no words at all: "sweep failed:" and nothing more, #256.)
+    let vague = m.trim().is_empty() || m.contains("failed") || m.contains("degenerate") || m.contains("invalid solid") || m.contains("(+");
     if !vague || m.contains("time limit") || m.contains("cancel") || m.contains("geometry kernel failed") {
         return None;
     }
