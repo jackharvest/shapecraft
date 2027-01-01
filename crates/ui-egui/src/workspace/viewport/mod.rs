@@ -189,7 +189,9 @@ impl Workspace {
             // Nor what Align fills purple or is dragging a point over.
             // (While an opened turn's picks are edited, what is under the pointer is on the model from before the step:
             // the overlays light it.)
-            let under = self.hover.filter(|p| p.body().is_none() || self.edited_before().is_none());
+            // (An Offset Plane step's shows that model itself.)
+            let shows_it = self.edited_before().is_none() || matches!(self.tool, Tool::OffsetPlane(_));
+            let under = self.hover.filter(|p| p.body().is_none() || shows_it);
             let hover = self.menu_hover.or(under).or(self.items_hover);
             hover.filter(|p| !p.body().is_some_and(super::print::is_plate) && !self.align_shows(p))
         }
@@ -577,7 +579,7 @@ impl Workspace {
             Tool::Fill(t) => t.request().is_some() && !self.preview_failed(),
             Tool::BodyMirror(t) => t.request().is_some() && !self.preview_failed(),
             Tool::Shell(t) => t.thickness.abs() > 1e-9,
-            Tool::OffsetPlane(t) => t.distance.abs() > 1e-9,
+            Tool::OffsetPlane(t) => t.step.is_some() || t.distance.abs() > 1e-9,
             // A History step opened on the canvas: Done from the start (as observed).
             Tool::Extrude(t) => t.step.is_some(),
             Tool::Fillet(t) => t.step.is_some(),

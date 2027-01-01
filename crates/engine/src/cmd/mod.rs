@@ -13,6 +13,7 @@ mod print;
 mod sketch;
 mod visual;
 
+pub(crate) use construct::NO_START;
 pub(crate) use edit::picked_items;
 pub use sketch::{body_edge_entities, face_offset, offset_body_edges, offset_entities};
 pub(crate) use sketch::{edge_entity, follow_body_lines, follow_projected, keep_sizes, makes_body_lines, slot_curves};

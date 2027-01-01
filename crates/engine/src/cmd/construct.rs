@@ -417,6 +417,9 @@ pub(super) fn add_plane(s: &mut Session, plane: SketchPlane, size: f64) -> Resul
     Ok(id)
 }
 
+/// Why an Offset Plane step whose start was let go fails.
+pub(crate) const NO_START: &str = "Pick a face or a plane to measure from";
+
 fn offset_plane(s: &mut Session, p: &Params) -> Result<Value> {
     let from = if p.has("from") {
         p.parse::<Value>("from")?
@@ -426,6 +429,10 @@ fn offset_plane(s: &mut Session, p: &Params) -> Result<Value> {
             .next()
             .ok_or_else(|| EngineError::NotAvailable("select a flat face, plane or sketch to offset from".into()))?
     };
+    // A step whose start was let go: what happens to be selected doesn't stand in for it.
+    if from.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Err(EngineError::NotAvailable(NO_START.into()));
+    }
     let distance = p.f64_or("distance", 0.0)?;
     if !distance.is_finite() || distance.abs() > 1e6 {
         return Err(EngineError::BadParams("distance must be a finite number".into()));
