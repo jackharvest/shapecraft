@@ -204,7 +204,11 @@ impl Workspace {
                 let Some(w) = self.working.take() else { return false };
                 match out {
                     Ok(out) => {
+                        // A selection noted meanwhile raised the revision too: the step's result still counts as new, for
+                        // autosave and whatever else goes by it.
+                        let seen = self.session.revision;
                         self.session = fork;
+                        self.session.revision = self.session.revision.max(seen + 1);
                         self.remember(w.id);
                         self.say_note(&out.value);
                         if w.live {
@@ -503,6 +507,29 @@ mod tests {
         // No radius on the way to a wall this far out works either.
         let p = json!({"body": body, "faces": [wall], "distance": 1e9, "distance_type": "radius"});
         assert_eq!(working_value(&mut s, "offset_face", &p, false), None);
+    }
+
+    /// The selection let go while a step works raises the revision as the step does: what lands must still be seen as a
+    /// change (a lesson waited for a Union that was there, and autosave would have passed it by).
+    #[test]
+    fn a_step_that_lands_after_a_selection_change_has_a_revision_of_its_own() {
+        let (mut ws, body, _) = block();
+        ws.session.execute("primitive", &json!({"kind": "box", "at": [10, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+        let other = ws.session.doc.bodies.iter().find(|b| b.id.0 != body).unwrap().id;
+        ws.session.selection = vec![shapecraft_doc::Pick::Body { body: other }];
+        let mut w = Window::default();
+        w.frame(&mut ws, Vec::new());
+        ws.heavy_wait = Duration::ZERO;
+        let before = ws.session.revision;
+        assert!(ws.run_off_thread("union", json!({"target": body, "tools": [other.0]})).is_none() && ws.working.is_some());
+        ws.session.execute("deselect_all", &json!({})).unwrap();
+        ws.session.revision = ws.session.revision.max(before + 1);
+        let seen = ws.session.revision;
+        while ws.poll_working(&egui::Context::default()) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ws.session.doc.bodies.len(), 1);
+        assert!(ws.session.revision > seen, "{} after {seen}", ws.session.revision);
     }
 
     /// A step that works says nothing.

@@ -43,6 +43,8 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
   [@jmtscaff](https://github.com/jmtscaff) (#261).
 - **Chinese, Japanese and Korean text stands on one line:** letters came from two fonts at different heights. Thanks
   [@liuce2997](https://github.com/liuce2997) (#262).
+- **A step that finished in the background always gets saved:** on a slow or busy computer autosave could pass it by until
+  your next change, and the coat hook tutorial went back to its start after a Union that had worked.
 - **The first question, which device you model with,** has its answers in your language too.
 - **The Windows installer takes a folder as INSTALLDIR or APPLICATIONFOLDER** as well as INSTALLFOLDER. Thanks
   [@xiaodong97](https://github.com/xiaodong97) (#265).
