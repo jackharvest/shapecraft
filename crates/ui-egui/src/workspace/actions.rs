@@ -53,7 +53,7 @@ impl Workspace {
                     if drawing && !matches!(self.tool, Tool::Line { .. }) && self.tool.without_pending().is_some() {
                         return;
                     }
-                    // A turn's step whose picks are being edited stays up and follows what is taken back.
+                    // A step whose picks are being edited with its tool up stays up and follows what is taken back.
                     let editing = self.edited_before().is_some();
                     if (!drawing && !editing) || self.tool.without_pending().is_some() {
                         self.tool = Tool::Idle;
@@ -64,7 +64,12 @@ impl Workspace {
                 // Unless the step itself went.
                 if self.edited_before().is_some()
                     && let Some((i, _)) = self.tool.opened_step()
-                    && self.session.all_steps().get(i).is_none_or(|h| !matches!(h.kind.as_str(), "rotate" | "offset_plane"))
+                    && let kind = match self.tool {
+                        Tool::RotateAxis(_) => "rotate",
+                        Tool::OffsetPlane(_) => "offset_plane",
+                        _ => "offset_face",
+                    }
+                    && self.session.all_steps().get(i).is_none_or(|h| h.kind != kind)
                 {
                     self.tool = Tool::Idle;
                 }
@@ -608,6 +613,11 @@ impl Workspace {
         // And for what an opened Offset Plane step's plane is measured from.
         if self.numeric.is_none() && matches!(&self.tool, Tool::OffsetPlane(t) if t.editing) {
             super::step_card::plane_edit(self, false);
+            return;
+        }
+        // Or of an opened Offset Face step.
+        if self.numeric.is_none() && matches!(&self.tool, Tool::OffsetFace(t) if t.editing.is_some()) {
+            super::offset_face::edit_end(self);
             return;
         }
         // A History step opened on the canvas: Escape is its Cancel (the button says so).

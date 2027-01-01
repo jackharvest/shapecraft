@@ -22,6 +22,7 @@ mod keep;
 pub mod links;
 pub mod meshops;
 mod origins;
+mod paint;
 mod params;
 pub mod print;
 pub mod progress;

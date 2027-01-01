@@ -3,7 +3,10 @@
 //! inline, and changing one rebuilds the model. A breakpoint is a grey row the steps after it wait behind; failing
 //! steps carry a red ⚠ (observed s14).
 
+use std::collections::{HashMap, HashSet};
+
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use glam::Vec3;
 use serde_json::json;
 use shapecraft_doc::{HistoryStep, Sketch, format_length};
 use shapecraft_engine::history::{self, BREAKPOINT, FieldKind};
@@ -21,6 +24,8 @@ pub struct HistoryUi {
     pub open: Option<usize>,
     /// The step whose card opened and the undo depth then: Escape takes it back to that.
     pub open_depth: Option<(usize, usize)>,
+    /// A step's row was clicked last, and the canvas not used since.
+    pub focused: bool,
     /// The step whose ⋯ menu is open, and where.
     pub menu: Option<(usize, egui::Pos2)>,
     pub editing: Option<(usize, &'static str, String, bool)>,
@@ -73,7 +78,8 @@ pub struct HistoryUi {
 /// dark see-through ghost. A pattern: its copies green (joined on: only faintly), the bodies it repeated
 /// green once it joins, cuts or intersects, and the bodies an Intersect worked on as they were, see-through. A turn
 /// made with Rotate Around Axis: what it turned as it was, see-through, and the turned bodies green. A mirror: what it
-/// made green, and without a copy what it moved as it was, see-through.
+/// made green, and without a copy what it moved as it was, see-through. An Offset Face: the bodies it changed green, all
+/// over, the faces it moved outlined where they were.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StepLook {
     pub made: Vec<[glam::DVec3; 3]>,
@@ -86,6 +92,9 @@ pub(crate) struct StepLook {
     pub outline: Vec<[glam::DVec3; 2]>,
     /// The plane an Offset Plane step made, as it made it.
     pub plane: Option<shapecraft_doc::ConstructionPlane>,
+    /// For each line of `outline`, the ways the surfaces on its two sides look: it is drawn while one of them looks at the
+    /// viewer. With none given, always.
+    pub beside: Vec<[glam::DVec3; 2]>,
 }
 
 pub(in crate::workspace) fn triangles(m: &shapecraft_kernel::Mesh) -> impl Iterator<Item = (usize, [glam::DVec3; 3])> + '_ {
@@ -123,6 +132,71 @@ fn all_triangles(ms: &Meshes) -> Vec<[glam::DVec3; 3]> {
 pub(in crate::workspace) fn all_edges(ms: &Meshes) -> Vec<[glam::DVec3; 2]> {
     let at = |p: &[f32; 3]| glam::DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
     ms.iter().flat_map(|m| m.edges.iter()).flat_map(|e| e.windows(2).map(|w| [at(&w[0]), at(&w[1])])).collect()
+}
+
+/// The lines around `faces` and the two faces beside each: a line between two of them comes twice, once for each. A line
+/// with the same face on both sides (a round wall's seam) isn't one of them.
+pub(in crate::workspace) fn borders<'a>(
+    m: &'a shapecraft_kernel::Mesh,
+    faces: &'a HashSet<u32>,
+) -> impl Iterator<Item = (&'a [[f32; 3]], [u32; 2])> {
+    let apart = m.edges.iter().zip(&m.edge_faces).filter(|(_, [f, g])| f != g);
+    apart.flat_map(|(l, sides)| sides.iter().filter(|f| faces.contains(f)).map(move |_| (l.as_slice(), *sides)))
+}
+
+/// The straight pieces of the lines around `faces`, and for each the ways the surfaces on its two sides look (zero where
+/// there is none).
+fn face_edges(m: &shapecraft_kernel::Mesh, faces: &HashSet<u32>) -> (Vec<[glam::DVec3; 2]>, Vec<[glam::DVec3; 2]>) {
+    let near: HashSet<u32> = borders(m, faces).flat_map(|(_, sides)| sides).collect();
+    let mut corners: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (f, t) in m.triangle_faces.iter().zip(m.indices.as_chunks::<3>().0).filter(|(f, _)| near.contains(f)) {
+        corners.entry(*f).or_default().extend(t);
+    }
+    let points = |mut own: Vec<u32>| -> Vec<(Vec3, Vec3)> {
+        own.sort_unstable();
+        own.dedup();
+        let point = |i: u32| Some((Vec3::from(*m.positions.get(i as usize)?), Vec3::from(*m.normals.get(i as usize)?)));
+        own.into_iter().filter_map(point).collect()
+    };
+    let points: HashMap<u32, Vec<(Vec3, Vec3)>> = corners.into_iter().map(|(f, own)| (f, points(own))).collect();
+    // The way a face looks at each point of a line: as at its own point nearest to that. The triangles can be split at
+    // other places along a round edge than the line.
+    let ways = |face: u32, line: &[[f32; 3]]| -> Vec<Vec3> {
+        let (lo, hi) = line.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(Vec3::from(*p)), h.max(Vec3::from(*p))));
+        let room = Vec3::splat(lo.distance(hi) * 0.1);
+        let (lo, hi) = (lo - room, hi + room);
+        let own = points.get(&face).into_iter().flatten().filter(|(p, _)| p.cmpge(lo).all() && p.cmple(hi).all());
+        let own: Vec<_> = own.collect();
+        let nearest = |p: &[f32; 3]| {
+            let far = |q: Vec3| q.distance_squared(Vec3::from(*p));
+            own.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(Vec3::ZERO, |(_, n)| *n)
+        };
+        line.iter().map(nearest).collect()
+    };
+    let (mut lines, mut beside) = (Vec::new(), Vec::new());
+    for (line, sides) in borders(m, faces) {
+        let [one, other] = sides.map(|f| ways(f, line));
+        lines.extend(line.windows(2).map(|w| [w[0], w[1]].map(|p| Vec3::from(p).as_dvec3())));
+        beside.extend(one.windows(2).zip(other.windows(2)).map(|(a, b)| [a[0] + a[1], b[0] + b[1]].map(|n| n.as_dvec3())));
+    }
+    (lines, beside)
+}
+
+/// An Offset Face: every body it changed green, all of it, and the edges of the faces it moved where they were before
+/// it, but for those on the far side of the body from before. `None` for any other step, or when the models aren't kept.
+fn offset_look(s: &shapecraft_engine::Session, step: usize) -> Option<StepLook> {
+    let h = s.doc.history.get(step).filter(|h| h.kind == "offset_face")?;
+    let result = s.step_result(step)?;
+    let before = s.model_before(step)?;
+    let mut look = StepLook { made: all_triangles(&result), ..Default::default() };
+    for (body, faces) in super::offset_face::by_body(super::offset_face::step_faces(h)) {
+        if let Some(b) = before.body(body) {
+            let (lines, beside) = face_edges(&b.mesh, &faces);
+            look.outline.extend(lines);
+            look.beside.extend(beside);
+        }
+    }
+    Some(look)
 }
 
 /// A turn made with Rotate Around Axis: the turned bodies green, and what turned as it was before, see-through and
@@ -201,7 +275,8 @@ pub(crate) fn step_look(s: &shapecraft_engine::Session, step: usize) -> Option<S
     if let Some(plane) = plane_made(s, step) {
         return Some(StepLook { plane: Some(plane), ..Default::default() });
     }
-    if let Some(look) = pattern_look(s, step).or_else(|| rotate_look(s, step)).or_else(|| mirror_look(s, step)) {
+    let own = pattern_look(s, step).or_else(|| rotate_look(s, step)).or_else(|| mirror_look(s, step));
+    if let Some(look) = own.or_else(|| offset_look(s, step)) {
         return Some(look);
     }
     let removed = s.step_removed(step)?;

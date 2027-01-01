@@ -48,10 +48,12 @@ impl Workspace {
     /// Starts, grows and finishes an area selection. Runs after the tools had their chance at the drag.
     /// Whether a left-drag that grabs nothing draws a box now (else it's the tool's, or navigation's).
     pub(super) fn area_open(&self) -> bool {
-        matches!(
-            self.tool,
-            Tool::Idle | Tool::Move(_) | Tool::Extrude(_) | Tool::Fillet(_) | Tool::Shell(_) | Tool::OffsetFace(_) | Tool::Scale(_)
-        ) && self.settings.preset().action(crate::settings::Button::Left, false, false, false).is_none()
+        // (While an opened Offset Face step's picks are edited only clicks pick.)
+        let boxes = match &self.tool {
+            Tool::OffsetFace(t) => t.editing.is_none(),
+            tool => matches!(tool, Tool::Idle | Tool::Move(_) | Tool::Extrude(_) | Tool::Fillet(_) | Tool::Shell(_) | Tool::Scale(_)),
+        };
+        boxes && self.settings.preset().action(crate::settings::Button::Left, false, false, false).is_none()
     }
 
     pub(super) fn area_drags(&mut self, ui: &Ui, resp: &egui::Response) {

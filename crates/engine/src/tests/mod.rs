@@ -20,6 +20,7 @@ mod lighting_anim;
 mod links;
 mod meshes;
 mod origins;
+mod paint;
 mod print;
 mod project;
 mod shape_links;

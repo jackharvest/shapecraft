@@ -225,10 +225,8 @@ impl Workspace {
             // A History step opened on the canvas shows the model as it is: each pull rebuilds it (#115), so a
             // picture of the part from when the tool started would go stale.
             _ if self.tool.opened_step().is_some() => self.cut_base = None,
-            Tool::Extrude(_) | Tool::OffsetFace(_) if self.cut_base.is_none() && !self.is_live() => {
-                self.cut_base = Some(self.session.doc.clone())
-            }
-            Tool::Extrude(_) | Tool::OffsetFace(_) => {}
+            Tool::Extrude(_) if self.cut_base.is_none() && !self.is_live() => self.cut_base = Some(self.session.doc.clone()),
+            Tool::Extrude(_) => {}
             _ => self.cut_base = None,
         }
         // A live step at rest is already what the preview would show; leave the selection highlighted (the new cap
@@ -349,27 +347,41 @@ impl Workspace {
         self.preview = Some(Preview::new(key, self.now, made));
     }
 
-    /// A body face pushed out (Extrude on a face, not a cut) once it has a result, live or previewed: it shows the
-    /// part as it was with the face still picked, and the grown body see-through over it.
-    pub(crate) fn growing_face(&self) -> Option<(shapecraft_doc::ItemId, u32)> {
-        // A face pulled out with Offset Face, while its handle is held: the part as it was shows inside the
-        // see-through result.
-        if let Tool::OffsetFace(t) = &self.tool {
-            let face = *t.faces.first()?;
-            return (t.dragging.is_some()
-                && t.fillet.is_none()
-                && t.radius.is_none()
-                && t.distance > 1e-9
-                && (self.is_live() || self.has_live_preview())
-                && self.cut_base.as_ref().is_some_and(|d| d.body(t.body).is_some()))
-            .then_some((t.body, face));
-        }
-        let Tool::Extrude(t) = &self.tool else { return None };
-        let crate::workspace::tools::Target::Face { body, face } = t.target else { return None };
+    /// The model from before, and the faces of it that moved, while a face pulled with Extrude (not a cut) or a new
+    /// Offset Face has a result, live or previewed, or while a field of an opened Offset Face step is edited: the bodies
+    /// as they were show with the result, the larger see-through.
+    pub(crate) fn growing(&self) -> Option<(&shapecraft_doc::Document, Vec<shapecraft_doc::Pick>)> {
         let applied = self.is_live() || self.has_live_preview();
-        let cut = self.badge_current(crate::workspace::badges::Badge::Result) == Some(3);
-        (applied && !cut && t.distance.abs() > 1e-9 && self.cut_base.as_ref().is_some_and(|d| d.body(body).is_some()))
-            .then_some((body, face))
+        match &self.tool {
+            Tool::OffsetFace(t) if t.editing.is_some() => {
+                let before = self.edited_before().filter(|_| !t.faces.is_empty())?;
+                Some((&before.doc, super::offset_face::shown_faces(self, t)))
+            }
+            Tool::OffsetFace(t) if applied && t.fillet.is_none() && t.step.is_none() && t.distance.abs() > 1e-9 => {
+                let before = if self.is_live() { self.session.before_last_step()? } else { &self.session.doc };
+                Some((before, t.picks()))
+            }
+            Tool::Extrude(t) => {
+                let tools::Target::Face { body, face } = t.target else { return None };
+                let before = self.cut_base.as_ref().filter(|d| d.body(body).is_some())?;
+                let cut = self.badge_current(crate::workspace::badges::Badge::Result) == Some(3);
+                (applied && !cut && t.distance.abs() > 1e-9).then(|| (before, vec![shapecraft_doc::Pick::Face { body, face }]))
+            }
+            _ => None,
+        }
+    }
+
+    /// The bodies of the faces [`Self::growing`] gives, each once.
+    pub(crate) fn growing_bodies(faces: &[shapecraft_doc::Pick]) -> Vec<shapecraft_doc::ItemId> {
+        let mut bodies: Vec<_> = faces.iter().filter_map(shapecraft_doc::Pick::body).collect();
+        // (A body's faces come one after another.)
+        bodies.dedup();
+        bodies
+    }
+
+    /// Whether a body of `doc` is on screen: neither it nor its folder hidden, nor left out by Isolate.
+    pub(crate) fn shows_in(&self, doc: &shapecraft_doc::Document, body: shapecraft_doc::ItemId) -> bool {
+        doc.item_shown(body) && self.isolation_shows(body)
     }
 
     /// The stand-in id of the part as it was, drawn under a growing face's see-through result.
@@ -418,11 +430,12 @@ impl Workspace {
         self.doc_as_shown(false)
     }
 
-    /// The model from before the opened Rotate Around Axis or Offset Plane step, while one of the step's fields is edited:
-    /// what clicks pick from.
+    /// The model from before the opened Rotate Around Axis, Offset Face or Offset Plane step, while one of the step's fields
+    /// is edited: what clicks pick from.
     pub(crate) fn edited_before(&self) -> Option<&shapecraft_engine::Session> {
         match &self.tool {
-            Tool::RotateAxis(t) if t.editing.is_some() => self.card.rotate_before.as_ref(),
+            Tool::RotateAxis(t) if t.editing.is_some() => self.card.tool_before.as_ref(),
+            Tool::OffsetFace(t) if t.editing.is_some() => self.card.tool_before.as_ref(),
             Tool::OffsetPlane(t) if t.editing => self.card.plane_before.as_ref(),
             _ => None,
         }
@@ -482,9 +495,21 @@ impl Workspace {
         // Translate's points snap to the model as it is, never to the items following the pointer; Mirror picks from the
         // originals, never from the copy.
         let preview = preview.filter(|_| show_uncut || !matches!(self.tool, Tool::Translate { .. } | Tool::BodyMirror(_)));
-        let plane_edited = matches!(&self.tool, Tool::OffsetPlane(t) if t.editing);
-        let before = self.edited_before().filter(|_| !show_uncut || plane_edited).map(|s| &s.doc);
-        let base = before.or(preview).unwrap_or(&self.session.doc);
+        let before = self.edited_before().map(|s| &s.doc);
+        let edited = match &self.tool {
+            _ if !show_uncut => before,
+            // An Offset Plane step's model from before it, with the plane drawn over it.
+            Tool::OffsetPlane(t) if t.editing => before,
+            // An opened Offset Face step's faces being edited: the model as the step leaves it, without the later ones (a
+            // pull's preview has none either). With no face picked, as it was before the step.
+            Tool::OffsetFace(t) if t.editing.is_some() && t.faces.is_empty() => before,
+            Tool::OffsetFace(t) if t.editing.is_some() => {
+                let after = self.card.tool_after.as_ref().filter(|(made_from, _)| *made_from == self.session.content_revision);
+                preview.or(after.map(|(_, d)| d))
+            }
+            _ => None,
+        };
+        let base = edited.or(preview).unwrap_or(&self.session.doc);
         // A cut shows the part still whole, the red volume it takes drawn over it (26.202, s36-disc-pull).
         let base: std::borrow::Cow<'_, shapecraft_doc::Document> = match &self.cut_base {
             Some(before)
@@ -566,13 +591,15 @@ impl Workspace {
             }
             _ => base,
         };
-        // A face growing out: the part as it was goes in under the grown body (drawn see-through, see split_tints).
-        let base = match (show_uncut, self.growing_face(), &self.cut_base) {
-            (true, Some((body, _)), Some(before)) if let Some(old) = before.body(body) => {
+        // Moved faces: the parts as they were go in with the changed bodies (one of the two see-through, see split_tints).
+        let base = match self.growing() {
+            Some((before, faces)) if show_uncut => {
                 let mut d = base.into_owned();
-                let mut was = old.clone();
-                was.id = Self::before_id(body);
-                d.bodies.push(was);
+                for old in Self::growing_bodies(&faces).into_iter().filter(|b| self.shows_in(before, *b)).filter_map(|b| before.body(b)) {
+                    let mut was = old.clone();
+                    was.id = Self::before_id(old.id);
+                    d.bodies.push(was);
+                }
                 std::borrow::Cow::Owned(d)
             }
             _ => base,

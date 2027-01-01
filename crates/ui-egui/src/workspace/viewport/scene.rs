@@ -1,17 +1,20 @@
 //! What the renderer draws besides the model: tool and selection overlays, and the bodies a tool tints.
 
 use crate::workspace::tools::PointShape;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::theme;
 use glam::{DVec2, DVec3};
 use shapecraft_doc::{Document, Pick, SketchEntity};
+use shapecraft_kernel::Mesh;
 use shapecraft_render::{Overlay, Rgba, SceneColors};
 
 use super::picking::{OFFSET_PICKED, SPLIT_PICKED};
 use super::snap::{ellipse_minor, slot_end, slot_ends, slot_radius};
 use crate::workspace::Workspace;
-use crate::workspace::history::{all_edges, triangles};
+use crate::workspace::history::{all_edges, borders, triangles};
+use crate::workspace::offset_face;
 use crate::workspace::tools::{MirrorField, MirrorPlane, Tool, TurnField};
 
 /// Undo / Redo's flash: how long, how far toward its colour at the brightest, and the colour.
@@ -30,10 +33,10 @@ const STEP_FAINT: Rgba = Rgba(12, 60, 0, 20);
 const STEP_WAS_ALPHA: u8 = 18;
 
 /// Pieces being aligned: see-through teal (as observed).
-pub(super) const ALIGN_TINT: Rgba = Rgba(84, 178, 214, 150);
+pub(in crate::workspace) const ALIGN_TINT: Rgba = Rgba(84, 178, 214, 150);
 
 /// How see-through what is under the pointer shows on the model from before an opened step.
-const BEFORE_HOVER_ALPHA: u8 = 70;
+pub(in crate::workspace) const BEFORE_HOVER_ALPHA: u8 = 70;
 
 /// How see-through a face Rotate Around Axis turns stays where it was: as the bodies it turns (their ghosts).
 const TURNED_ALPHA: u8 = 77;
@@ -55,20 +58,33 @@ fn pick_overlays(doc: &Document, p: Pick, color: Rgba) -> Vec<Overlay> {
             let edges = all_edges(std::slice::from_ref(m)).into_iter().map(|[a, b]| line(a, b, 1.0));
             std::iter::once(Overlay::Fill { tris, color }).chain(edges).collect()
         }
-        Pick::Face { face, .. } => {
-            // The face's own triangles are found first: most of a body's are other faces'.
-            let own = m.triangle_faces.iter().zip(m.indices.as_chunks::<3>().0).filter(|(f, _)| **f == face);
-            let v = |i: u32| m.positions.get(i as usize).map(at);
-            let tris = own.filter_map(|(_, t)| Some([v(t[0])?, v(t[1])?, v(t[2])?])).collect();
-            let border = m.edges.iter().zip(&m.edge_faces).filter(|(_, f)| f.contains(&face)).flat_map(|(l, _)| l.windows(2));
-            std::iter::once(Overlay::Fill { tris, color }).chain(border.map(|w| line(at(&w[0]), at(&w[1]), 1.0))).collect()
-        }
+        Pick::Face { face, .. } => face_overlays(m, &HashSet::from([face]), color),
         Pick::Edge { edge, .. } => {
             let points = m.edge_ids.iter().position(|e| *e == edge).and_then(|k| m.edges.get(k));
             points.into_iter().flat_map(|l| l.windows(2)).map(|w| line(at(&w[0]), at(&w[1]), 3.0)).collect()
         }
         _ => Vec::new(),
     }
+}
+
+/// These faces of a body drawn over everything in `color`, with their edges.
+fn face_overlays(m: &Mesh, faces: &HashSet<u32>, color: Rgba) -> Vec<Overlay> {
+    let at = |q: &[f32; 3]| DVec3::from_array(q.map(f64::from));
+    // The faces' own triangles are found first: most of a body's can be other faces'.
+    // (A face's triangles come one after another: it is looked up once for all of them.)
+    let mut last = (u32::MAX, false);
+    let mut lit = |f: u32| {
+        if f != last.0 {
+            last = (f, faces.contains(&f));
+        }
+        last.1
+    };
+    let own = m.triangle_faces.iter().zip(m.indices.as_chunks::<3>().0).filter(|(f, _)| lit(**f));
+    let v = |i: u32| m.positions.get(i as usize).map(at);
+    let tris = own.filter_map(|(_, t)| Some([v(t[0])?, v(t[1])?, v(t[2])?])).collect();
+    let line = |w: &[[f32; 3]]| Overlay::Line { a: at(&w[0]), b: at(&w[1]), color: color.with_alpha(255), width: 1.0 };
+    let border = borders(m, faces).flat_map(|(l, _)| l.windows(2)).map(line);
+    std::iter::once(Overlay::Fill { tris, color }).chain(border).collect()
 }
 
 /// What Align picks lights up in this, and more faintly what a click would pick.
@@ -139,7 +155,13 @@ impl Workspace {
             out.push(Overlay::Fill { tris: look.faint.clone(), color: STEP_FAINT });
             let grey = if theme::is_light() { SceneColors::light() } else { SceneColors::default() }.body;
             out.push(Overlay::Fill { tris: look.was.clone(), color: grey.with_alpha(STEP_WAS_ALPHA) });
-            out.extend(look.outline.iter().map(|[a, b]| Overlay::Line { a: *a, b: *b, color: Rgba::hex(0x000000), width: 1.0 }));
+            let (eye, back, ortho) = (self.camera.eye(), self.camera.back(), self.camera.is_ortho());
+            let seen = |i: usize, a: DVec3| {
+                let toward = if ortho { back } else { eye - a };
+                look.beside.get(i).is_none_or(|sides| sides.iter().any(|n| n.dot(toward) >= 0.0))
+            };
+            let lines = look.outline.iter().enumerate().filter(|(i, [a, _])| seen(*i, *a));
+            out.extend(lines.map(|(_, [a, b])| Overlay::Line { a: *a, b: *b, color: Rgba::hex(0x000000), width: 1.0 }));
         } else if let Some((step, _)) = look
             && let Some(meshes) = self.session.step_result(step).or_else(|| self.history.touched_now(step, &self.session.doc))
         {
@@ -164,15 +186,17 @@ impl Workspace {
             let parts = t.selection().into_iter().filter(|p| !matches!(p, Pick::Body { .. }));
             out.extend(parts.flat_map(|p| pick_overlays(was, p, turned_tint(t).with_alpha(TURNED_ALPHA))));
         }
-        // An opened Rotate Around Axis step's picks being edited: what turns see-through teal where it was before the
+        // An opened step's picks being edited: what a Rotate Around Axis turns see-through teal where it was before the
         // step, and what is under the pointer there fainter.
-        if let Some(before) = self.edited_before()
-            && let Tool::RotateAxis(t) = &self.tool
-        {
-            if t.editing == Some(TurnField::Turned) {
+        if let Some(before) = self.edited_before() {
+            if let Tool::RotateAxis(t) = &self.tool
+                && t.editing == Some(TurnField::Turned)
+            {
                 out.extend(t.selection().into_iter().flat_map(|p| pick_overlays(&before.doc, p, ALIGN_TINT)));
             }
-            if let Some(p) = self.hover {
+            // (Nothing is teal while Offset Face's arrow is held; an Offset Plane step shows the model from before it itself.)
+            let skipped = matches!(&self.tool, Tool::OffsetFace(t) if t.dragging.is_some()) || matches!(self.tool, Tool::OffsetPlane(_));
+            if let Some(p) = self.hover.filter(|_| !skipped) {
                 out.extend(pick_overlays(&before.doc, p, ALIGN_TINT.with_alpha(BEFORE_HOVER_ALPHA)));
             }
         }
@@ -939,8 +963,19 @@ impl Workspace {
             // A typed depth shows once Return applies it (26.202, s39-cut-typed: only the orange profile meanwhile).
             if self.badge_current(crate::workspace::badges::Badge::Result) == Some(3) {
                 t.cut_overlays(&mut out);
-            } else if !self.has_live_preview() && !self.is_live() && self.growing_face().is_none() {
+            } else if !self.has_live_preview() && !self.is_live() && self.growing().is_none() {
                 t.overlays(&mut out);
+            }
+        }
+        // A new Offset Face let go, or an opened step's faces being edited: the moved faces teal where they were (or the
+        // opposite face, while that is edited).
+        if let Tool::OffsetFace(t) = &self.tool
+            && let Some((before, moved)) = self.growing()
+        {
+            for (body, faces) in offset_face::by_body(offset_face::lit(t, moved)) {
+                if let Some(b) = before.body(body).filter(|_| self.shows_in(before, body)) {
+                    out.extend(face_overlays(&b.mesh, &faces, ALIGN_TINT));
+                }
             }
         }
         self.pattern_copy_overlays(&mut out);
@@ -959,8 +994,9 @@ impl Workspace {
     /// Bodies a boolean shows see-through (observed 383–384): Subtract's target blue, what it cuts away cyan; a
     /// Union's or Intersect's bodies cyan once there are two.
     /// Split Body applied, before Done: the pieces grey-teal, the cuts showing as edges (s12-018).
-    /// A face growing out (Extrude): the grown body in its own grey, see-through.
-    pub(super) fn split_tints(&self) -> Vec<(shapecraft_doc::ItemId, Rgba)> {
+    /// Faces moved by Extrude, a new Offset Face or an opened one whose faces are edited: the changed bodies in their own
+    /// grey, see-through. Pushed in with Offset Face, the bodies as they were instead.
+    pub(in crate::workspace) fn split_tints(&self) -> Vec<(shapecraft_doc::ItemId, Rgba)> {
         let mut tints = self.split_tints_of_tool();
         // What Undo or Redo just changed lights up blue-white and fades back to its own colour.
         if let Some((ids, since)) = &self.undo_flash
@@ -1014,8 +1050,11 @@ impl Workspace {
         {
             return vec![(p.id, Rgba(50, 80, 30, 66))];
         }
-        if let Some((body, _)) = self.growing_face() {
-            return vec![(body, Rgba(grey.0, grey.1, grey.2, 150))];
+        if let Some((_, faces)) = self.growing() {
+            // A face pushed in with Offset Face: the body as it was is the larger one, see-through around the result.
+            let pushed_in = matches!(&self.tool, Tool::OffsetFace(t) if t.distance < 0.0);
+            let outer = |b| if pushed_in { Self::before_id(b) } else { b };
+            return Self::growing_bodies(&faces).into_iter().map(|b| (outer(b), grey.with_alpha(150))).collect();
         }
         // A running pattern set to Intersect: the bodies it works on see-through, the pieces left of them in the
         // copies' colour.

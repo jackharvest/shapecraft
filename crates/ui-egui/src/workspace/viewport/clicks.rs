@@ -204,7 +204,9 @@ impl Workspace {
             self.open_history_step(step);
             return;
         }
+        // (Not where it was before its last face was let go.)
         if matches!(self.tool, Tool::OffsetFace(_))
+            && self.arrow_handle().is_some()
             && let Some(pr) = ui.ctx().data(|d| d.get_temp::<Rect>(ui.scope_id().with("offset-kind-pill")))
             && pr.contains(c)
         {
@@ -609,7 +611,7 @@ impl Workspace {
         if let Some(field) = self.edited_field() {
             if field == TurnField::Turned
                 && let Some((Pick::Face { body, .. } | Pick::Edge { body, .. }, at)) = self.pick_at(c)
-                && let Some(before) = self.card.rotate_before.as_ref()
+                && let Some(before) = self.card.tool_before.as_ref()
                 && let Tool::RotateAxis(t) = &mut self.tool
             {
                 t.take_body(before, body, badge_spot(before, Pick::Body { body }).unwrap_or(at));
@@ -701,7 +703,7 @@ impl Workspace {
             self.start_tool(kind);
             return true;
         }
-        if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
+        if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite || t.editing.is_some()) {
             return true;
         }
         // Only over what the first click started (a predicted tool waiting for a drag), never a tool in use.
@@ -1061,7 +1063,7 @@ impl Workspace {
     fn edit_turned_at(&mut self, c: Pos2) {
         let badge = self.rotate_badge_at(c).flatten();
         let hit = if badge.is_none() { self.pick_at(c) } else { None };
-        let (Some(before), Tool::RotateAxis(t)) = (self.card.rotate_before.as_ref(), &mut self.tool) else { return };
+        let (Some(before), Tool::RotateAxis(t)) = (self.card.tool_before.as_ref(), &mut self.tool) else { return };
         if let Some(k) = badge {
             t.picks.remove(k);
             t.measure(before);
@@ -1104,12 +1106,13 @@ impl Workspace {
         sk.regions().iter().find(|r| r.contains(local)).map(|r| r.index)
     }
 
-    /// What a click for Offset Face's Opposite Face hits: the face, also through a sketch on it, else whatever is there.
-    fn opposite_under(&self, c: Pos2) -> Option<Pick> {
+    /// What a click hits for Offset Face's Opposite Face, or an opened step's Face: the face, also through a sketch
+    /// on it, else whatever is there.
+    fn face_first_under(&self, c: Pos2) -> Option<Pick> {
         self.face_under(c).map(|(body, face)| Pick::Face { body, face }).or_else(|| self.pick_at(c).map(|(p, _)| p))
     }
 
-    pub(super) fn click_at(&mut self, c: Pos2, shift: bool) {
+    pub(in crate::workspace) fn click_at(&mut self, c: Pos2, shift: bool) {
         if matches!(&self.tool, Tool::OffsetPlane(t) if t.editing) {
             return self.edit_plane_at(c);
         }
@@ -1117,6 +1120,12 @@ impl Workspace {
             Some(TurnField::Turned) => return self.edit_turned_at(c),
             Some(TurnField::Axis) => return self.edit_axis_at(c),
             None => {}
+        }
+        // The same for a field of an opened Offset Face step.
+        if matches!(&self.tool, Tool::OffsetFace(t) if t.editing.is_some()) {
+            let hit = self.face_first_under(c);
+            crate::workspace::offset_face::edit_click(self, hit);
+            return;
         }
         // A Rotate Around Axis badge lets go of its half before anything under it is picked; a turn already applied
         // stays as its own step.
@@ -1172,7 +1181,7 @@ impl Workspace {
                     _ => None,
                 }
             } else if ed.takes_opposite() {
-                self.opposite_under(c)
+                self.face_first_under(c)
             } else {
                 self.pick_at(c).map(|(p, _)| p)
             };
@@ -1207,7 +1216,7 @@ impl Workspace {
         }
         // Offset Face's Opposite Face being picked: a click takes that face and does nothing else.
         if matches!(&self.tool, Tool::OffsetFace(t) if t.picking_opposite) {
-            let hit = self.opposite_under(c);
+            let hit = self.face_first_under(c);
             crate::workspace::offset_face::take_opposite(self, hit);
             return;
         }
@@ -7359,6 +7368,84 @@ mod align_stage_tests {
 
     fn button(at: Pos2, pressed: bool) -> Event {
         Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    #[test]
+    fn an_opened_offsets_value_gets_its_blue_edge_once_the_canvas_is_used() {
+        let (mut ws, ids) = cubes(&[[0.0, 0.0, 0.0]]);
+        let body = ids[0];
+        let top = Pick::Face { body, face: face(&ws, body, DVec3::Z) };
+        ws.session.selection = vec![top];
+        ws.start_tool(ToolKind::OffsetFace);
+        let Tool::OffsetFace(t) = &mut ws.tool else { panic!("no offset tool: {:?}", ws.tool.hint()) };
+        t.distance = 5.0;
+        ws.commit_tool();
+        ws.ui_action(UiAction::ToolDone);
+        let step = ws.session.all_steps().len() - 1;
+        let opened = |ws: &Workspace| matches!(&ws.tool, Tool::OffsetFace(t) if t.step.is_some_and(|(s, _)| s == step));
+        let ctx = egui::Context::default();
+
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
+        assert!(opened(&ws), "{:?}", ws.tool.hint());
+        assert!(!ws.value_has_edge(), "just opened");
+
+        let empty = egui::pos2(520.0, 700.0);
+        frame(&ctx, &mut ws, vec![Event::PointerMoved(empty)]);
+        assert!(!ws.value_has_edge(), "the pointer only moved over the view");
+        frame(&ctx, &mut ws, vec![button(empty, true)]);
+        assert!(opened(&ws), "{:?}", ws.tool.hint());
+        assert!(ws.value_has_edge(), "the button is down on the view");
+        frame(&ctx, &mut ws, vec![button(empty, false)]);
+
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
+        assert!(opened(&ws), "{:?}", ws.tool.hint());
+        assert!(!ws.value_has_edge(), "opened again");
+        frame(&ctx, &mut ws, vec![Event::Text("7".into())]);
+        frame(&ctx, &mut ws, Vec::new());
+        assert_eq!(ws.numeric.as_deref(), Some("7"), "a digit starts a number");
+        let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(&ctx, &mut ws, vec![escape]);
+        assert!(opened(&ws), "{:?}", ws.tool.hint());
+        assert_eq!(ws.numeric, None);
+        assert!(ws.value_has_edge(), "a number was typed");
+
+        // Opened and closed with Done, the canvas not used.
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
+        ws.ui_action(UiAction::ToolDone);
+        ws.session.selection = vec![Pick::Face { body, face: face(&ws, body, DVec3::X) }];
+        ws.start_tool(ToolKind::OffsetFace);
+        assert!(matches!(&ws.tool, Tool::OffsetFace(t) if t.step.is_none()), "{:?}", ws.tool.hint());
+        assert!(ws.history.focused, "History still has the focus");
+        assert!(ws.value_has_edge(), "a new offset");
+    }
+
+    #[test]
+    fn the_second_click_of_two_keeps_an_edited_offsets_face() {
+        let (mut ws, ids) = cubes(&[[0.0, 0.0, 0.0]]);
+        let body = ids[0];
+        let top = face(&ws, body, DVec3::Z);
+        ws.session.execute("offset_face", &serde_json::json!({"body": body.0, "faces": [top], "distance": 2})).unwrap();
+        ws.session.selection.clear();
+        let step = ws.session.all_steps().len() - 1;
+        let ctx = egui::Context::default();
+        ws.open_history_step(step);
+        frame(&ctx, &mut ws, Vec::new());
+        crate::workspace::offset_face::edit(&mut ws, crate::workspace::tools::OffsetField::Faces);
+        let at = (0..1400 * 9)
+            .map(|k| egui::pos2((k % 140) as f32 * 10.0, (k / 140) as f32 * 10.0))
+            .find(|p| matches!(ws.pick_at(*p), Some((Pick::Face { face, .. }, _)) if face != top))
+            .unwrap();
+        ws.click_at(at, false);
+        let changed = ws.session.doc.history[step].entries[0].params["faces"].clone();
+        assert_eq!(changed.as_array().unwrap().len(), 2);
+        assert!(ws.double_click(at));
+        frame(&ctx, &mut ws, Vec::new());
+        assert_eq!(ws.session.doc.history[step].entries[0].params["faces"], changed);
+        assert!(matches!(&ws.tool, Tool::OffsetFace(t) if t.faces.len() == 2 && t.editing.is_some()), "{:?}", ws.tool.hint());
+        assert!(ws.session.selection.is_empty());
     }
 
     /// Cubes as [`cubes`], Align started with the first one chosen, and the window the pointer events go to.
