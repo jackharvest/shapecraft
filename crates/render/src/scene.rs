@@ -694,6 +694,9 @@ const SOFT: u8 = 46;
 fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active: bool, c: &SceneColors, wpp: f64) {
     let plane = sketch.plane;
     let bare = scene.bare && active;
+    // Another sketch is open: this one steps back, as grey thinner lines with no fill.
+    let dimmed = scene.active_sketch.is_some() && !active;
+    let line = if dimmed { c.other_sketch } else { c.sketch_line };
     let dots = out.dots.len();
     for region in sketch.regions() {
         let pick = Pick::Region { sketch: sketch.id, region: region.index };
@@ -712,9 +715,9 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
         } else {
             None
         };
-        // Every closed region is tinted faint blue, in the sketch being edited too: a finished rectangle or circle
-        // reads as a profile at once.
-        let color = color.or((active || sketch.visible).then_some(c.region_tint)).filter(|_| !bare);
+        // Every closed region is tinted faint blue, in the sketch being edited too, unless the sketch is dimmed: a
+        // finished rectangle or circle reads as a profile at once.
+        let color = color.or((!dimmed && (active || sketch.visible)).then_some(c.region_tint)).filter(|_| !bare);
         if let Some(color) = color {
             for t in &region.triangles {
                 out.fills.push(([plane.to_world(t[0]), plane.to_world(t[1]), plane.to_world(t[2])], color, true));
@@ -732,7 +735,7 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
         } else if active && scene.defined.get(i).copied().unwrap_or(false) {
             DEFINED
         } else {
-            c.sketch_line
+            line
         };
         let point_color = if active && scene.defined.get(i).copied().unwrap_or(false) { DEFINED } else { c.sketch_point };
         // A locked point keeps its shape and turns green.
@@ -749,7 +752,13 @@ fn sketch_geometry(out: &mut Built, scene: &SceneInput, sketch: &Sketch, active:
                 color
             }
         };
-        let width = if color == c.sketch_selected || color == c.sketch_hover { 2.0 } else { 1.5 };
+        let width = if color == c.sketch_selected || color == c.sketch_hover {
+            2.0
+        } else if dimmed {
+            1.0
+        } else {
+            1.5
+        };
         // Construction geometry is drawn dash and dot.
         let construction = sketch.construction.contains(&(i as u32));
         for outline in e.outlines() {
@@ -1669,5 +1678,78 @@ mod tests {
         fn as_any(&self) -> &dyn std::any::Any {
             self
         }
+    }
+
+    /// Two visible sketches on XY, a 10 mm square at x 0 and another at x 20.
+    fn two_sketches() -> (Document, ItemId, ItemId) {
+        let mut doc = shapecraft_doc::Document::new("t");
+        let ids = [0.0, 20.0].map(|x| {
+            let id = doc.alloc_id();
+            let mut sk = Sketch::new(id, "S".into(), SketchPlane::XY, None);
+            let (lo, hi) = (DVec2::new(x, 0.0), DVec2::new(x + 10.0, 10.0));
+            sk.entities = SketchEntity::rectangle_lines(lo, hi).into();
+            // The engine fills these in; here, by hand.
+            sk.regions = std::sync::Arc::new(vec![shapecraft_doc::Region {
+                index: 0,
+                face: shapecraft_kernel::Shape::new(NoShape),
+                mesh: Default::default(),
+                area: 100.0,
+                centroid: lo.midpoint(hi),
+                triangles: vec![[lo, DVec2::new(hi.x, lo.y), hi], [lo, hi, DVec2::new(lo.x, hi.y)]],
+            }]);
+            doc.sketches.push(sk);
+            id
+        });
+        (doc, ids[0], ids[1])
+    }
+
+    /// The color and width of every line between `x` and `x + 10`.
+    fn lines_of(built: &Built, x: f64) -> Vec<(Rgba, f32)> {
+        let within = |p: DVec3| (x..=x + 10.0).contains(&p.x);
+        built.segments.iter().filter(|s| within(s.a) && within(s.b)).map(|s| (s.color, s.width)).collect()
+    }
+
+    fn fills_of(built: &Built, x: f64) -> Vec<Rgba> {
+        let within = |p: &DVec3| (x..=x + 10.0).contains(&p.x);
+        built.fills.iter().filter(|f| f.0.iter().all(within)).map(|f| f.1).collect()
+    }
+
+    #[test]
+    fn other_sketches_are_grey_and_unfilled_while_one_is_open() {
+        let (doc, _, open) = two_sketches();
+        for (colors, grey) in [(SceneColors::default(), 0x6a6a6a), (SceneColors::light(), 0x9d9d9d)] {
+            let (line, tint) = (colors.sketch_line, colors.region_tint);
+            let built = built_of(&SceneInput { colors, ..scene_of(&doc, open, &[]) });
+            assert!(lines_of(&built, 0.0).iter().all(|l| *l == (Rgba::hex(grey), 1.0)));
+            assert_eq!(lines_of(&built, 0.0).len(), 4);
+            assert!(fills_of(&built, 0.0).is_empty());
+            assert!(lines_of(&built, 20.0).iter().all(|l| *l == (line, 1.5)));
+            assert_eq!(lines_of(&built, 20.0).len(), 4);
+            assert!(fills_of(&built, 20.0).iter().all(|f| *f == tint) && !fills_of(&built, 20.0).is_empty());
+        }
+    }
+
+    #[test]
+    fn every_sketch_is_blue_and_filled_with_none_open() {
+        let (doc, _, open) = two_sketches();
+        let c = SceneColors::default();
+        let built = built_of(&SceneInput { active_sketch: None, ..scene_of(&doc, open, &[]) });
+        for x in [0.0, 20.0] {
+            assert!(lines_of(&built, x).iter().all(|l| *l == (c.sketch_line, 1.5)));
+            assert_eq!(lines_of(&built, x).len(), 4);
+            assert!(!fills_of(&built, x).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_dimmed_sketch_still_lights_up() {
+        let (doc, other, open) = two_sketches();
+        let c = SceneColors::default();
+        let picked = [Pick::SketchEntity { sketch: other, entity: 0 }];
+        let hover = Some(Pick::SketchEntity { sketch: other, entity: 1 });
+        let lines = lines_of(&built_of(&SceneInput { hover, ..scene_of(&doc, open, &picked) }), 0.0);
+        assert!(lines.contains(&(c.sketch_selected, 2.0)) && lines.contains(&(c.sketch_hover, 2.0)));
+        let region = Some(Pick::Region { sketch: other, region: 0 });
+        assert!(fills_of(&built_of(&SceneInput { hover: region, ..scene_of(&doc, open, &[]) }), 0.0).contains(&c.region_hover));
     }
 }

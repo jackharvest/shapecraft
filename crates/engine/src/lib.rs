@@ -245,6 +245,9 @@ impl Session {
     pub fn with_document(kernel: Arc<dyn Kernel>, doc: Document, path: Option<PathBuf>) -> Self {
         let mut s = Self::new(kernel, "");
         s.doc = doc;
+        // (Each list on its own: the open model holds only what `history` made.)
+        shapecraft_doc::join_split_sketches(&mut s.doc.history, history::changes_only);
+        shapecraft_doc::join_split_sketches(&mut s.doc.future, history::changes_only);
         s.path = path;
         s.refresh_regions();
         s
@@ -269,6 +272,14 @@ impl Session {
     /// With `SHAPECRAFT_STRICT_PARAMS=1` (the task benchmark sets it) a parameter the command never reads is an
     /// error rather than quietly ignored, so a missing option can't pass for a working one.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Outcome> {
+        // The project was saved with an older sketch open: what it shows is from before the later steps, so they come
+        // back first and decide. That's part of opening it, not a change to undo or save.
+        if self.editing_past() && self.active_sketch.is_none() {
+            self.rebuild(self.all_steps(), history::Strict::No)?;
+            self.prune_selection();
+            self.revision += 1;
+            self.content_revision += 1;
+        }
         if let Some((sketch, step)) = self.other_sketch(id, params)
             && let Some(done) = self.execute_in_sketch(sketch, step, id, params)
         {

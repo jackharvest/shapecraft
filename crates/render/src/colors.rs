@@ -50,8 +50,9 @@ pub struct SceneColors {
     /// The thin edge of an origin square, at rest and under the pointer: what its fill comes to on the background, so
     /// it only shows over a body.
     pub origin_square_edge: [Rgba; 2],
-    pub hidden_sketch: Rgba,
-    /// The faint tint on every region of a sketch that isn't being edited.
+    /// The curves of the other sketches while one is open.
+    pub other_sketch: Rgba,
+    /// The faint tint on every region of a sketch that isn't dimmed.
     pub region_tint: Rgba,
     /// How opaque bodies are in X-Ray (0..1).
     pub xray: f32,
@@ -84,7 +85,7 @@ impl Default for SceneColors {
             plane_tile_hover: Rgba::hex(0x8a8a8a).with_alpha(110),
             origin_square_hover: Rgba::hex(0x8a8a8a).with_alpha(38),
             origin_square_edge: [Rgba::hex(0x292929), Rgba::hex(0x3d3d3d)],
-            hidden_sketch: Rgba::hex(0x3a3a3a),
+            other_sketch: Rgba::hex(0x6a6a6a),
             region_tint: Rgba::hex(0x005fff).with_alpha(7),
             xray: 0.28,
         }
@@ -97,7 +98,7 @@ impl SceneColors {
     pub fn light() -> Self {
         Self {
             background: Rgba::hex(0xededed),
-            hidden_sketch: Rgba::hex(0xc8c8c8),
+            other_sketch: Rgba::hex(0x9d9d9d),
             sketch_line: Rgba::hex(0x2e68ff),
             grid_minor: Rgba::hex(0xc9c9c9),
             grid_major: Rgba::hex(0xbababa),

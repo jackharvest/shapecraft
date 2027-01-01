@@ -2659,7 +2659,8 @@ fn a_closed_sketchs_curves_change_in_its_own_step() {
     // An empty sketch open on the same plane, as in the report.
     s.execute("sketch", &json!({"plane": "xy"})).unwrap();
     let second = s.active_sketch.unwrap();
-    let labels = |s: &crate::Session| s.all_steps().iter().map(|h| h.label.clone()).collect::<Vec<_>>();
+    // (Quiet steps aren't listed in History.)
+    let labels = |s: &crate::Session| s.all_steps().iter().filter(|h| !h.quiet).map(|h| h.label.clone()).collect::<Vec<_>>();
     let (steps, depth) = (labels(&s), s.undo_depth());
     s.execute("trim", &json!({"sketch": first.0, "entity": 1, "at": [15, 0]})).unwrap();
     assert!(

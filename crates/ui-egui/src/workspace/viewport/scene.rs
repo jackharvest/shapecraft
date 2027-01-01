@@ -86,7 +86,7 @@ fn mirrored_tint(t: &crate::workspace::tools::BodyMirrorTool) -> Rgba {
 }
 
 impl Workspace {
-    pub(super) fn overlays(&self) -> Vec<Overlay> {
+    pub(in crate::workspace) fn overlays(&self) -> Vec<Overlay> {
         let mut out = Vec::new();
         self.camera_path_overlays(&mut out);
         if self.view_opts.combs {
@@ -111,6 +111,15 @@ impl Workspace {
                 })
                 .collect();
             out.push(Overlay::Fill { tris, color: Rgba(120, 200, 240, 110) });
+        }
+        // A sketch's History row under the pointer: its curves in thin black, construction lines solid too.
+        if let Some(sk) = self.hovered_sketch() {
+            for line in sk.entities.iter().flat_map(SketchEntity::outlines) {
+                for w in line.windows(2) {
+                    let (a, b) = (sk.plane.to_world(w[0]), sk.plane.to_world(w[1]));
+                    out.push(Overlay::Line { a, b, color: Rgba::hex(0x000000), width: 1.0 });
+                }
+            }
         }
         // A History step under the pointer or open: what it made, as it was then, tinted green over everything. A
         // step that took material away (a fillet, a cut): the faces it made green, what it took a dark see-through

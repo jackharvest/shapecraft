@@ -578,7 +578,7 @@ pub(crate) fn redraw(s: &mut Session, sketch: ItemId, drawn: SketchEntity, holds
             sk.constraints.extend(at.holds.into_iter().filter(holds));
         }
     }
-    sk.visible = true;
+    sk.visible |= s.active_sketch != Some(sketch);
     Ok(json!({ "sketch": sketch.0, "entity": entity }))
 }
 

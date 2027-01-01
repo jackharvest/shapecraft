@@ -888,7 +888,8 @@ impl Workspace {
                 }
             }
         }
-        for sk in self.session.doc.sketches.iter().filter(|s| self.session.doc.item_shown(s.id)) {
+        let open = self.session.active_sketch;
+        for sk in self.session.doc.sketches.iter().filter(|s| open == Some(s.id) || self.session.doc.item_shown(s.id)) {
             for e in &sk.entities {
                 for q in shapecraft_doc::constraints::points(e) {
                     let p = sk.plane.to_world(q);

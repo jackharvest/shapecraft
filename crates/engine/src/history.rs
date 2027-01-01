@@ -258,6 +258,10 @@ impl Session {
             let v = |d: glam::DVec3| [d.x, d.y, d.z];
             obj.insert("at".into(), serde_json::json!({"origin": v(sk.plane.origin), "x": v(sk.plane.x), "y": v(sk.plane.y)}));
         }
+        if matches!(id, "show_hide" | "show_all") && self.editing_past() {
+            self.record_visibility_last(id, label, params, selection, active_sketch);
+            return;
+        }
         // How see-through a picture is isn't a step; its size is.
         let only_opacity = id == "image_settings" && params.get("width").is_none();
         let entry = LogEntry { command: id.to_string(), params: logged, selection, active_sketch, refs };
@@ -273,7 +277,8 @@ impl Session {
             && entry.selection.iter().all(in_a_sketch);
         let sketch = if (feat.is_none() || sketch_edit) && !quiet { open } else { None };
         if let Some(sk) = sketch {
-            // Only the latest step grows: replaying in a different order could hand out different ids.
+            // Only the latest step grows, or the sketch's step when nothing but quiet steps follow it: replaying in a
+            // different order could hand out different ids.
             let next = self.doc.next_id();
             let names = self.doc.name_counters();
             if let Some(last) = self.doc.history.last_mut()
@@ -282,6 +287,18 @@ impl Session {
                 last.entries.push(entry);
                 last.ids = next;
                 last.counters = Some(names);
+                return;
+            }
+            // (Only by a command that changes this sketch and nothing else: the quiet steps it moves ahead of may name,
+            // show or hide any other item.)
+            if changes_only(&entry, sk)
+                && let Some(i) = shapecraft_doc::step_to_grow(&self.doc.history, sk, next, names)
+            {
+                self.doc.history[i].entries.push(entry);
+                // The models kept from this step on lack the new command.
+                if self.replayed.len() > i {
+                    self.replayed = std::sync::Arc::new(self.replayed[..i].to_vec());
+                }
                 return;
             }
             let name = self.doc.sketch(sk).map_or_else(|| label.to_string(), |s| s.name.clone());
@@ -347,6 +364,32 @@ impl Session {
             counters: Some(self.doc.name_counters()),
             ..Default::default()
         });
+    }
+
+    /// Logs a Show/Hide or Show Hidden Bodies made while a sketch is edited in the past after the later steps, so it
+    /// holds once they're back. They can hold toggles of the same items: a Show/Hide sets the state each has now instead.
+    fn record_visibility_last(&mut self, id: &str, label: &str, params: &Value, selection: Vec<Pick>, active_sketch: Option<ItemId>) {
+        let runs = if id == "show_hide" {
+            let items = crate::Params::new(params).ids("items").unwrap_or_else(|_| crate::cmd::picked_items(&selection));
+            let state = self.doc.item_visibility();
+            [true, false]
+                .into_iter()
+                .filter_map(|visible| {
+                    let of: Vec<u64> = state.iter().filter(|(i, v)| *v == visible && items.contains(i)).map(|(i, _)| i.0).collect();
+                    (!of.is_empty()).then(|| serde_json::json!({"items": of, "visible": visible}))
+                })
+                .collect()
+        } else {
+            vec![params.clone()]
+        };
+        let entries = runs
+            .into_iter()
+            .map(|params| LogEntry { command: id.into(), params, selection: selection.clone(), active_sketch, refs: Vec::new() })
+            .collect();
+        let step = HistoryStep { label: label.into(), kind: id.into(), quiet: true, entries, ..Default::default() };
+        let future = &mut self.doc.future;
+        let at = future.iter().position(|h| h.kind == BREAKPOINT).unwrap_or(future.len());
+        future.insert(at, step);
     }
 
     /// Every step: the ones that ran, then the ones held back (by a breakpoint, or while a sketch is edited in the
@@ -687,8 +730,11 @@ impl Session {
             held.append(&mut self.doc.future);
             // The models kept after the later steps stay kept: leaving the sketch unchanged finds them again.
             let kept = std::sync::Arc::clone(&self.replayed);
-            // Names aren't modeling steps: a rename made after the sketch still holds while it's open (#110).
+            // Names and visibility aren't modeling steps: a rename or Show/Hide made after the sketch still holds while
+            // it's open (#110).
             let names = self.doc.item_names();
+            let visibility = self.doc.item_visibility();
+            let hidden: Vec<ItemId> = visibility.iter().map(|(id, _)| *id).filter(|id| !self.doc.item_shown(*id)).collect();
             self.replay(steps[..=index].to_vec())?;
             let broken = steps
                 .iter()
@@ -707,15 +753,26 @@ impl Session {
             for (id, name) in names {
                 self.doc.set_item_name(id, &name);
             }
-        }
-        if let Some(sk) = self.doc.sketch_mut(sketch) {
-            sk.visible = true;
+            for (id, visible) in visibility {
+                self.doc.set_item_visible(id, visible);
+            }
+            self.keep_hidden(&hidden);
         }
         self.active_sketch = Some(sketch);
         self.selection.clear();
         self.present_slow = false;
         self.show_present();
         Ok(sketch)
+    }
+
+    /// Hides those of `items` that show only because the hidden folder they're in is made by a later step.
+    fn keep_hidden(&mut self, items: &[ItemId]) {
+        // (Folders come last in the list: hiding one first leaves what's in it alone.)
+        for id in items.iter().rev() {
+            if self.doc.item_shown(*id) {
+                self.doc.set_item_visible(*id, false);
+            }
+        }
     }
 
     /// While a sketch is edited in the past, the bodies shown (and picked, and snapped to) are the model as it
@@ -737,11 +794,13 @@ impl Session {
             self.replayed = std::sync::Arc::new(with_sketch);
         }
         let made = self.rebuild(self.all_steps(), Strict::No);
+        let hidden: Vec<ItemId> = self.doc.bodies.iter().map(|b| b.id).filter(|id| !self.doc.item_shown(*id)).collect();
         let present = std::mem::take(&mut self.doc.bodies);
         (self.doc, self.active_sketch, self.selection, self.replayed) = kept;
         // (The id counter stays the sketch's: the later steps hand out their own ids again when they're replayed.)
         if made.is_ok() {
             self.doc.bodies = present;
+            self.keep_hidden(&hidden);
         }
         self.present_slow = started.elapsed() > std::time::Duration::from_millis(1500);
     }
@@ -849,7 +908,6 @@ impl Session {
     pub(crate) fn execute_in_sketch(&mut self, sketch: ItemId, step: usize, id: &str, params: &Value) -> Option<Result<crate::Outcome>> {
         let curves = |s: &Self| s.doc.sketch(sketch).map(|k| (k.entities.clone(), k.plane));
         let (shown, plane) = curves(self)?;
-        let shown_before = self.doc.sketch(sketch).is_some_and(|k| k.visible);
         let before = crate::Snapshot {
             doc: Some(self.doc.clone()),
             replayed: Some(self.replayed.clone()),
@@ -878,9 +936,6 @@ impl Session {
             self.active_sketch = None;
             if self.editing_past() {
                 self.resume_history()?;
-            }
-            if let Some(k) = self.doc.sketch_mut(sketch) {
-                k.visible = shown_before;
             }
             if let Some(open) = was_open {
                 self.edit_sketch_step(open)?;
@@ -915,8 +970,27 @@ impl Session {
         }
     }
 
+    /// Brings back the steps after a sketch edited in the past. What they show or hide differently because of the edit
+    /// (an Extrude hides a sketch only once all of it is used) stays as it was while the sketch was open, as a Show/Hide
+    /// after them.
     pub(crate) fn resume_history(&mut self) -> Result<()> {
-        self.rebuild(self.all_steps(), Strict::No)
+        let open = self.doc.item_visibility();
+        self.rebuild(self.all_steps(), Strict::No)?;
+        let now: std::collections::HashMap<ItemId, bool> = self.doc.item_visibility().into_iter().collect();
+        for visible in [true, false] {
+            // (One that only its folder hides keeps its own flag.)
+            let flipped = |id: &ItemId| now.get(id) == Some(&!visible) && (visible || self.doc.item_shown(*id));
+            let items: Vec<ItemId> = open.iter().filter(|(id, was)| *was == visible && flipped(id)).map(|(id, _)| *id).collect();
+            if items.is_empty() {
+                continue;
+            }
+            for id in &items {
+                self.doc.set_item_visible(*id, visible);
+            }
+            let ids: Vec<u64> = items.iter().map(|id| id.0).collect();
+            self.record("show_hide", "Show/Hide", &serde_json::json!({"items": ids, "visible": visible}), Vec::new(), None, Vec::new());
+        }
+        Ok(())
     }
 
     /// After a command ran outside a rebuild: the model as it stands now is what a rebuild would make after the
@@ -1087,6 +1161,25 @@ fn only_sketches(e: &LogEntry) -> bool {
             && takes_picked_curves(&e.params)
             && !e.selection.is_empty()
             && e.selection.iter().all(in_a_sketch))
+}
+
+/// Whether a logged command changed `sketch` and nothing else, and left it in place. Curves it only reads (Project) can be
+/// another sketch's. One that made a new item (a move off the sketch's plane) shows only in the document's next id.
+pub(crate) fn changes_only(e: &LogEntry, sketch: ItemId) -> bool {
+    let p = crate::Params::new(&e.params);
+    let has = |keys: &[&str]| keys.iter().any(|key| p.has(key));
+    // Whether it changes the sketch its picks are in, not the one named or open.
+    let by_picks = match e.command.as_str() {
+        // These make a sketch; leaving one is logged only when that removes it.
+        "sketch" | "duplicate_sketch" | "offset_body_edge" | "project_sketch" | "exit_sketching" => return false,
+        "offset_edge" if has(&["face"]) => return false,
+        "offset_edge" => !has(&["edges", "region", "entities"]),
+        "delete" if e.selection.iter().any(|pick| matches!(pick, Pick::Sketch { .. })) => return false,
+        command => !crate::cmd::is_sketching(command),
+    };
+    only_sketches(e)
+        && p.opt_id("sketch").or(e.active_sketch) == Some(sketch)
+        && !(by_picks && e.selection.iter().filter_map(Pick::sketch).any(|picked| picked != sketch))
 }
 
 /// What a rebuild starts from, hashed: the settings every step sees.

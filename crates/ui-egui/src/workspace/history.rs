@@ -5,7 +5,7 @@
 
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
-use shapecraft_doc::{HistoryStep, format_length};
+use shapecraft_doc::{HistoryStep, Sketch, format_length};
 use shapecraft_engine::history::{self, BREAKPOINT, FieldKind};
 
 use super::Workspace;
@@ -239,6 +239,15 @@ impl Workspace {
         let step = hovered.or(open)?;
         let h = self.session.doc.history.get(step)?;
         (h.kind != "sketch" && !h.suppressed && h.error.is_none()).then_some(step)
+    }
+
+    /// The sketch of the History row under the pointer: the view draws its curves, hidden or not. None with a
+    /// sketch open, or for a suppressed or failed step.
+    pub(in crate::workspace) fn hovered_sketch(&self) -> Option<&Sketch> {
+        let (step, _) = self.history.hovered.filter(|(_, seen)| self.now - seen < 0.1)?;
+        let h = self.session.doc.history.get(step)?;
+        let shows = h.kind == "sketch" && !h.suppressed && h.error.is_none() && self.session.active_sketch.is_none();
+        self.session.doc.sketch(h.sketch.filter(|_| shows)?)
     }
 
     /// The shown step and the look the view draws for it: from the rebuild of its pull while one is shown, else as
@@ -2160,6 +2169,30 @@ mod look_tests {
         let green = look(&ws).made.len();
         assert!(green > 0 && green < whole, "the new ribs, not the whole body: {green} of {whole}");
         assert!(!look(&ws).outline.is_empty());
+    }
+
+    #[test]
+    fn a_hovered_sketch_step_draws_its_curves_in_black() {
+        use shapecraft_render::{Overlay, Rgba};
+        let mut ws = fixture();
+        let black = |ws: &Workspace| {
+            let line = |o: &&Overlay| matches!(o, Overlay::Line { color, width, .. } if *color == Rgba::hex(0x000000) && *width == 1.0);
+            ws.overlays().iter().filter(line).count()
+        };
+        assert_eq!(black(&ws), 0);
+        ws.history.hovered = Some((0, ws.now));
+        assert!(!ws.session.doc.sketches[0].visible);
+        assert_eq!(black(&ws), 4, "a hidden sketch");
+        ws.session.doc.sketches[0].visible = true;
+        assert_eq!(black(&ws), 4, "a shown one");
+        ws.session.active_sketch = Some(ws.session.doc.sketches[1].id);
+        assert_eq!(black(&ws), 0, "with a sketch open");
+        ws.session.active_sketch = None;
+        ws.history.hovered = Some((1, ws.now));
+        assert_eq!(black(&ws), 0, "another kind of step");
+        ws.history.hovered = Some((0, ws.now));
+        ws.session.doc.history[0].suppressed = true;
+        assert_eq!(black(&ws), 0, "a suppressed step");
     }
 
     #[test]

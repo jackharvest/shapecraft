@@ -158,8 +158,7 @@ pub(in crate::workspace) fn items_sidebar(ws: &mut Workspace, ui: &mut Ui, r: Re
         rows.push((b.id, b.name.clone(), b.visible, ItemKind::Body));
     }
     for s in ws.session.doc.sketches.iter().rev().filter(|s| !s.entities.is_empty()) {
-        let active = ws.session.active_sketch == Some(s.id);
-        rows.push((s.id, s.name.clone(), s.visible || active, ItemKind::Sketch));
+        rows.push((s.id, s.name.clone(), s.visible, ItemKind::Sketch));
     }
     for pl in ws.session.doc.planes.iter().rev() {
         rows.push((pl.id, pl.name.clone(), pl.visible, ItemKind::Plane));

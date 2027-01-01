@@ -2529,3 +2529,20 @@ fn a_line_drawn_onto_a_crossing_is_linked_only_with_far() {
         assert!(points(&s.active_sketch().unwrap().entities[0])[0].distance(a) < 1e-9, "far {far}");
     }
 }
+
+#[test]
+fn hiding_the_body_between_two_held_lines_keeps_both_links_and_one_step() {
+    let mut s = session();
+    let id = board(&mut s);
+    let body = s.doc.bodies[0].id;
+    draw(&mut s, [0.0, 100.0], [-200.0, -100.0]);
+    s.execute("show_hide", &json!({"items": [body.0]})).unwrap();
+    s.execute("show_hide", &json!({"items": [body.0]})).unwrap();
+    draw(&mut s, [0.0, 100.0], [200.0, -100.0]);
+    let before = s.doc.sketch(id).unwrap().constraints.clone();
+    assert_eq!(s.doc.history.iter().filter(|h| h.sketch == Some(id)).count(), 1);
+    s.replayed = Default::default();
+    s.rebuild_bodies().unwrap();
+    no_errors(&s);
+    assert_eq!(s.doc.sketch(id).unwrap().constraints, before);
+}

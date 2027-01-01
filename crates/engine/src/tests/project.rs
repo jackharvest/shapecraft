@@ -2,7 +2,7 @@
 //! saved views.
 
 use serde_json::json;
-use shapecraft_doc::Pick;
+use shapecraft_doc::{Document, HistoryStep, ItemId, Pick};
 
 use super::{face_facing, session, volume};
 use crate::Session;
@@ -716,4 +716,95 @@ fn a_point_lock_survives_save_and_open() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(matches!(kept[..], [shapecraft_doc::Constraint::LockPoint { .. }]));
     assert_eq!(doc.sketches[0].constraints, kept);
+}
+
+/// Sketch 01 (hidden) and Sketch 02 with two circles, the second one in a step of its own after the Show/Hide: the
+/// session and both ids.
+fn split_sketch() -> (Session, ItemId, ItemId) {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [20, 10]})).unwrap();
+    let first = s.active_sketch.unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("sketch", &json!({"plane": "xz"})).unwrap();
+    let second = s.active_sketch.unwrap();
+    s.execute("circle", &json!({"center": [0, 0], "radius": 2})).unwrap();
+    s.execute("show_hide", &json!({"items": [first.0]})).unwrap();
+    s.execute("circle", &json!({"center": [10, 0], "radius": 2})).unwrap();
+    let step = s.doc.history.iter_mut().find(|h| h.sketch == Some(second)).unwrap();
+    let later = step.entries.pop().unwrap();
+    let later = HistoryStep { entries: vec![later], ..step.clone() };
+    s.doc.history.push(later);
+    assert_eq!(s.doc.history.len(), 4);
+    (s, first, second)
+}
+
+/// The document saved to a temporary folder and opened again.
+fn saved_and_opened(doc: &Document, name: &str) -> Session {
+    let dir = std::env::temp_dir().join(format!("shapecraft-{name}-{}", std::process::id()));
+    let kernel = crate::tests::kernel();
+    shapecraft_doc::project::save(doc, kernel.as_ref(), &dir).unwrap();
+    let loaded = shapecraft_doc::project::load(kernel.as_ref(), &dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    Session::with_document(kernel, loaded, Some(dir))
+}
+
+#[test]
+fn a_project_with_a_split_sketch_opens_with_it_joined() {
+    let (s, first, second) = split_sketch();
+    let drawn = s.doc.sketch(second).unwrap().entities.clone();
+    let mut opened = saved_and_opened(&s.doc, "split-sketch");
+    assert_eq!(opened.doc.history.iter().filter(|h| h.sketch == Some(second)).count(), 1);
+    assert!(!opened.dirty, "opening isn't a change");
+    assert_eq!(opened.rebuild_bodies().unwrap(), 0);
+    assert_eq!(opened.doc.sketch(second).unwrap().entities, drawn);
+    assert!(!opened.doc.sketch(first).unwrap().visible);
+}
+
+#[test]
+fn a_split_held_back_by_a_breakpoint_is_joined_there() {
+    let breakpoint = || HistoryStep { kind: crate::history::BREAKPOINT.into(), ..HistoryStep::default() };
+    let (mut s, _, second) = split_sketch();
+    let steps = s.doc.history.clone();
+
+    // All of Sketch 02 is held back.
+    s.doc.history = steps[..1].to_vec();
+    s.doc.future = std::iter::once(breakpoint()).chain(steps[1..].iter().cloned()).collect();
+    let opened = saved_and_opened(&s.doc, "split-held-back");
+    assert_eq!(opened.doc.history, s.doc.history);
+    assert_eq!(opened.doc.future[0], breakpoint());
+    assert_eq!(opened.doc.future.iter().filter(|h| h.sketch == Some(second)).count(), 1);
+
+    // The breakpoint is between its halves: the open model has only the first.
+    s.doc.history = steps[..2].to_vec();
+    s.doc.future = std::iter::once(breakpoint()).chain(steps[2..].iter().cloned()).collect();
+    let opened = saved_and_opened(&s.doc, "split-by-breakpoint");
+    assert_eq!((&opened.doc.history, &opened.doc.future), (&s.doc.history, &s.doc.future));
+}
+
+#[test]
+fn a_split_that_deletes_a_renamed_body_opens_as_it_was() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [100, 0, 0]})).unwrap();
+    let body = s.doc.bodies[0].id;
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("circle", &json!({"center": [0, 0], "radius": 2})).unwrap();
+    s.execute("rename", &json!({"item": body.0, "name": "Lid"})).unwrap();
+    s.execute("delete", &json!({"items": [body.0]})).unwrap();
+    assert_eq!(s.doc.history.iter().filter(|h| h.sketch.is_some()).count(), 2);
+    let mut opened = saved_and_opened(&s.doc, "split-delete");
+    assert_eq!(opened.doc.history, s.doc.history);
+    assert_eq!(opened.rebuild_bodies().unwrap(), 0);
+    assert!(opened.doc.bodies.is_empty());
+}
+
+#[test]
+fn a_split_whose_first_step_has_no_commands_opens_as_it_was() {
+    let (mut s, _, second) = split_sketch();
+    s.doc.history.iter_mut().find(|h| h.sketch == Some(second)).unwrap().entries.clear();
+    let drawn = s.doc.sketch(second).unwrap().entities.clone();
+    let mut opened = saved_and_opened(&s.doc, "split-no-commands");
+    assert_eq!(opened.doc.history, s.doc.history);
+    assert!(opened.rebuild_bodies().is_err(), "a step without commands can't be replayed");
+    assert_eq!(opened.doc.sketch(second).unwrap().entities, drawn);
 }

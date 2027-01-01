@@ -14,6 +14,7 @@ pub mod expr;
 mod sketch;
 pub mod sketch_curve;
 pub mod sketch_ops;
+mod sketch_steps;
 pub mod text;
 pub use constraints::{Along, AngleSpot, Constraint, EdgeShape, Element, LineSpot, OffsetPair, OffsetSpot, PlacedDimension, RoundSpot};
 pub use expr::{VarKind, Variable};
@@ -21,6 +22,7 @@ pub use sketch::{
     FaceAxes, RectFrame, Region, Sketch, SketchEntity, SketchPattern, SketchPlane, arc_points, bspline_points, circle_through,
     rectangle_centers, rectangle_frame, rectangle_loop, region_nesting, spline_points,
 };
+pub use sketch_steps::{join_split_sketches, step_to_grow};
 
 mod animation;
 pub use animation::{
@@ -1378,6 +1380,38 @@ impl Document {
             return false;
         };
         *slot = name.to_string();
+        true
+    }
+
+    /// Every item's own visibility (bodies, sketches, planes, axes, images, folders).
+    pub fn item_visibility(&self) -> Vec<(ItemId, bool)> {
+        let bodies = self.bodies.iter().map(|b| (b.id, b.visible));
+        let sketches = self.sketches.iter().map(|s| (s.id, s.visible));
+        let planes = self.planes.iter().map(|p| (p.id, p.visible));
+        let axes = self.axes.iter().map(|a| (a.id, a.visible));
+        let images = self.images.iter().map(|i| (i.id, i.visible));
+        let folders = self.folders.iter().map(|f| (f.id, f.visible));
+        bodies.chain(sketches).chain(planes).chain(axes).chain(images).chain(folders).collect()
+    }
+
+    /// Shows or hides the item `id` itself; false when there's no such item.
+    pub fn set_item_visible(&mut self, id: ItemId, visible: bool) -> bool {
+        let slot = if let Some(b) = self.body_mut(id) {
+            &mut b.visible
+        } else if let Some(sk) = self.sketch_mut(id) {
+            &mut sk.visible
+        } else if let Some(pl) = self.plane_mut(id) {
+            &mut pl.visible
+        } else if let Some(ax) = self.axis_mut(id) {
+            &mut ax.visible
+        } else if let Some(im) = self.image_mut(id) {
+            &mut im.visible
+        } else if let Some(f) = self.folder_mut(id) {
+            &mut f.visible
+        } else {
+            return false;
+        };
+        *slot = visible;
         true
     }
 

@@ -724,8 +724,13 @@ fn targets(s: &Session, p: &Params) -> Result<Vec<shapecraft_doc::ItemId>> {
     if p.has("items") {
         return p.ids("items");
     }
+    Ok(picked_items(&s.selection))
+}
+
+/// The items picked as a whole, each once.
+pub(crate) fn picked_items(picks: &[Pick]) -> Vec<shapecraft_doc::ItemId> {
     let mut ids = Vec::new();
-    for pick in &s.selection {
+    for pick in picks {
         if let Some(id) = match *pick {
             Pick::Body { body } => Some(body),
             Pick::Sketch { sketch } => Some(sketch),
@@ -739,7 +744,7 @@ fn targets(s: &Session, p: &Params) -> Result<Vec<shapecraft_doc::ItemId>> {
             ids.push(id);
         }
     }
-    Ok(ids)
+    ids
 }
 
 fn delete(s: &mut Session, p: &Params) -> Result<Value> {
