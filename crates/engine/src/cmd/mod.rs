@@ -18,8 +18,8 @@ pub use sketch::{body_edge_entities, face_offset, offset_body_edges, offset_enti
 pub(crate) use sketch::{edge_entity, follow_body_lines, follow_projected, keep_sizes, makes_body_lines, slot_curves};
 
 pub use model::{
-    FillSide, ThreadFace, ThreadSpec, align_target, body_box, closest_on_triangle, extrude_auto_body, fill_sides, revolve_auto,
-    set_body_shape, thread_face, to_object_level,
+    FillSide, ThreadFace, ThreadSpec, align_target, body_box, closest_on_triangle, extrude_auto_body, face_gap, fill_sides, revolve_auto,
+    round_size, set_body_shape, thread_face, to_object_level,
 };
 
 pub type RunFn = fn(&mut Session, &Params) -> Result<Value>;

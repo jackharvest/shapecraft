@@ -15,7 +15,7 @@ use super::paint::{
 use super::snap::{ellipse_minor, seg_dist, slot_end, slot_ends, slot_radius, to_d};
 use crate::theme::{self, Tokens, radius};
 use crate::workspace::Workspace;
-use crate::workspace::tools::{FilletTool, Handle, Tool, TurnField};
+use crate::workspace::tools::{FilletTool, Handle, OffsetKind, Tool, TurnField};
 
 /// How much longer than its pills a linear pattern's dashed line is before they sit on it, in pixels.
 const PATTERN_PILL_ROOM: f32 = 60.0;
@@ -1038,7 +1038,8 @@ impl Workspace {
             // that runs along the handle's axis, and a dashed guide back to where it started.
             let blue = Tokens::accent();
             if let Some((anchor, d0)) = match &self.tool {
-                Tool::OffsetFace(t) => Some((t.anchor, t.distance)),
+                // (Under the other types its line runs on to the opposite face, the axis or the far wall, below.)
+                Tool::OffsetFace(t) if t.kind() == OffsetKind::Offset => Some((t.anchor, t.distance)),
                 Tool::Shell(t) => Some((t.anchor, t.thickness)),
                 Tool::OffsetPlane(t) => Some((t.anchor, t.distance)),
                 Tool::OffsetEdge(t) => Some((t.anchor, t.distance)),
@@ -1071,8 +1072,9 @@ impl Workspace {
                 // Its Type badge (Single / Chain), as in the manual.
                 crate::workspace::badges::paint_row(self, ui, &painter, s0 - sdir * 66.0, -sdir);
             }
-            // Offset Face's distance type pill, and where it goes (nearer the handle than the value).
+            // Offset Face's distance type pill, and where a fillet's name goes; the far end of its line on the canvas.
             let mut kind_pill: Option<(Pos2, &str)> = None;
+            let mut line_end: Option<Pos2> = None;
             if let Tool::OffsetFace(t) = &self.tool
                 && t.fillet.is_some()
             {
@@ -1080,8 +1082,8 @@ impl Workspace {
                 label_at = s0 + sdir * 44.0;
                 kind_pill = Some((s0 + sdir * 112.0, ""));
             } else if let Tool::OffsetFace(t) = &self.tool {
-                use crate::workspace::tools::OffsetKind as K;
-                let mode = self.offset_kind(t);
+                use OffsetKind as K;
+                let mode = t.kind();
                 let kind = match mode {
                     K::Offset => "Offset ⌄",
                     K::Total => "Total ⌄",
@@ -1090,50 +1092,37 @@ impl Workspace {
                 };
                 // Offset has its pills before a pull too: without them there was no way to a value or back to Total (#209).
                 if t.kinds {
-                    kind_pill = Some((s0 + sdir * 40.0, kind));
+                    kind_pill = Some((s0, kind));
                 }
-                label_at = s0 + sdir * 86.0;
                 let ink = Color32::from_white_alpha(235);
-                // Radius: a dashed lead from the handle in to the axis. Diameter: on through it to the far wall
-                //. The pills stay outside the part.
+                // Radius: a dashed lead from the handle in to the axis. Diameter: on through it to the far wall.
                 let far = match (mode, t.radius) {
                     (K::Radius, Some((_, foot))) => Some(foot),
                     (K::Diameter, Some((_, foot))) => Some(foot * 2.0 - t.anchor),
                     _ => None,
                 };
-                if let Some(e) = far.and_then(|p| self.to_screen(p))
+                let far = far.and_then(|p| self.to_screen(p));
+                if let Some(e) = far
                     && (e - s0).length() > 20.0
                 {
                     let ldir = (e - s0).normalized();
                     painter.add(egui::Shape::dashed_line(&[s0 + ldir * 13.0, e], Stroke::new(1.3, ink), 5.0, 4.0));
                     lead_drop(&painter, e, ldir, ink);
                 }
-                // Total, as observed: a dashed dimension through the part to the opposite wall, arrowheads at
-                // both ends; the pills sit in its middle when there's room, else beyond the handle.
+                // The line to where the face was, drawn above, under Total to the opposite face, or a round face's.
+                line_end = match (mode, t.thickness) {
+                    (K::Offset, _) if t.radius.is_none() && t.distance.abs() > 1e-9 => self.to_screen(t.anchor),
+                    (K::Total, Some(thickness)) => self.to_screen(t.anchor - t.dir * thickness),
+                    (K::Radius | K::Diameter, _) => far,
+                    _ => None,
+                };
                 if mode == K::Total
-                    && let Some(th) = t.thickness
-                    && let Some(e) = self.to_screen(t.anchor - t.dir * th)
-                    && let Some(ldir) = ((e - s0).length() > 1.0).then(|| (e - s0).normalized())
+                    && let Some(e) = line_end
+                    && (e - s0).length() > 26.0
                 {
-                    let start = s0 + ldir * 18.0;
-                    if (e - start).dot(ldir) > 8.0 {
-                        painter.add(egui::Shape::dashed_line(&[start, e], Stroke::new(1.3, ink), 5.0, 4.0));
-                        let lp = vec2(-ldir.y, ldir.x);
-                        for (tip, d) in [(start, -ldir), (e, ldir)] {
-                            painter.add(egui::Shape::convex_polygon(
-                                vec![tip, tip - d * 11.0 + lp * 4.0, tip - d * 11.0 - lp * 4.0],
-                                ink,
-                                Stroke::NONE,
-                            ));
-                        }
-                    }
-                    let len = (e - s0).length();
-                    if len > 170.0 {
-                        let mid = s0 + ldir * (len / 2.0);
-                        kind_pill = Some((mid - ldir * 26.0, kind));
-                        label_at = mid + ldir * 26.0;
-                        label_dir = ldir;
-                    }
+                    let ldir = (e - s0).normalized();
+                    painter.add(egui::Shape::dashed_line(&[s0 + ldir * 13.0, e], Stroke::new(1.3, ink), 5.0, 4.0));
+                    lead_drop(&painter, e, ldir, ink);
                 }
             }
             let fillet_name = match &self.tool {
@@ -1149,7 +1138,7 @@ impl Workspace {
             }
             let shown = match &self.tool {
                 Tool::OffsetFace(t) if t.fillet.is_some() => {
-                    let k = self.offset_kind(t);
+                    let k = t.kind();
                     let d = typed.and_then(|t| self.eval_typed(t)).map(|v| {
                         let mut c = t.clone();
                         c.set_shown(k, v);
@@ -1159,7 +1148,7 @@ impl Workspace {
                 }
                 // A round face reads "R7.5 mm" or "⌀10 mm".
                 Tool::OffsetFace(t) => {
-                    let k = self.offset_kind(t);
+                    let k = t.kind();
                     let prefix = match k {
                         crate::workspace::tools::OffsetKind::Radius => "R",
                         crate::workspace::tools::OffsetKind::Diameter => "⌀",
@@ -1184,29 +1173,14 @@ impl Workspace {
             {
                 label_at = s0 + (b0 - s0) * 0.5;
             }
-            // Offset, Radius and Diameter: the value comes first along the line, the type pill after
-            // it. Total keeps the type first.
+            // The value comes first as the text reads, the type pill after it, on the line when both fit.
             // Typing opens the value field where the value pill was (26.202, s39-of-type15, s39-cut-typed), so the
             // pills keep their places while it's open. Fillet too (26.202, s40-009: the field over its "0 mm").
-            let value_first = matches!(&self.tool, Tool::OffsetFace(t)
-                if t.fillet.is_none() && self.offset_kind(t) != crate::workspace::tools::OffsetKind::Total);
-            if let Some((at, kind)) = kind_pill {
-                let half = shown.chars().count() as f32 * 2.9 + 6.0;
-                let kind_at = if value_first {
-                    label_at = at + label_dir * (half - 12.0);
-                    let kind_half = kind.chars().count() as f32 * 2.9 + 6.0;
-                    label_at + label_dir * (half + 5.0 + kind_half)
-                } else {
-                    at
-                };
-                let width = super::paint::axis_pill_half_width(&painter, kind) * 2.0;
-                let bounds = |at: Pos2| Rect::from_center_size(at, label_dir.abs() * width + label_dir.rot90().abs() * 17.0);
-                let pr = bounds(kind_at);
-                // The value follows the type pill along the same line, a small gap after it however long it reads.
-                if !value_first && matches!(&self.tool, Tool::OffsetFace(t) if t.fillet.is_none()) {
-                    let along = (pr.width().max(pr.height()) / 2.0).max(10.0);
-                    label_at = at + label_dir * (along + 5.0 + half);
-                }
+            if let Some((_, kind)) = kind_pill {
+                let half = |text: &str| super::paint::axis_pill_half_width(&painter, text);
+                let (value_at, kind_at, dir) = crate::workspace::offset_face::pills(s0, sdir, line_end, half(&shown), half(kind));
+                (label_at, label_dir) = (value_at, dir);
+                let pr = Rect::from_center_size(kind_at, dir.abs() * half(kind) * 2.0 + dir.rot90().abs() * 17.0);
                 // The open field is see-through and lies over the value: a type pill under it stays out of its text.
                 let covered = typed.is_some() && super::paint::value_field_rect(painter.ctx(), label_at - vec2(13.0, 0.0)).intersects(pr);
                 let pr = if covered { Rect::NOTHING } else { axis_pill(&painter, kind_at, label_dir, kind, false) };
