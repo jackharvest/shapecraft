@@ -13,10 +13,10 @@ use crate::{
     SketchPlane, Units,
 };
 
-/// The newest version, which only a project with a link to a round edge's center, a plane crossing or a face's middle (or a
-/// history that makes one, or that links a shape other than a line or arc or frees a rectangle's middle) is saved as. Each
-/// project gets the lowest version that can hold it, so earlier versions keep opening it, and one they would misread says it
-/// was made by a newer ShapeCraft instead.
+/// The newest version, which only a project with a link to a round edge's center, a plane crossing or a face's middle, or an
+/// angle to a body's edge (or a history that makes one, or that links a shape other than a line or arc or frees a
+/// rectangle's middle) is saved as. Each project gets the lowest version that can hold it, so earlier versions keep opening
+/// it, and one they would misread says it was made by a newer ShapeCraft instead.
 pub const FILE_VERSION: u32 = 9;
 /// Projects with a point lock, or whose history locks or unlocks points.
 const FILE_VERSION_POINT_LOCKS: u32 = 8;
@@ -287,8 +287,12 @@ fn version_of(doc: &Document) -> u32 {
     // A rectangle's middle let go, where an earlier version would let go of what's selected.
     let frees_middle = |e: &crate::LogEntry| e.command == "disconnect" && e.params.get("centers").is_some();
     let links_shape = |e: &crate::LogEntry| holds_on_point(e) || holds_shape(e) || drops_shape(e) || frees_middle(e);
-    if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| c.elements().iter().any(on_point))
-        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(links_shape)
+    // An angle to a body's edge, or the step that makes one, which an earlier version refuses.
+    let to_edge = |c: &crate::Constraint| matches!(c, crate::Constraint::Angle { .. }) && c.on_body();
+    let makes_angle = |e: &crate::LogEntry| e.command == "constrain" && e.params["kind"] == "angle" && e.params.get("holds").is_some();
+    let is_new = |c: &crate::Constraint| to_edge(c) || c.elements().iter().any(on_point);
+    if doc.sketches.iter().flat_map(|s| &s.constraints).any(is_new)
+        || doc.history.iter().chain(&doc.future).flat_map(|h| &h.entries).any(|e| links_shape(e) || makes_angle(e))
     {
         FILE_VERSION
     } else if doc.sketches.iter().flat_map(|s| &s.constraints).any(|c| matches!(c, crate::Constraint::LockPoint { .. }))
@@ -1911,6 +1915,43 @@ mod file_ops_tests {
             doc.future = std::mem::take(&mut doc.history);
             assert_eq!(file_of(&doc).version, version, "in the future");
         }
+    }
+
+    #[test]
+    fn a_project_with_an_angle_to_a_body_edge_needs_version_9() {
+        use crate::{Constraint, Element};
+        let side = |entity| Element::Segment { entity, index: 0 };
+        let shape = crate::EdgeShape::of(&SketchEntity::Line { a: glam::DVec2::ZERO, b: glam::DVec2::X }).unwrap();
+        let edge = Element::BodyEdge { body: ItemId(1), edge: 2, shape, far: false };
+        let mut doc = point_locked_doc();
+        assert_eq!(file_of(&doc).version, 8, "a point lock alone");
+        for (constraint, version) in [
+            (Constraint::Angle { a: edge, b: side(0), value: 30.0, spot: None }, 9),
+            (Constraint::Angle { a: side(1), b: side(0), value: 30.0, spot: None }, 2),
+            (Constraint::PointDistance { a: side(0), b: edge, value: 3.0, spot: None }, 2),
+            (Constraint::Parallel { a: side(0), b: edge }, 2),
+        ] {
+            doc.sketches[0].constraints = vec![constraint.clone()];
+            assert_eq!(file_of(&doc).version, version, "{constraint:?}");
+        }
+        doc.sketches[0].constraints.clear();
+        let step = |params| HistoryStep {
+            entries: vec![crate::LogEntry {
+                command: "constrain".into(),
+                params,
+                selection: Vec::new(),
+                active_sketch: None,
+                refs: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let to_edge = step(serde_json::json!({"kind": "angle", "value": 30, "holds": [side(0), edge]}));
+        doc.history = vec![to_edge.clone()];
+        assert_eq!(file_of(&doc).version, 9);
+        doc.history = vec![step(serde_json::json!({"kind": "angle", "value": 30, "entities": [0, 1]}))];
+        assert_eq!(file_of(&doc).version, 2);
+        doc.future = vec![to_edge];
+        assert_eq!(file_of(&doc).version, 9, "undone");
     }
 
     #[test]

@@ -133,7 +133,7 @@ impl Workspace {
             let (center, along, half) = quad_box(self.value_quad(&line, vec2(chars as f32 * 7.2, 16.0))?);
             Some(MovableLabel { sketch: sk.id, dimension, kept, opens, at, line: Some(line), center, along, half, shape })
         };
-        let opens = |entity, kind, pair| DimEdit { sketch: sk.id, entity, kind, other: None, pair };
+        let opens = |entity, kind, pair| DimEdit { sketch: sk.id, entity, kind, pair };
         let mut out = Vec::new();
         // Of kept radii only an arc's moves, round its leader.
         let arc = |entity| matches!(sk.entities.get(entity as usize), Some(SketchEntity::Arc { .. }));
@@ -196,10 +196,8 @@ impl Workspace {
             });
         }
         for a in self.angle_dims().into_iter().filter(|a| a.sketch == sk.id) {
-            let side = |entity| shapecraft_doc::Element::Segment { entity, index: 0 };
-            let bare = Constraint::Angle { a: side(a.first), b: side(a.second), value: a.degrees, spot: None };
+            let bare = Constraint::Angle { a: a.first, b: a.second, value: a.degrees, spot: None };
             let kept = sk.constraints.iter().find(|c| c.same_dimension(&bare));
-            let opens = DimEdit { sketch: sk.id, entity: a.first, kind: DimKind::Angle, other: Some(a.second), pair: None };
             let chars = format_degrees(a.degrees).chars().count();
             let Some(quad) = angle_quad(self, &a, vec2(chars as f32 * 7.2, 16.0)) else { continue };
             let (center, along, half) = quad_box(quad);
@@ -208,7 +206,7 @@ impl Workspace {
                 sketch: sk.id,
                 dimension,
                 kept: kept.is_some(),
-                opens,
+                opens: a.edit(),
                 at: a.label,
                 line: None,
                 center,
@@ -350,8 +348,7 @@ impl Workspace {
             // Not `movable_labels`: zoomed out or seen end-on, a value is too small to draw but still there.
             let mut shown: Vec<Constraint> = self.shown_entity_dims().into_iter().filter_map(|d| d.dimension).collect();
             shown.extend(self.picked_distance().map(|(_, a, b)| Constraint::PointDistance { a, b, value: 0.0, spot: None }));
-            let side = |entity| shapecraft_doc::Element::Segment { entity, index: 0 };
-            shown.extend(self.picked_corner().map(|(_, a, b)| Constraint::Angle { a: side(a), b: side(b), value: 0.0, spot: None }));
+            shown.extend(self.picked_corner().map(|(_, a, b)| Constraint::Angle { a, b, value: 0.0, spot: None }));
             // Behind the eye nothing can be told, so it waits.
             let unseen = |c: &Constraint| match c {
                 Constraint::Angle { .. } => self.moved_arc(sk, c).and_then(|at| self.to_screen(sk.plane.to_world(at.label))).is_none(),
