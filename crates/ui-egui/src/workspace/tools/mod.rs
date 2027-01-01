@@ -1085,8 +1085,8 @@ pub struct MoveTool {
     pub faces: Option<(ItemId, Vec<u32>)>,
     /// Picked faces of other bodies, moved with them in the same step (#202).
     pub more: Vec<(ItemId, Vec<u32>)>,
-    /// One picked straight edge, moved on its own (the faces beside it tilt).
-    pub edge: Option<(ItemId, u32)>,
+    /// One picked straight edge, moved on its own (the faces beside it tilt), or picked rims of one body, moved together.
+    pub edge: Option<(ItemId, Vec<u32>)>,
     /// One picked sketch point: it moves in its sketch's plane and the elements that meet there follow.
     pub point: Option<Box<PointMove>>,
     pub frame: GizmoFrame,

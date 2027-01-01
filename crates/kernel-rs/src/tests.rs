@@ -424,3 +424,312 @@ fn variable_fillets_round_lone_straight_edges_and_refuse_corners() {
     // Too big for the edges it ends on.
     assert!(K.fillet_edges_variable(&cube, &[front], 1.0, 11.0).is_err());
 }
+
+/// How near a moved tube's volume comes to the exact one.
+const TOL: f64 = 1e-6;
+
+/// A tube standing on z = 0: 100 across, an 80 hole, 50 tall.
+fn tube() -> shapecraft_kernel::Shape {
+    let outer = K.extrude_circle(DVec3::ZERO, 50.0, DVec3::Z * 50.0).unwrap();
+    let inner = K.extrude_circle(DVec3::ZERO, 40.0, DVec3::Z * 50.0).unwrap();
+    K.boolean(shapecraft_kernel::BoolOp::Subtract, &outer, &inner).unwrap()
+}
+
+/// The circle of this radius whose center is at this height.
+fn rim_at(s: &shapecraft_kernel::Shape, z: f64, radius: f64) -> u32 {
+    (0..K.edge_count(s).unwrap())
+        .find(|e| {
+            matches!(K.edge_curve(s, *e).unwrap(), shapecraft_kernel::EdgeCurve::Circle { center, radius: r, .. }
+                if (center.z - z).abs() < 1e-4 && (r - radius).abs() < 1e-4)
+        })
+        .unwrap_or_else(|| panic!("no circle of radius {radius} at z {z}"))
+}
+
+fn moved(s: &shapecraft_kernel::Shape, z: f64, radius: f64, by: [f64; 3]) -> shapecraft_kernel::Result<shapecraft_kernel::Shape> {
+    K.move_rim(s, rim_at(s, z, radius), shapecraft_kernel::DMat3::IDENTITY, DVec3::from(by))
+}
+
+/// The rim turned about an axis through `at`.
+fn turned(s: &shapecraft_kernel::Shape, rim: u32, at: DVec3, axis: DVec3, degrees: f64) -> shapecraft_kernel::Shape {
+    let turn = shapecraft_kernel::DMat3::from_axis_angle(axis, degrees.to_radians());
+    K.move_rim(s, rim, turn, at - turn * at).unwrap()
+}
+
+/// A sound tube of four faces with this volume (in units of pi), `flat` of its faces flat.
+fn check_tube(s: &shapecraft_kernel::Shape, volume: f64, flat: usize) {
+    let v = K.mass_props(s).unwrap().volume / std::f64::consts::PI;
+    assert!((v / volume - 1.0).abs() < TOL, "{v} vs {volume}");
+    assert!(K.is_valid(s).unwrap());
+    assert_eq!(K.face_count(s).unwrap(), 4);
+    assert_eq!((0..4).filter(|f| K.face_plane(s, *f).unwrap().is_some()).count(), flat);
+}
+
+#[test]
+fn a_tube_edge_moves_alone() {
+    use shapecraft_kernel::brep::Surface;
+    let t = tube();
+    let down = moved(&t, 50.0, 40.0, [0.0, 0.0, -10.0]).unwrap();
+    check_tube(&down, 122000.0 / 3.0, 1);
+    rim_at(&down, 50.0, 50.0);
+    rim_at(&down, 40.0, 40.0);
+    let brep = K.to_brep(&down).unwrap().remove(0);
+    let kinds: Vec<&Surface> = brep.faces.iter().map(|f| &brep.surfaces[f.surface]).collect();
+    assert_eq!(kinds.iter().filter(|s| matches!(s, Surface::Cone { .. })).count(), 1, "{kinds:?}");
+    assert_eq!(kinds.iter().filter(|s| matches!(s, Surface::Cylinder { .. })).count(), 2, "{kinds:?}");
+    check_tube(&moved(&down, 40.0, 40.0, [0.0, 0.0, 10.0]).unwrap(), 45000.0, 2);
+    check_tube(&moved(&t, 50.0, 50.0, [0.0, 0.0, -10.0]).unwrap(), 121000.0 / 3.0, 1);
+    check_tube(&moved(&t, 0.0, 40.0, [0.0, 0.0, 10.0]).unwrap(), 122000.0 / 3.0, 1);
+    check_tube(&moved(&t, 50.0, 40.0, [5.0, 0.0, 0.0]).unwrap(), 45000.0, 2);
+    check_tube(&moved(&t, 50.0, 40.0, [5.0, 0.0, -10.0]).unwrap(), 122000.0 / 3.0, 1);
+}
+
+#[test]
+fn the_edges_of_a_sloped_ring_move_in_turn() {
+    let inner = moved(&tube(), 50.0, 40.0, [0.0, 0.0, -10.0]).unwrap();
+    let back = moved(&inner, 40.0, 40.0, [0.0, 0.0, 10.0]).unwrap();
+    check_tube(&moved(&back, 50.0, 50.0, [0.0, 0.0, -10.0]).unwrap(), 121000.0 / 3.0, 1);
+    check_tube(&moved(&inner, 50.0, 50.0, [0.0, 0.0, -10.0]).unwrap(), 36000.0, 2);
+}
+
+#[test]
+fn a_tube_edge_turns_alone() {
+    let t = tube();
+    let (rim, top) = (rim_at(&t, 50.0, 40.0), DVec3::Z * 50.0);
+    let tilted = turned(&t, rim, top, DVec3::X, 10.0);
+    let v = K.mass_props(&tilted).unwrap().volume / std::f64::consts::PI;
+    assert!((v / 45000.0 - 1.0).abs() < 0.02, "{v}");
+    assert!(K.is_valid(&tilted).unwrap());
+    let high = K.bounds(&tilted).unwrap().max.z;
+    assert!((high - (50.0 + 40.0 * 10f64.to_radians().sin())).abs() < 1e-3, "{high}");
+    assert_eq!((0..4).filter(|f| K.face_plane(&tilted, *f).unwrap().is_some()).count(), 1);
+    // Turned back, the ring is flat again.
+    let rim = (0..K.edge_count(&tilted).unwrap())
+        .find(
+            |e| matches!(K.edge_curve(&tilted, *e).unwrap(), shapecraft_kernel::EdgeCurve::Circle { normal, .. } if normal.z.abs() < 0.999),
+        )
+        .unwrap();
+    check_tube(&turned(&tilted, rim, top, DVec3::X, -10.0), 45000.0, 2);
+    // About its own axis nothing changes.
+    check_tube(&turned(&t, rim_at(&t, 50.0, 40.0), top, DVec3::Z, 120.0), 45000.0, 2);
+}
+
+#[test]
+fn a_tube_edge_on_a_plate_moves_alone() {
+    let plate = K.make_box(DVec3::new(-60.0, -60.0, -5.0), DVec3::new(120.0, 120.0, 5.0)).unwrap();
+    let s = K.boolean(shapecraft_kernel::BoolOp::Union, &plate, &tube()).unwrap();
+    let vol = |s: &shapecraft_kernel::Shape| K.mass_props(s).unwrap().volume;
+    let down = moved(&s, 50.0, 40.0, [0.0, 0.0, -10.0]).unwrap();
+    let off = (vol(&s) - vol(&down)) / std::f64::consts::PI;
+    assert!((off - 13000.0 / 3.0).abs() < 1.0, "{off}");
+    assert!(K.is_valid(&down).unwrap());
+}
+
+#[test]
+fn a_wall_with_no_height_is_refused() {
+    assert!(moved(&tube(), 50.0, 40.0, [0.0, 0.0, -50.0]).is_err());
+}
+
+#[test]
+fn an_edge_beside_a_fillet_is_refused() {
+    let t = tube();
+    let round = K.fillet_edges(&t, &[rim_at(&t, 50.0, 50.0)], 2.0).unwrap();
+    let e = moved(&round, 50.0, 48.0, [0.0, 0.0, -5.0]).unwrap_err().to_string();
+    assert!(e.contains("curved"), "{e}");
+    // The ring's other edge has straight faces on both sides.
+    assert!(moved(&round, 50.0, 40.0, [0.0, 0.0, -5.0]).is_ok());
+}
+
+#[test]
+fn a_solid_cylinder_grows_with_its_edge() {
+    let post = K.extrude_circle(DVec3::ZERO, 50.0, DVec3::Z * 50.0).unwrap();
+    let up = moved(&post, 50.0, 50.0, [0.0, 0.0, 10.0]).unwrap();
+    let v = K.mass_props(&up).unwrap().volume / std::f64::consts::PI;
+    assert!((v / 150000.0 - 1.0).abs() < TOL, "{v}");
+    assert_eq!(K.face_count(&up).unwrap(), 3);
+}
+
+#[test]
+fn a_tube_edge_moves_alone_when_the_other_starts_elsewhere() {
+    let outer = K.extrude_circle(DVec3::ZERO, 50.0, DVec3::Z * 50.0).unwrap();
+    let inner = K.extrude_circle(DVec3::ZERO, 40.0, DVec3::Z * 50.0).unwrap();
+    let inner = K.rotate(&inner, shapecraft_kernel::Axis::new(DVec3::ZERO, DVec3::Z), 0.7).unwrap();
+    let t = K.boolean(shapecraft_kernel::BoolOp::Subtract, &outer, &inner).unwrap();
+    let down = moved(&t, 50.0, 40.0, [0.0, 0.0, -10.0]).unwrap();
+    check_tube(&down, 122000.0 / 3.0, 1);
+    check_tube(&moved(&down, 50.0, 50.0, [0.0, 0.0, -10.0]).unwrap(), 36000.0, 2);
+    check_tube(&moved(&t, 50.0, 40.0, [5.0, 0.0, -10.0]).unwrap(), 122000.0 / 3.0, 1);
+}
+
+/// The circles at these (height, radius) moved together.
+fn moved_together(s: &shapecraft_kernel::Shape, rims: &[(f64, f64)], by: [f64; 3]) -> shapecraft_kernel::Result<shapecraft_kernel::Shape> {
+    let edges: Vec<u32> = rims.iter().map(|(z, r)| rim_at(s, *z, *r)).collect();
+    K.move_rims(s, &edges, shapecraft_kernel::DMat3::IDENTITY, DVec3::from(by))
+}
+
+const INNER: [(f64, f64); 2] = [(50.0, 40.0), (0.0, 40.0)];
+
+#[test]
+fn tube_edges_move_together() {
+    use shapecraft_kernel::brep::Surface;
+    let t = tube();
+    let up = moved_together(&t, &INNER, [0.0, 0.0, 10.0]).unwrap();
+    check_tube(&up, 45000.0, 0);
+    assert!((K.bounds(&up).unwrap().max.z - 60.0).abs() < 1e-6);
+    let brep = K.to_brep(&up).unwrap().remove(0);
+    let kinds: Vec<&Surface> = brep.faces.iter().map(|f| &brep.surfaces[f.surface]).collect();
+    assert_eq!(kinds.iter().filter(|s| matches!(s, Surface::Cone { .. })).count(), 2, "{kinds:?}");
+    assert_eq!(kinds.iter().filter(|s| matches!(s, Surface::Cylinder { .. })).count(), 2, "{kinds:?}");
+    check_tube(&moved_together(&t, &[(50.0, 40.0), (0.0, 50.0)], [0.0, 0.0, 10.0]).unwrap(), 134000.0 / 3.0, 0);
+    let all = moved_together(&t, &[(50.0, 40.0), (0.0, 40.0), (50.0, 50.0), (0.0, 50.0)], [0.0, 0.0, 10.0]).unwrap();
+    check_tube(&all, 45000.0, 2);
+    let bb = K.bounds(&all).unwrap();
+    assert!((bb.min.z - 10.0).abs() < 1e-6 && (bb.max.z - 60.0).abs() < 1e-6, "{bb:?}");
+    let through = moved_together(&t, &INNER, [0.0, 0.0, -60.0]).unwrap();
+    check_tube(&through, 45000.0, 0);
+    assert!((K.bounds(&through).unwrap().min.z + 60.0).abs() < 1e-6);
+    check_tube(&moved_together(&t, &INNER, [5.0, 0.0, 0.0]).unwrap(), 45000.0, 2);
+}
+
+#[test]
+fn tube_edges_moved_together_match_the_moves_in_turn() {
+    let t = tube();
+    let by = [5.0, 0.0, 10.0];
+    let together = moved_together(&t, &INNER, by).unwrap();
+    let first = moved(&t, 50.0, 40.0, by).unwrap();
+    let in_turn = moved(&first, 0.0, 40.0, by).unwrap();
+    assert!(K.is_valid(&together).unwrap() && K.is_valid(&in_turn).unwrap());
+    let (a, b) = (K.mass_props(&together).unwrap().volume, K.mass_props(&in_turn).unwrap().volume);
+    assert!((a / b - 1.0).abs() < 1e-6, "{a} vs {b}");
+}
+
+#[test]
+fn tube_edges_turn_together() {
+    let t = tube();
+    let edges = [rim_at(&t, 50.0, 40.0), rim_at(&t, 0.0, 40.0)];
+    let at = DVec3::Z * 25.0;
+    let turn = shapecraft_kernel::DMat3::from_axis_angle(DVec3::X, 5f64.to_radians());
+    let tilted = K.move_rims(&t, &edges, turn, at - turn * at).unwrap();
+    assert!(K.is_valid(&tilted).unwrap());
+    assert_eq!(K.face_count(&tilted).unwrap(), 4);
+    let v = K.mass_props(&tilted).unwrap().volume / std::f64::consts::PI;
+    assert!((v / 45000.0 - 1.0).abs() < 0.02, "{v}");
+}
+
+/// A turn about an axis through `at`, as the matrix and offset the kernel takes.
+fn turn_about(at: DVec3, axis: DVec3, degrees: f64) -> (shapecraft_kernel::DMat3, DVec3) {
+    let turn = shapecraft_kernel::DMat3::from_axis_angle(axis.normalize(), degrees.to_radians());
+    (turn, at - turn * at)
+}
+
+#[test]
+fn one_edge_through_move_rims_moves_as_alone() {
+    let t = tube();
+    check_tube(&moved_together(&t, &[(50.0, 40.0)], [0.0, 0.0, -10.0]).unwrap(), 122000.0 / 3.0, 1);
+    let (rim, top) = (rim_at(&t, 50.0, 40.0), DVec3::Z * 50.0);
+    for (linear, offset) in [(shapecraft_kernel::DMat3::IDENTITY, DVec3::Z * -10.0), turn_about(top, DVec3::X, 10.0)] {
+        let alone = K.move_rim(&t, rim, linear, offset).unwrap();
+        let together = K.move_rims(&t, &[rim], linear, offset).unwrap();
+        assert!(K.is_valid(&alone).unwrap() && K.is_valid(&together).unwrap(), "{linear:?}");
+        assert_eq!(K.face_count(&together).unwrap(), K.face_count(&alone).unwrap(), "{linear:?}");
+        let (a, b) = (K.mass_props(&together).unwrap().volume, K.mass_props(&alone).unwrap().volume);
+        assert!((a / b - 1.0).abs() < 1e-6, "{linear:?}: {a} vs {b}");
+    }
+}
+
+#[test]
+fn tube_edges_turn_together_about_any_axis() {
+    let t = tube();
+    let edges = [rim_at(&t, 50.0, 40.0), rim_at(&t, 50.0, 50.0)];
+    let (turn, offset) = turn_about(DVec3::Z * 50.0, DVec3::new(1.0, 1.0, 0.0), 10.0);
+    let tilted = K.move_rims(&t, &edges, turn, offset).unwrap();
+    assert!(K.is_valid(&tilted).unwrap());
+    assert_eq!(K.face_count(&tilted).unwrap(), 4);
+    let v = K.mass_props(&tilted).unwrap().volume / std::f64::consts::PI;
+    assert!((v / 45000.0 - 1.0).abs() < 0.02, "{v}");
+}
+
+#[test]
+fn a_solid_cylinders_edge_turns_about_any_axis() {
+    let post = K.extrude_circle(DVec3::ZERO, 50.0, DVec3::Z * 50.0).unwrap();
+    let (turn, offset) = turn_about(DVec3::Z * 50.0, DVec3::new(1.0, 1.0, 0.0), 10.0);
+    let tilted = K.move_rims(&post, &[rim_at(&post, 50.0, 50.0)], turn, offset).unwrap();
+    assert!(K.is_valid(&tilted).unwrap());
+    assert_eq!(K.face_count(&tilted).unwrap(), 3);
+    let v = K.mass_props(&tilted).unwrap().volume / std::f64::consts::PI;
+    assert!((v / 125000.0 - 1.0).abs() < 0.02, "{v}");
+}
+
+#[test]
+fn tube_edges_move_together_when_the_hole_starts_elsewhere() {
+    let outer = K.extrude_circle(DVec3::ZERO, 50.0, DVec3::Z * 50.0).unwrap();
+    let inner = K.extrude_circle(DVec3::ZERO, 40.0, DVec3::Z * 50.0).unwrap();
+    let inner = K.rotate(&inner, shapecraft_kernel::Axis::new(DVec3::ZERO, DVec3::Z), 0.7).unwrap();
+    let t = K.boolean(shapecraft_kernel::BoolOp::Subtract, &outer, &inner).unwrap();
+    check_tube(&moved_together(&t, &INNER, [0.0, 0.0, 10.0]).unwrap(), 45000.0, 0);
+    check_tube(&moved_together(&t, &[(50.0, 40.0), (0.0, 50.0)], [0.0, 0.0, 10.0]).unwrap(), 134000.0 / 3.0, 0);
+}
+
+#[test]
+fn a_solid_cylinders_two_edges_move_it() {
+    let post = K.extrude_circle(DVec3::ZERO, 50.0, DVec3::Z * 50.0).unwrap();
+    let up = moved_together(&post, &[(50.0, 50.0), (0.0, 50.0)], [0.0, 0.0, 10.0]).unwrap();
+    let v = K.mass_props(&up).unwrap().volume / std::f64::consts::PI;
+    assert!((v / 125000.0 - 1.0).abs() < TOL, "{v}");
+    assert_eq!(K.face_count(&up).unwrap(), 3);
+    assert!((K.bounds(&up).unwrap().min.z - 10.0).abs() < 1e-6);
+}
+
+#[test]
+fn edges_that_dont_move_together_are_refused() {
+    let refused = |r: shapecraft_kernel::Result<shapecraft_kernel::Shape>| match r {
+        Err(e) => assert!(shapecraft_kernel::is_not_rims(&e), "{e}"),
+        Ok(_) => panic!("moved"),
+    };
+    let up = DVec3::Z * 5.0;
+    let cube = K.make_box(DVec3::ZERO, DVec3::splat(10.0)).unwrap();
+    let tops = [edge_near(&cube, DVec3::new(5.0, 0.0, 10.0)), edge_near(&cube, DVec3::new(0.0, 5.0, 10.0))];
+    refused(K.move_rims(&cube, &tops, shapecraft_kernel::DMat3::IDENTITY, up));
+    // A hole through a plate: its rims sit in flat faces with other edges.
+    let plate = K.make_box(DVec3::new(-60.0, -60.0, 0.0), DVec3::new(120.0, 120.0, 10.0)).unwrap();
+    let hole = K.extrude_circle(DVec3::ZERO, 20.0, DVec3::Z * 10.0).unwrap();
+    let plate = K.boolean(shapecraft_kernel::BoolOp::Subtract, &plate, &hole).unwrap();
+    refused(moved_together(&plate, &[(10.0, 20.0), (0.0, 20.0)], [0.0, 0.0, 5.0]));
+    // One of them runs along a fillet.
+    let t = tube();
+    let round = K.fillet_edges(&t, &[rim_at(&t, 50.0, 50.0)], 2.0).unwrap();
+    refused(moved_together(&round, &[(50.0, 48.0), (50.0, 40.0)], [0.0, 0.0, -5.0]));
+}
+
+#[test]
+fn bad_edge_lists_are_refused() {
+    let t = tube();
+    let (top, bottom) = (rim_at(&t, 50.0, 40.0), rim_at(&t, 0.0, 40.0));
+    let (still, up) = (shapecraft_kernel::DMat3::IDENTITY, DVec3::Z * 10.0);
+    assert!(K.move_rims(&t, &[], still, up).is_err());
+    assert!(K.move_rims(&t, &[top, bottom, top], still, up).is_err());
+    assert!(K.move_rims(&t, &[top; 65], still, up).is_err());
+    let many: Vec<u32> = (0..65).collect();
+    assert!(K.move_rims(&t, &many, still, up).is_err());
+    assert!(K.move_rims(&t, &[top, bottom], still, DVec3::new(0.0, f64::NAN, 10.0)).is_err());
+}
+
+#[test]
+fn tube_edges_moved_to_no_height_are_refused() {
+    match moved_together(&tube(), &[(50.0, 40.0), (0.0, 50.0)], [0.0, 0.0, -50.0]) {
+        Err(e) => assert!(!shapecraft_kernel::is_not_rims(&e), "{e}"),
+        Ok(_) => panic!("moved"),
+    }
+}
+
+#[test]
+fn a_revolved_tube_edge_turns_alone() {
+    let post = |r: f64| {
+        let outline = [DVec3::ZERO, DVec3::X * r, DVec3::new(r, 0.0, 50.0), DVec3::Z * 50.0];
+        K.revolve_polygon(&outline, shapecraft_kernel::Axis::new(DVec3::ZERO, DVec3::Z), std::f64::consts::TAU).unwrap()
+    };
+    let t = K.boolean(shapecraft_kernel::BoolOp::Subtract, &post(50.0), &post(40.0)).unwrap();
+    let tilted = turned(&t, rim_at(&t, 50.0, 40.0), DVec3::Z * 50.0, DVec3::X, 10.0);
+    assert!(K.is_valid(&tilted).unwrap());
+    let high = K.bounds(&tilted).unwrap().max.z;
+    assert!((high - (50.0 + 40.0 * 10f64.to_radians().sin())).abs() < 1e-3, "{high}");
+}

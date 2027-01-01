@@ -1537,6 +1537,7 @@ impl Session {
             // (A sketch runs on the plane it kept.)
             let stays = e.command == "sketch" || (e.command == "change_sketch_plane" && e.params.get("at").is_some());
             let left = if gone.is_empty() || stays { None } else { Some(crate::refs::without(e, &gone)) };
+            let without = crate::refs::places_gone(e, &gone);
             let e = match &left {
                 None => &*e,
                 Some(Some(left)) => left,
@@ -1547,6 +1548,12 @@ impl Session {
                 self.run_letting_go(e)?;
             } else {
                 self.execute(&e.command, &e.params)?;
+            }
+            // (Later steps know a moved edge by its place in the step's list: those it ran without keep theirs.)
+            if let Some((_, edges, ..)) = self.moved_edges.as_mut().filter(|_| !without.is_empty()) {
+                for at in without {
+                    edges.insert(at.min(edges.len()), None);
+                }
             }
         }
         self.refresh_regions();

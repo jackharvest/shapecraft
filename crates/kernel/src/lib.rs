@@ -35,6 +35,17 @@ pub enum KernelError {
 
 pub type Result<T> = std::result::Result<T, KernelError>;
 
+/// The cap on edges moved together.
+pub const MAX_RIMS: usize = 64;
+
+/// What a kernel says when the edges aren't closed circles between discs and bands.
+pub const NOT_RIMS: &str = "these edges don't move together";
+
+/// Whether `e` is that refusal (its text holds `NOT_RIMS`).
+pub fn is_not_rims(e: &KernelError) -> bool {
+    e.to_string().contains(NOT_RIMS)
+}
+
 /// What a failure the kernels only name technically means for the part.
 fn plain_text(op: &str, message: &str) -> Option<&'static str> {
     let m = message.to_ascii_lowercase();
@@ -680,6 +691,37 @@ pub trait Kernel: Send + Sync {
     fn map_edge(&self, shape: &Shape, edge: u32, linear: glam::DMat3, offset: DVec3) -> Result<Shape> {
         let _ = (shape, edge, linear, offset);
         Err(KernelError::InvalidInput("this kernel can't move an edge on its own".into()))
+    }
+
+    /// Moves or turns (`linear` is a rotation) one closed edge and nothing else: x' = linear·x + offset. A flat face with
+    /// this edge alone goes with it; a flat, cylinder, cone or other straight-running face with one more closed edge
+    /// runs straight from that edge to the moved one (a tube's flat top becomes a cone, or flat again). Every other
+    /// edge stays. A flat ring beside a face that curves (a fillet) is refused; any other edge goes to
+    /// [`Kernel::map_edge`].
+    fn move_rim(&self, shape: &Shape, edge: u32, linear: glam::DMat3, offset: DVec3) -> Result<Shape> {
+        self.map_edge(shape, edge, linear, offset)
+    }
+
+    /// Moves or turns (`linear` is a rotation) several closed edges together and nothing else: x' = linear·x + offset.
+    ///
+    /// Every edge is a closed circle with exactly two faces, each a disc (flat, that circle its only edge) or a band
+    /// (running straight between that circle and one other circle, moved too or not). All the circles get their new
+    /// place first; then each disc and band beside any of them is made once from where its circles end up, as
+    /// [`Kernel::move_rim`] makes them (a band whose two circles both moved comes out as the same surface moved).
+    /// Two circles joined by a band that isn't flat start at the same angle: a circle starts anew when every face on
+    /// it is made again or flat, and the starts are settled over all the joined circles from those that can't change.
+    ///
+    /// # Errors
+    ///
+    /// Edges of any other kind (an open edge, a flat face with other edges, a curved face) are refused with
+    /// [`NOT_RIMS`] ([`is_not_rims`]) and nothing falls back to [`Kernel::map_edge`]. A move that can't be made is
+    /// refused with another message: a wall left with no height, a flat end that lands past its wall's other end or
+    /// faces the other way, circles whose starts can't agree where the face between them needs a seam (it is neither
+    /// flat, a cylinder nor a cone). So are an empty list, more than [`MAX_RIMS`] edges, an edge named twice and
+    /// numbers that aren't finite.
+    fn move_rims(&self, shape: &Shape, edges: &[u32], linear: glam::DMat3, offset: DVec3) -> Result<Shape> {
+        let _ = (shape, edges, linear, offset);
+        Err(KernelError::InvalidInput(NOT_RIMS.into()))
     }
 
     /// `map_edge` as a scale about `center` by a factor per world axis.

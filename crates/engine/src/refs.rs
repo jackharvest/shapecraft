@@ -222,12 +222,45 @@ fn direction(line: &[[f32; 3]]) -> Option<DVec3> {
     line.iter().map(mesh_point).all(on).then_some(dir)
 }
 
+/// The edges of `body` that the last Move Edge moved (`None` for one it lost) and that step's mark, as long as nothing
+/// has changed the body since.
+fn moved_edges<'a>(s: &'a Session, body: &Body) -> Option<(&'a [Option<u32>], u64)> {
+    let (id, edges, mark, mesh) = s.moved_edges.as_ref()?;
+    (*id == body.id && std::sync::Arc::ptr_eq(mesh, &body.mesh)).then_some((edges.as_slice(), *mark))
+}
+
+/// Whether two circles are the same size about the same axis.
+fn same_ring(a: &TopoRef, b: &TopoRef) -> bool {
+    let (Some(axis), Some(other)) = (a.dir.map(DVec3::from), b.dir.map(DVec3::from)) else { return false };
+    let near = 1e-5 * (1.0 + a.size);
+    let apart = DVec3::from(b.center) - DVec3::from(a.center);
+    a.kind == "circle"
+        && b.kind == "circle"
+        && axis.cross(other).length() < 1e-6
+        && (a.size - b.size).abs() < near
+        && apart.cross(axis).length() < near
+}
+
+/// The edge that the last Move Edge left where `r` says it was picked, wherever that step has put it.
+fn after_move(s: &Session, r: &TopoRef) -> Option<u32> {
+    let (edges, mark) = moved_edges(s, s.doc.body(r.body)?).filter(|_| r.moved != 0)?;
+    edges.get(r.moved_at as usize).copied().flatten().filter(|_| mark == r.moved)
+}
+
 /// What face or edge `index` of `body` looks like, with its origin when the body is traced.
 fn look(s: &Session, body: &Body, edge: bool, index: u32) -> Option<TopoRef> {
-    if s.live.origins.knows(body) {
-        return s.live.origins.look(body, edge, index);
-    }
-    look_in(s.kernel.as_ref(), body, edge, index, &s.kernel.bounds(&body.shape).ok()?)
+    let look = if s.live.origins.knows(body) {
+        s.live.origins.look(body, edge, index)?
+    } else {
+        look_in(s.kernel.as_ref(), body, edge, index, &s.kernel.bounds(&body.shape).ok()?)?
+    };
+    // Its place among the edges the last Move Edge moved, with that step's mark.
+    let moved = moved_edges(s, body).filter(|_| edge).and_then(|(edges, mark)| {
+        let at = edges.iter().position(|e| *e == Some(index))?;
+        Some((mark, u32::try_from(at).ok()?))
+    });
+    let (moved, moved_at) = moved.unwrap_or_default();
+    Some(TopoRef { moved, moved_at, ..look })
 }
 
 /// [`look`] for a record: with how many could be taken for it.
@@ -270,6 +303,8 @@ pub(crate) fn look_in(kernel: &dyn Kernel, body: &Body, edge: bool, index: u32, 
         sides: None,
         origin: None,
         twins: None,
+        moved: 0,
+        moved_at: 0,
     })
 }
 
@@ -390,11 +425,16 @@ fn find(s: &Session, r: &TopoRef, turned: bool) -> Option<TopoRef> {
 /// [`find`] among those that are `free`, when its origin is known.
 fn find_free(s: &Session, r: &TopoRef, turned: bool, free: impl Fn(u32) -> bool) -> Option<TopoRef> {
     let body = s.doc.body(r.body)?;
+    if let Some(edge) = after_move(s, r).filter(|e| free(*e)) {
+        let found = look_to_keep(s, body, true, edge)?;
+        return Some(TopoRef { origin: found.origin.or_else(|| r.origin.clone()), ..found });
+    }
     if let Some(origin) = r.origin.as_deref().filter(|o| o.usable())
         && let Some(subs) = s.live.origins.looks(body, r.edge)
     {
         let subs = subs.filter(|(now, _)| turned || unlike(r, now) < 10.0);
-        return recognize(&s.live.origins, r, origin, subs, free).map(|f| f.sub);
+        let found = recognize(&s.live.origins, r, origin, subs, free)?.sub;
+        return Some(TopoRef { moved: r.moved, moved_at: r.moved_at, ..found });
     }
     let found = find_alike(s, body, r)?;
     Some(TopoRef { origin: found.origin.or_else(|| r.origin.clone()), ..found })
@@ -409,7 +449,11 @@ fn find_each(s: &Session, refs: &[TopoRef]) -> Vec<Option<TopoRef>> {
         .zip(&found)
         .enumerate()
         .filter(|(_, (r, _))| r.sides.is_none())
-        .filter_map(|(i, (r, now))| Some((unlike(r, now.as_ref()?), i)))
+        .filter_map(|(i, (r, now))| {
+            let now = now.as_ref()?;
+            // (One that the last Move Edge moved is the same edge, however far it went.)
+            Some((if after_move(s, r) == Some(now.index) { 0.0 } else { unlike(r, now) }, i))
+        })
         .collect();
     order.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut taken: HashSet<(ItemId, bool, u32)> = HashSet::new();
@@ -431,14 +475,18 @@ fn find_alike(s: &Session, body: &Body, r: &TopoRef) -> Option<TopoRef> {
         && let Some(same) = look(s, body, r.edge, r.index)
         && unlike(r, &same) < 1e-3
     {
-        return Some(same);
+        return Some(TopoRef { moved: r.moved, moved_at: r.moved_at, ..same });
     }
-    (0..count.min(5000))
-        .filter_map(|i| look(s, body, r.edge, i))
+    let mut now: Vec<TopoRef> = (0..count.min(5000)).filter_map(|i| look(s, body, r.edge, i)).collect();
+    // Another circle about the axis may have come to where this one was: one still its size goes first.
+    if now.iter().any(|c| same_ring(r, c)) {
+        now.retain(|c| same_ring(r, c));
+    }
+    now.into_iter()
         .map(|c| (unlike(r, &c) + if c.index == r.index { 0.0 } else { 1e-6 }, c))
         .filter(|(d, _)| *d < 10.0)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, c)| c)
+        .map(|(_, c)| TopoRef { moved: r.moved, moved_at: r.moved_at, ..c })
 }
 
 /// Whether two faces look the same way: the same kind with the same normal or axis.
@@ -622,7 +670,7 @@ fn used_picks(e: &LogEntry) -> Option<Vec<Vec<usize>>> {
         "axis_cylinder" if !has(&["body"]) => take(face, 1),
         "pattern" | "pattern_circular" if !has(&["items", "body"]) && any(face) => take(face, ALL),
         "delete" if !has(&["items"]) => take(face, ALL),
-        "move_edge" if !has(&["edge"]) => take(edge, 1),
+        "move_edge" if !has(&["edge", "edges"]) => take(edge, ALL),
         "scale" if !has(&["face", "edge", "items"]) && e.selection.len() == 1 => take(face_or_edge, 1),
         "project_edge" if !has(&["items"]) => take(face_or_edge, ALL),
         "project" if !has(&["edges", "faces", "curves"]) => take(face_or_edge, ALL),
@@ -708,6 +756,25 @@ fn take_out(v: &mut Value, gone: &BTreeSet<Gone>) -> Option<bool> {
         }
         _ => Some(true),
     }
+}
+
+/// The places of the `gone` edges in the list of a Move Edge step, first to last. None for another command.
+pub(crate) fn places_gone(e: &LogEntry, gone: &BTreeSet<Gone>) -> Vec<usize> {
+    if e.command != "move_edge" || gone.is_empty() {
+        return Vec::new();
+    }
+    let edges: Vec<Gone> = match (e.params.get("body").and_then(Value::as_u64), e.params.get("edges").and_then(Value::as_array)) {
+        (Some(body), Some(list)) => {
+            let number = |n: &Value| n.as_u64().and_then(|n| u32::try_from(n).ok());
+            list.iter().filter_map(number).map(|n| Gone::Edge(ItemId(body), n)).collect()
+        }
+        _ => e
+            .selection
+            .iter()
+            .filter_map(|p| if let Pick::Edge { body, edge } = *p { Some(Gone::Edge(body, edge)) } else { None })
+            .collect(),
+    };
+    edges.iter().enumerate().filter(|(_, edge)| gone.contains(edge)).map(|(at, _)| at).collect()
 }
 
 /// Whether the body has a face or edge with this number now, or may have one: the kernel can't always tell.
@@ -852,4 +919,34 @@ pub(crate) fn remap_picks(s: &Session, e: &mut LogEntry) -> (BTreeSet<Gone>, Vec
         selection.sort_by_key(|(_, unused)| *unused);
     }
     (gone, selection.into_iter().map(|(p, _)| p).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_edge_the_last_move_lost_is_not_taken_for_the_next_one() {
+        let mut s = Session::new(crate::tests::kernel(), "Test");
+        s.execute("primitive", &json!({"kind": "cylinder", "at": [0, 0, 0], "diameter": 100, "height": 50})).unwrap();
+        let body = &s.doc.bodies[0];
+        let circles: Vec<u32> = (0..s.kernel.edge_count(&body.shape).unwrap())
+            .filter(|e| matches!(s.kernel.edge_curve(&body.shape, *e).unwrap(), EdgeCurve::Circle { .. }))
+            .collect();
+        assert_eq!(circles.len(), 2, "a cylinder has two circles");
+        let (lost, kept) = (circles[0], circles[1]);
+        let plain = look(&s, body, true, lost).unwrap();
+        // A step that moved both, the first of which it couldn't find afterwards.
+        s.moved_edges = Some((body.id, vec![None, Some(kept)], 7, body.mesh.clone()));
+        let body = &s.doc.bodies[0];
+        let second = look(&s, body, true, kept).unwrap();
+        assert_eq!((second.moved, second.moved_at), (7, 1));
+        assert_eq!(find(&s, &second, false).unwrap().index, kept);
+        let first = TopoRef { moved: 7, moved_at: 0, ..plain };
+        assert_eq!(find(&s, &first, false).unwrap().index, lost, "found by its looks, not as the step's other edge");
+    }
 }
