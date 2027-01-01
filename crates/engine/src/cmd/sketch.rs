@@ -944,7 +944,7 @@ fn add_constraint(s: &mut Session, p: &Params) -> Result<Value> {
             }
         }
         // The angle between two lines (degrees): the later-picked line, or the one that isn't a body's side, turns about
-        // the corner they share, keeping its length (s15-009), the ends joined to it coming along, before the solver
+        // the corner they share, keeping its length, the ends joined to it coming along, before the solver
         // checks the rest.
         "angle" => {
             use shapecraft_doc::constraints::{angle_rays, holds_at, points, segment_of, share_corner, with_point};

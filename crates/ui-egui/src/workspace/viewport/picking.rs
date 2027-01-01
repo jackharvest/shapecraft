@@ -19,7 +19,7 @@ const OFFSET_PICKED_HOVER: Rgba = Rgba::hex(0x439ab1).with_alpha(200);
 
 impl Workspace {
     /// Two picked lines of the open sketch that aren't parallel, in the order picked, or one and a body edge, the edge
-    /// first: their angle shows, at their corner or where they would meet (s15-006, #171).
+    /// first: their angle shows, at their corner or where they would meet (#171).
     pub(in crate::workspace) fn picked_corner(&self) -> Option<(ItemId, Element, Element)> {
         let sk = self.session.active_sketch()?;
         let [first, second] = self.session.selection[..] else { return None };
