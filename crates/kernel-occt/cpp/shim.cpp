@@ -4,6 +4,7 @@
 // ever leaves this file.
 
 #include "fault.hpp"
+#include "wide_fillet.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -1060,7 +1061,8 @@ void follow_cylinder(const TopoDS_Face& face) {
     if (it == sides.end() || it->second[1] < 0) continue;
     const auto [x, y] = it->second;
     int k = 0;
-    while (key(t[x][k], t[x][(k + 1) % 3]) != side) ++k;
+    while (k < 3 && key(t[x][k], t[x][(k + 1) % 3]) != side) ++k;
+    if (k == 3) continue;  // a side three triangles share, in a broken mesh
     const int a = t[x][k], b = t[x][(k + 1) % 3], c = t[x][(k + 2) % 3];
     const int d = t[y][0] + t[y][1] + t[y][2] - a - b;
     if (round(c, d) > round(a, b) - 1e-9 || sides.count(key(c, d))) continue;
@@ -2482,6 +2484,8 @@ int sk_extrude_face(const SkShape* s, uint32_t face, double distance, SkShape** 
   });
 }
 
+static const char* const kFilletTooLarge = "fillet failed (radius too large?)";
+
 // `strip`: whether a strip of a face its rounds use up is left.
 static int fillet_at(const SkShape* s, const uint32_t* ids, size_t n, double radius, bool longest_first, SkShape** out,
                      bool& strip) {
@@ -2497,11 +2501,16 @@ static int fillet_at(const SkShape* s, const uint32_t* ids, size_t n, double rad
       picked.emplace_back(length.Mass(), edge);
     }
     std::stable_sort(picked.begin(), picked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    BRepFilletAPI_MakeFillet mk(s->shape);
-    for (const auto& p : picked) mk.Add(radius, p.second);
-    mk.Build();
-    if (!mk.IsDone()) return fail("fillet failed (radius too large?)");
-    if (put_checked(out, mk.Shape(), s->shape, "fillet failed (radius too large?)", true)) return 1;
+    try {
+      BRepFilletAPI_MakeFillet mk(s->shape);
+      for (const auto& p : picked) mk.Add(radius, p.second);
+      mk.Build();
+      if (!mk.IsDone()) return fail(kFilletTooLarge);
+      if (put_checked(out, mk.Shape(), s->shape, kFilletTooLarge, true)) return 1;
+    } catch (const Standard_Failure&) {
+      // OCCT throws on some radii that don't fit: the same answer as when it isn't done.
+      return fail(kFilletTooLarge);
+    }
     strip = !without_strips((*out)->shape, s->shape);
     return 0;
   });
@@ -2523,9 +2532,29 @@ int sk_fillet_edges(const SkShape* s, const uint32_t* ids, size_t n, double radi
     else delete made;
     if (!failed && !strip) break;
   }
-  if (!best) return fail(why.c_str());
-  *out = best.release();
-  return 0;
+  if (best) {
+    *out = best.release();
+    return 0;
+  }
+  // None of them fits beside the wall: the radius as given, with the wall used up.
+  return guard([&] {
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(s->shape, TopAbs_EDGE, edges);
+    std::vector<TopoDS_Edge> picked;
+    for (size_t i = 0; i < n; ++i) {
+      if (ids[i] >= uint32_t(edges.Extent())) return fail("no such edge");
+      picked.push_back(TopoDS::Edge(edges(int(ids[i]) + 1)));
+    }
+    try {
+      TopoDS_Shape wide;
+      // Checked in there, and it may well add more than put_checked allows.
+      if (!stop_now() && wide_fillet(s->shape, picked, radius, stop_now, wide)) return put(out, wide);
+    } catch (const Standard_Failure&) {
+      // Neither way works.
+    }
+    if (stop_now()) return fail(g_cancel.load() ? "canceled" : "stopped: it took longer than its time limit");
+    return fail(why.c_str());
+  });
 }
 
 // A fillet whose radius runs from r1 at each edge's start to r2 at its end.

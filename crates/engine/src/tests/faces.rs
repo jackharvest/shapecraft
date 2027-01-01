@@ -1102,6 +1102,57 @@ fn include_tangent_edges_off_rounds_only_the_picked_edge() {
     assert!((v0 - volume(&mut s) - 0.5 * 20.0).abs() < 0.01, "{}", v0 - volume(&mut s));
 }
 
+/// A 5 mm plate with a slot 4 mm high on it, as one body; its id, and the slot's straight bottom edge at y = 5.
+fn slot_on_a_plate(s: &mut Session) -> (u64, u32) {
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [-20, -20], "opposite": [40, 20]})).unwrap();
+    s.execute("extrude", &json!({"sketch": 1, "region": 0, "distance": -5})).unwrap();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("slot", &json!({"a": [0, 0], "b": [20, 0], "radius": 5})).unwrap();
+    let sketch = s.doc.sketches.last().unwrap().id.0;
+    s.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 4, "operation": "union"})).unwrap();
+    assert_eq!(s.doc.bodies.len(), 1);
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    let edges = edges_where(s, 0, |p| near(p[2], 0.0) && near(p[1], 5.0));
+    assert_eq!(edges.len(), 1);
+    (s.doc.bodies[0].id.0, edges[0])
+}
+
+#[test]
+fn a_fillet_step_goes_past_its_walls_height_and_back() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return;
+    }
+    let mut s = session();
+    let (body, edge) = slot_on_a_plate(&mut s);
+    s.execute("fillet", &json!({"body": body, "edges": [edge], "radius": 2})).unwrap();
+    let small = volume(&mut s);
+    let step = s.doc.history.iter().position(|h| h.kind == "fillet").unwrap();
+    s.execute("edit_step", &json!({"step": step, "params": {"radius": 6}})).unwrap();
+    assert!(s.doc.history.iter().all(|h| h.error.is_none()));
+    let large = volume(&mut s);
+    assert!(large > small + 1.0, "{small} {large}");
+    s.execute("edit_step", &json!({"step": step, "params": {"radius": 2}})).unwrap();
+    assert!((volume(&mut s) - small).abs() < 1e-6);
+    for (command, want) in [("undo", large), ("undo", small), ("redo", large), ("redo", small)] {
+        s.execute(command, &json!({})).unwrap();
+        assert!((volume(&mut s) - want).abs() < 1e-6, "{command}");
+    }
+}
+
+#[test]
+fn include_tangent_edges_off_refuses_a_fillet_larger_than_its_wall() {
+    if std::env::var("SHAPECRAFT_TEST_KERNEL").as_deref() == Ok("rust") {
+        return;
+    }
+    let mut s = session();
+    let (body, edge) = slot_on_a_plate(&mut s);
+    let before = volume(&mut s);
+    let error = s.execute("fillet", &json!({"body": body, "edges": [edge], "radius": 6, "tangent_edges": false})).unwrap_err();
+    assert_eq!(error.to_string(), "This radius doesn't fit on those edges.");
+    assert_eq!(volume(&mut s), before);
+}
+
 /// What one vertical corner of the 20 mm box loses to a round of `r`.
 fn cut(r: f64) -> f64 {
     (1.0 - std::f64::consts::PI / 4.0) * r * r * 20.0

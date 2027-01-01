@@ -3,10 +3,10 @@
 use glam::DVec3;
 use serde_json::{Value, json};
 use shapecraft_doc::{ItemId, Pick};
-use shapecraft_kernel::{BoolOp, Shape};
+use shapecraft_kernel::{BoolOp, KernelError, Shape};
 
 use super::sweep::{Profile, profile_face};
-use super::unround::rework;
+use super::unround::{edge_faces, rework};
 use super::{face_frame, set_body_shape};
 use crate::{EngineError, Params, Result, Session};
 
@@ -71,7 +71,7 @@ pub(super) fn fillet(s: &mut Session, p: &Params) -> Result<Value> {
         // The setback distance isn't on the card; twice the radius reads like the pictures.
         let run = |start: &Shape, list: &[u32]| -> Result<Shape> {
             let shape = s.kernel.fillet_edges_ex(start, list, radius, chordal, if setback { 2.0 * radius } else { 0.0 })?;
-            if tangent { Ok(shape) } else { picked_only(s, start, list, shape, radius) }
+            if tangent { Ok(shape) } else { picked_only(s, "fillet", start, list, shape, radius) }
         };
         let shape = rework(s, b, &list, "fillet", p.bool_or("replace_rounds", false), &run)?;
         set_body_shape(s, body, shape)?;
@@ -91,7 +91,7 @@ pub(super) fn fillet(s: &mut Session, p: &Params) -> Result<Value> {
                     Some(r2) => s.kernel.fillet_edges_variable(start, list, radius, r2)?,
                     None => s.kernel.fillet_edges(start, list, radius)?,
                 };
-                if tangent { Ok(shape) } else { picked_only(s, start, list, shape, radius.max(r2.unwrap_or(0.0))) }
+                if tangent { Ok(shape) } else { picked_only(s, "fillet", start, list, shape, radius.max(r2.unwrap_or(0.0))) }
             };
             let shape = rework(s, b, &edges, "fillet", p.bool_or("replace_rounds", false), &run)?;
             set_body_shape(s, body, shape)?;
@@ -102,7 +102,7 @@ pub(super) fn fillet(s: &mut Session, p: &Params) -> Result<Value> {
         ("g2", Some(_)) => return Err(EngineError::NotAvailable("G2 fillets have one radius".into())),
         (other, _) => return Err(EngineError::BadParams(format!("continuity is g1 or g2, not {other:?}"))),
     };
-    let shape = if tangent { shape } else { picked_only(s, &b.shape, &edges, shape, radius.max(radius2.unwrap_or(0.0)))? };
+    let shape = if tangent { shape } else { picked_only(s, "fillet", &b.shape, &edges, shape, radius.max(radius2.unwrap_or(0.0)))? };
     set_body_shape(s, body, shape)?;
     s.selection.clear();
     Ok(json!({ "body": body.0 }))
@@ -111,12 +111,19 @@ pub(super) fn fillet(s: &mut Session, p: &Params) -> Result<Value> {
 /// Include Tangent Edges off (#116): the kernel's fillets and chamfers run on along every edge joined smoothly to a
 /// picked one. Around those it added, the body comes back as it was (inside a tube a little wider than the round), so
 /// only the picked edges change; the round stops square where a picked edge meets an unpicked one.
-fn picked_only(s: &Session, before: &Shape, edges: &[u32], made: Shape, size: f64) -> Result<Shape> {
+fn picked_only(s: &Session, op: &'static str, before: &Shape, edges: &[u32], made: Shape, size: f64) -> Result<Shape> {
     if edges.is_empty() {
         return Ok(made);
     }
     let extra: Vec<u32> = s.kernel.tangent_chain(before, edges)?.into_iter().filter(|e| !edges.contains(e)).collect();
     let Some((first, rest)) = extra.split_first() else { return Ok(made) };
+    // A wall used up all the way round can't come back beside the edges that aren't picked.
+    let faces_of = edge_faces(s, before)?;
+    let left = s.kernel.match_faces(before, &made)?;
+    if extra.iter().filter_map(|e| faces_of.get(*e as usize)).flatten().any(|f| !left.contains(&Some(*f))) {
+        let message = "failed: the wall beside an edge that isn't picked is used up".into();
+        return Err(KernelError::Operation { op, message }.into());
+    }
     let reach = size.abs() * 1.5;
     let mut tubes = s.kernel.edge_tube(before, *first, reach)?;
     for e in rest {
@@ -260,7 +267,7 @@ pub(super) fn chamfer(s: &mut Session, p: &Params) -> Result<Value> {
             Some(d2) => s.kernel.chamfer_edges_two(start, list, distance, d2, face)?,
             None => s.kernel.chamfer_edges(start, list, distance)?,
         };
-        if tangent { Ok(shape) } else { picked_only(s, start, list, shape, distance.max(d2.unwrap_or(0.0))) }
+        if tangent { Ok(shape) } else { picked_only(s, "chamfer", start, list, shape, distance.max(d2.unwrap_or(0.0))) }
     };
     // Picked edges of an existing round: the round comes off and the corner under it is bevelled instead.
     let shape = rework(s, b, &edges, "chamfer", p.bool_or("replace_rounds", false), &run)?;

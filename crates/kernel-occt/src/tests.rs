@@ -2871,3 +2871,326 @@ fn a_tube_with_very_many_slots_is_meshed_round() {
         assert!(far < 2.0, "radius {radius}: {far} mm off");
     }
 }
+
+/// The edge of `s` whose middle is nearest `p`; for a full circle, its center counts as the middle.
+fn edge_near(s: &Shape, p: DVec3) -> u32 {
+    let middle = |e: u32| match k().edge_curve(s, e).unwrap() {
+        EdgeCurve::Line { a, b } => (a + b) / 2.0,
+        EdgeCurve::Arc { mid, .. } => mid,
+        EdgeCurve::Circle { center, .. } => center,
+        EdgeCurve::Other { points } => points[points.len() / 2],
+    };
+    (0..k().edge_count(s).unwrap()).min_by(|a, b| middle(*a).distance(p).total_cmp(&middle(*b).distance(p))).unwrap()
+}
+
+/// The middle of the long edge where the slot's side meets the column.
+const SLOT_SIDE: DVec3 = DVec3::new(30.0, -57.6628, 460.0);
+
+/// A column of radius 65 (z from 130, its top tilted 15°) with a slot-shaped boss, 60 wide, standing out to y = -80.
+fn column_with_slot() -> Shape {
+    let v = DVec3::new;
+    let col = k().extrude_circle(v(0.0, 0.0, 130.0), 65.0, v(0.0, 0.0, 700.0)).unwrap();
+    let z = |y: f64| 790.0 + y * 15f64.to_radians().tan();
+    let above = [v(-100.0, -100.0, z(-100.0)), v(-100.0, 100.0, z(100.0)), v(-100.0, 100.0, 900.0), v(-100.0, -100.0, 900.0)];
+    let col = k().boolean(BoolOp::Subtract, &col, &k().extrude_polygon(&above, v(200.0, 0.0, 0.0)).unwrap()).unwrap();
+    let side = [v(-30.0, 0.0, 260.0), v(30.0, 0.0, 260.0), v(30.0, 0.0, 660.0), v(-30.0, 0.0, 660.0)];
+    let out = v(0.0, -80.0, 0.0);
+    let mut slot = k().extrude_polygon(&side, out).unwrap();
+    for z in [260.0, 660.0] {
+        slot = unite(&slot, &k().extrude_circle(v(0.0, 0.0, z), 30.0, out).unwrap());
+    }
+    unite(&col, &slot)
+}
+
+/// A plate of 100 × 100 × 10 (top at z = 0) with a boss of radius 20 and height 10 in the middle, `scale` times that.
+fn scaled_round_boss(scale: f64) -> Shape {
+    let plate = k().make_box(DVec3::new(-50.0, -50.0, -10.0) * scale, DVec3::new(100.0, 100.0, 10.0) * scale).unwrap();
+    unite(&plate, &k().extrude_circle(DVec3::ZERO, 20.0 * scale, DVec3::Z * 10.0 * scale).unwrap())
+}
+
+fn round_boss() -> Shape {
+    scaled_round_boss(1.0)
+}
+
+fn unite(a: &Shape, b: &Shape) -> Shape {
+    k().boolean(BoolOp::Union, a, b).unwrap()
+}
+
+fn volume(s: &Shape) -> f64 {
+    k().mass_props(s).unwrap().volume
+}
+
+/// What a ball of radius `r` rolled around the round boss leaves filled, resting on the boss's top rim: the profile
+/// under the ball, turned about the axis.
+fn ring(boss: f64, height: f64, r: f64) -> f64 {
+    let center = boss + (r * r - (r - height).powi(2)).sqrt();
+    let step = (center - boss) / 100_000.0;
+    (0..100_000)
+        .map(|i| boss + (f64::from(i) + 0.5) * step)
+        .map(|x| std::f64::consts::TAU * x * (r - (r * r - (x - center).powi(2)).sqrt()) * step)
+        .sum()
+}
+
+fn assert_near(got: f64, want: f64, within: f64) {
+    assert!((got - want).abs() <= within, "{got}, expected {want} ± {within}");
+}
+
+#[test]
+fn a_fillet_larger_than_its_wall_ends_on_the_walls_far_edge() {
+    let part = column_with_slot();
+    assert_eq!(k().face_count(&part).unwrap(), 8);
+    assert_near(volume(&part), 9_225_081.0, 1.0);
+
+    let round = k().fillet_edges(&part, &[edge_near(&part, SLOT_SIDE)], 50.0).unwrap();
+
+    assert_eq!(k().face_count(&round).unwrap(), 8);
+    assert_near(volume(&round), 9_315_779.0, 2.0);
+    assert_same_bounds(&part, &round);
+    let flat = |f: &u32| k().face_plane(&round, *f).unwrap().is_some_and(|p| p.normal.y.abs() > 0.99);
+    let front: Vec<u32> = (0..8).filter(flat).collect();
+    assert_eq!(front.len(), 1);
+    assert_eq!(k().face_edges(&round, front[0]).unwrap().len(), 4);
+    let area = k().mass_props(&k().face(&round, front[0]).unwrap()).unwrap().area;
+    assert_near(area, 60.0 * 400.0 + std::f64::consts::PI * 900.0, 0.01);
+    assert!((0..8).all(|f| k().face_plane(&round, f).unwrap().is_none_or(|p| p.normal.x.abs() < 0.99)), "a side wall is left");
+}
+
+#[test]
+fn every_edge_of_the_loop_gives_the_same_large_fillet() {
+    let part = column_with_slot();
+    let all = k().tangent_chain(&part, &[edge_near(&part, SLOT_SIDE)]).unwrap();
+    assert_eq!(all.len(), 4);
+    let mut picks: Vec<Vec<u32>> = all.iter().map(|e| vec![*e]).collect();
+    picks.push(all);
+    for pick in picks {
+        assert_near(volume(&k().fillet_edges(&part, &pick, 50.0).unwrap()), 9_315_779.0, 2.0);
+    }
+}
+
+#[test]
+fn large_fillets_work_over_a_range_of_radii() {
+    let part = column_with_slot();
+    let edge = edge_near(&part, SLOT_SIDE);
+    for (radius, want) in [(44.0, 9_302_576.0), (60.0, 9_334_118.0), (80.0, 9_361_972.0), (200.0, 9_443_476.0)] {
+        let round = k().fillet_edges(&part, &[edge], radius).unwrap();
+        assert_eq!(k().face_count(&round).unwrap(), 8, "at {radius}");
+        assert_near(volume(&round), want, 3.0);
+    }
+}
+
+#[test]
+fn smaller_fillets_stay_as_they_were() {
+    let part = column_with_slot();
+    let edge = edge_near(&part, SLOT_SIDE);
+    for (radius, faces, want) in [(10.0, 12, 9_231_678.74), (14.9, 12, 9_239_044.74), (20.0, 18, 9_248_713.04), (40.0, 18, 9_293_097.62)] {
+        let round = k().fillet_edges(&part, &[edge], radius).unwrap();
+        assert_eq!(k().face_count(&round).unwrap(), faces, "at {radius}");
+        assert_near(volume(&round), want, 0.5);
+    }
+}
+
+#[test]
+fn a_round_boss_takes_a_fillet_larger_than_its_height() {
+    let part = round_boss();
+    for radius in [15.0, 25.0, 40.0] {
+        let round = k().fillet_edges(&part, &[edge_near(&part, DVec3::ZERO)], radius).unwrap();
+        assert_eq!(k().face_count(&round).unwrap(), 8, "at {radius}");
+        assert_near(volume(&round) - volume(&part), ring(20.0, 10.0, radius), 0.1);
+    }
+}
+
+#[test]
+fn large_fillets_work_on_tiny_and_huge_parts() {
+    for scale in [0.01, 50.0] {
+        let part = scaled_round_boss(scale);
+        let round = k().fillet_edges(&part, &[edge_near(&part, DVec3::ZERO)], 25.0 * scale).unwrap();
+        assert_eq!(k().face_count(&round).unwrap(), 8, "at {scale}");
+        let want = ring(20.0, 10.0, 25.0) * scale.powi(3);
+        assert_near(volume(&round) - volume(&part), want, want * 1e-4);
+    }
+}
+
+#[test]
+fn a_large_fillet_survives_step() {
+    let part = column_with_slot();
+    let round = k().fillet_edges(&part, &[edge_near(&part, SLOT_SIDE)], 50.0).unwrap();
+    let path = std::env::temp_dir().join(format!("shapecraft-large-fillet-{}.step", std::process::id()));
+    k().write_step(std::slice::from_ref(&round), &path).unwrap();
+    let back = k().read_step(&path);
+    std::fs::remove_file(&path).unwrap();
+    let back = back.unwrap();
+    assert_eq!(back.len(), 1);
+    assert_eq!(k().face_count(&back[0]).unwrap(), 8);
+    assert_near(volume(&back[0]), volume(&round), 2.0);
+}
+
+#[test]
+fn large_fillets_that_cant_be_built_are_refused() {
+    let v = DVec3::new;
+    let post = k().extrude_circle(v(30.0, 0.0, -20.0), 3.0, v(0.0, 0.0, 40.0)).unwrap();
+    let plate = k().make_box(v(-50.0, -50.0, -10.0), v(100.0, 100.0, 10.0)).unwrap();
+    let cases = [
+        ("a hole in the way", k().boolean(BoolOp::Subtract, &round_boss(), &post).unwrap(), DVec3::ZERO, 15.0),
+        ("a boss in the way", unite(&round_boss(), &post), DVec3::ZERO, 15.0),
+        ("a square boss", unite(&plate, &k().make_box(v(-20.0, -20.0, 0.0), v(40.0, 40.0, 10.0)).unwrap()), v(20.0, 0.0, 0.0), 25.0),
+        ("an outside edge", k().extrude_circle(DVec3::ZERO, 20.0, DVec3::Z * 10.0).unwrap(), DVec3::Z * 10.0, 15.0),
+    ];
+    for (what, part, at, radius) in cases {
+        let error = k().fillet_edges(&part, &[edge_near(&part, at)], radius).err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("This radius doesn't fit on those edges."), "{what}");
+    }
+}
+
+/// Just before the side walls are used up, OCCT fails at some radii; which ones depends on tiny differences in the shape.
+#[test]
+fn a_fillet_that_nearly_uses_up_its_wall_works_or_is_refused() {
+    let part = column_with_slot();
+    let edge = edge_near(&part, SLOT_SIDE);
+    for radius in [43.0, 43.5, 43.9] {
+        match k().fillet_edges(&part, &[edge], radius) {
+            Ok(round) => assert!((9_299_000.0..9_302_600.0).contains(&volume(&round)), "at {radius}"),
+            Err(e) => assert_eq!(e.to_string(), "This radius doesn't fit on those edges.", "at {radius}"),
+        }
+    }
+}
+
+fn assert_same_bounds(a: &Shape, b: &Shape) {
+    let (a, b) = (k().bounds(a).unwrap(), k().bounds(b).unwrap());
+    assert!((a.min - b.min).abs().max_element() < 0.01 && (a.max - b.max).abs().max_element() < 0.01, "{a:?} {b:?}");
+}
+
+#[test]
+fn a_large_fillet_is_cut_off_at_the_ends_of_the_column() {
+    let part = column_with_slot();
+    let edge = edge_near(&part, SLOT_SIDE);
+    for (radius, want) in [(240.0, 9_458_899.0), (289.0, 9_474_586.0), (340.0, 9_488_326.0), (380.0, 9_497_742.0)] {
+        let round = k().fillet_edges(&part, &[edge], radius).unwrap();
+        // Faces with such free edges are measured less finely.
+        assert_near(volume(&round), want, 100.0);
+        assert_same_bounds(&part, &round);
+    }
+}
+
+#[test]
+fn a_large_fillet_is_cut_off_at_the_sides_of_a_plate() {
+    let part = round_boss();
+    for (radius, want) in [(60.0, 18_844.0), (100.0, 26_923.3)] {
+        let round = k().fillet_edges(&part, &[edge_near(&part, DVec3::ZERO)], radius).unwrap();
+        assert_eq!(k().face_count(&round).unwrap(), 11, "at {radius}");
+        assert_near(volume(&round) - volume(&part), want, 1.0);
+        assert_same_bounds(&part, &round);
+    }
+}
+
+#[test]
+fn only_the_fillet_is_cut_at_an_end() {
+    let v = DVec3::new;
+    let part = unite(&column_with_slot(), &k().make_box(v(-20.0, 20.0, 700.0), v(40.0, 40.0, 200.0)).unwrap());
+    let round = k().fillet_edges(&part, &[edge_near(&part, SLOT_SIDE)], 340.0).unwrap();
+    assert_near(k().bounds(&round).unwrap().max.z, 900.0, 0.01);
+    assert_near(volume(&round) - volume(&part), 263_245.0, 100.0);
+}
+
+#[test]
+fn a_large_fillet_stops_at_a_base_or_a_wall() {
+    let v = DVec3::new;
+    let disc = k().extrude_circle(v(0.0, 0.0, 100.0), 150.0, v(0.0, 0.0, 30.0001)).unwrap();
+    let wall = k().make_box(v(30.0, -50.0, -10.0), v(20.0, 100.0, 40.0)).unwrap();
+    for (what, part, at, radius) in
+        [("a base", unite(&column_with_slot(), &disc), SLOT_SIDE, 340.0), ("a wall", unite(&round_boss(), &wall), DVec3::ZERO, 25.0)]
+    {
+        let error = k().fillet_edges(&part, &[edge_near(&part, at)], radius).err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("This radius doesn't fit on those edges."), "{what}");
+    }
+}
+
+fn assert_radius_refused(part: &Shape, at: DVec3, radius: f64) {
+    let error = k().fillet_edges(part, &[edge_near(part, at)], radius).err().map(|e| e.to_string());
+    assert_eq!(error.as_deref(), Some("This radius doesn't fit on those edges."), "at {radius}");
+}
+
+/// A block of 100 × 100 × 20 (top at z = 0) with `pocket` taken out of it.
+fn block_without(pocket: &Shape) -> Shape {
+    let block = k().make_box(DVec3::new(-50.0, -50.0, -20.0), DVec3::new(100.0, 100.0, 20.0)).unwrap();
+    k().boolean(BoolOp::Subtract, &block, pocket).unwrap()
+}
+
+#[test]
+fn a_large_fillet_never_runs_through_an_arm_over_the_plate() {
+    let v = DVec3::new;
+    let arm = k().make_box(v(24.0, -5.0, 2.0), v(26.0, 10.0, 6.0)).unwrap();
+    let post = k().make_box(v(45.0, -5.0, -5.0), v(5.0, 10.0, 13.0)).unwrap();
+    let part = unite(&unite(&round_boss(), &post), &arm);
+    for radius in [12.0, 15.0, 25.0, 30.0] {
+        assert_radius_refused(&part, DVec3::ZERO, radius);
+    }
+}
+
+#[test]
+fn a_large_fillet_in_a_round_pocket_stops_at_the_axis() {
+    let floor = DVec3::new(0.0, 0.0, -10.0);
+    let part = block_without(&k().extrude_circle(floor, 20.0, DVec3::Z * 10.0).unwrap());
+    let round = k().fillet_edges(&part, &[edge_near(&part, floor)], 24.0).unwrap();
+    // The profile under the ball, turned about the pocket's axis.
+    let center = 20.0 - (24.0f64.powi(2) - 14.0f64.powi(2)).sqrt();
+    let step = (20.0 - center) / 100_000.0;
+    let want: f64 = (0..100_000)
+        .map(|i| center + (f64::from(i) + 0.5) * step)
+        .map(|x| std::f64::consts::TAU * x * (24.0 - (576.0 - (x - center).powi(2)).sqrt()) * step)
+        .sum();
+    assert_near(volume(&round) - volume(&part), want, 0.5);
+    for radius in [26.0, 30.0, 40.0, 60.0] {
+        assert_radius_refused(&part, floor, radius);
+    }
+}
+
+#[test]
+fn a_large_fillet_is_refused_where_a_pockets_sides_meet() {
+    // Two round ends of radius 20 around (±30, 0), joined by a neck 12.9 wide.
+    let p = |x: f64, y: f64| DVec3::new(x, y, -10.0);
+    let (tx, ty) = (15.0, 700f64.sqrt() / 2.0);
+    let neck = 700f64.sqrt() - 20.0;
+    let outline = [
+        PlanarCurve::Arc { a: p(tx, ty), mid: p(50.0, 0.0), b: p(tx, -ty) },
+        PlanarCurve::Arc { a: p(tx, -ty), mid: p(0.0, -neck), b: p(-tx, -ty) },
+        PlanarCurve::Arc { a: p(-tx, -ty), mid: p(-50.0, 0.0), b: p(-tx, ty) },
+        PlanarCurve::Arc { a: p(-tx, ty), mid: p(0.0, neck), b: p(tx, ty) },
+    ];
+    let frame = PlaneFrame { origin: p(0.0, 0.0), ..frame() };
+    let faces = k().planar_regions(frame, &outline).unwrap();
+    assert_eq!(faces.len(), 1);
+    let part = block_without(&k().prism(&faces[0], DVec3::Z * 10.0).unwrap());
+    assert_radius_refused(&part, p(50.0, 0.0), 15.0);
+}
+
+#[test]
+fn a_large_fillet_is_not_cut_where_the_plate_goes_on() {
+    let v = DVec3::new;
+    let part = k().boolean(BoolOp::Subtract, &round_boss(), &k().make_box(v(25.0, 25.0, -20.0), v(50.0, 50.0, 40.0)).unwrap()).unwrap();
+    for radius in [40.0, 60.0] {
+        assert_radius_refused(&part, DVec3::ZERO, radius);
+    }
+}
+
+#[test]
+fn a_large_fillet_may_add_more_than_half_the_part() {
+    let plate = k().make_box(DVec3::new(-50.0, -50.0, -2.0), DVec3::new(100.0, 100.0, 2.0)).unwrap();
+    let part = unite(&plate, &k().extrude_circle(DVec3::ZERO, 20.0, DVec3::Z * 10.0).unwrap());
+    // As much as on a thicker plate.
+    for (radius, want) in [(60.0, 18_844.0), (100.0, 26_923.3)] {
+        let round = k().fillet_edges(&part, &[edge_near(&part, DVec3::ZERO)], radius).unwrap();
+        assert_near(volume(&round) - volume(&part), want, 1.0);
+    }
+}
+
+#[test]
+fn a_large_fillet_stops_at_its_time_limit() {
+    let part = round_boss();
+    let edge = edge_near(&part, DVec3::ZERO);
+    let k = k();
+    k.time_limit(Some(1e-9));
+    let out = k.fillet_edges(&part, &[edge], 25.0);
+    k.time_limit(None);
+    let error = out.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(error.contains("time limit"), "{error:?}");
+}
