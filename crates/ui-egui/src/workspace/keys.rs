@@ -13,7 +13,7 @@ impl Workspace {
     pub(super) fn popup_takes_keys(&self) -> bool {
         self.keys_blocked
             || self.importing.is_some()
-            || self.working.is_some()
+            || self.working_card_up()
             || self.search.is_some()
             || self.renaming.is_some()
             || self.view_rename.is_some()

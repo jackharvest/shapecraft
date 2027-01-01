@@ -4942,6 +4942,10 @@ msgstr "已在 {1} 中打开 {0}"
 msgid "Opening the issue on GitHub."
 msgstr "正在 GitHub 上创建议题。"
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Opening {}…"
+msgstr "正在打开 {}…"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
 msgstr "正在打开你的项目文件夹…"
@@ -5563,6 +5567,10 @@ msgstr "偏好设置…"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Prefix Text"
 msgstr "前缀文字"
+
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Preparing {}…"
+msgstr "正在准备 {}…"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Press "
@@ -9588,3 +9596,7 @@ msgstr "草图栏中的“选择”按钮可放下工具"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "为草图工具选取平面时，视图转向该平面"
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "{}: its earlier model couldn't be rebuilt, so it opens without handles"
+msgstr "{}：无法重建此步骤之前的模型，因此打开时没有手柄"

@@ -1225,11 +1225,23 @@ impl Workspace {
         if self.open_step_alone()
             && let Some(step) = self.history.open
         {
-            let hit = self.pick_at(c);
             let made = if let Tool::OffsetPlane(t) = &self.tool { t.made.as_ref().map(|p| p.id) } else { None };
-            let on_made = made.is_some_and(|plane| matches!(hit, Some((p, _)) if p == Pick::Plane { plane }));
-            if on_made || hit.is_some_and(|(_, at)| crate::workspace::history::on_step(self, step, at)) {
-                return;
+            if let Some((p, at)) = self.pick_at(c) {
+                // An opened Offset Plane step's own plane.
+                if made.is_some_and(|plane| p == Pick::Plane { plane }) {
+                    return;
+                }
+                // Until the step's look is there nobody can tell: a click on the model only says so.
+                if self.look_to_come(step) {
+                    if let Some(h) = self.session.doc.history.get(step) {
+                        let text = format!("Preparing {}…", h.label);
+                        crate::workspace::step_card::say_once(self, text);
+                    }
+                    return;
+                }
+                if crate::workspace::history::on_step(self, step, at) {
+                    return;
+                }
             }
             self.accept_open_step();
         }
@@ -5576,8 +5588,106 @@ mod open_step_click_tests {
     fn the_steps_look_is_worked_out_once_for_its_clicks() {
         let (mut ws, step) = opened();
         click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
-        let rev = ws.session.revision;
-        assert!(ws.history.removed.as_ref().is_some_and(|(s, r, _)| *s == step && *r == rev));
+        let made = |ws: &Workspace| ws.history.looks.get(&step).map(|(_, l)| l.made.as_ptr());
+        let first = made(&ws);
+        assert!(first.is_some());
+        click(&mut ws, DVec3::new(12.0, 10.0, 10.0));
+        assert_eq!(made(&ws), first, "kept, not made again");
+    }
+
+    /// The two blocks of [`opened`] in a project just opened, no models kept, `step` open. `change` works on the document.
+    fn reopened(step: usize, change: impl FnOnce(&mut shapecraft_doc::Document)) -> Opened {
+        let (ws, _) = opened();
+        let mut ws = just_opened(ws.session, change);
+        frame(&egui::Context::default(), &mut ws, Vec::new());
+        ws.open_history_step(step);
+        ws
+    }
+
+    /// The models a look comes from are still to be made again: a click on the step's own body does nothing yet.
+    #[test]
+    fn a_click_that_comes_before_the_models_leaves_the_step_open() {
+        for busy in [false, true] {
+            let mut ws = reopened(1, |_| {});
+            assert_eq!(ws.session.all_steps()[1].kind, "extrude");
+            let slot = busy.then(|| ws.history.hold_slot());
+            frame(&egui::Context::default(), &mut ws, Vec::new());
+            assert!(busy || matches!(ws.job_running(), Some((Job::Models, _))));
+            click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+            assert_eq!(ws.history.open, Some(1), "another job runs: {busy}");
+            drop(slot);
+        }
+    }
+
+    /// A click that does nothing yet says what it waits for, once however often it is made.
+    #[test]
+    fn a_click_that_comes_too_early_says_the_step_is_being_prepared() {
+        let mut ws = reopened(1, |_| {});
+        let slot = ws.history.hold_slot();
+        for _ in 0..3 {
+            click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        }
+        let said: Vec<&str> = ws.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(said, [format!("Preparing {}…", ws.session.all_steps()[1].label)]);
+        drop(slot);
+        ws.take_job(&egui::Context::default());
+        ws.toasts.clear();
+        ws.refresh_step_look(&egui::Context::default());
+        for _ in 0..2 {
+            wait_for_job(&mut ws);
+            ws.refresh_step_look(&egui::Context::default());
+        }
+        click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        assert_eq!(ws.history.open, Some(1));
+        assert!(ws.toasts.is_empty(), "nothing to wait for any more");
+    }
+
+    /// The history can't be replayed: once that is known, a click is on nothing the step made and closes it.
+    #[test]
+    fn a_click_closes_a_step_whose_models_cant_be_made() {
+        let mut ws = reopened(1, |doc| doc.history[0].entries.clear());
+        ws.refresh_step_look(&egui::Context::default());
+        wait_for_job(&mut ws);
+        click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        assert_eq!(ws.history.open, None);
+    }
+
+    /// A click asks for the models itself when nothing else did, so the next ones count.
+    #[test]
+    fn a_click_that_waits_for_the_models_starts_them() {
+        let mut ws = reopened(1, |_| {});
+        click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        assert!(matches!(ws.job_running(), Some((Job::Models, _))));
+        assert_eq!(ws.history.open, Some(1));
+    }
+
+    /// A step that never shows a look has none to wait for.
+    #[test]
+    fn a_click_closes_a_suppressed_step_at_once() {
+        let mut ws = reopened(3, |doc| doc.history[3].suppressed = true);
+        click(&mut ws, DVec3::new(10.0, 10.0, 10.0));
+        assert_eq!(ws.history.open, None);
+        assert!(ws.job_running().is_none());
+    }
+
+    use crate::workspace::history::Job;
+    use crate::workspace::step_card::background_tests::{Opened, just_opened, wait_for_job};
+
+    /// Until the step's look is there nobody can tell whether a click is on it: it does nothing, and the next one counts.
+    #[test]
+    fn a_click_that_comes_before_the_look_leaves_the_step_open() {
+        let (mut ws, step) = opened();
+        ws.history.looks.clear();
+        let slot = ws.history.hold_slot();
+        let on_another_body = DVec3::new(50.0, 50.0, 10.0);
+        click(&mut ws, on_another_body);
+        assert_eq!(ws.history.open, Some(step));
+        assert!(ws.session.selection.is_empty());
+        drop(slot);
+        ws.take_job(&egui::Context::default());
+        click(&mut ws, on_another_body);
+        assert!(ws.history.open.is_none());
+        assert_eq!(ws.session.selection.len(), 1);
     }
 
     #[test]

@@ -4942,6 +4942,10 @@ msgstr "{} открыт в {}"
 msgid "Opening the issue on GitHub."
 msgstr "Открываем обращение на GitHub."
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Opening {}…"
+msgstr "Открывается {}…"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
 msgstr "Открывается папка проектов…"
@@ -5563,6 +5567,10 @@ msgstr "Настройки…"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Prefix Text"
 msgstr "Текст перед"
+
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Preparing {}…"
+msgstr "Подготавливается {}…"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Press "
@@ -9588,3 +9596,7 @@ msgstr "Кнопка «Выбрать» в столбце эскиза убир�
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "При выборе плоскости для инструмента эскиза вид поворачивается к ней"
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "{}: its earlier model couldn't be rebuilt, so it opens without handles"
+msgstr "{}: не удалось перестроить предыдущую модель, поэтому шаг открывается без маркеров"

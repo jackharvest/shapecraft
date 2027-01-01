@@ -4942,6 +4942,10 @@ msgstr "{}を{}で開きました"
 msgid "Opening the issue on GitHub."
 msgstr "GitHubにIssueを作成しています。"
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Opening {}…"
+msgstr "{} を開いています…"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
 msgstr "プロジェクトフォルダを開いています…"
@@ -5563,6 +5567,10 @@ msgstr "環境設定…"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Prefix Text"
 msgstr "前に付ける文字"
+
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Preparing {}…"
+msgstr "{} を準備しています…"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Press "
@@ -9588,3 +9596,7 @@ msgstr "スケッチ列の「選択」ボタンでツールを終了"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "スケッチツールの平面を選ぶと、ビューがその平面を向く"
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "{}: its earlier model couldn't be rebuilt, so it opens without handles"
+msgstr "{}: 直前のモデルを再構築できなかったため、ハンドルなしで開きます"

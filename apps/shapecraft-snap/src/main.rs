@@ -16,13 +16,14 @@
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
 use glam::DVec3;
 use serde_json::{Value, json};
-use shapecraft_ui::{Options, ShapeCraftApp};
+use shapecraft_ui::{Options, REBUILD_QUIT_WAIT, ShapeCraftApp};
 
 type App<'a> = Harness<'a, ShapeCraftApp>;
 
@@ -86,7 +87,18 @@ struct Outcome {
     errors: Vec<String>,
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    let result = snap();
+    // Printed here: the process may end in the next line, under a rebuild that is still running.
+    if let Err(e) = &result {
+        eprintln!("Error: {e:?}");
+    }
+    let code = u8::from(result.is_err());
+    shapecraft_kernels::finish_process(i32::from(code));
+    ExitCode::from(code)
+}
+
+fn snap() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--bench") {
         return bench(&args[1..]);
@@ -133,6 +145,9 @@ fn run(lines: &[Value], out: Option<&Path>, outcome: &mut Outcome) -> Result<()>
         .build_eframe(|cc| ShapeCraftApp::new(kernel, opts, &cc.egui_ctx));
     h.run_steps(3);
     let result = steps(&mut h, lines, out, outcome);
+    // As the app does when it quits.
+    h.state_mut().stop_rebuilds();
+    shapecraft_kernels::wait_idle(REBUILD_QUIT_WAIT);
     let _ = std::fs::remove_dir_all(&projects);
     result
 }

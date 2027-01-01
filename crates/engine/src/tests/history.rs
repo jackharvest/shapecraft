@@ -504,9 +504,9 @@ fn a_change_in_a_past_sketch_runs_only_the_later_steps() {
     let sketch = s.active_sketch.unwrap();
     s.execute("extrude", &json!({"sketch": sketch.0, "region": 0, "distance": 5})).unwrap();
     s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
-    crate::history::steps_run();
+    crate::replay_steps_run();
     s.execute("circle", &json!({"center": [10, 5], "radius": 2})).unwrap();
-    assert_eq!(crate::history::steps_run(), 1, "the extrusion, not the sketch's own step");
+    assert_eq!(crate::replay_steps_run(), 1, "the extrusion, not the sketch's own step");
     assert!((volume(&mut s) - 1000.0).abs() > 1e-6, "the extrusion follows the sketch");
 }
 
@@ -523,9 +523,9 @@ fn bodies_shown_while_a_past_sketch_is_edited_are_the_ones_leaving_it_makes() {
     s.execute("extrude", &json!({"sketch": second.0, "region": 0, "distance": 5})).unwrap();
     let step = s.doc.history.iter().rposition(|h| h.kind == "sketch").unwrap();
     s.execute("edit_sketch_step", &json!({"step": step})).unwrap();
-    crate::history::steps_run();
+    crate::replay_steps_run();
     s.execute("circle", &json!({"center": [50, 10], "radius": 2})).unwrap();
-    assert_eq!(crate::history::steps_run(), 1);
+    assert_eq!(crate::replay_steps_run(), 1);
     let (count, shown) = (s.doc.bodies.len(), volume(&mut s));
     s.execute("exit_sketching", &json!({})).unwrap();
     assert_eq!(s.doc.bodies.len(), count);
@@ -2178,9 +2178,9 @@ fn undoing_the_first_command_after_opening_leaves_the_later_steps_in() {
     s.execute("undo", &json!({})).unwrap();
     assert!(!s.editing_past());
     assert_eq!((s.doc.history.len(), s.doc.bodies.len()), (4, 2));
-    crate::history::steps_run();
+    crate::history::replay_steps_run();
     s.rebuild(s.all_steps(), crate::history::Strict::No).unwrap();
-    assert_eq!(crate::history::steps_run(), 0, "the models after every step are kept");
+    assert_eq!(crate::history::replay_steps_run(), 0, "the models after every step are kept");
 }
 
 #[test]
@@ -2193,4 +2193,70 @@ fn a_project_whose_later_steps_cannot_come_back_stays_as_it_was() {
         assert_eq!((&s.doc.sketches, &s.doc.history, &s.doc.future), (&sketches, &history, &future), "{command}");
         assert_eq!((s.doc.bodies.len(), s.active_sketch, s.dirty, s.undo_depth()), (2, None, false, 0), "{command}");
     }
+}
+
+/// A session with `n` box primitives, a step each.
+fn boxes(n: u32) -> Session {
+    let mut s = session();
+    for i in 0..n {
+        s.execute("primitive", &json!({"kind": "box", "at": [i * 100, 0, 0]})).unwrap();
+    }
+    s
+}
+
+#[test]
+fn the_model_before_a_step_is_made_when_a_later_step_is_from_an_older_version() {
+    let mut s = boxes(3);
+    s.doc.history[2].entries.clear();
+    s.forget_models();
+    let (doc, kept) = s.before_rebuilt(1).unwrap();
+    assert_eq!(doc.bodies.len(), 1);
+    assert!(s.keep_models(kept));
+}
+
+#[test]
+fn the_model_before_a_step_is_none_at_the_ends() {
+    let s = boxes(2);
+    assert!(s.before_rebuilt(0).is_none());
+    assert!(s.before_rebuilt(2).is_none());
+}
+
+#[test]
+fn a_stopped_session_rebuilds_nothing() {
+    let mut s = boxes(3);
+    s.forget_models();
+    let fork = s.fork();
+    // Set on the original: the fork sees it.
+    s.stop_rebuilds();
+    let _ = crate::replay_steps_run();
+    assert!(fork.before_rebuilt(2).is_none());
+    assert!(fork.models_rebuilt().is_none());
+    assert!(fork.step_touches().is_none());
+    assert_eq!(crate::replay_steps_run(), 0);
+}
+
+/// Read by place, the models kept hand over what a rebuild up to the step hands over.
+#[test]
+fn a_kept_model_is_the_one_a_rebuild_up_to_the_step_makes() {
+    let mut s = boxes(3);
+    let first = s.doc.bodies[0].id;
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("circle", &json!({"center": [0, 300], "radius": 5})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("fillet", &json!({"body": first.0, "radius": 1, "edges": [0]})).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 200, 0]})).unwrap();
+    s.forget_models();
+    let models = s.models_rebuilt().unwrap();
+    let seen = |d: &shapecraft_doc::Document| {
+        let bodies: Vec<_> = d.bodies.iter().map(|b| (b.id, b.name.clone(), b.visible, b.mesh.positions.clone())).collect();
+        let sketches: Vec<_> = d.sketches.iter().map(|k| (k.id, k.name.clone(), k.visible, k.curves().len())).collect();
+        let steps: Vec<_> = d.history.iter().map(|h| h.label.clone()).collect();
+        (d.name.clone(), d.next_id(), d.name_counters(), bodies, sketches, steps)
+    };
+    for i in 1..s.doc.history.len() {
+        let (doc, _) = s.before_rebuilt(i).unwrap();
+        assert_eq!(seen(models.before(i).unwrap()), seen(&doc), "step {i}");
+    }
+    assert!(models.before(0).is_none());
+    assert!(models.before(s.doc.history.len() + 1).is_none());
 }

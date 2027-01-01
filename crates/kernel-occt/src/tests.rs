@@ -3606,3 +3606,17 @@ fn a_fillet_between_a_slope_and_a_wall_reads_as_one() {
         }
     }
 }
+
+#[test]
+fn busy_guards_are_counted_until_dropped() {
+    use std::time::Duration;
+    assert!(wait_idle(Duration::ZERO));
+    let a = busy();
+    assert!(!wait_idle(Duration::from_millis(20)));
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        drop(a);
+    });
+    assert!(wait_idle(Duration::from_secs(5)));
+    t.join().unwrap();
+}

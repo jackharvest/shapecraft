@@ -28,7 +28,7 @@ pub(crate) const HISTORY_EDITS: &[&str] = &["edit_step", "suppress_step", "delet
 // machine 150 ms isn't always enough, and a step gone to the background fails tests that expect its result.
 pub(super) const WAIT_INLINE: Duration = if cfg!(test) { Duration::from_secs(20) } else { Duration::from_millis(150) };
 /// The same for a live preview: the drag keeps its feel when previews are quick (in tests, inline as above).
-const PREVIEW_INLINE: Duration = if cfg!(test) { Duration::from_secs(20) } else { Duration::from_millis(60) };
+pub(super) const PREVIEW_INLINE: Duration = if cfg!(test) { Duration::from_secs(20) } else { Duration::from_millis(60) };
 /// A preview that takes longer than this is given up (the value can still be applied, with Cancel at hand).
 const PREVIEW_LIMIT_S: f64 = 20.0;
 /// The least time between two rebuilds of a History step while its handle is pulled.
@@ -46,6 +46,13 @@ pub struct Working {
     rx: Receiver<Done>,
     /// What the step was asked (for a report if it fails).
     params: Value,
+}
+
+/// What the Working card shows: what is worked on, since when, and whether it can be canceled.
+pub(super) struct CardShown {
+    pub(super) label: String,
+    started: Instant,
+    pub(super) cancel: bool,
 }
 
 /// What a preview thread sends back: the document, and a pulled History step's look as rebuilt.
@@ -228,6 +235,39 @@ impl Workspace {
         }
     }
 
+    /// The Working card, for a step at work in the background, else an open step that waits for the model before it, else
+    /// a hovered row that waits for its look (nothing to cancel: it goes with the pointer).
+    pub(super) fn card_shown(&self) -> Option<CardShown> {
+        if let Some(w) = &self.working {
+            return Some(CardShown { label: w.label.clone(), started: w.started, cancel: true });
+        }
+        let (verb, (i, started), cancel) = match (self.opening_step(), self.preparing_step()) {
+            (Some(opening), _) => ("Opening", opening, true),
+            (None, preparing) => ("Preparing", preparing?, false),
+        };
+        let doc = &self.session.doc;
+        let step = doc.history.iter().chain(&doc.future).nth(i)?;
+        Some(CardShown { label: format!("{verb} {}", step.label), started, cancel })
+    }
+
+    /// Whether the Working card is up and holds the clicks and the keys (a hovered row's doesn't).
+    pub(crate) fn working_card_up(&self) -> bool {
+        self.working.is_some() || self.opening_step().is_some()
+    }
+
+    /// Cancel for a step that is opening: it closes, and the model is as it was when it opened (edits made since are
+    /// taken back). The job runs on: what it makes is there for the next step opened.
+    pub(super) fn cancel_opening(&mut self) {
+        self.undo_open_step();
+        self.history.open = None;
+        self.history.editing = None;
+        self.card.step_tool_for = None;
+        if self.tool.opened_step().is_some() {
+            self.tool = super::tools::Tool::Idle;
+            self.numeric = None;
+        }
+    }
+
     /// The live preview of a heavy step: worked out on a fork with a time limit. The document shows as soon as it's
     /// back; until then the last one stays.
     pub(super) fn heavy_preview(&mut self, id: &'static str, params: &Value, key: String) {
@@ -294,12 +334,11 @@ impl Workspace {
     }
 }
 
-/// The card while a step works in the background: what's running, for how long, and Cancel (Escape too). The model
-/// stays in view behind it.
+/// The card while a step works in the background, or one waits for its model or its look: what's running, for how long,
+/// and Cancel (Escape too) where there is something to cancel. The model stays in view behind it.
 pub(super) fn card(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
-    let Some(w) = &ws.working else { return };
-    let secs = w.started.elapsed().as_secs_f32();
-    let label = w.label.clone();
+    let Some(CardShown { label, started, cancel }) = ws.card_shown() else { return };
+    let secs = started.elapsed().as_secs_f32();
     let r = Rect::from_center_size(pos2(full.center().x, full.bottom() - 150.0), vec2(320.0, 92.0));
     let p = ui.painter().clone();
     p.rect_filled(r.translate(vec2(0.0, 5.0)), radius(12), Color32::from_black_alpha(80));
@@ -326,13 +365,22 @@ pub(super) fn card(ws: &mut Workspace, ui: &mut Ui, full: Rect) {
     let took =
         if secs < 60.0 { format!("Working for {secs:.0} s") } else { format!("Working for {:.0} min {:.0} s", secs / 60.0, secs % 60.0) };
     p.text(pos2(r.left() + 58.0, r.top() + 43.0), Align2::LEFT_CENTER, took, theme::body(12.0), Tokens::text_dim());
+    ui.ctx().request_repaint();
+    if !cancel {
+        return;
+    }
     let b = Rect::from_min_max(pos2(r.right() - 96.0, r.bottom() - 38.0), pos2(r.right() - 14.0, r.bottom() - 12.0));
     let resp = ui.interact(b, ui.scope_id().with("working-cancel"), Sense::click());
     p.rect_filled(b, radius(7), if resp.hovered() { Tokens::button_hover() } else { Tokens::button() });
     p.text(b.center(), Align2::CENTER_CENTER, crate::i18n::tr("Cancel"), theme::strong(13.0), Tokens::text_strong());
-    ui.ctx().request_repaint();
     if resp.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        ws.cancel_working();
+        // The card had this frame's keys, though it may have come up only now: Escape does nothing else.
+        ws.popup_had_keys = true;
+        if ws.working.is_some() {
+            ws.cancel_working();
+        } else {
+            ws.cancel_opening();
+        }
     }
 }
 
@@ -597,5 +645,452 @@ mod tests {
         assert_eq!(ws.session.doc.bodies.len(), 1, "joined");
         assert!((volume(&ws) - (8000.0 + 8000.0 - 2000.0)).abs() < 1e-3, "{}", volume(&ws));
         assert_eq!(ws.session.undo_depth(), undo + 1);
+    }
+
+    use crate::workspace::history::Job;
+    use crate::workspace::step_card::{self, background_tests::*};
+    use crate::workspace::tools::Tool;
+
+    fn step_of_kind(ws: &Workspace, kind: &str) -> usize {
+        ws.session.all_steps().iter().position(|h| h.kind == kind).unwrap()
+    }
+
+    /// The pattern step open with its handles, waiting for its model again after a change of the history.
+    fn refreshing() -> (Opened, usize) {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(matches!(ws.tool, Tool::Pattern(_)));
+        forget_models(&mut ws, |doc| doc.history[step].entries[0].params["count"] = json!(5));
+        (ws, step)
+    }
+
+    /// Frames of the whole window, 1400 × 900.
+    #[derive(Default)]
+    struct Window {
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Window {
+        /// Draws a frame and says how soon the window wants the next one.
+        fn frame(&mut self, ws: &mut Workspace, events: Vec<egui::Event>) -> Duration {
+            let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0)));
+            self.time += 0.05;
+            let input = egui::RawInput { screen_rect, events, time: Some(self.time), ..Default::default() };
+            let mut out = self.ctx.run_ui(input, |ui| ws.ui(ui, None));
+            out.textures_delta.clear();
+            out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap()
+        }
+
+        fn click(&mut self, ws: &mut Workspace, pos: egui::Pos2) {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(ws, vec![egui::Event::PointerMoved(pos)]);
+            self.frame(ws, vec![button(true)]);
+            self.frame(ws, vec![button(false)]);
+            self.frame(ws, Vec::new());
+        }
+    }
+
+    fn press(key: egui::Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]
+    }
+
+    #[test]
+    fn a_step_that_waits_for_its_model_shows_the_working_card_with_its_name() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        assert_eq!(step_card::carded_step(&ws), None, "not even before it is asked for");
+        frame(&mut ws);
+        let shown = ws.card_shown().unwrap();
+        assert_eq!(shown.label, format!("Opening {}", ws.session.all_steps()[step].label));
+        assert!(shown.cancel);
+        assert_eq!(step_card::carded_step(&ws), None, "the step's own card waits");
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(ws.card_shown().is_none());
+        assert_eq!(step_card::carded_step(&ws), Some(step));
+        assert!(matches!(ws.tool, Tool::Pattern(_)));
+    }
+
+    /// Until the wait has lasted a moment there is no card at all, neither the step's nor the Working card.
+    #[test]
+    fn a_short_wait_shows_no_card() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        let slot = ws.history.hold_slot();
+        ws.heavy_wait = Duration::from_secs(3600);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert!(ws.waiting_step().is_some() && ws.opening_step().is_none());
+        assert!(ws.card_shown().is_none() && !ws.working_card_up());
+        assert_eq!(step_card::carded_step(&ws), None);
+        drop(slot);
+    }
+
+    #[test]
+    fn a_step_that_waits_behind_another_job_shows_the_card() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        assert!(ws.start_job(Job::Models));
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert!(matches!(ws.job_running(), Some((Job::Models, _))));
+        assert_eq!(ws.opening_step().map(|(i, _)| i), Some(step));
+        assert!(ws.card_shown().is_some_and(|c| c.label.starts_with("Opening ")));
+    }
+
+    #[test]
+    fn a_history_edit_still_says_rebuilding_the_history() {
+        let (mut ws, ..) = block();
+        ws.heavy_wait = Duration::ZERO;
+        assert!(ws.run_heavy("edit_step", json!({"step": 1, "params": {"distance": 10}}), false).is_none());
+        let shown = ws.card_shown().unwrap();
+        assert_eq!((shown.label.as_str(), shown.cancel), ("Rebuilding the History", true));
+        while ws.poll_working(&egui::Context::default()) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(ws.card_shown().is_none());
+    }
+
+    /// Both at once: the edit's card shows, and the step's once the edit is over.
+    #[test]
+    fn an_edit_at_work_shows_before_an_opening_step() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        let slot = ws.history.hold_slot();
+        frame(&mut ws);
+        let (tx, rx) = channel();
+        let label = "Rebuilding the History".to_string();
+        ws.working = Some(Working { id: "edit_step", live: false, label, started: Instant::now(), rx, params: json!({}) });
+        assert!(ws.opening_step().is_some());
+        assert_eq!(ws.card_shown().unwrap().label, "Rebuilding the History");
+        // Its Cancel is the edit's: the step goes on opening.
+        Window::default().frame(&mut ws, press(egui::Key::Escape));
+        assert!(ws.working.is_none());
+        assert_eq!(ws.history.open, Some(step));
+        assert!(ws.card_shown().unwrap().label.starts_with("Opening "));
+        drop((tx, slot));
+    }
+
+    #[test]
+    fn cancel_closes_the_step_and_it_stays_closed_when_the_model_lands() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        ws.cancel_opening();
+        assert!(ws.card_shown().is_none());
+        assert!(ws.job_running().is_some(), "the job runs on");
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert_eq!(ws.history.open, None);
+        assert!(matches!(ws.tool, Tool::Idle));
+        assert!(ws.card_shown().is_none());
+        // What it made is there for the next time.
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert!(ws.card_shown().is_none() && matches!(ws.tool, Tool::Pattern(_)));
+    }
+
+    #[test]
+    fn cancel_with_the_tool_up_closes_the_step_and_changes_nothing() {
+        let (mut ws, step) = refreshing();
+        frame(&mut ws);
+        assert!(ws.card_shown().is_some_and(|c| c.label.starts_with("Opening ")));
+        assert_eq!(step_card::carded_step(&ws), Some(step), "its card stays where it is");
+        let before = (params(&ws, step), ws.session.undo_depth(), ws.session.content_revision);
+        ws.history.editing = Some((step, "count", "5".into(), false));
+        ws.cancel_opening();
+        assert!(matches!(ws.tool, Tool::Idle) && ws.history.editing.is_none());
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert_eq!((ws.history.open, matches!(ws.tool, Tool::Idle)), (None, true));
+        assert_eq!((params(&ws, step), ws.session.undo_depth(), ws.session.content_revision), before);
+        assert!(ws.toasts.is_empty());
+    }
+
+    /// Escape on the card closes the step and does nothing else, even in the very frame the card comes up.
+    #[test]
+    fn escape_on_the_card_only_closes_the_step() {
+        for frames_before in [0, 1, 3] {
+            let mut ws = patterned_opened();
+            let step = last_step(&ws);
+            let body = ws.session.doc.bodies[0].id;
+            ws.session.selection = vec![shapecraft_doc::Pick::Body { body }];
+            let slot = ws.history.hold_slot();
+            let mut w = Window::default();
+            // (The change of selection is noted first.)
+            w.frame(&mut ws, Vec::new());
+            ws.open_history_step(step);
+            for _ in 0..frames_before {
+                w.frame(&mut ws, Vec::new());
+            }
+            let undo = ws.session.undo_depth();
+            w.frame(&mut ws, press(egui::Key::Escape));
+            assert_eq!(ws.history.open, None, "{frames_before}");
+            assert_eq!(ws.session.selection.len(), 1, "{frames_before}: the selection stays");
+            assert_eq!((ws.session.undo_depth(), ws.toasts.len()), (undo, 0), "{frames_before}");
+            drop(slot);
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_cards_cancel_closes_the_step() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        let slot = ws.history.hold_slot();
+        let mut w = Window::default();
+        ws.open_history_step(step);
+        w.frame(&mut ws, Vec::new());
+        // 320 × 92 around the middle, 150 above the bottom; Cancel in its lower right corner.
+        w.click(&mut ws, pos2(700.0 + 160.0 - 55.0, 750.0 + 46.0 - 25.0));
+        assert_eq!(ws.history.open, None);
+        drop(slot);
+    }
+
+    /// Behind the card the step's tool takes no key and no click, on the canvas or on a button.
+    #[test]
+    fn the_card_holds_keys_and_clicks_while_the_tool_is_up() {
+        let (mut ws, step) = refreshing();
+        let slot = ws.history.hold_slot();
+        let mut w = Window::default();
+        for _ in 0..3 {
+            w.frame(&mut ws, Vec::new());
+        }
+        assert!(ws.working_card_up());
+        let before = (params(&ws, step), ws.session.undo_depth(), ws.session.content_revision);
+        for key in [egui::Key::Enter, egui::Key::Backspace, egui::Key::Num5, egui::Key::E] {
+            w.frame(&mut ws, press(key));
+        }
+        w.frame(&mut ws, vec![egui::Event::Text("5".into())]);
+        for x in (300..1400).step_by(100) {
+            for y in [200.0, 450.0, 600.0, 870.0] {
+                w.click(&mut ws, pos2(x as f32, y));
+            }
+        }
+        assert!(ws.working_card_up() && ws.numeric.is_none());
+        assert_eq!(ws.tool.opened_step().map(|(i, _)| i), Some(step));
+        assert_eq!(ws.history.open, Some(step));
+        assert_eq!((params(&ws, step), ws.session.undo_depth(), ws.session.content_revision), before);
+        drop(slot);
+    }
+
+    /// It says so once each time the step is opened, not again after an edit.
+    #[test]
+    fn a_step_whose_model_cant_be_made_opens_without_handles() {
+        let mut ws = just_opened(patterned(), |doc| doc.history[0].entries.clear());
+        let step = last_step(&ws);
+        let said = |ws: &Workspace| ws.toasts.iter().filter(|t| t.text.contains("opens without handles")).count();
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert_eq!(said(&ws), 0, "not known yet");
+        wait_for_job(&mut ws);
+        for _ in 0..3 {
+            frame(&mut ws);
+        }
+        assert!(ws.card_shown().is_none());
+        assert_eq!(step_card::carded_step(&ws), Some(step));
+        assert!(matches!(ws.tool, Tool::Idle));
+        assert!(ws.model_before_failed(step));
+        assert_eq!(said(&ws), 1);
+        assert!(ws.toasts[0].text.starts_with(&ws.session.all_steps()[step].label));
+        // An edit of the open step: tried again, said no more.
+        forget_models(&mut ws, |doc| doc.history[step].entries[0].params["count"] = json!(4));
+        frame(&mut ws);
+        wait_for_job(&mut ws);
+        frame(&mut ws);
+        assert!(ws.model_before_failed(step));
+        assert_eq!(said(&ws), 1);
+        ws.history.open = None;
+        frame(&mut ws);
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert_eq!(said(&ws), 2, "opened again");
+    }
+
+    /// The open step shows its card only: nothing waits for a model, and nothing is said.
+    fn assert_only_its_card(ws: &Workspace, step: usize, when: &str) {
+        assert_eq!(step_card::carded_step(ws), Some(step), "{when}");
+        assert!(matches!(ws.tool, Tool::Idle), "{when}");
+        assert!(ws.card_shown().is_none() && ws.waiting_step().is_none(), "{when}");
+        assert!(ws.toasts.is_empty(), "{when}: {}", ws.toasts[0].text);
+    }
+
+    /// Behind the breakpoint there is no model before a step: it opens at once with its card, whatever runs.
+    #[test]
+    fn a_step_behind_the_breakpoint_opens_at_once_with_only_its_card() {
+        for busy in [false, true] {
+            let mut ws = patterned_opened();
+            let step = last_step(&ws);
+            ws.session.execute("set_breakpoint", &json!({"before": step})).unwrap();
+            // (The breakpoint takes a row of its own.)
+            let step = step + 1;
+            assert_eq!(ws.session.all_steps()[step].kind, "pattern");
+            let slot = busy.then(|| ws.history.hold_slot());
+            ws.open_history_step(step);
+            assert_only_its_card(&ws, step, "before the first frame");
+            for _ in 0..3 {
+                frame(&mut ws);
+                assert_only_its_card(&ws, step, if busy { "another job runs" } else { "the slot is free" });
+                assert_eq!(ws.job_running().is_some(), busy, "no model is asked for");
+            }
+            drop(slot);
+        }
+    }
+
+    /// The breakpoint moved above the open row: the same, though the row holds a step that has handles elsewhere.
+    #[test]
+    fn a_breakpoint_moved_above_the_open_row_leaves_its_card() {
+        for busy in [false, true] {
+            let mut ws = patterned_opened();
+            // The box, which has only a card. The breakpoint's own row moves the fillet before it down to its place.
+            let row = step_of_kind(&ws, "primitive");
+            ws.open_history_step(row);
+            frame(&mut ws);
+            let slot = busy.then(|| ws.history.hold_slot());
+            ws.session.execute("set_breakpoint", &json!({"before": row - 1})).unwrap();
+            assert_eq!(ws.session.all_steps()[row].kind, "fillet");
+            assert_only_its_card(&ws, row, "before the first frame");
+            for _ in 0..3 {
+                frame(&mut ws);
+                assert_only_its_card(&ws, row, if busy { "another job runs" } else { "the slot is free" });
+                assert_eq!(ws.job_running().is_some(), busy, "no model is asked for");
+            }
+            drop(slot);
+        }
+    }
+
+    #[test]
+    fn a_step_that_needs_no_earlier_model_opens_at_once() {
+        let mut ws = patterned_opened();
+        let step = step_of_kind(&ws, "extrude");
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert!(ws.card_shown().is_none());
+        assert_eq!(step_card::carded_step(&ws), Some(step));
+    }
+
+    /// The pointer on the row of `step`, which waits for its look behind another job.
+    #[allow(clippy::panic)]
+    fn preparing(ws: &mut Workspace, w: &mut Window, step: usize) -> egui::Pos2 {
+        for y in (60..880).step_by(8) {
+            let row = pos2(1300.0, y as f32);
+            w.frame(ws, vec![egui::Event::PointerMoved(row)]);
+            w.frame(ws, Vec::new());
+            if ws.history.hovered.is_some_and(|(i, seen)| i == step && seen == ws.now) {
+                w.frame(ws, Vec::new());
+                assert!(ws.card_shown().is_some_and(|c| c.label.starts_with("Preparing ") && !c.cancel));
+                return row;
+            }
+        }
+        panic!("no row for step {step}");
+    }
+
+    /// The card for a hovered row is only a picture: clicks and keys go where they always do.
+    #[test]
+    fn the_card_for_a_hovered_row_holds_no_clicks_or_keys() {
+        let mut ws = patterned_opened();
+        let step = step_of_kind(&ws, "extrude");
+        let slot = ws.history.hold_slot();
+        let mut w = Window::default();
+        w.frame(&mut ws, Vec::new());
+        let on_card = pos2(700.0, 750.0);
+        let under = w.ctx.layer_id_at(on_card);
+        let row = preparing(&mut ws, &mut w, step);
+        assert!(!ws.working_card_up());
+        assert_eq!(w.ctx.layer_id_at(on_card), under, "nothing of it is in the pointer's way");
+        let body = ws.session.doc.bodies[0].id;
+        ws.session.selection = vec![shapecraft_doc::Pick::Body { body }];
+        w.frame(&mut ws, Vec::new());
+        assert!(ws.card_shown().is_some());
+        w.frame(&mut ws, press(egui::Key::Escape));
+        assert!(ws.session.selection.is_empty(), "Escape clears the selection");
+        assert!(ws.card_shown().is_some(), "and leaves the card");
+        w.click(&mut ws, row);
+        assert_eq!(ws.history.open, Some(step), "a click opens the row");
+        drop(slot);
+    }
+
+    /// A sketch on a face saved without its plane: no models fit the history. The bodies the hovered step touched are
+    /// tinted when they are found, with the pointer at rest and only the frames the window asks for.
+    #[test]
+    fn the_touched_bodies_show_with_the_pointer_at_rest() {
+        let (mut ws, body, top) = block();
+        ws.session.execute("sketch", &json!({"body": body, "face": top})).unwrap();
+        ws.session.execute("rectangle", &json!({"corner": [-4, -4], "opposite": [4, 4]})).unwrap();
+        let sketch = ws.session.active_sketch.unwrap().0;
+        ws.session.execute("extrude", &json!({"sketch": sketch, "region": 0, "distance": 5, "result": "new"})).unwrap();
+        ws.session.active_sketch = None;
+        ws.session.selection.clear();
+        let mut ws = just_opened(ws.session, |doc| {
+            doc.history[2].entries[0].params.as_object_mut().unwrap().remove("at").unwrap();
+        });
+        let step = last_step(&ws);
+        let mut w = Window::default();
+        let slot = ws.history.hold_slot();
+        preparing(&mut ws, &mut w, step);
+        drop(slot);
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut asked = w.frame(&mut ws, Vec::new());
+        while asked <= Duration::from_secs(1) {
+            assert!(Instant::now() < until, "the window never came to rest");
+            std::thread::sleep(asked);
+            w.time += asked.as_secs_f64();
+            asked = w.frame(&mut ws, Vec::new());
+        }
+        assert!(ws.job_running().is_none() && ws.session.step_result(step).is_none());
+        assert!(ws.history.touched_now(step, &ws.session.doc).is_some_and(|m| !m.is_empty()));
+        assert!(ws.shown_look().is_some(), "still under the pointer");
+        assert!(ws.card_shown().is_none());
+    }
+
+    #[test]
+    fn the_card_for_a_hovered_row_goes_with_the_pointer() {
+        let mut ws = patterned_opened();
+        let step = step_of_kind(&ws, "extrude");
+        let slot = ws.history.hold_slot();
+        let mut w = Window::default();
+        preparing(&mut ws, &mut w, step);
+        w.frame(&mut ws, vec![egui::Event::PointerMoved(pos2(700.0, 450.0))]);
+        for _ in 0..3 {
+            w.frame(&mut ws, Vec::new());
+        }
+        assert!(ws.card_shown().is_none());
+        drop(slot);
+    }
+
+    /// An edit at work, then a step that opens, then a hovered row.
+    #[test]
+    fn a_hovered_rows_card_comes_after_the_others() {
+        let mut ws = patterned_opened();
+        let step = last_step(&ws);
+        let slot = ws.history.hold_slot();
+        ws.history.hovered = Some((step_of_kind(&ws, "extrude"), ws.now));
+        ws.refresh_step_look(&egui::Context::default());
+        assert!(ws.card_shown().unwrap().label.starts_with("Preparing "));
+        ws.open_history_step(step);
+        frame(&mut ws);
+        assert!(ws.preparing_step().is_some());
+        assert!(ws.card_shown().unwrap().label.starts_with("Opening "));
+        drop(slot);
+    }
+
+    #[test]
+    fn the_cards_texts_are_listed_for_translation() {
+        let texts = include_str!("../../lang/shapecraft.pot");
+        for key in ["Opening {}…", "Preparing {}…", "{}: its earlier model couldn't be rebuilt, so it opens without handles"] {
+            assert!(texts.lines().any(|l| l == format!("msgid \"{key}\"")), "{key}");
+        }
     }
 }

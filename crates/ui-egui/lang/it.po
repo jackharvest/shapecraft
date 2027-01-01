@@ -4942,6 +4942,10 @@ msgstr "{} aperto in {}"
 msgid "Opening the issue on GitHub."
 msgstr "Apertura della segnalazione su GitHub."
 
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Opening {}…"
+msgstr "Apertura di {}…"
+
 #: crates/ui-egui/src/landing.rs
 msgid "Opening your projects folder…"
 msgstr "Apertura della cartella dei progetti…"
@@ -5563,6 +5567,10 @@ msgstr "Preferenze…"
 #: crates/ui-egui/src/workspace/annotate.rs
 msgid "Prefix Text"
 msgstr "Testo prima"
+
+#: crates/ui-egui/src/workspace/working.rs
+msgid "Preparing {}…"
+msgstr "Preparazione di {}…"
 
 #: crates/ui-egui/src/workspace/panels/popups.rs
 msgid "Press "
@@ -9588,3 +9596,7 @@ msgstr "Il pulsante Seleziona nella colonna dello schizzo posa lo strumento"
 #: crates/ui-egui/src/workspace/prefs.rs
 msgid "Picking a plane for a sketch tool turns the view to it"
 msgstr "Scegliendo un piano per uno strumento di schizzo, la vista si gira verso di esso"
+
+#: crates/ui-egui/src/workspace/step_card.rs
+msgid "{}: its earlier model couldn't be rebuilt, so it opens without handles"
+msgstr "{}: non è stato possibile ricostruire il modello precedente, quindi si apre senza maniglie"

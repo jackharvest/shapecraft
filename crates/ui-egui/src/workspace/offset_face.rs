@@ -403,7 +403,12 @@ pub(super) fn step_offset(ws: &Workspace, t: &OffsetFaceTool) -> Option<f64> {
 /// The tool for an Offset Face step opened from History: its arrow on the face as the model was before the step, its
 /// distance, Distance Type and opposite face. None when its faces can't be measured in its type (several given a radius).
 pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> {
-    let doc = ws.session.model_before_rebuilt(i)?;
+    // (The model after it is made from the one before it, so that comes along.)
+    let after = ws.model_after_ready(i);
+    if ws.waiting_step().is_some() {
+        return None;
+    }
+    let doc = ws.model_before_ready(i)?;
     let all = ws.session.all_steps();
     let h = all.get(i)?;
     let params = &h.entries.first()?.params;
@@ -429,8 +434,7 @@ pub(super) fn step_tool(ws: &mut Workspace, i: usize) -> Option<OffsetFaceTool> 
     }
     t.distance = t.offset_for(kind, step_distance(ws, h)?);
     t.step = Some(opened_at(ws, i));
-    // (The last step has no model kept from after it: that is the model as it is.)
-    let mut after = ws.session.model_before_rebuilt(i + 1).unwrap_or_else(|| ws.session.doc.clone());
+    let mut after = after.unwrap_or_else(|| ws.session.doc.clone());
     step_card::shown_as_now(&mut after, &ws.session.doc);
     ws.card.tool_before = Some(base);
     ws.card.tool_after = Some((ws.session.content_revision, after));

@@ -1435,6 +1435,8 @@ impl Workspace {
         self.history.editing = None;
         self.history.focused = true;
         self.card.hidden = !self.settings.card_on_history_edit;
+        self.card.no_model_said = false;
+        self.card.held_edit = None;
     }
 
     /// Whether a handle's value pill has its blue edge: not on an Offset Face step just opened from History.
@@ -1734,7 +1736,7 @@ impl Workspace {
             || self.import_sheet.is_some()
             || self.import_prefs.is_some()
             || self.importing.is_some()
-            || self.working.is_some()
+            || self.working_card_up()
             || self.prefs_open
             || self.nav_presets.is_some()
             || self.variables_dialog.is_some()
@@ -1754,13 +1756,18 @@ impl Workspace {
                 nested(ui, "import-sheet", self.import_sheet.is_some(), |ui| import_project::dialog(self, ui, full));
                 nested(ui, "import-prefs", self.import_prefs.is_some(), |ui| import_prefs::dialog(self, ui, full));
                 nested(ui, "importing", self.importing.is_some(), |ui| importing::card(self, ui, full));
-                nested(ui, "working", self.working.is_some(), |ui| working::card(self, ui, full));
+                nested(ui, "working", self.working_card_up(), |ui| working::card(self, ui, full));
                 let shot = self.screenshotting && !self.visualizing && self.drawings.is_none();
                 nested(ui, "screenshot", shot, |ui| shot_dialog::dialog(self, ui, full));
                 let vid = self.video_dialog.is_some() || self.video_job.is_some();
                 nested(ui, "video-export", vid, |ui| self.video_export_modal(ui, full));
                 prefs::modals(self, ui, full);
             });
+        }
+        if !self.working_card_up() && self.preparing_step().is_some() {
+            // A hovered row's card is only a picture: the pointer goes through it.
+            let layer = egui::Area::new(ui.scope_id().with("preparing-card")).order(egui::Order::Foreground).interactable(false);
+            layer.fixed_pos(full.min).show(ui.ctx(), |ui| working::card(self, ui, full));
         }
         if self.help_open {
             prefs::help(self, ui, full);
@@ -1769,6 +1776,10 @@ impl Workspace {
             panels::viewer_welcome(self, ui, full);
         }
         self.keyboard(ui);
+        // A job on the history may have started anywhere in the frame: the next one looks for its answer.
+        if self.job_running().is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
         if std::mem::take(&mut self.copy_shot) {
             match self.copy_screenshot(ui.ctx()) {
                 Ok(()) => self.toast("Screenshot copied"),

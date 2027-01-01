@@ -46,6 +46,9 @@ fn take_opened_files() -> Vec<PathBuf> {
     v
 }
 
+/// How long quitting waits for rebuilds told to stop; one still inside a step after that is left behind.
+pub const REBUILD_QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[derive(Clone)]
 pub struct Options {
     pub projects_root: PathBuf,
@@ -460,7 +463,7 @@ impl ShapeCraftApp {
         self.new_parent = None;
         let mut session = Session::new(self.kernel.clone(), "Untitled Project");
         session.doc.units = self.settings.new_project_units.unwrap_or_default();
-        self.ws = Some(Box::new(Workspace::new(session, self.settings.clone())));
+        self.replace_workspace(Some(Box::new(Workspace::new(session, self.settings.clone()))));
         self.saved_generation = 0;
     }
 
@@ -510,7 +513,7 @@ impl ShapeCraftApp {
         match result {
             Ok(doc) => {
                 let session = Session::with_document(self.kernel.clone(), doc, Some(dir));
-                self.ws = Some(Box::new(Workspace::new(session, self.settings.clone())));
+                self.replace_workspace(Some(Box::new(Workspace::new(session, self.settings.clone()))));
                 self.saved_generation = 0;
             }
             // The bodies file is unreadable: open the rest and make the bodies again from the History.
@@ -537,7 +540,7 @@ impl ShapeCraftApp {
         let failed = session.rebuild_bodies().ok()?;
         let made = session.doc.bodies.len();
         session.dirty = true;
-        self.ws = Some(Box::new(Workspace::new(session, self.settings.clone())));
+        self.replace_workspace(Some(Box::new(Workspace::new(session, self.settings.clone()))));
         self.saved_generation = 0;
         Some(match failed {
             0 => format!("This project's saved bodies couldn't be read, so its {made} bodies were rebuilt from the History."),
@@ -1021,11 +1024,15 @@ impl ShapeCraftApp {
             args.push("--open".into());
             args.push(dir.into_os_string());
         }
+        // Before the new process starts: it opens the same ports, once, and this one holds them until it ends.
+        self.stop_rebuilds();
+        shapecraft_kernels::wait_idle(REBUILD_QUIT_WAIT);
         crate::graphics::settled();
         let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(args).env(RESTARTED_ENV, "1").spawn());
         if let Err(e) = started {
             log::error!("couldn't restart: {e}");
         }
+        shapecraft_kernels::finish_process(0);
         std::process::exit(0);
     }
 
@@ -1035,8 +1042,22 @@ impl ShapeCraftApp {
             self.save();
         }
         crate::backup::backups().now();
-        self.ws = None;
+        self.replace_workspace(None);
         self.landing.rescan();
+    }
+
+    /// Puts another project (or none) in the open one's place, telling the earlier one's rebuilds to stop. It doesn't
+    /// wait for them: they end on their own, unheard.
+    fn replace_workspace(&mut self, ws: Option<Box<Workspace>>) {
+        self.stop_rebuilds();
+        self.ws = ws;
+    }
+
+    /// Tells the open project's rebuilds to stop, for good: for when it closes or the app quits.
+    pub fn stop_rebuilds(&mut self) {
+        if let Some(ws) = self.ws.as_deref() {
+            ws.session.stop_rebuilds();
+        }
     }
 
     /// A file to open: the system's dialog, or on a tablet the page's picker (the file arrives later, see `Wanted`).
@@ -2824,8 +2845,8 @@ impl ShapeCraftApp {
                 }
                 other => {
                     let Some(ws) = self.ws.as_deref_mut() else { continue };
-                    // The project waits while an import runs on its own thread (#22).
-                    if ws.importing.is_some() || ws.working.is_some() {
+                    // The project waits while an import runs on its own thread (#22), and behind the Working card.
+                    if ws.importing.is_some() || ws.working_card_up() {
                         continue;
                     }
                     match other {
@@ -2927,7 +2948,7 @@ impl ShapeCraftApp {
         let mut run = TutorialRun::new(lesson, step, base);
         run.clip = Some(clip);
         ws.tutorial = Some(Box::new(run));
-        self.ws = Some(Box::new(ws));
+        self.replace_workspace(Some(Box::new(ws)));
         self.saved_generation = 0;
     }
 
@@ -2992,7 +3013,7 @@ impl ShapeCraftApp {
                 self.new_parent = None;
             }
             Request::Next | Request::NextLesson | Request::Quit => {
-                self.ws = None;
+                self.replace_workspace(None);
                 self.landing.show_tutorials();
                 if req != Request::Quit {
                     self.landing.toast = Some((crate::i18n::tr_s("Tutorial complete. Nicely done!"), f64::MAX));
@@ -3374,6 +3395,12 @@ impl eframe::App for ShapeCraftApp {
         if let Some((dir, _)) = self.marked.take() {
             project::mark_closed(&dir, &crate::backup::computer_name());
         }
+        // Last, with everything saved: `main` ends the process under a rebuild that is still going after this.
+        self.stop_rebuilds();
+        // A hosted copy ends while the process goes on, and the window may be waiting for it.
+        if !self.hosted {
+            shapecraft_kernels::wait_idle(REBUILD_QUIT_WAIT);
+        }
     }
 }
 
@@ -3526,4 +3553,101 @@ fn unfold_prompt(ui: &mut egui::Ui, waiting: Option<&LandingAction>, name: Optio
         pressed = r.clicked();
     });
     pressed
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// A test's projects folder, gone when the test ends, also when it fails.
+    struct Projects(PathBuf);
+
+    impl Drop for Projects {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// (The folder comes first, so that it goes after the app does.)
+    fn app_with_a_new_project(name: &str) -> (Projects, ShapeCraftApp) {
+        let root = std::env::temp_dir().join(format!("shapecraft-rebuild-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let opts = Options {
+            projects_root: root.clone(),
+            control_port: None,
+            open: None,
+            new_project: true,
+            native_menu: false,
+            settings_file: None,
+            hosted: false,
+        };
+        let app = ShapeCraftApp::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), opts, &egui::Context::default());
+        (Projects(root), app)
+    }
+
+    /// A fork of the open project's session as a rebuild thread holds it, with a step whose model isn't kept.
+    fn rebuild_of(app: &mut ShapeCraftApp) -> Session {
+        let ws = app.workspace().unwrap();
+        ws.session.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0]})).unwrap();
+        // Nothing to save on the way out.
+        ws.session.dirty = false;
+        let mut fork = ws.session.fork();
+        // Moved, so the model kept for the step doesn't fit and it has to run again.
+        fork.doc.history.last_mut().unwrap().entries[0].params["at"] = json!([5, 0, 0]);
+        assert!(fork.models_rebuilt().is_some(), "it rebuilds while the project is open");
+        fork
+    }
+
+    #[test]
+    fn closing_a_project_stops_its_rebuilds() {
+        let (_projects, mut app) = app_with_a_new_project("close");
+        let fork = rebuild_of(&mut app);
+        app.close_project();
+        assert!(app.workspace().is_none());
+        assert!(fork.models_rebuilt().is_none());
+    }
+
+    #[test]
+    fn a_project_that_takes_anothers_place_stops_only_the_earlier_rebuilds() {
+        let (_projects, mut app) = app_with_a_new_project("replace");
+        let fork = rebuild_of(&mut app);
+        app.opened(PathBuf::from("other"), Ok(shapecraft_doc::Document::new("Other")));
+        assert!(fork.models_rebuilt().is_none());
+        rebuild_of(&mut app);
+    }
+
+    #[test]
+    fn leaving_a_tutorial_step_stops_its_rebuilds() {
+        use crate::workspace::tutorial::Request;
+        let (_projects, mut app) = app_with_a_new_project("tutorial");
+        app.start_tutorial("coaster", 0);
+        for request in [Request::Retry, Request::Quit] {
+            let fork = rebuild_of(&mut app);
+            app.tutorial_request(request, &egui::Context::default());
+            assert!(fork.models_rebuilt().is_none());
+        }
+    }
+
+    #[test]
+    fn quitting_stops_the_rebuilds() {
+        let (_projects, mut app) = app_with_a_new_project("quit");
+        let fork = rebuild_of(&mut app);
+        eframe::App::on_exit(&mut app);
+        assert!(fork.models_rebuilt().is_none());
+    }
+
+    #[test]
+    fn a_hosted_copy_ends_without_waiting_for_the_rebuilds_of_others() {
+        let (_projects, mut app) = app_with_a_new_project("hosted");
+        app.hosted = true;
+        let fork = rebuild_of(&mut app);
+        // Another project's rebuild, which nothing told to stop.
+        let _busy = shapecraft_kernels::busy();
+        assert!(!shapecraft_kernels::wait_idle(std::time::Duration::ZERO), "it counts");
+        let started = std::time::Instant::now();
+        eframe::App::on_exit(&mut app);
+        assert!(started.elapsed() < REBUILD_QUIT_WAIT, "took {:?}", started.elapsed());
+        assert!(fork.models_rebuilt().is_none());
+    }
 }
