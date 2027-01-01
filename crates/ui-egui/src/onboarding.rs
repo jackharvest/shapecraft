@@ -47,7 +47,13 @@ pub fn show(ui: &mut Ui) -> Option<usize> {
             );
             let art = Rect::from_center_size(pos2(tile.center().x, tile.top() + 78.0), vec2(150.0, 100.0));
             device_art(&p, art, i == 0);
-            p.text(pos2(tile.center().x, tile.bottom() - 26.0), Align2::CENTER_CENTER, *name, theme::strong(13.5), Tokens::text_strong());
+            p.text(
+                pos2(tile.center().x, tile.bottom() - 26.0),
+                Align2::CENTER_CENTER,
+                crate::i18n::tr(name),
+                theme::strong(13.5),
+                Tokens::text_strong(),
+            );
             if resp.clicked() {
                 picked = Some(i);
             }
@@ -211,7 +217,7 @@ pub fn tablet(ui: &mut Ui, choice: &mut Option<usize>) -> Option<usize> {
             p.text(
                 pos2(tile.center().x, tile.bottom() - if tight { 20.0 } else { 26.0 }),
                 Align2::CENTER_CENTER,
-                *name,
+                crate::i18n::tr(name),
                 theme::strong(14.5),
                 Tokens::text_strong(),
             );

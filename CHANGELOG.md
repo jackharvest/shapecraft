@@ -43,6 +43,7 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
   [@jmtscaff](https://github.com/jmtscaff) (#261).
 - **Chinese, Japanese and Korean text stands on one line:** letters came from two fonts at different heights. Thanks
   [@liuce2997](https://github.com/liuce2997) (#262).
+- **The first question, which device you model with,** has its answers in your language too.
 - **The Windows installer takes a folder as INSTALLDIR or APPLICATIONFOLDER** as well as INSTALLFOLDER. Thanks
   [@xiaodong97](https://github.com/xiaodong97) (#265).
 - **A sweep that can't be made says why** instead of "sweep failed:" and nothing more. Thanks
