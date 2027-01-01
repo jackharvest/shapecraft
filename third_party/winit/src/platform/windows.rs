@@ -159,6 +159,24 @@ impl<W: Borrow<Window>> rwh_06::HasWindowHandle for AnyThread<W> {
     }
 }
 
+/// ShapeCraft patch: the pointers of `WindowEvent::Touch` that were pens, the latest ones (winit 0.30 doesn't say which
+/// of its touches are a finger and which a pen). Windows gives every contact a number of its own.
+static PENS: std::sync::Mutex<[u32; 8]> = std::sync::Mutex::new([0; 8]);
+
+pub(crate) fn saw_pen(id: u32) {
+    let mut pens = PENS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !pens.contains(&id) {
+        pens.rotate_right(1);
+        pens[0] = id;
+    }
+}
+
+/// ShapeCraft patch: whether the `WindowEvent::Touch` with this id came from a pen, not a finger.
+pub fn is_pen(id: u64) -> bool {
+    let pens = PENS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    id != 0 && pens.iter().any(|p| u64::from(*p) == id)
+}
+
 /// Additional methods on `EventLoop` that are specific to Windows.
 pub trait EventLoopBuilderExtWindows {
     /// Whether to allow the event loop to be created off of the main thread.

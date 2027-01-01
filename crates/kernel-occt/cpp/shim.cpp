@@ -6520,6 +6520,8 @@ int sweep_spine(const TopoDS_Shape& face, const TopoDS_Wire& spine, const TopoDS
   }
   BRepCheck_Analyzer check(solid);
   if (!check.IsValid()) return fail("sweep made an invalid solid (is the path too tight for the profile?)");
+  // (A profile reaching past the middle of its path's bend is swept with its walls facing in.)
+  if (volume_of(solid) < 0.0) solid.Reverse();
   return put(out, solid);
 }
 

@@ -50,3 +50,7 @@ it: `state.rs`, `window/mod.rs`, `types/mod.rs`.
 macOS (later, #182): `src/platform_impl/macos/app_state.rs` answers `application:openURLs:` (files double-clicked in
 Finder, dropped on the Dock icon, "Open With"): the paths wait in `OPENED` and the windows are marked for drawing;
 the app takes them with `platform::macos::take_opened_files()`. Needs objc2-foundation's `NSURL` feature.
+
+Windows (later, #264): `src/platform_impl/windows/event_loop.rs` notes which `WindowEvent::Touch` pointers are pens
+(`saw_pen`), and `platform::windows::is_pen(id)` in `src/platform/windows.rs` tells, so the app can turn the view with
+fingers while a pen stays the pointer.

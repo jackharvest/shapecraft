@@ -49,6 +49,10 @@ pub fn is_not_rims(e: &KernelError) -> bool {
 /// What a failure the kernels only name technically means for the part.
 fn plain_text(op: &str, message: &str) -> Option<&'static str> {
     let m = message.to_ascii_lowercase();
+    // What the Rust kernel says of two surfaces it can't round or cut between yet, which OCCT can (#259).
+    if m.contains("no closed form for") {
+        return Some("Needs the Open CASCADE kernel (Preferences ▸ Advanced)");
+    }
     // (Some OCCT errors carry no words at all: "sweep failed:" and nothing more, #256.)
     let vague = m.trim().is_empty() || m.contains("failed") || m.contains("degenerate") || m.contains("invalid solid") || m.contains("(+");
     if !vague || m.contains("time limit") || m.contains("cancel") || m.contains("geometry kernel failed") {

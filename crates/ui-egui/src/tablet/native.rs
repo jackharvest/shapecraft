@@ -7,7 +7,7 @@ use std::time::Instant;
 use egui::{Event, RawInput, TouchPhase};
 
 use super::session::{FINGER_REACH, MIN_SIZE, PEN_REACH, TOUCH_ZOOM};
-use super::touch::{Device, Kind, Nav, Router};
+use super::touch::{Device, Kind, Nav, PALM_AFTER_PEN, Router};
 use crate::workspace::Workspace;
 
 /// What a pointer is.
@@ -47,6 +47,10 @@ pub struct Pointer {
 #[derive(Default)]
 pub struct NativeTouch {
     router: Router,
+    /// The pen on the glass, when it left it, and the fingers that came down with it (the palm).
+    pen: Option<u64>,
+    pen_up: Option<Instant>,
+    palms: Vec<u64>,
 }
 
 impl NativeTouch {
@@ -142,6 +146,70 @@ impl NativeTouch {
         self.router.hold_menu = !super::pen_seen();
         let events = self.route(now, ws);
         raw.events.extend(events);
+    }
+
+    /// On a desktop whose window system sends fingers and pens alike as touches (Windows, #264): the fingers become the
+    /// router's, a pen (`is_pen`, by the touch's id) stays the pointer as the mouse is. egui makes pointer events of its
+    /// first touch, whichever that is; those are dropped.
+    pub fn fingers_beside_mouse(&mut self, raw: &mut RawInput, is_pen: impl Fn(u64) -> bool, ws: Option<&mut Workspace>) {
+        let now = Instant::now();
+        let (mut fingers, mut rest) = (Vec::new(), Vec::with_capacity(raw.events.len()));
+        let (mut made_of, mods) = (None, self.router.mods);
+        for e in raw.events.drain(..) {
+            let Event::Touch { id, phase, pos, .. } = e else {
+                let made = match &e {
+                    Event::PointerMoved(p) | Event::PointerButton { pos: p, .. } => made_of == Some(*p),
+                    Event::PointerGone => made_of.is_some(),
+                    _ => false,
+                };
+                if !made {
+                    made_of = None;
+                    rest.push(e);
+                }
+                continue;
+            };
+            made_of = Some(pos);
+            if is_pen(id.0) {
+                let press = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: mods };
+                match phase {
+                    TouchPhase::Start => {
+                        // The pen came down in the middle of a gesture: what the fingers were doing stops first.
+                        fingers.clear();
+                        self.router.cancel_fingers();
+                        rest.extend(self.router.take().0);
+                        self.pen = Some(id.0);
+                        rest.extend([Event::PointerMoved(pos), press(true)]);
+                    }
+                    TouchPhase::Move => rest.push(Event::PointerMoved(pos)),
+                    TouchPhase::End => rest.extend([Event::PointerMoved(pos), press(false), Event::PointerGone]),
+                    TouchPhase::Cancel => rest.push(Event::PointerGone),
+                }
+                if matches!(phase, TouchPhase::End | TouchPhase::Cancel) {
+                    self.pen = None;
+                    self.pen_up = Some(now);
+                }
+                continue;
+            }
+            let over = matches!(phase, TouchPhase::End | TouchPhase::Cancel);
+            if phase == TouchPhase::Start && (self.pen.is_some() || self.pen_up.is_some_and(|t| now.duration_since(t) < PALM_AFTER_PEN)) {
+                self.palms.push(id.0);
+            }
+            if self.palms.contains(&id.0) {
+                if over {
+                    self.palms.retain(|p| *p != id.0);
+                }
+                continue;
+            }
+            let phase = match phase {
+                TouchPhase::Start => PointerPhase::Down,
+                TouchPhase::Move => PointerPhase::Move,
+                TouchPhase::End => PointerPhase::Up,
+                TouchPhase::Cancel => PointerPhase::Cancel,
+            };
+            fingers.push(Pointer { tool: PointerTool::Finger, id: id.0 as i64, phase, pos, button: 0 });
+        }
+        raw.events = rest;
+        self.input_beside_mouse(raw, fingers, ws);
     }
 
     /// The router's events for this frame; its view changes go to the workspace.
@@ -274,6 +342,55 @@ mod tests {
         let mut raw = RawInput { events: vec![Event::PointerMoved(at)], ..Default::default() };
         t.input_beside_mouse(&mut raw, Vec::new(), None);
         assert_eq!(raw.events, [Event::PointerMoved(at)]);
+        assert_eq!(t.last_tool(), PointerTool::Mouse);
+    }
+
+    /// A finger on a Windows touch screen turns the view and two zoom it; a pen there is the pointer, and the palm beside
+    /// it does nothing (#264).
+    #[test]
+    fn fingers_beside_a_mouse_move_the_view_and_a_pen_stays_the_pointer() {
+        let touch = |id: u64, phase, x: f32| Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(id),
+            phase,
+            pos: egui::pos2(x, 200.0),
+            force: None,
+        };
+        let button = |x: f32, pressed| Event::PointerButton {
+            pos: egui::pos2(x, 200.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let moved = |x: f32| Event::PointerMoved(egui::pos2(x, 200.0));
+        let run = |t: &mut NativeTouch, events: Vec<Event>| {
+            let mut raw = RawInput { events, ..Default::default() };
+            t.fingers_beside_mouse(&mut raw, |id| id == 9, None);
+            raw.events
+        };
+        let mut t = NativeTouch::default();
+        // Down alone is nothing yet: not the click egui makes of it. A drag then is a finger's.
+        assert_eq!(run(&mut t, vec![touch(1, TouchPhase::Start, 100.0), moved(100.0), button(100.0, true)]), []);
+        assert_eq!(run(&mut t, vec![touch(1, TouchPhase::Move, 140.0), moved(140.0)]), [moved(100.0), button(100.0, true)]);
+        assert_eq!(t.last_tool(), PointerTool::Finger);
+        assert!(t.router.finger, "the view turns on it");
+        // The pen lands: the finger's drag ends before the pen's press, and the finger is out of it from then on.
+        assert_eq!(
+            run(&mut t, vec![touch(9, TouchPhase::Start, 300.0)])
+                .iter()
+                .filter(|e| !matches!(e, Event::PointerMoved(_)))
+                .collect::<Vec<_>>(),
+            [&button(140.0, false), &button(300.0, true)]
+        );
+        assert!(!t.router.finger, "the pen draws, it doesn't turn the view");
+        assert_eq!(run(&mut t, vec![touch(1, TouchPhase::Move, 150.0), moved(150.0)]), []);
+        // A palm beside it does nothing, and the pen goes on.
+        assert_eq!(run(&mut t, vec![touch(2, TouchPhase::Start, 20.0), touch(9, TouchPhase::Move, 310.0), moved(310.0)]), [moved(310.0)]);
+        let end =
+            run(&mut t, vec![touch(9, TouchPhase::End, 310.0), button(310.0, false), Event::PointerGone, touch(2, TouchPhase::End, 20.0)]);
+        assert_eq!(end, [moved(310.0), button(310.0, false), Event::PointerGone]);
+        // The mouse is its own.
+        assert_eq!(run(&mut t, vec![moved(5.0), button(5.0, true)]), [moved(5.0), button(5.0, true)]);
         assert_eq!(t.last_tool(), PointerTool::Mouse);
     }
 

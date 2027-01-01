@@ -2085,6 +2085,8 @@ unsafe fn public_window_callback_inner(
                             })
                         },
                         PT_PEN => {
+                            // ShapeCraft patch: see platform::windows::is_pen.
+                            crate::platform::windows::saw_pen(pointer_info.pointerId);
                             let mut pen_info = mem::MaybeUninit::uninit();
                             util::GET_POINTER_PEN_INFO.and_then(|GetPointerPenInfo| {
                                 match unsafe {

@@ -18,7 +18,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 const SLOP: f32 = 9.0;
 const LONG_PRESS: Duration = Duration::from_millis(520);
 /// Fingers that come down this soon after the pencil lifts are taken for the palm.
-const PALM_AFTER_PEN: Duration = Duration::from_millis(350);
+pub(super) const PALM_AFTER_PEN: Duration = Duration::from_millis(350);
 /// How far three fingers go sideways to undo or redo (points).
 const SWIPE: f32 = 50.0;
 /// A pencil tap wobbles on the glass: this little movement this soon is still a tap at the spot it touched.
@@ -275,7 +275,7 @@ impl Router {
     }
 
     /// The pencil came down mid-gesture: what the fingers were doing stops.
-    fn cancel_fingers(&mut self) {
+    pub fn cancel_fingers(&mut self) {
         if let Mode::Drag { scroll, last, .. } = self.mode
             && scroll != Some(true)
         {

@@ -11,6 +11,8 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows_touch;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -112,6 +114,8 @@ fn run() -> anyhow::Result<()> {
                 let app = linux::Desktop::new(app);
                 #[cfg(target_os = "macos")]
                 let app = MacApp(app);
+                #[cfg(windows)]
+                let app = windows_touch::Desktop::new(app);
                 Ok(Box::new(app))
             }),
         )
