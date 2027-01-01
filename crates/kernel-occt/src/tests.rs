@@ -2469,3 +2469,87 @@ fn shell_circle_to_slot_loft_and_duct() {
     let disc = std::f64::consts::PI * 13.0 * 13.0 * 2.0;
     assert!(((v_top - v_both) - disc).abs() < 20.0, "bottom disc diff={} expected={disc}", v_top - v_both);
 }
+
+/// `body` with thirty slots 10 mm high cut into its +y side, 5 mm apart, as wide as `width` allows.
+fn slotted(body: &Shape, width: f64) -> Shape {
+    let bars: Vec<Shape> = (0..30)
+        .map(|i| k().make_box(DVec3::new(-width / 2.0, 0.0, 50.0 + 15.0 * f64::from(i)), DVec3::new(width, 90.0, 10.0)).unwrap())
+        .collect();
+    k().boolean_many(BoolOp::Subtract, body, &bars).unwrap()
+}
+
+/// How far the triangles whose corners all lie on a round wall get from it, at the middle of their sides. `off` is a
+/// point's distance from the wall. Triangles level in z are a slot's floor or roof.
+fn farthest_off(mesh: &shapecraft_kernel::Mesh, off: impl Fn(DVec3) -> f64) -> f64 {
+    let at = |i: u32| DVec3::from(mesh.positions[i as usize].map(f64::from));
+    let mut far = 0.0f64;
+    let mut seen = 0;
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let p = [at(t[0]), at(t[1]), at(t[2])];
+        let level = (p[0].z - p[1].z).abs() < 1e-3 && (p[0].z - p[2].z).abs() < 1e-3;
+        if level || p.iter().any(|&q| off(q) > 1e-3) {
+            continue;
+        }
+        seen += 1;
+        for i in 0..3 {
+            far = far.max(off((p[i] + p[(i + 1) % 3]) / 2.0));
+        }
+    }
+    assert!(seen > 100, "only {seen} triangles on the wall");
+    far
+}
+
+/// The height of the mesh's thinnest triangle over its longest side.
+fn thinnest_triangle(mesh: &shapecraft_kernel::Mesh) -> f64 {
+    let at = |i: u32| DVec3::from(mesh.positions[i as usize].map(f64::from));
+    let height = |t: &[u32; 3]| {
+        let [a, b, c] = t.map(at);
+        (b - a).cross(c - a).length() / (b - a).length().max((c - b).length()).max((a - c).length())
+    };
+    mesh.indices.as_chunks::<3>().0.iter().map(height).fold(f64::INFINITY, f64::min)
+}
+
+fn z_axis() -> shapecraft_kernel::Axis {
+    shapecraft_kernel::Axis { origin: DVec3::ZERO, dir: DVec3::Z }
+}
+
+/// Between slots close together the wall is a narrow strip a long way round: its triangles follow it, on screen and in
+/// a file, also on a turned body.
+#[test]
+fn a_tube_with_a_row_of_slots_is_meshed_round() {
+    let outer = k().extrude_circle(DVec3::ZERO, 65.0, DVec3::Z * 540.0).unwrap();
+    let inner = k().extrude_circle(DVec3::ZERO, 63.0, DVec3::Z * 540.0).unwrap();
+    let body = slotted(&k().boolean(BoolOp::Subtract, &outer, &inner).unwrap(), 100.0);
+    let turned = k().rotate(&body, z_axis(), 1.0).unwrap();
+    // Every triangle still faces outwards: turned over, some would take their share away.
+    let mesh = k().mesh_within(&body, 0.02, 0.2).unwrap();
+    let (meshed, exact) = (mesh.mass_props().volume, k().mass_props(&body).unwrap().volume);
+    assert!((meshed - exact).abs() < exact * 0.002, "{meshed} mm³ of {exact}");
+    let thinnest = thinnest_triangle(&mesh);
+    assert!(thinnest > 5e-5, "a triangle only {thinnest} mm high");
+    for (name, shape) in [("as made", &body), ("turned", &turned)] {
+        for radius in [63.0, 65.0] {
+            let off = |p: DVec3| (p.truncate().length() - radius).abs();
+            let file = farthest_off(&k().mesh_within(shape, 0.02, 0.2).unwrap(), off);
+            assert!(file < 0.06, "{name}, radius {radius}, file: {file} mm off");
+            let screen = farthest_off(&k().tessellate(shape, 0.02).unwrap(), off);
+            assert!(screen < 0.6, "{name}, radius {radius}, screen: {screen} mm off");
+        }
+    }
+}
+
+/// A long grille can take the mesher longer than it gets for one try. What it falls back to is coarser, but still round.
+#[test]
+fn a_tube_with_very_many_slots_is_meshed_round() {
+    let outer = k().extrude_circle(DVec3::ZERO, 65.0, DVec3::Z * 770.0).unwrap();
+    let inner = k().extrude_circle(DVec3::ZERO, 63.0, DVec3::Z * 770.0).unwrap();
+    let tube = k().boolean(BoolOp::Subtract, &outer, &inner).unwrap();
+    let bars: Vec<Shape> =
+        (0..150).map(|i| k().make_box(DVec3::new(-50.0, 0.0, 10.0 + 5.0 * f64::from(i)), DVec3::new(100.0, 90.0, 3.0)).unwrap()).collect();
+    let body = k().boolean_many(BoolOp::Subtract, &tube, &bars).unwrap();
+    let mesh = k().mesh_within(&body, 0.02, 0.2).unwrap();
+    for radius in [63.0, 65.0] {
+        let far = farthest_off(&mesh, |p| (p.truncate().length() - radius).abs());
+        assert!(far < 2.0, "radius {radius}: {far} mm off");
+    }
+}

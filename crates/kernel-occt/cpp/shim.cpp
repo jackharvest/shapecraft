@@ -123,6 +123,7 @@
 #include <ShapeFix_Wire.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressScope.hxx>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <condition_variable>
@@ -945,6 +946,60 @@ bool meshed_at(const TopoDS_Shape& shape, double deflection) {
   return any;
 }
 
+// OCCT's mesher puts no points inside a cylinder, so between two cutouts close together (a row of slots round a tube) it
+// can join the far ends of the strip left there, by triangles that cut across the inside. Swaps the side two triangles
+// share for the other diagonal of the four corners wherever that one goes less far round: same points, same outline.
+void follow_cylinder(const TopoDS_Face& face) {
+  TopLoc_Location loc;
+  const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
+  if (tri.IsNull() || !tri->HasUVNodes() || BRepAdaptor_Surface(face, Standard_False).GetType() != GeomAbs_Cylinder) return;
+  std::vector<std::array<int, 3>> t(size_t(tri->NbTriangles()));
+  std::map<std::pair<int, int>, std::array<int, 2>> sides;  // the triangles on either side, -1 for none
+  std::vector<std::pair<int, int>> todo;
+  auto key = [](int a, int b) { return std::make_pair(std::min(a, b), std::max(a, b)); };
+  for (int i = 0; i < int(t.size()); ++i) {
+    tri->Triangle(i + 1).Get(t[i][0], t[i][1], t[i][2]);
+    for (int k = 0; k < 3; ++k) {
+      const auto [it, fresh] = sides.try_emplace(key(t[i][k], t[i][(k + 1) % 3]), std::array<int, 2>{i, -1});
+      if (fresh) continue;
+      it->second[1] = i;
+      todo.push_back(it->first);
+    }
+  }
+  auto round = [&](int a, int b) { return std::abs(tri->UVNode(a).X() - tri->UVNode(b).X()); };
+  // How far c lies off the line from a to b, on the unrolled cylinder; to its right when negative.
+  const double radius = BRepAdaptor_Surface(face, Standard_False).Cylinder().Radius();
+  auto height = [&](int a, int b, int c) {
+    const gp_Vec2d side(tri->UVNode(a), tri->UVNode(b));
+    return side.Crossed(gp_Vec2d(tri->UVNode(a), tri->UVNode(c))) * radius / std::hypot(side.X() * radius, side.Y());
+  };
+  bool swapped = false;
+  while (!todo.empty()) {
+    const std::pair<int, int> side = todo.back();
+    todo.pop_back();
+    const auto it = sides.find(side);
+    if (it == sides.end() || it->second[1] < 0) continue;
+    const auto [x, y] = it->second;
+    int k = 0;
+    while (key(t[x][k], t[x][(k + 1) % 3]) != side) ++k;
+    const int a = t[x][k], b = t[x][(k + 1) % 3], c = t[x][(k + 2) % 3];
+    const int d = t[y][0] + t[y][1] + t[y][2] - a - b;
+    if (round(c, d) > round(a, b) - 1e-9 || sides.count(key(c, d))) continue;
+    // Three corners in a line (cutouts that end at the same angle) would make a triangle without an area.
+    const double way = height(a, b, c) > 0.0 ? 1.0 : -1.0;
+    if (!(height(d, c, a) * way > 1e-4 && height(c, d, b) * way > 1e-4)) continue;
+    t[x] = {c, a, d};
+    t[y] = {d, b, c};
+    sides.erase(it);
+    sides[key(c, d)] = {x, y};
+    for (int& s : sides[key(a, d)]) if (s == y) s = x;
+    for (int& s : sides[key(b, c)]) if (s == x) s = y;
+    for (const auto& next : {key(a, c), key(a, d), key(b, c), key(b, d)}) todo.push_back(next);
+    swapped = true;
+  }
+  if (swapped) for (int i = 0; i < int(t.size()); ++i) tri->SetTriangle(i + 1, Poly_Triangle(t[i][0], t[i][1], t[i][2]));
+}
+
 // The shape meshed, on a copy that shares its geometry: the triangles are taken from there and go with it. Left on the
 // shape itself they'd stay for as long as the body does, a second and larger copy of every mesh on screen.
 TopoDS_Shape meshed_copy(const TopoDS_Shape& shape, double deflection, double angle) {
@@ -960,6 +1015,7 @@ TopoDS_Shape meshed_copy(const TopoDS_Shape& shape, double deflection, double an
   std::thread([job, deflection, angle] {
     const int code = guard([&] {
       mesh_in_time(job->copy, deflection, angle);
+      for (TopExp_Explorer ex(job->copy, TopAbs_FACE); ex.More(); ex.Next()) follow_cylinder(TopoDS::Face(ex.Current()));
       return 0;
     });
     std::lock_guard<std::mutex> lock(job->m);
