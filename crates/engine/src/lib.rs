@@ -636,6 +636,7 @@ impl Session {
                     && a.visible == b.visible
                     && a.appearance == b.appearance
                     && a.face_colors == b.face_colors
+                    && a.face_appearances == b.face_appearances
             });
         let sketches_same = before.sketches == self.doc.sketches
             && before.planes == self.doc.planes

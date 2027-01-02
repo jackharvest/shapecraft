@@ -334,25 +334,41 @@ pub(super) fn targets(ws: &Workspace) -> Vec<ItemId> {
     ids
 }
 
-fn apply(ws: &mut Workspace, look: &Appearance) {
-    let faces: Vec<(ItemId, u32)> = ws
-        .session
-        .selection
-        .iter()
-        .filter_map(|p| match *p {
-            Pick::Face { body, face } => Some((body, face)),
-            _ => None,
-        })
-        .collect();
+/// The faces picked, as `set_appearance` takes them.
+fn picked_faces(ws: &Workspace) -> Vec<serde_json::Value> {
+    let face = |p: &Pick| match *p {
+        Pick::Face { body, face } => Some(json!({ "body": body.0, "face": face })),
+        _ => None,
+    };
+    ws.session.selection.iter().filter_map(face).collect()
+}
+
+/// `set_appearance` for the picked faces, or with none the picked bodies.
+fn look_request(ws: &Workspace, look: &Appearance) -> serde_json::Value {
+    let faces = picked_faces(ws);
     if !faces.is_empty() {
-        // A face selection takes the color (faces carry a color, not a whole material).
-        for (b, f) in faces {
-            let _ = ws.run("set_face_color", json!({ "body": b.0, "faces": [f], "color": look.color }));
-        }
-        return;
+        return json!({ "faces": faces, "appearance": look });
     }
     let ids: Vec<u64> = targets(ws).iter().map(|i| i.0).collect();
-    let _ = ws.run("set_appearance", json!({ "items": ids, "appearance": look }));
+    json!({ "items": ids, "appearance": look })
+}
+
+/// The material of the first picked face, where it can have one of its own. A picture or glass is a whole body's, so a
+/// face without one of its own shows its body's there.
+fn face_look(ws: &Workspace) -> Option<Appearance> {
+    let (body, face) = ws.session.selection.iter().find_map(|p| match *p {
+        Pick::Face { body, face } => Some((body, face)),
+        _ => None,
+    })?;
+    let b = ws.session.doc.body(body)?;
+    let own = b.face_appearances.iter().any(|(f, _)| *f == face);
+    let whole = b.appearance.as_ref().is_some_and(|a| a.texture.is_some() || a.transmission > 0.0);
+    (own || !whole).then(|| b.face_look(face).for_face())
+}
+
+fn apply(ws: &mut Workspace, look: &Appearance) {
+    let request = look_request(ws, look);
+    let _ = ws.run("set_appearance", request);
 }
 
 pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
@@ -1288,7 +1304,8 @@ fn properties_rows(ws: &mut Workspace, ui: &mut Ui, r: Rect) -> f32 {
     let p = ui.painter().clone();
     p.text(pos2(r.center().x, r.top() + 18.0), Align2::CENTER_CENTER, crate::i18n::tr("Properties"), theme::body(12.0), Tokens::text_dim());
     let first_body = ws.session.selection.iter().find_map(Pick::body);
-    let look = first_body.and_then(|b| ws.session.doc.body(b)).and_then(|b| b.appearance.clone());
+    let of_face = face_look(ws);
+    let look = of_face.clone().or_else(|| first_body.and_then(|b| ws.session.doc.body(b)).and_then(|b| b.appearance.clone()));
     let face_color = ws.session.selection.iter().find_map(|pk| match *pk {
         Pick::Face { body, face } => {
             ws.session.doc.body(body).and_then(|b| b.face_colors.iter().find(|(f, _)| *f == face).map(|(_, c)| *c))
@@ -1328,7 +1345,7 @@ fn properties_rows(ws: &mut Workspace, ui: &mut Ui, r: Rect) -> f32 {
         ws.vis_tab = 0;
     }
     y = card.bottom() + 22.0;
-    // Look ▸ its settings: which apply depends on the material. A click in the view picks a face; they're its body's.
+    // Look ▸ its settings: which apply depends on the material. They're the picked faces' or the body's.
     if let Some(a) = first_body.map(|_| look.clone().unwrap_or_default()) {
         type Setting = (&'static str, &'static str, fn(&Appearance) -> f64, fn(&mut Appearance, f64), (f64, f64), &'static str);
         let mut rows: Vec<Setting> = Vec::new();
@@ -1363,8 +1380,13 @@ fn properties_rows(ws: &mut Workspace, ui: &mut Ui, r: Rect) -> f32 {
             if let Some(v) = out.value {
                 let mut a = a.clone();
                 set(&mut a, v);
-                let ids: Vec<u64> = targets(ws).iter().map(|i| i.0).collect();
-                ws.live_run("set_appearance", json!({ "items": ids, "appearance": a }));
+                let request = if of_face.is_some() {
+                    look_request(ws, &a)
+                } else {
+                    let ids: Vec<u64> = targets(ws).iter().map(|i| i.0).collect();
+                    json!({ "items": ids, "appearance": a })
+                };
+                ws.live_run("set_appearance", request);
             }
             if out.stopped {
                 ws.live_step = None;
@@ -2033,10 +2055,37 @@ mod tests {
         w.ws.session.selection = vec![Pick::Face { body, face: 0 }];
         w.frame(Vec::new());
         assert!(w.find("Roughness").is_some() && w.find("Metalness").is_some());
+        w.ws.session.selection = vec![Pick::Body { body }];
         // Glass has neither metal nor a place for it.
         let body = w.ws.session.doc.bodies[0].id.0;
         w.ws.run("set_appearance", json!({"items": [body], "appearance": "Glass"})).unwrap();
         assert!(w.find("Roughness").is_some() && w.find("Metalness").is_none());
+    }
+
+    /// A picked face takes roughness, metalness and a material of its own; its body and the other faces keep theirs (#255).
+    #[test]
+    fn a_face_has_a_material_of_its_own() {
+        let mut w = Window::new(10.0, true);
+        let body = w.ws.session.doc.bodies[0].id;
+        let of_body = w.look();
+        let face = |w: &Window, f: u32| w.ws.session.doc.bodies[0].face_look(f);
+        w.ws.session.selection = vec![Pick::Face { body, face: 0 }, Pick::Face { body, face: 1 }];
+        w.frame(Vec::new());
+        let steps = w.ws.session.undo_depth();
+        w.slide("Metalness", 90.0);
+        assert_eq!(w.ws.session.undo_depth(), steps + 1, "a whole drag on two faces is one step");
+        assert!(face(&w, 0).metal > of_body.metal + 0.2 && face(&w, 1) == face(&w, 0));
+        assert!(face(&w, 2).metal == of_body.metal && w.look() == of_body);
+        // A material from the library goes on the face whole.
+        w.ws.session.selection = vec![Pick::Face { body, face: 1 }];
+        let gold = Appearance::library().into_iter().find(|a| a.full_name() == "Polished Gold").unwrap();
+        apply(&mut w.ws, &gold);
+        assert!(face(&w, 1) == gold && face(&w, 0) != gold && w.look() == of_body);
+        // Default Body Color gives the face its body's back.
+        w.frame(Vec::new());
+        let at = w.find("Default Body Color").unwrap();
+        w.click(at);
+        assert!(face(&w, 1) == face(&w, 2) && w.ws.session.doc.bodies[0].face_appearances.len() == 1);
     }
 
     /// Uniform Scale unticked shows a size for each axis; ticked again it takes them back to even (#230).

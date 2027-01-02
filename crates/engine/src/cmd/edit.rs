@@ -503,8 +503,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             label: "Appearance",
             menu: "Item/Appearance",
             shortcut: None,
-            help: "Give bodies a look from the library (or your own color), or reset them to grey",
-            params: r#"{"items": [ids]?, "appearance": "Aluminum" | {"name", "color": [r,g,b] (0–1), "metal": 0–1, "gloss": 0–1 | "roughness": 0–1, "texture": id?, "scale": 0.05–20?, "stretch": [x,y,z] 0.05–20?, "rotate": [x,y,z] degrees?, "opacity": 0–1?, "transmission": 0–1?, "ior": 1–3?, "emission": 0–1?} | null, "custom": material picture id? (instead of appearance)}  (default: the selected bodies)"#,
+            help: "Give bodies, or some of a body's faces, a look from the library (or your own color), or reset them",
+            params: r#"{"items": [ids]?, "appearance": "Aluminum" | {"name", "color": [r,g,b] (0–1), "metal": 0–1, "gloss": 0–1 | "roughness": 0–1, "texture": id?, "scale": 0.05–20?, "stretch": [x,y,z] 0.05–20?, "rotate": [x,y,z] degrees?, "opacity": 0–1?, "transmission": 0–1?, "ior": 1–3?, "emission": 0–1?} | null, "custom": material picture id? (instead of appearance), "faces": [{"body": id, "face": n}]? (a material of their own for these faces, or null for their body's; with "body": id, plain face numbers)}  (default: the selected bodies)"#,
             modifies: true,
             enabled: |s| !s.doc.bodies.is_empty(),
             run: |s, p| {
@@ -536,6 +536,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     && !s.doc.decal_images.iter().any(|i| i.id == t && i.material)
                 {
                     return Err(EngineError::BadParams(format!("no custom material {}", t.0)));
+                }
+                if p.has("faces") {
+                    let faces = look_faces(p)?;
+                    for (id, f) in &faces {
+                        let b = s.doc.body(*id).ok_or_else(|| EngineError::BadParams(format!("no body {}", id.0)))?;
+                        if !b.mesh.triangle_faces.contains(f) {
+                            return Err(EngineError::BadParams(format!("body {} has no face {f}", id.0)));
+                        }
+                    }
+                    for (id, f) in &faces {
+                        let look = appearance.clone().map(shapecraft_doc::Appearance::for_face);
+                        if s.doc.body_mut(*id).is_some_and(|b| !b.set_face_look(*f, look)) {
+                            return Err(EngineError::BadParams("too many faces with a material of their own".into()));
+                        }
+                    }
+                    return Ok(json!({ "changed": faces.len() }));
                 }
                 let ids = if p.has("items") {
                     p.ids("items")?
@@ -598,10 +614,16 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     let body = s.doc.body_mut(*b).ok_or_else(|| EngineError::BadParams(format!("no body {}", b.0)))?;
                     body.face_colors.retain(|(x, _)| x != f);
                     if let Some(c) = color {
-                        if body.face_colors.len() >= 10_000 {
+                        if body.face_colors.len() >= shapecraft_doc::MAX_PAINTED_FACES {
                             return Err(EngineError::BadParams("too many face colors".into()));
                         }
                         body.face_colors.push((*f, c));
+                        // A face with a material of its own keeps it in the new color.
+                        if let Some((_, a)) = body.face_appearances.iter_mut().find(|(x, _)| x == f) {
+                            a.color = c;
+                        }
+                    } else {
+                        body.face_appearances.retain(|(x, _)| x != f);
                     }
                 }
                 Ok(json!({ "changed": targets.len() }))
@@ -894,4 +916,19 @@ fn roughness_to_gloss(v: &Value) -> Result<Value> {
         }
     }
     Ok(v)
+}
+
+/// The faces `set_appearance` is for: `{"body", "face"}` each, or numbers beside one "body".
+fn look_faces(p: &Params) -> Result<Vec<(shapecraft_doc::ItemId, u32)>> {
+    if p.has("body") {
+        let body = p.id("body")?;
+        return Ok(p.u32s("faces")?.into_iter().map(|f| (body, f)).collect());
+    }
+    #[derive(serde::Deserialize)]
+    struct Of {
+        body: u64,
+        face: u32,
+    }
+    let faces: Vec<Of> = p.parse("faces")?;
+    Ok(faces.into_iter().map(|f| (shapecraft_doc::ItemId(f.body), f.face)).collect())
 }

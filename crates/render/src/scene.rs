@@ -1690,6 +1690,7 @@ mod tests {
             visible: true,
             appearance: None,
             face_colors: Vec::new(),
+            face_appearances: Vec::new(),
             facets: None,
         });
         let drawn = |hide: bool, selection: &[Pick], display| {

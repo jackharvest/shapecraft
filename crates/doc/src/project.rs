@@ -193,6 +193,8 @@ struct BodyRecord {
     appearance: Option<Appearance>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     face_colors: Vec<(u32, [f32; 3])>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    face_appearances: Vec<(u32, Appearance)>,
     /// A mesh body: its triangles' file in `meshes/` (it has no shape in the bodies file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mesh: Option<String>,
@@ -350,6 +352,7 @@ fn file_of(doc: &Document) -> ProjectFile {
                 visible: b.visible,
                 appearance: b.appearance.clone(),
                 face_colors: b.face_colors.clone(),
+                face_appearances: b.face_appearances.clone(),
                 mesh: b.facets.as_ref().map(|f| mesh_file_name(b.id, f)),
             })
             .collect(),
@@ -1001,9 +1004,12 @@ fn build(
             .into_iter()
             .filter(|(_, c)| c.iter().all(|v| v.is_finite()))
             .map(|(f, c)| (f, c.map(|v| v.clamp(0.0, 1.0))))
-            .take(10_000)
+            .take(crate::MAX_PAINTED_FACES)
             .collect();
-        doc.bodies.push(Body { id: rec.id, name: rec.name, shape, mesh, visible: rec.visible, appearance, face_colors, facets });
+        let looks = rec.face_appearances.into_iter().filter_map(|(f, a)| Some((f, a.sanitized()?)));
+        let face_appearances = looks.take(crate::MAX_PAINTED_FACES).collect();
+        let (id, name, visible) = (rec.id, rec.name, rec.visible);
+        doc.bodies.push(Body { id, name, shape, mesh, visible, appearance, face_colors, face_appearances, facets });
     }
     let alive: std::collections::HashSet<ItemId> = doc.bodies.iter().map(|b| b.id).collect();
     doc.print = print.sanitized(|id| alive.contains(&id));

@@ -43,10 +43,11 @@ struct Body {
 
 struct MeshIn {
     @location(0) pos: vec3<f32>,
-    @location(1) normal: vec3<f32>,
+    // w: the face's own metalness and gloss (finish_bits in gpu.rs), 0 for its body's
+    @location(1) normal: vec4<f32>,
     @location(2) face: u32,
     @location(3) curv: f32,
-    // A face painted its own colour (sRGB; a = 1), else a = 0.
+    // A face painted its own colour (sRGB; a from 1, no glow, to 0.5, all glow), else a = 0.
     @location(4) paint: vec4<f32>,
 };
 
@@ -59,6 +60,8 @@ struct MeshOut {
     @location(2) world: vec3<f32>,
     @location(3) @interpolate(flat) curv: f32,
     @location(4) @interpolate(flat) paint: vec4<f32>,
+    // x: metalness, y: gloss, z: glow, w: 1 when the face has a material of its own
+    @location(5) @interpolate(flat) finish: vec4<f32>,
 };
 
 // Cofactor matrix of upper 3x3 for exact normal transform under arbitrary rotation or non-uniform scale.
@@ -73,7 +76,7 @@ fn normal_mat3(m: mat4x4<f32>) -> mat3x3<f32> {
 fn vs_mesh(v: MeshIn) -> MeshOut {
     var o: MeshOut;
     let world = (b.model * vec4<f32>(v.pos, 1.0)).xyz;
-    let n_w = normal_mat3(b.model) * v.normal;
+    let n_w = normal_mat3(b.model) * v.normal.xyz;
     // Selected faces win over faces lying on them (coplanar bodies), as observed; lines still win over both.
     let lift = select(0.0, 0.0005, b.flags.x != 0u || face_selected(v.face));
     o.clip = g.view_proj * vec4<f32>(nudge(world, lift), 1.0);
@@ -82,6 +85,9 @@ fn vs_mesh(v: MeshIn) -> MeshOut {
     o.world = world;
     o.curv = v.curv;
     o.paint = v.paint;
+    let code = round(v.normal.w * 32767.0) - 1.0;
+    let metal = floor(max(code, 0.0) / 256.0);
+    o.finish = vec4<f32>(metal / 126.0, (max(code, 0.0) - metal * 256.0) / 255.0, (1.0 - v.paint.a) * 255.0 / 127.0, step(0.0, code));
     return o;
 }
 
@@ -190,7 +196,9 @@ fn fs_mesh(v: MeshOut) -> @location(0) vec4<f32> {
     let top = pow(1.0 / length(g.light.xyz) * g.light.z, 1.5);
     let shade = (0.08 + 0.92 * key) / (0.08 + 0.92 * top);
     let painted = select(pow((v.paint.rgb + 0.055) / 1.055, vec3<f32>(2.4)), v.paint.rgb / 12.92, v.paint.rgb <= vec3<f32>(0.04045));
-    var base = select(b.color.rgb, painted, v.paint.a > 0.5);
+    let own = v.finish.w > 0.5;
+    let glow = select(b.wash.w, v.finish.z, own);
+    var base = select(b.color.rgb, painted, v.paint.a > 0.25);
     // Print: layer lines, `analysis.z` mm apart, faded out where they'd be finer than a couple of pixels.
     if (g.analysis.x > 2.5) {
         let k = v.world.z / max(g.analysis.z, 0.01);
@@ -230,7 +238,7 @@ fn fs_mesh(v: MeshOut) -> @location(0) vec4<f32> {
     if (b.material.w < 0.5) {
         // While sketching, everything off the sketch's plane shows half its colour.
         let dim = select(1.0, 0.5, g.sketch_look.x > 0.0 && before_sketch(v.world) != 0.0);
-        var color = mix(modeling_light(base, n, to_eye, dim, 1.0), base * 1.8 * dim, b.wash.w);
+        var color = mix(modeling_light(base, n, to_eye, dim, 1.0), base * 1.8 * dim, glow);
         if (b.flags.x != 0u) {
             color = picked_light(n, to_eye, dim);
         }
@@ -243,9 +251,11 @@ fn fs_mesh(v: MeshOut) -> @location(0) vec4<f32> {
     if (hovered) {
         base = base * 1.2;
     }
-    let gloss = select(0.35, b.material.y, b.material.z > 0.5);
-    let lit = material_light(v.world, base, n, to_eye, b.material.x, gloss, b.material.z);
-    return through_glass(mix(lit.color, base * 1.8, b.wash.w), lit.fresnel, b.wash.z);
+    let gloss = select(select(0.35, b.material.y, b.material.z > 0.5), v.finish.y, own);
+    let metal = select(b.material.x, v.finish.x, own);
+    let ior = select(b.material.z, max(b.material.z, 1.5), own && b.material.z < 0.5);
+    let lit = material_light(v.world, base, n, to_eye, metal, gloss, ior);
+    return through_glass(mix(lit.color, base * 1.8, glow), lit.fresnel, b.wash.z);
 }
 
 // ---- screen-space lines ----

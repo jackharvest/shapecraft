@@ -23,13 +23,21 @@ impl Session {
             b.appearance.clone_from(&from.appearance);
             if Arc::ptr_eq(&b.mesh, &from.mesh) {
                 b.face_colors.clone_from(&from.face_colors);
+                b.face_appearances.clone_from(&from.face_appearances);
                 continue;
             }
             let on_it = decals.iter().filter(|d| d.body == b.id).map(|d| d.face);
-            let painted: BTreeSet<u32> = from.face_colors.iter().map(|(face, _)| *face).chain(on_it).collect();
+            let painted: BTreeSet<u32> = from
+                .face_colors
+                .iter()
+                .map(|(face, _)| *face)
+                .chain(from.face_appearances.iter().map(|(face, _)| *face))
+                .chain(on_it)
+                .collect();
             let origins = if painted.is_empty() { Vec::new() } else { self.face_origins(b, from, moved, &painted) };
             let origin = |face: u32| origins.get(face as usize).copied().flatten();
-            b.face_colors = colors_on(&origins, &from.face_colors);
+            b.face_colors = paint_on(&origins, &from.face_colors);
+            b.face_appearances = paint_on(&origins, &from.face_appearances);
             decals.retain_mut(|d| {
                 if d.body != b.id {
                     return true;
@@ -100,16 +108,16 @@ impl Session {
     }
 }
 
-/// The face `colors` on the faces they come from. A face that was cut up since has a color only when all its pieces do.
-fn colors_on(origins: &[Option<u32>], colors: &[(u32, [f32; 3])]) -> Vec<(u32, [f32; 3])> {
-    let colors: BTreeMap<u32, [f32; 3]> = colors.iter().copied().collect();
-    let mut on: BTreeMap<u32, Option<[f32; 3]>> = BTreeMap::new();
+/// What faces are painted with, on the faces they come from. A face that was cut up since has it only when all its pieces do.
+fn paint_on<T: Clone + PartialEq>(origins: &[Option<u32>], paint: &[(u32, T)]) -> Vec<(u32, T)> {
+    let paint: BTreeMap<u32, &T> = paint.iter().map(|(face, p)| (*face, p)).collect();
+    let mut on: BTreeMap<u32, Option<&T>> = BTreeMap::new();
     for (face, was) in (0u32..).zip(origins).filter_map(|(face, was)| Some((face, (*was)?))) {
-        let color = colors.get(&face).copied();
-        let kept = on.entry(was).or_insert(color);
-        if *kept != color {
+        let has = paint.get(&face).copied();
+        let kept = on.entry(was).or_insert(has);
+        if *kept != has {
             *kept = None;
         }
     }
-    on.into_iter().filter_map(|(face, color)| Some((face, color?))).collect()
+    on.into_iter().filter_map(|(face, p)| Some((face, p?.clone()))).collect()
 }

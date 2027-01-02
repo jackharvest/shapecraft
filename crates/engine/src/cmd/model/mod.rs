@@ -363,6 +363,7 @@ pub fn add_mesh_body(s: &mut Session, facets: shapecraft_doc::Facets, name: Stri
         visible: true,
         appearance: None,
         face_colors: Vec::new(),
+        face_appearances: Vec::new(),
         facets: Some(Arc::new(facets)),
     });
     Ok(id)
@@ -653,13 +654,13 @@ pub fn no_meshes(s: &Session, ids: &[ItemId], tool: &str) -> Result<()> {
 fn add_copy(s: &mut Session, of: ItemId, shape: Shape) -> Result<ItemId> {
     let id = add_body(s, shape)?;
     let (name, appearance, colors) = match s.doc.body(of) {
-        Some(b) => (s.doc.copy_name(&b.name), b.appearance.clone(), b.face_colors.clone()),
+        Some(b) => (s.doc.copy_name(&b.name), b.appearance.clone(), (b.face_colors.clone(), b.face_appearances.clone())),
         None => return Ok(id),
     };
     if let Some(b) = s.doc.bodies.iter_mut().find(|b| b.id == id) {
         b.name = name;
         b.appearance = appearance;
-        b.face_colors = colors;
+        (b.face_colors, b.face_appearances) = colors;
     }
     Ok(id)
 }
@@ -668,7 +669,17 @@ fn add_body(s: &mut Session, shape: Shape) -> Result<ItemId> {
     let mesh = Arc::new(s.kernel.tessellate(&shape, shapecraft_doc::project::deflection())?);
     let id = s.doc.alloc_id();
     let name = s.doc.next_body_name();
-    s.doc.bodies.push(Body { id, name, shape, mesh, visible: true, appearance: None, face_colors: Vec::new(), facets: None });
+    s.doc.bodies.push(Body {
+        id,
+        name,
+        shape,
+        mesh,
+        visible: true,
+        appearance: None,
+        face_colors: Vec::new(),
+        face_appearances: Vec::new(),
+        facets: None,
+    });
     Ok(id)
 }
 

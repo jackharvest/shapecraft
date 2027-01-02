@@ -60,6 +60,63 @@ fn carried(s: &mut Session, mut was: shapecraft_doc::Document, face: u32, moved:
     (was.bodies[0].face_colors.len(), was.decals.len())
 }
 
+/// A face's own material: set, kept in the file, carried to an earlier model, recolored, and taken off again (#255).
+#[test]
+fn a_face_has_a_material_of_its_own() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+    let body = s.doc.bodies[0].id;
+    let look = json!({"name": "Gold", "color": [1.0, 0.8, 0.3], "metal": 1, "roughness": 0.1});
+    let faces = json!([{"body": body.0, "face": 2}, {"body": body.0, "face": 4}]);
+    s.execute("set_appearance", &json!({"faces": faces, "appearance": look})).unwrap();
+    for wrong in [
+        json!({"faces": [{"body": body.0, "face": 99}]}),
+        json!({"faces": [{"body": 99, "face": 0}]}),
+        json!({"body": body.0, "faces": [99]}),
+    ] {
+        let mut wrong = wrong;
+        wrong["appearance"] = look.clone();
+        assert!(s.execute("set_appearance", &wrong).is_err(), "{wrong}");
+    }
+    let check = |doc: &shapecraft_doc::Document| {
+        let b = &doc.bodies[0];
+        assert!(b.appearance.is_none() && b.face_appearances.len() == 2 && b.face_colors.len() == 2);
+        let a = b.face_look(4);
+        assert_eq!((a.name.as_str(), a.color, a.metal), ("Gold", [1.0, 0.8, 0.3], 1.0));
+        assert!((a.gloss - 0.9).abs() < 1e-6 && b.face_look(0) == shapecraft_doc::Appearance::default());
+    };
+    check(&s.doc);
+    let dir = std::env::temp_dir().join(format!("sc-face-look-{}", std::process::id()));
+    s.execute("save", &json!({"path": dir.to_string_lossy()})).unwrap();
+    check(&shapecraft_doc::project::load(s.kernel.as_ref(), &dir).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut was = s.doc.clone();
+    was.bodies[0].face_appearances.clear();
+    was.bodies[0].face_colors.clear();
+    s.carry_paint(&mut was, &s.doc, &[]);
+    check(&was);
+    s.execute("set_face_color", &json!({"body": body.0, "faces": [4], "color": RED})).unwrap();
+    let a = s.doc.bodies[0].face_look(4);
+    assert!(a.color == RED && a.metal == 1.0, "a new color keeps the finish");
+    s.execute("set_appearance", &json!({"body": body.0, "faces": [2, 4], "appearance": null})).unwrap();
+    assert!(s.doc.bodies[0].face_appearances.is_empty() && s.doc.bodies[0].face_colors.is_empty());
+}
+
+/// What a fillet elsewhere on the body does to painted faces: they stay painted, and only they are.
+#[test]
+fn paint_stays_on_its_faces_when_the_body_changes() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+    let body = s.doc.bodies[0].id;
+    let top = facing(&s, glam::DVec3::Z)[0];
+    s.execute("set_appearance", &json!({"body": body.0, "faces": [top], "appearance": "Polished Gold"})).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [10, 10, 0], "length": 8, "width": 8, "height": 60, "result": "subtract"}))
+        .unwrap();
+    s.execute("fillet", &json!({"body": body.0, "edges": [0], "radius": 2})).unwrap();
+    let painted: Vec<u32> = s.doc.bodies[0].face_appearances.iter().map(|(f, _)| *f).collect();
+    assert_eq!(painted, facing(&s, glam::DVec3::Z));
+}
+
 #[test]
 fn a_face_cut_in_two_since_is_painted_when_both_pieces_are() {
     let (mut s, mut was, body) =

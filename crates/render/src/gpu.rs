@@ -105,11 +105,12 @@ struct BodyUniform {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MeshVertex {
     pos: [f32; 3],
+    /// And the face's own finish (`finish_bits`).
     normal: [i16; 4],
     face: u32,
     /// The triangle's Gaussian curvature (while the Curvature Map shows, else 0: it keeps triangles from sharing corners).
     curv: f32,
-    /// The face's own colour (sRGB bytes, a = 255) when it is painted, else zero: any number of faces, unlike a
+    /// The face's own colour (sRGB bytes, a = `glow_bits`) when it is painted, else zero: any number of faces, unlike a
     /// uniform, at four bytes a vertex.
     paint: [u8; 4],
 }
@@ -1150,18 +1151,21 @@ impl Renderer {
         self.generation += 1;
     }
 
-    fn body_gpu(&mut self, id: usize, mesh: &Arc<Mesh>, face_colors: &[(u32, [f32; 3])], curved: bool) -> Option<&mut BodyGpu> {
+    fn body_gpu(&mut self, id: usize, mesh: &Arc<Mesh>, paint: FacePaint<'_>, curved: bool) -> Option<&mut BodyGpu> {
         let paint_key = {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             curved.hash(&mut h);
-            for (face, c) in face_colors {
+            for (face, c) in paint.0 {
                 (face, c.map(f32::to_bits)).hash(&mut h);
+            }
+            for (face, a) in paint.1 {
+                (face, finish_bits(a), glow_bits(a)).hash(&mut h);
             }
             h.finish()
         };
         let stale = self.bodies.get(&id).is_none_or(|b| !Arc::ptr_eq(&b.mesh, mesh) || b.paint_key != paint_key);
         if stale {
-            let gpu = self.upload_body(mesh, face_colors, paint_key, curved);
+            let gpu = self.upload_body(mesh, paint, paint_key, curved);
             self.bodies.insert(id, gpu);
         }
         let b = self.bodies.get_mut(&id)?;
@@ -1169,8 +1173,8 @@ impl Renderer {
         Some(b)
     }
 
-    fn upload_body(&self, mesh: &Arc<Mesh>, face_colors: &[(u32, [f32; 3])], paint_key: u64, curved: bool) -> BodyGpu {
-        let (verts, indices) = mesh_vertices(mesh, face_colors, curved);
+    fn upload_body(&self, mesh: &Arc<Mesh>, paint: FacePaint<'_>, paint_key: u64, curved: bool) -> BodyGpu {
+        let (verts, indices) = mesh_vertices(mesh, paint, curved);
         let count = indices.len() as u32;
         // Two bytes a corner where they are enough (a whole number of four bytes, as buffers want).
         let (format, indices) = if verts.len() <= 0xffff {
@@ -1416,7 +1420,7 @@ impl Renderer {
             if scene.hover == Some(Pick::Body { body: body.id }) {
                 uni.flags[3] = 1;
             }
-            if self.body_gpu(key, &body.mesh, &body.face_colors, curved).is_none() {
+            if self.body_gpu(key, &body.mesh, (&body.face_colors, &body.face_appearances), curved).is_none() {
                 continue;
             }
             let copies_of = if self.detail.prepare { Some(self.lods.of(&body.mesh)) } else { None };
@@ -1453,7 +1457,7 @@ impl Renderer {
             }
             self.drawn.triangles += mesh.indices.len() / 3;
             self.drawn.coarse += usize::from(level > 0);
-            let Some(gpu) = self.body_gpu(key, &mesh, &body.face_colors, curved) else { continue };
+            let Some(gpu) = self.body_gpu(key, &mesh, (&body.face_colors, &body.face_appearances), curved) else { continue };
             let bytes = bytemuck::bytes_of(&uni);
             if gpu.written != bytes {
                 gpu.written = bytes.to_vec();
@@ -2211,11 +2215,30 @@ impl Renderer {
     }
 }
 
+/// What a body's faces are painted with: colours, and whole materials.
+type FacePaint<'a> = (&'a [(u32, [f32; 3])], &'a [(u32, shapecraft_doc::Appearance)]);
+
+/// A face's own metalness and gloss in the fourth number of its corners' normals, which nothing else uses: 1 + gloss in
+/// steps of 1/255 + 256 times metalness in steps of 1/126. 0 is a face with its body's.
+fn finish_bits(a: &shapecraft_doc::Appearance) -> i16 {
+    let step = |v: f32, n: f32| (v.clamp(0.0, 1.0) * n).round() as i16;
+    1 + step(a.gloss, 255.0) + 256 * step(a.metal, 126.0)
+}
+
+/// How much a face with a material of its own glows, beside its colour: 255 not at all, 128 fully.
+fn glow_bits(a: &shapecraft_doc::Appearance) -> u8 {
+    255 - (a.emission.clamp(0.0, 1.0) * 127.0).round() as u8
+}
+
 /// The mesh for the graphics card: corners shared by a face's triangles once (faces keep their own, for their number and
 /// colour). With `curved` each triangle's corners carry its curvature, so hardly any are shared.
-fn mesh_vertices(mesh: &Mesh, face_colors: &[(u32, [f32; 3])], curved: bool) -> (Vec<MeshVertex>, Vec<u32>) {
+fn mesh_vertices(mesh: &Mesh, paint: FacePaint<'_>, curved: bool) -> (Vec<MeshVertex>, Vec<u32>) {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let painted: HashMap<u32, [u8; 4]> = face_colors.iter().map(|(f, c)| (*f, [byte(c[0]), byte(c[1]), byte(c[2]), 255])).collect();
+    let mut painted: HashMap<u32, ([u8; 4], i16)> =
+        paint.0.iter().map(|(f, c)| (*f, ([byte(c[0]), byte(c[1]), byte(c[2]), 255], 0))).collect();
+    for (f, a) in paint.1 {
+        painted.insert(*f, ([byte(a.color[0]), byte(a.color[1]), byte(a.color[2]), glow_bits(a)], finish_bits(a)));
+    }
     // Each mesh vertex's latest corner: the face and curvature it was made for, and where it is.
     let mut latest = vec![(0u32, 0u32, u32::MAX); mesh.positions.len()];
     let mut verts = Vec::with_capacity(if curved { mesh.indices.len() } else { mesh.positions.len() });
@@ -2230,9 +2253,11 @@ fn mesh_vertices(mesh: &Mesh, face_colors: &[(u32, [f32; 3])], curved: bool) -> 
             let (Some(p), Some(seen)) = (mesh.positions.get(i as usize), latest.get_mut(i as usize)) else { continue };
             if seen.2 == u32::MAX || (seen.0, seen.1) != (face, curv.to_bits()) {
                 let n = glam::Vec3::from(mesh.normals.get(i as usize).copied().unwrap_or([0.0, 0.0, 1.0])).normalize_or_zero();
-                let normal = [n.x, n.y, n.z, 0.0].map(|v| (v * 32767.0).round() as i16);
+                let (paint, finish) = painted.get(&face).copied().unwrap_or_default();
+                let [nx, ny, nz] = [n.x, n.y, n.z].map(|v| (v * 32767.0).round() as i16);
+                let normal = [nx, ny, nz, finish];
                 *seen = (face, curv.to_bits(), verts.len() as u32);
-                verts.push(MeshVertex { pos: *p, normal, face, curv, paint: painted.get(&face).copied().unwrap_or([0; 4]) });
+                verts.push(MeshVertex { pos: *p, normal, face, curv, paint });
             }
             indices.push(seen.2);
         }
@@ -2271,7 +2296,7 @@ mod cull_tests {
     #[test]
     fn corners_are_shared_within_a_face_only() {
         let mesh = cube();
-        let (verts, indices) = mesh_vertices(&mesh, &[(1, [1.0, 0.0, 0.0])], false);
+        let (verts, indices) = mesh_vertices(&mesh, (&[(1, [1.0, 0.0, 0.0])], &[]), false);
         assert_eq!(indices.len(), mesh.indices.len());
         for (t, (tri, was)) in indices.chunks(3).zip(mesh.indices.chunks(3)).enumerate() {
             let face = mesh.triangle_faces.get(t).copied().unwrap_or(0);
@@ -2358,6 +2383,7 @@ mod cull_tests {
                 visible: true,
                 appearance: None,
                 face_colors: Vec::new(),
+                face_appearances: Vec::new(),
                 facets: None,
             });
         };
@@ -2453,6 +2479,7 @@ mod cull_tests {
             visible: true,
             appearance: None,
             face_colors: Vec::new(),
+            face_appearances: Vec::new(),
             facets: None,
         });
         let scene = crate::SceneInput {
@@ -2605,6 +2632,7 @@ mod picked_face_tests {
             visible: true,
             appearance: None,
             face_colors: Vec::new(),
+            face_appearances: Vec::new(),
             facets: None,
         });
         let camera = crate::Camera::standard(crate::StandardView::Front, glam::DVec3::ZERO, 120.0);

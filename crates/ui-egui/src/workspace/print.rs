@@ -484,6 +484,7 @@ impl Workspace {
                         ..Default::default()
                     }),
                     face_colors: Vec::new(),
+                    face_appearances: Vec::new(),
                     facets,
                 });
                 out.decal_images.push(DecalImage {

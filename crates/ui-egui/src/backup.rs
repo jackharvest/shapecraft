@@ -676,6 +676,7 @@ mod tests {
             visible: true,
             appearance: None,
             face_colors: Vec::new(),
+            face_appearances: Vec::new(),
             facets: None,
         });
         let dir = d.join("Box");

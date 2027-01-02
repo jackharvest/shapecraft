@@ -582,9 +582,15 @@ impl Workspace {
                 for id in t.bodies() {
                     if let Some(result) = d.body_mut(id) {
                         result.face_colors.clear();
+                        result.face_appearances.clear();
                     }
                     if let Some(old) = self.session.doc.body(id).filter(|_| self.session.doc.item_shown(id) && self.isolation_shows(id)) {
-                        d.bodies.push(shapecraft_doc::Body { id: Self::before_id(id), face_colors: Vec::new(), ..old.clone() });
+                        d.bodies.push(shapecraft_doc::Body {
+                            id: Self::before_id(id),
+                            face_colors: Vec::new(),
+                            face_appearances: Vec::new(),
+                            ..old.clone()
+                        });
                     }
                 }
                 std::borrow::Cow::Owned(d)

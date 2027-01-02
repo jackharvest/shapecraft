@@ -354,6 +354,7 @@ f 1 3 2\nf 1 4 3\nf 1 2 6\nf 1 6 5\nf 2 3 7\nf 2 7 6\nf 3 4 8\nf 3 8 7\nf 4 1 5\
         visible: true,
         appearance: None,
         face_colors: Vec::new(),
+        face_appearances: Vec::new(),
         facets: None,
     });
     let _ = &path;

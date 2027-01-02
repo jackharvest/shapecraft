@@ -52,6 +52,9 @@ pub use visual::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ItemId(pub u64);
 
+/// The most faces of a body with a color or material of their own.
+pub const MAX_PAINTED_FACES: usize = 10_000;
+
 #[derive(Clone)]
 pub struct Body {
     pub id: ItemId,
@@ -63,11 +66,39 @@ pub struct Body {
     pub appearance: Option<Appearance>,
     /// Faces painted their own color (face index, sRGB 0..1), as the reference allows in Visualization.
     pub face_colors: Vec<(u32, [f32; 3])>,
+    /// Faces with a material of their own (#255). Its color is in `face_colors` too, which is what exports and prints go by.
+    pub face_appearances: Vec<(u32, Appearance)>,
     /// A mesh body's triangles (an STL, OBJ or .shapr mesh body): `shape` is then empty and `mesh` comes from these.
     pub facets: Option<Arc<Facets>>,
 }
 
 impl Body {
+    /// Gives a face a material of its own, or (`None`) its body's back. False when the body has as many as it can hold.
+    pub fn set_face_look(&mut self, face: u32, look: Option<Appearance>) -> bool {
+        if look.is_some() && self.face_appearances.len().max(self.face_colors.len()) >= MAX_PAINTED_FACES {
+            return false;
+        }
+        self.face_appearances.retain(|(f, _)| *f != face);
+        self.face_colors.retain(|(f, _)| *f != face);
+        if let Some(a) = look {
+            self.face_colors.push((face, a.color));
+            self.face_appearances.push((face, a));
+        }
+        true
+    }
+
+    /// The material a face shows: its own, else its body's in the color the face is painted.
+    pub fn face_look(&self, face: u32) -> Appearance {
+        if let Some((_, a)) = self.face_appearances.iter().find(|(f, _)| *f == face) {
+            return a.clone();
+        }
+        let mut a = self.appearance.clone().unwrap_or_default();
+        if let Some((_, c)) = self.face_colors.iter().find(|(f, _)| *f == face) {
+            a.color = *c;
+        }
+        a
+    }
+
     /// A mesh body (triangles, no exact faces): picked whole, no faces or edges to work on.
     pub fn is_mesh(&self) -> bool {
         self.facets.is_some()
@@ -107,6 +138,15 @@ pub struct Appearance {
     /// The picture's size along its own X, Y and Z, each times `scale` (custom materials).
     #[serde(default = "even", skip_serializing_if = "is_even")]
     pub stretch: [f32; 3],
+}
+
+impl Appearance {
+    /// What of a material one face of a body can have: its color, metalness, gloss and glow. Pictures, glass and opacity
+    /// are a whole body's.
+    pub fn for_face(mut self) -> Self {
+        (self.texture, self.transmission, self.opacity) = (None, 0.0, 1.0);
+        self
+    }
 }
 
 impl Default for Appearance {

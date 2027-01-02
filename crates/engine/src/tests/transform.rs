@@ -774,6 +774,7 @@ fn union_with_a_surface_fails_and_loses_nothing() {
             visible: true,
             appearance: None,
             face_colors: Vec::new(),
+            face_appearances: Vec::new(),
             facets: None,
         });
         id

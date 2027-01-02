@@ -15,7 +15,17 @@ fn add(s: &mut Session, shape: Shape) -> ItemId {
     let mesh = Arc::new(s.kernel.tessellate(&shape, shapecraft_doc::project::deflection()).unwrap());
     let id = s.doc.alloc_id();
     let name = s.doc.next_body_name();
-    s.doc.bodies.push(Body { id, name, shape, mesh, visible: true, appearance: None, face_colors: Vec::new(), facets: None });
+    s.doc.bodies.push(Body {
+        id,
+        name,
+        shape,
+        mesh,
+        visible: true,
+        appearance: None,
+        face_colors: Vec::new(),
+        face_appearances: Vec::new(),
+        facets: None,
+    });
     id
 }
 

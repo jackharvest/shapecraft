@@ -78,6 +78,7 @@ fn doc_of(bodies: Vec<(Mesh, Appearance)>) -> Document {
             visible: true,
             appearance: Some(look),
             face_colors: Vec::new(),
+            face_appearances: Vec::new(),
             facets: None,
         });
     }
@@ -280,6 +281,28 @@ fn changed(a: &Shot, b: &Shot) -> usize {
 }
 
 /// Roughness, metalness, opacity and the picture's size along each axis all show on a material made from a picture (#230).
+/// A face with a material of its own is lit by it, the other faces by the body's: as if the whole body had it (#255).
+#[test]
+fn a_face_shows_its_own_material() {
+    let Some(mut r) = device() else { return };
+    let (plain, gold) = (look([0.5, 0.5, 0.5], 0.0, 0.2), look([1.0, 0.75, 0.2], 1.0, 0.95));
+    let doc = |body: &Appearance, top: Option<&Appearance>| {
+        let mut d = doc_of(vec![(block([-10.0, -10.0, 0.0], [10.0, 10.0, 10.0]), body.clone())]);
+        let face = d.bodies[0].mesh.triangle_faces.iter().copied().max().unwrap();
+        assert!(top.is_none_or(|a| d.bodies[0].set_face_look(face, Some(a.clone()))));
+        d
+    };
+    let spot = DVec3::new(3.0, 3.0, 10.0);
+    for shown in [true, false] {
+        let mut at = |d: &Document| shoot(&mut r, d, above(80.0), shown).of(spot);
+        let (all_plain, all_gold, own) = (at(&doc(&plain, None)), at(&doc(&gold, None)), at(&doc(&plain, Some(&gold))));
+        assert!(far_off(own, all_gold) <= 3 && far_off(own, all_plain) > 20, "{own:?} {all_gold:?} {all_plain:?}");
+        let glowing = Appearance { emission: 1.0, ..gold.clone() };
+        let (own, all) = (at(&doc(&plain, Some(&glowing))), at(&doc(&glowing, None)));
+        assert!(far_off(own, all) <= 3, "{own:?} {all:?}");
+    }
+}
+
 #[test]
 fn a_picture_material_answers_to_its_settings() {
     let Some(mut r) = device() else { return };
