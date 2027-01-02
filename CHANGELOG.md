@@ -2,6 +2,23 @@
 
 How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest first.
 
+## 0.15.2
+**Single faces take any material, paint and decals stay where you put them, a selection box works in Subtract, Union and Intersect, and a step keeps its sketch area.**
+
+### New
+- **A material for one face:** pick faces and give them any material, or change their roughness, metalness, glow, opacity,
+  or a picture's size and turns. Through a glass face you see inside the body. Before, only a face's color was its own.
+  Thanks [@jgjd691995](https://github.com/jgjd691995) (#255).
+- **A selection box in Subtract, Union and Intersect:** drag over the bodies you want instead of clicking each one, and
+  Subtract cuts from several bodies at once. Thanks [@jmtscaff](https://github.com/jmtscaff) (#268).
+
+### Fixed
+- **Face colors, materials and decals stay on their face.** A fillet, a cut or a changed step could move them to another
+  face of the body. Now a face that's cut in pieces keeps its look on each piece, and joined bodies bring theirs along.
+- **A step keeps the sketch area it was made from.** Areas are numbered by size, so drawing or resizing another one could
+  make an extrude jump to it. Thanks [@phttkhai01](https://github.com/phttkhai01) (#249).
+- **A tall spline closed by a line is an area** you can extrude. Thanks [@phttkhai01](https://github.com/phttkhai01) (#249).
+
 ## 0.15.1
 **Sketches stay linked to the body under them, fillets that fit get made, History steps open as their tool without freezing the window, and fingers turn the view on a Surface.**
 
