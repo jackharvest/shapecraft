@@ -303,6 +303,55 @@ fn a_face_shows_its_own_material() {
     }
 }
 
+/// The same for glass, a see-through material and a picture, and for a solid face on a body of glass.
+#[test]
+fn a_face_of_glass_or_with_a_picture_is_drawn_as_one() {
+    let Some(mut r) = device() else { return };
+    let plain = look([0.5, 0.5, 0.5], 0.0, 0.2);
+    let glass = Appearance { transmission: 1.0, ..look([1.0, 1.0, 1.0], 0.0, 0.9) };
+    let red = look([0.9, 0.1, 0.1], 0.0, 0.2);
+    let top_of = |d: &Document| d.bodies[0].mesh.triangle_faces.iter().copied().max().unwrap();
+    let doc = |body: &Appearance, top: Option<&Appearance>, floor: Option<&Appearance>| {
+        let mut d = doc_of(vec![(block([-10.0, -10.0, 0.0], [10.0, 10.0, 10.0]), body.clone())]);
+        let (top_face, floor_face) = (top_of(&d), top_of(&d) - 1);
+        assert!(top.is_none_or(|a| d.bodies[0].set_face_look(top_face, Some(a.clone()))));
+        assert!(floor.is_none_or(|a| d.bodies[0].set_face_look(floor_face, Some(a.clone()))));
+        d
+    };
+    let down =
+        |r: &mut Renderer, d: &Document, shown| shoot(r, d, Camera { pitch: 1.5, ..above(80.0) }, shown).of(DVec3::new(1.0, 1.0, 10.0));
+    // Through a glass top the floor shows, from inside.
+    let (solid, open) = (down(&mut r, &doc(&plain, None, Some(&red)), true), down(&mut r, &doc(&plain, Some(&glass), Some(&red)), true));
+    assert!(warmth(solid).abs() < 12 && warmth(open) > 40, "{solid:?} {open:?}");
+    // While modeling glass is a solid color, opacity isn't.
+    let clear = Appearance { opacity: 0.3, ..plain.clone() };
+    assert!(warmth(down(&mut r, &doc(&plain, Some(&glass), Some(&red)), false)).abs() < 12);
+    assert!(warmth(down(&mut r, &doc(&plain, Some(&clear), Some(&red)), false)) > 40);
+    // And a solid top on a body of glass hides what's under it.
+    let lid = down(&mut r, &doc(&glass, Some(&plain), Some(&red)), true);
+    assert!(far_off(lid, solid) <= 3, "{lid:?} {solid:?}");
+    // A picture on the top alone is where it is when the whole body has it, and nowhere else.
+    let whole = checked(|_| {});
+    let mut own = whole.clone();
+    let picture = own.bodies[0].appearance.replace(plain.clone());
+    let face = top_of(&own);
+    assert!(own.bodies[0].set_face_look(face, picture));
+    let none = {
+        let mut d = own.clone();
+        d.bodies[0].set_face_look(face, None);
+        d
+    };
+    for shown in [true, false] {
+        let [whole, own, none] = [&whole, &own, &none].map(|d| shoot(&mut r, d, above(120.0), shown));
+        for at in [[-15.0, -5.0], [-10.0, -10.0], [10.0, -10.0], [5.0, 12.0]] {
+            let at = DVec3::new(at[0], at[1], 10.0);
+            assert!(far_off(own.of(at), whole.of(at)) <= 3, "{at}: {:?} {:?}", own.of(at), whole.of(at));
+        }
+        let side = DVec3::new(0.0, -20.0, 5.0);
+        assert!(far_off(own.of(side), none.of(side)) <= 3);
+    }
+}
+
 #[test]
 fn a_picture_material_answers_to_its_settings() {
     let Some(mut r) = device() else { return };

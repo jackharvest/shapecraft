@@ -343,31 +343,27 @@ fn picked_faces(ws: &Workspace) -> Vec<serde_json::Value> {
     ws.session.selection.iter().filter_map(face).collect()
 }
 
-/// `set_appearance` for the picked faces, or with none the picked bodies.
-fn look_request(ws: &Workspace, look: &Appearance) -> serde_json::Value {
+/// `set_appearance` for the picked faces, or with none the picked bodies. `key`: "appearance" or "custom".
+pub(super) fn look_request(ws: &Workspace, key: &str, look: impl serde::Serialize) -> serde_json::Value {
     let faces = picked_faces(ws);
     if !faces.is_empty() {
-        return json!({ "faces": faces, "appearance": look });
+        return json!({ "faces": faces, key: look });
     }
     let ids: Vec<u64> = targets(ws).iter().map(|i| i.0).collect();
-    json!({ "items": ids, "appearance": look })
+    json!({ "items": ids, key: look })
 }
 
-/// The material of the first picked face, where it can have one of its own. A picture or glass is a whole body's, so a
-/// face without one of its own shows its body's there.
+/// The material the first picked face shows.
 fn face_look(ws: &Workspace) -> Option<Appearance> {
     let (body, face) = ws.session.selection.iter().find_map(|p| match *p {
         Pick::Face { body, face } => Some((body, face)),
         _ => None,
     })?;
-    let b = ws.session.doc.body(body)?;
-    let own = b.face_appearances.iter().any(|(f, _)| *f == face);
-    let whole = b.appearance.as_ref().is_some_and(|a| a.texture.is_some() || a.transmission > 0.0);
-    (own || !whole).then(|| b.face_look(face).for_face())
+    ws.session.doc.body(body).map(|b| b.face_look(face))
 }
 
 fn apply(ws: &mut Workspace, look: &Appearance) {
-    let request = look_request(ws, look);
+    let request = look_request(ws, "appearance", look);
     let _ = ws.run("set_appearance", request);
 }
 
@@ -426,6 +422,9 @@ pub(super) fn sidebar(ws: &mut Workspace, ui: &mut Ui, r: Rect) {
 /// Library looks that are new in this version: their tiles carry a New tag.
 const NEW_LOOKS: [&str; 2] = ["Colored PLA - Side", "Colored PLA - Top/Bottom Layer"];
 
+/// Used Materials lists no more of the faces' own than this.
+const MOST_USED: usize = 200;
+
 fn materials(ws: &mut Workspace, ui: &mut Ui) {
     let w = ui.available_width();
     // A grey field with a magnifier and a hairline edge (measured 20 pt tall), a rule under it.
@@ -454,6 +453,11 @@ fn materials(ws: &mut Workspace, ui: &mut Ui) {
         if !used.contains(&b.appearance) {
             used.push(b.appearance.clone());
         }
+        for (_, a) in &b.face_appearances {
+            if used.len() < MOST_USED && !used.iter().flatten().any(|u| u == a) {
+                used.push(Some(a.clone()));
+            }
+        }
     }
     if q.is_empty() && !used.is_empty() {
         ui.label(
@@ -469,10 +473,15 @@ fn materials(ws: &mut Workspace, ui: &mut Ui) {
                 ws.vis_used_menu = resp.interact_pointer_pos().map(|q| (q, look.clone()));
                 ws.popup_opened_at = ws.now;
             }
-            // A click picks every body wearing it (s13-016), which shows its Properties.
+            // A click picks every body wearing it (s13-016), which shows its Properties, or else the faces that do.
             if resp.clicked() {
-                let picks: Vec<Pick> =
-                    ws.session.doc.bodies.iter().filter(|b| b.appearance == *look).map(|b| Pick::Body { body: b.id }).collect();
+                let bodies = &ws.session.doc.bodies;
+                let mut picks: Vec<Pick> = bodies.iter().filter(|b| b.appearance == *look).map(|b| Pick::Body { body: b.id }).collect();
+                if picks.is_empty() {
+                    let faces = bodies.iter().flat_map(|b| b.face_appearances.iter().map(|f| (b.id, f)));
+                    let worn = faces.filter(|(_, (_, a))| Some(a) == look.as_ref());
+                    picks.extend(worn.map(|(body, (face, _))| Pick::Face { body, face: *face }));
+                }
                 ws.session.selection = picks;
                 ws.note_selection();
             }
@@ -1304,8 +1313,7 @@ fn properties_rows(ws: &mut Workspace, ui: &mut Ui, r: Rect) -> f32 {
     let p = ui.painter().clone();
     p.text(pos2(r.center().x, r.top() + 18.0), Align2::CENTER_CENTER, crate::i18n::tr("Properties"), theme::body(12.0), Tokens::text_dim());
     let first_body = ws.session.selection.iter().find_map(Pick::body);
-    let of_face = face_look(ws);
-    let look = of_face.clone().or_else(|| first_body.and_then(|b| ws.session.doc.body(b)).and_then(|b| b.appearance.clone()));
+    let look = face_look(ws).or_else(|| first_body.and_then(|b| ws.session.doc.body(b)).and_then(|b| b.appearance.clone()));
     let face_color = ws.session.selection.iter().find_map(|pk| match *pk {
         Pick::Face { body, face } => {
             ws.session.doc.body(body).and_then(|b| b.face_colors.iter().find(|(f, _)| *f == face).map(|(_, c)| *c))
@@ -1380,12 +1388,7 @@ fn properties_rows(ws: &mut Workspace, ui: &mut Ui, r: Rect) -> f32 {
             if let Some(v) = out.value {
                 let mut a = a.clone();
                 set(&mut a, v);
-                let request = if of_face.is_some() {
-                    look_request(ws, &a)
-                } else {
-                    let ids: Vec<u64> = targets(ws).iter().map(|i| i.0).collect();
-                    json!({ "items": ids, "appearance": a })
-                };
+                let request = look_request(ws, "appearance", a);
                 ws.live_run("set_appearance", request);
             }
             if out.stopped {
@@ -1409,8 +1412,8 @@ fn properties_rows(ws: &mut Workspace, ui: &mut Ui, r: Rect) -> f32 {
         let set = |ws: &mut Workspace, change: &dyn Fn(&mut Appearance)| {
             let mut a = a.clone();
             change(&mut a);
-            let ids: Vec<u64> = targets(ws).iter().map(|i| i.0).collect();
-            ws.live_run("set_appearance", json!({ "items": ids, "appearance": a }));
+            let request = look_request(ws, "appearance", a);
+            ws.live_run("set_appearance", request);
         };
         for (label, id, get, put, range) in rows {
             let value = f64::from(get(a));
@@ -1447,19 +1450,18 @@ fn properties_rows(ws: &mut Workspace, ui: &mut Ui, r: Rect) -> f32 {
     y += 12.0;
     let base = face_color.or(look.as_ref().map(|a| a.color)).unwrap_or([0.627, 0.627, 0.643]);
     let c = ws.vis_draft.unwrap_or(srgb(base));
-    // Bodies (not faces) also get the opacity bar; it is the body's own, shown in Modeling too.
-    let opacity = (!ws.session.selection.iter().any(|p| matches!(p, Pick::Face { .. })))
-        .then(|| ws.vis_alpha_draft.unwrap_or(look.as_ref().map_or(1.0, |a| a.opacity)));
+    // The opacity shows in Modeling too.
+    let opacity = Some(ws.vis_alpha_draft.unwrap_or(look.as_ref().map_or(1.0, |a| a.opacity)));
     let (picked, alpha, used) = color_alpha_picker(ui, r.left() + 14.0, y, r.width() - 28.0, c, opacity, "body");
     if let Some(a) = alpha {
         if ws.vis_alpha_draft.is_none() {
             ws.live_step = None;
         }
         if ws.vis_alpha_draft != Some(a) {
-            let mut look = look_or_default(ws);
+            let mut look = face_look(ws).unwrap_or_else(|| look_or_default(ws));
             look.opacity = a;
-            let ids: Vec<u64> = targets(ws).iter().map(|i| i.0).collect();
-            ws.live_run("set_appearance", json!({ "items": ids, "appearance": look }));
+            let request = look_request(ws, "appearance", look);
+            ws.live_run("set_appearance", request);
         }
         ws.vis_alpha_draft = Some(a);
     }
@@ -1558,7 +1560,15 @@ pub(super) fn used_menu(ws: &mut Workspace, ui: &mut Ui) {
     let (hit, rect) = super::popover::pull_down(ui, "used-material", at, 190.0, &[("Reset to Default Material", None, false)]);
     if hit.is_some() {
         let ids: Vec<u64> = ws.session.doc.bodies.iter().filter(|b| b.appearance == look).map(|b| b.id.0).collect();
-        let _ = ws.run("set_appearance", json!({ "items": ids, "appearance": null }));
+        if !ids.is_empty() {
+            let _ = ws.run("set_appearance", json!({ "items": ids, "appearance": null }));
+        }
+        let worn = ws.session.doc.bodies.iter().flat_map(|b| b.face_appearances.iter().map(|f| (b.id.0, f)));
+        let worn = worn.filter(|(_, (_, a))| Some(a) == look.as_ref());
+        let faces: Vec<_> = worn.map(|(body, (face, _))| json!({ "body": body, "face": face })).collect();
+        if !faces.is_empty() {
+            let _ = ws.run("set_appearance", json!({ "faces": faces, "appearance": null }));
+        }
     }
     if hit.is_some()
         || ws.now - ws.popup_opened_at > 0.15
@@ -2081,6 +2091,11 @@ mod tests {
         let gold = Appearance::library().into_iter().find(|a| a.full_name() == "Polished Gold").unwrap();
         apply(&mut w.ws, &gold);
         assert!(face(&w, 1) == gold && face(&w, 0) != gold && w.look() == of_body);
+        // So does glass, and its opacity is the face's alone.
+        let glass = Appearance::library().into_iter().find(|a| a.transmission > 0.0).unwrap();
+        apply(&mut w.ws, &glass);
+        w.frame(Vec::new());
+        assert!(w.find("Transmission").is_some() && face(&w, 1) == glass && w.look() == of_body);
         // Default Body Color gives the face its body's back.
         w.frame(Vec::new());
         let at = w.find("Default Body Color").unwrap();

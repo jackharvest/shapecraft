@@ -28,7 +28,7 @@ pub(crate) struct Decals {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     textures: HashMap<u64, Texture>,
-    slots: HashMap<u64, Slot>,
+    slots: HashMap<SlotId, Slot>,
 }
 
 impl Decals {
@@ -118,15 +118,16 @@ impl Decals {
         Self { pipeline, layers, layout, sampler, textures: HashMap::new(), slots: HashMap::new() }
     }
 
-    /// Makes textures for new pictures and writes every decal's frame. Returns (slot, body id) to draw: custom
-    /// materials first (slot = body id | MATERIAL), then decals (slot = decal id) on top of them.
+    /// Makes textures for new pictures and writes every decal's frame. Returns (slot, body id, part of the body) to draw:
+    /// custom materials first (slot = body id | MATERIAL, and the part), then decals (slot = decal id) on top of them.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         doc: &Document,
         poses: &[(shapecraft_doc::ItemId, glam::Mat4, f32, bool)],
-    ) -> Vec<(u64, u64)> {
+        splits: &crate::parts::Splits,
+    ) -> Vec<(SlotId, u64, u32)> {
         let model_of = |id: shapecraft_doc::ItemId| -> [[f32; 4]; 4] {
             poses.iter().find(|(b, ..)| *b == id).map_or(glam::Mat4::IDENTITY, |(_, m, ..)| *m).to_cols_array_2d()
         };
@@ -137,33 +138,40 @@ impl Decals {
             s.used = false;
         }
         let mut draws = Vec::new();
-        for b in &doc.bodies {
-            let Some(look) = b.appearance.as_ref().filter(|_| b.visible) else { continue };
+        let parts_of = |b: &shapecraft_doc::Body| -> Vec<(u32, Option<Appearance>)> {
+            match splits.of(b.id) {
+                Some(parts) => (0..).zip(parts.iter().map(|p| p.look.clone())).collect(),
+                None => vec![(0, b.appearance.clone())],
+            }
+        };
+        for (b, (part, look)) in doc.bodies.iter().filter(|b| b.visible).flat_map(|b| parts_of(b).into_iter().map(move |p| (b, p))) {
+            let Some(look) = look else { continue };
             let Some(image) = look.texture else { continue };
             let Some(img) = doc.decal_images.iter().find(|i| i.id == image && i.material) else { continue };
             let Some(bounds) = mesh_bounds(&b.mesh.positions) else { continue };
-            let slot = b.id.0 | MATERIAL;
+            let slot = (b.id.0 | MATERIAL, part);
             if !self.ensure(device, queue, slot, img) {
                 continue;
             }
             let Some(s) = self.slots.get(&slot) else { continue };
             let mut data = [[0.0f32; 4]; 10];
-            data[..6].copy_from_slice(&material_uniform(bounds, look, img.aspect()));
+            data[..6].copy_from_slice(&material_uniform(bounds, &look, img.aspect()));
             data[6..10].copy_from_slice(&model_of(b.id));
             queue.write_buffer(&s.params, 0, bytemuck::cast_slice(&data));
-            draws.push((slot, b.id.0));
+            draws.push((slot, b.id.0, part));
         }
         for d in &doc.decals {
             let Some(img) = doc.decal_images.iter().find(|i| i.id == d.image) else { continue };
-            if !d.valid() || !self.ensure(device, queue, d.id.0, img) {
+            if !d.valid() || !self.ensure(device, queue, (d.id.0, 0), img) {
                 continue;
             }
-            let Some(s) = self.slots.get(&d.id.0) else { continue };
+            let Some(s) = self.slots.get(&(d.id.0, 0)) else { continue };
             let mut data = [[0.0f32; 4]; 10];
             data[..6].copy_from_slice(&uniform(d, img.aspect()));
             data[6..10].copy_from_slice(&model_of(d.body));
             queue.write_buffer(&s.params, 0, bytemuck::cast_slice(&data));
-            draws.push((d.id.0, d.body.0));
+            let parts = splits.of(d.body).map_or(1, |parts| parts.len() as u32);
+            draws.extend((0..parts).map(|part| ((d.id.0, 0), d.body.0, part)));
         }
         self.textures.retain(|_, t| t.used);
         self.slots.retain(|_, s| s.used);
@@ -171,7 +179,7 @@ impl Decals {
     }
 
     /// Makes sure the picture has a texture and the slot a bind group showing it (both marked used).
-    fn ensure(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot: u64, img: &shapecraft_doc::DecalImage) -> bool {
+    fn ensure(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot: SlotId, img: &shapecraft_doc::DecalImage) -> bool {
         let (w, h, ref px) = *img.pixels;
         if w == 0 || h == 0 || px.len() != (w * h * 4) as usize {
             return false;
@@ -228,10 +236,13 @@ impl Decals {
         }
     }
 
-    pub fn bind(&self, decal: u64) -> Option<&wgpu::BindGroup> {
+    pub fn bind(&self, decal: SlotId) -> Option<&wgpu::BindGroup> {
         self.slots.get(&decal).map(|s| &s.bind)
     }
 }
+
+/// What a frame is for: a decal, or a custom material ([`MATERIAL`]) and the part of the body that has it.
+pub(crate) type SlotId = (u64, u32);
 
 /// Marks a slot as a body's custom material rather than a decal.
 pub(crate) const MATERIAL: u64 = 1 << 62;

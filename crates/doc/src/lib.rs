@@ -140,15 +140,6 @@ pub struct Appearance {
     pub stretch: [f32; 3],
 }
 
-impl Appearance {
-    /// What of a material one face of a body can have: its color, metalness, gloss and glow. Pictures, glass and opacity
-    /// are a whole body's.
-    pub fn for_face(mut self) -> Self {
-        (self.texture, self.transmission, self.opacity) = (None, 0.0, 1.0);
-        self
-    }
-}
-
 impl Default for Appearance {
     /// The grey every new body has ("Standard / Default Material").
     fn default() -> Self {

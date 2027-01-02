@@ -425,7 +425,9 @@ pub struct Renderer {
     env_sampler: wgpu::Sampler,
     backdrop_pipeline: wgpu::RenderPipeline,
     body_layout: wgpu::BindGroupLayout,
-    bodies: HashMap<usize, BodyGpu>,
+    bodies: HashMap<Key, BodyGpu>,
+    /// Bodies with faces that are drawn by themselves.
+    splits: crate::parts::Splits,
     /// The bodies' edges, kept from frame to frame (see `scene::edges_key`).
     edges: Stream,
     edge_overlays: Stream,
@@ -491,6 +493,9 @@ pub struct Drawn {
 
 /// Room for a body's full mesh and its copies among the uploaded ones.
 const KEYS: usize = 4;
+
+/// An uploaded mesh: its body and copy (see [`KEYS`]), and the part of the body (see [`crate::parts`]).
+type Key = (usize, u32);
 
 /// The globals uniform, custom environment maps, scene lights uniform, and 2x2 shadow atlas.
 fn globals_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -1044,6 +1049,7 @@ impl Renderer {
             backdrop_pipeline,
             body_layout,
             bodies: HashMap::new(),
+            splits: Default::default(),
             edges: Stream::new("edges"),
             edge_overlays: Stream::new("edge overlays"),
             edges_key: None,
@@ -1151,7 +1157,7 @@ impl Renderer {
         self.generation += 1;
     }
 
-    fn body_gpu(&mut self, id: usize, mesh: &Arc<Mesh>, paint: FacePaint<'_>, curved: bool) -> Option<&mut BodyGpu> {
+    fn body_gpu(&mut self, id: Key, mesh: &Arc<Mesh>, paint: FacePaint<'_>, curved: bool) -> Option<&mut BodyGpu> {
         let paint_key = {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             curved.hash(&mut h);
@@ -1328,7 +1334,7 @@ impl Renderer {
         let mut ghost_draws = Vec::new();
         let mut see_draws = Vec::new();
         let mut through_draws = Vec::new();
-        let mut layer_draws: Vec<(f64, usize)> = Vec::new();
+        let mut layer_draws: Vec<(f64, Key)> = Vec::new();
         let eye = camera.eye();
         let chosen = crate::scene::Chosen::of(scene.selection);
         let curved = matches!(scene.display, crate::scene::DisplayMode::Curvature { .. }) && !scene.presentation;
@@ -1336,6 +1342,7 @@ impl Renderer {
         let mut scene_hi = glam::DVec3::splat(f64::NEG_INFINITY);
         let mut any_bounds = false;
         let poses_snapshot = self.poses.clone();
+        self.splits.update(&scene.doc.bodies);
         for body in scene.doc.bodies.iter().filter(|b| scene.doc.item_shown(b.id)) {
             let pose = poses_snapshot.iter().find(|(id, ..)| *id == body.id).copied();
             let (model, opacity_mul, anim_vis) = match pose {
@@ -1345,7 +1352,6 @@ impl Renderer {
             if !anim_vis || opacity_mul <= 0.005 {
                 continue;
             }
-            let mut key = body.id.0 as usize * KEYS;
             // A body with no triangles (an import can arrive with one) has nothing to draw, and slicing its empty
             // vertex and index buffers panics: skip it before anything is uploaded or queued (#39).
             if body.mesh.indices.is_empty() {
@@ -1353,151 +1359,158 @@ impl Renderer {
                 level_of.insert(body.id, 0);
                 continue;
             }
-            let mut color = c.body.linear();
-            let mut material = [0.0, 0.0, 0.0, if scene.presentation { 1.0 } else { 0.0 }];
-            let mut wash = [0.0; 4];
-            if let Some(a) = &body.appearance {
-                let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-                color = [lin(a.color[0]), lin(a.color[1]), lin(a.color[2]), (a.opacity * opacity_mul).clamp(0.02, 1.0)];
-                material = [a.metal, a.gloss, a.ior.max(1.0), material[3]];
-                wash[3] = a.emission;
-                // Glass lets the view through only in the Visualize look.
-                if scene.presentation {
-                    wash[2] = a.transmission;
-                    color[3] *= 1.0 - 0.92 * a.transmission;
-                }
-            } else if opacity_mul < 0.999 {
-                color[3] = opacity_mul.clamp(0.02, 1.0);
-            }
-            let ghost = scene.ghosts.iter().find(|(id, _)| *id == body.id).map(|(_, g)| g.linear());
-            if let Some((_, t)) = scene.tints.iter().find(|(id, _)| *id == body.id) {
-                color = t.linear();
-            }
-            // A selected body is solid cyan. A tint with alpha (a face growing out under Extrude) is see-through, only
-            // its nearest surface, at its own alpha.
-            let tinted_through = color[3] < 0.999;
-            // The Visualize look keeps a picked body in its own look (outlined instead, see scene::edges_of).
-            let tinted_pick = chosen.whole(body) && !scene.presentation;
-            let see_through = ghost.is_none() && !sketching && scene.display.solid() && tinted_through;
-            if let Some(g) = ghost {
-                color = [g[0], g[1], g[2], 0.3];
-            } else if see_through {
-                color[3] = color[3].min(0.85);
-            } else if scene.display == DisplayMode::XRay {
-                color[3] = c.xray.clamp(0.02, 0.95);
-            } else if sketching {
-                // Solid; the shader dims what's off the sketch plane.
-                color[3] = 1.0;
-            }
-            let mut uni = BodyUniform {
-                color,
-                sel_color: c.selected.linear(),
-                hover_color: c.hover.linear(),
-                material,
-                flags: [0; 4],
-                sel: [0; MAX_SELECTED_FACES],
-                wash,
-                model: model.to_cols_array_2d(),
-            };
-            let mut n = 0usize;
-            for p in scene.selection {
-                match *p {
-                    Pick::Body { body: b } if b == body.id && !scene.presentation => uni.flags[0] = 1,
-                    Pick::Face { body: b, face } if b == body.id && n < MAX_SELECTED_FACES => {
-                        uni.sel[n] = face;
-                        n += 1;
+            let split = self.splits.of(body.id);
+            let whole = (&body.mesh, body.appearance.as_ref());
+            let parts = split.as_ref().map_or_else(|| vec![whole], |parts| parts.iter().map(|p| (&p.mesh, p.look.as_ref())).collect());
+            for (part, (mesh, look)) in (0..).zip(parts).filter(|(_, (mesh, _))| !mesh.indices.is_empty()) {
+                let mut key: Key = (body.id.0 as usize * KEYS, part);
+                // (A part by itself has one material, not one in its corners.)
+                let paint: FacePaint<'_> = if part == 0 { (&body.face_colors, &body.face_appearances) } else { (&[], &[]) };
+                let mut color = c.body.linear();
+                let mut material = [0.0, 0.0, 0.0, if scene.presentation { 1.0 } else { 0.0 }];
+                let mut wash = [0.0; 4];
+                if let Some(a) = look {
+                    let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+                    color = [lin(a.color[0]), lin(a.color[1]), lin(a.color[2]), (a.opacity * opacity_mul).clamp(0.02, 1.0)];
+                    material = [a.metal, a.gloss, a.ior.max(1.0), material[3]];
+                    wash[3] = a.emission;
+                    // Glass lets the view through only in the Visualize look.
+                    if scene.presentation {
+                        wash[2] = a.transmission;
+                        color[3] *= 1.0 - 0.92 * a.transmission;
                     }
-                    _ => {}
+                } else if opacity_mul < 0.999 {
+                    color[3] = opacity_mul.clamp(0.02, 1.0);
                 }
-            }
-            // The Visualize look outlines picked faces instead of filling them.
-            uni.flags[2] = if scene.presentation { 0 } else { n as u32 };
-            if let Some(Pick::Face { body: b, face }) = scene.hover
-                && b == body.id
-            {
-                uni.flags[1] = face + 1;
-            }
-            if scene.hover == Some(Pick::Body { body: body.id }) {
-                uni.flags[3] = 1;
-            }
-            if self.body_gpu(key, &body.mesh, (&body.face_colors, &body.face_appearances), curved).is_none() {
-                continue;
-            }
-            let copies_of = if self.detail.prepare { Some(self.lods.of(&body.mesh)) } else { None };
-            let levels: &[crate::lod::Level] = copies_of.as_deref().unwrap_or_default();
-            // Copies already on the graphics card stay there for the next time the view moves.
-            for (i, l) in levels.iter().enumerate() {
-                if let Some(b) = self.bodies.get_mut(&(key + i + 1))
-                    && Arc::ptr_eq(&b.mesh, &l.mesh)
+                let ghost = scene.ghosts.iter().find(|(id, _)| *id == body.id).map(|(_, g)| g.linear());
+                if let Some((_, t)) = scene.tints.iter().find(|(id, _)| *id == body.id) {
+                    color = t.linear();
+                }
+                // A selected body is solid cyan. A tint with alpha (a face growing out under Extrude) is see-through, only
+                // its nearest surface, at its own alpha.
+                let tinted_through = color[3] < 0.999;
+                // The Visualize look keeps a picked body in its own look (outlined instead, see scene::edges_of).
+                let tinted_pick = chosen.whole(body) && !scene.presentation;
+                let see_through = ghost.is_none() && !sketching && scene.display.solid() && tinted_through;
+                if let Some(g) = ghost {
+                    color = [g[0], g[1], g[2], 0.3];
+                } else if see_through {
+                    color[3] = color[3].min(0.85);
+                } else if scene.display == DisplayMode::XRay {
+                    color[3] = c.xray.clamp(0.02, 0.95);
+                } else if sketching {
+                    // Solid; the shader dims what's off the sketch plane.
+                    color[3] = 1.0;
+                }
+                let mut uni = BodyUniform {
+                    color,
+                    sel_color: c.selected.linear(),
+                    hover_color: c.hover.linear(),
+                    material,
+                    flags: [0; 4],
+                    sel: [0; MAX_SELECTED_FACES],
+                    wash,
+                    model: model.to_cols_array_2d(),
+                };
+                let mut n = 0usize;
+                for p in scene.selection {
+                    match *p {
+                        Pick::Body { body: b } if b == body.id && !scene.presentation => uni.flags[0] = 1,
+                        Pick::Face { body: b, face } if b == body.id && n < MAX_SELECTED_FACES => {
+                            uni.sel[n] = face;
+                            n += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                // The Visualize look outlines picked faces instead of filling them.
+                uni.flags[2] = if scene.presentation { 0 } else { n as u32 };
+                if let Some(Pick::Face { body: b, face }) = scene.hover
+                    && b == body.id
                 {
-                    b.used = true;
+                    uni.flags[1] = face + 1;
                 }
-            }
-            let bounds = body.mesh.bounds().map(|(lo, hi)| transform_bounds(model, lo, hi));
-            if let Some((lo, hi)) = bounds {
-                scene_lo = scene_lo.min(glam::DVec3::from(lo.map(f64::from)));
-                scene_hi = scene_hi.max(glam::DVec3::from(hi.map(f64::from)));
-                any_bounds = true;
-            }
-            if bounds.is_some_and(|b| off_screen(&view_proj, b)) {
-                continue;
-            }
-            let level = match (within, bounds) {
-                (Some(px_error), Some(bounds)) => {
-                    let pixel = pixel_at(camera, bounds, px.y);
-                    levels.iter().take(KEYS - 1).rposition(|l| l.error <= f64::from(px_error) * pixel).map_or(0, |i| i + 1)
+                if scene.hover == Some(Pick::Body { body: body.id }) {
+                    uni.flags[3] = 1;
                 }
-                _ => 0,
-            };
-            level_of.insert(body.id, level);
-            let mesh = level.checked_sub(1).and_then(|i| levels.get(i)).map_or(&body.mesh, |l| &l.mesh).clone();
-            key += level;
-            if within.is_some() && !levels.is_empty() {
-                copies.extend(copies_of.clone().map(|l| (body, l)));
-            }
-            self.drawn.triangles += mesh.indices.len() / 3;
-            self.drawn.coarse += usize::from(level > 0);
-            let Some(gpu) = self.body_gpu(key, &mesh, (&body.face_colors, &body.face_appearances), curved) else { continue };
-            let bytes = bytemuck::bytes_of(&uni);
-            if gpu.written != bytes {
-                gpu.written = bytes.to_vec();
-                let uniform = gpu.uniform.clone();
-                self.queue.write_buffer(&uniform, 0, bytes);
-            }
-            // Picked faces and a body hovered in the Items list also show where other faces hide them. A whole picked
-            // body doesn't: it reads as one solid tinted body, its own back and inner faces staying hidden.
-            if ghost.is_none() && !sketching && !scene.presentation && scene.display.solid() && (n > 0 || uni.flags[3] == 1) {
-                through_draws.push(key);
-            }
-            // Its own opacity (not a pick or a tool's tint): layered, farthest body first.
-            let own_opacity = !tinted_pick
-                && scene.tints.iter().all(|(id, _)| *id != body.id)
-                && (opacity_mul < 0.999
-                    || body.appearance.as_ref().is_some_and(|a| a.opacity < 0.999 || scene.presentation && a.transmission > 0.0));
-            if ghost.is_none() && see_through && own_opacity {
-                let far = bounds.map_or(0.0, |(lo, hi)| {
-                    let mid = glam::DVec3::new(f64::from(lo[0] + hi[0]), f64::from(lo[1] + hi[1]), f64::from(lo[2] + hi[2])) / 2.0;
-                    (mid - eye).length()
-                });
-                layer_draws.push((far, key));
-            } else if ghost.is_some() {
-                ghost_draws.push(key);
-            } else if see_through {
-                see_draws.push(key);
-            } else {
-                draws.push(key);
+                if self.body_gpu(key, mesh, paint, curved).is_none() {
+                    continue;
+                }
+                let copies_of = if self.detail.prepare && split.is_none() { Some(self.lods.of(mesh)) } else { None };
+                let levels: &[crate::lod::Level] = copies_of.as_deref().unwrap_or_default();
+                // Copies already on the graphics card stay there for the next time the view moves.
+                for (i, l) in levels.iter().enumerate() {
+                    if let Some(b) = self.bodies.get_mut(&(key.0 + i + 1, key.1))
+                        && Arc::ptr_eq(&b.mesh, &l.mesh)
+                    {
+                        b.used = true;
+                    }
+                }
+                let bounds = mesh.bounds().map(|(lo, hi)| transform_bounds(model, lo, hi));
+                if let Some((lo, hi)) = bounds {
+                    scene_lo = scene_lo.min(glam::DVec3::from(lo.map(f64::from)));
+                    scene_hi = scene_hi.max(glam::DVec3::from(hi.map(f64::from)));
+                    any_bounds = true;
+                }
+                if bounds.is_some_and(|b| off_screen(&view_proj, b)) {
+                    continue;
+                }
+                let level = match (within, bounds) {
+                    (Some(px_error), Some(bounds)) => {
+                        let pixel = pixel_at(camera, bounds, px.y);
+                        levels.iter().take(KEYS - 1).rposition(|l| l.error <= f64::from(px_error) * pixel).map_or(0, |i| i + 1)
+                    }
+                    _ => 0,
+                };
+                level_of.insert(body.id, level);
+                let mesh = level.checked_sub(1).and_then(|i| levels.get(i)).map_or(mesh, |l| &l.mesh).clone();
+                key.0 += level;
+                if within.is_some() && !levels.is_empty() {
+                    copies.extend(copies_of.clone().map(|l| (body, l)));
+                }
+                self.drawn.triangles += mesh.indices.len() / 3;
+                self.drawn.coarse += usize::from(level > 0);
+                let Some(gpu) = self.body_gpu(key, &mesh, paint, curved) else { continue };
+                let bytes = bytemuck::bytes_of(&uni);
+                if gpu.written != bytes {
+                    gpu.written = bytes.to_vec();
+                    let uniform = gpu.uniform.clone();
+                    self.queue.write_buffer(&uniform, 0, bytes);
+                }
+                // Picked faces and a body hovered in the Items list also show where other faces hide them. A whole picked
+                // body doesn't: it reads as one solid tinted body, its own back and inner faces staying hidden.
+                if ghost.is_none() && !sketching && !scene.presentation && scene.display.solid() && (n > 0 || uni.flags[3] == 1) {
+                    through_draws.push(key);
+                }
+                // Its own opacity (not a pick or a tool's tint): layered, farthest body first.
+                let own_opacity = !tinted_pick
+                    && scene.tints.iter().all(|(id, _)| *id != body.id)
+                    && (opacity_mul < 0.999 || look.is_some_and(|a| a.opacity < 0.999 || scene.presentation && a.transmission > 0.0));
+                if ghost.is_none() && see_through && own_opacity {
+                    let far = bounds.map_or(0.0, |(lo, hi)| {
+                        let mid = glam::DVec3::new(f64::from(lo[0] + hi[0]), f64::from(lo[1] + hi[1]), f64::from(lo[2] + hi[2])) / 2.0;
+                        (mid - eye).length()
+                    });
+                    layer_draws.push((far, key));
+                } else if ghost.is_some() {
+                    ghost_draws.push(key);
+                } else if see_through {
+                    see_draws.push(key);
+                } else {
+                    draws.push(key);
+                }
             }
         }
         self.bodies.retain(|_, b| b.used);
         let image_draws = self.prepare_images(scene);
         // Decals show on shaded bodies (View ▸ Show Decals), not while sketching.
-        let decal_draws: Vec<(u64, usize)> = if scene.display.solid() && !sketching && scene.show_decals {
+        let decal_draws: Vec<(crate::decal::SlotId, Key)> = if scene.display.solid() && !sketching && scene.show_decals {
             self.decals
-                .prepare(&self.device, &self.queue, scene.doc, &poses_snapshot)
+                .prepare(&self.device, &self.queue, scene.doc, &poses_snapshot, &self.splits)
                 .into_iter()
-                .map(|(d, b)| (d, b as usize * KEYS + level_of.get(&shapecraft_doc::ItemId(b)).copied().unwrap_or(0)))
+                .map(|(d, b, part)| (d, (b as usize * KEYS + level_of.get(&shapecraft_doc::ItemId(b)).copied().unwrap_or(0), part)))
                 .filter(|(d, b)| {
-                    let material = d & crate::decal::MATERIAL != 0;
+                    let material = d.0 & crate::decal::MATERIAL != 0;
                     draws.contains(b) || (!material && see_draws.contains(b)) || (material && layer_draws.iter().any(|(_, k)| k == b))
                 })
                 .collect()
@@ -1742,7 +1755,7 @@ impl Renderer {
                     }
                 }
             }
-            let in_layers = |key: &usize| layer_draws.iter().any(|(_, k)| k == key);
+            let in_layers = |key: &Key| layer_draws.iter().any(|(_, k)| k == key);
             if !decal_draws.is_empty() {
                 pass.set_pipeline(&self.decals.pipeline);
                 for (decal, key) in decal_draws.iter().filter(|(_, k)| !in_layers(k)) {

@@ -12,6 +12,7 @@ mod dof;
 mod envmap;
 mod gpu;
 mod lod;
+mod parts;
 mod pick;
 mod post;
 mod scene;

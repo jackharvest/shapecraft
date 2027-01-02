@@ -235,6 +235,10 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                     if b.appearance.as_ref().is_some_and(|a| a.texture == Some(id)) {
                         b.appearance = None;
                     }
+                    let worn = b.face_appearances.iter().filter(|(_, a)| a.texture == Some(id)).map(|(f, _)| *f);
+                    for face in worn.collect::<Vec<_>>() {
+                        b.set_face_look(face, None);
+                    }
                 }
                 Ok(Value::Null)
             },

@@ -124,8 +124,8 @@ fn cards(ws: &mut Workspace, ui: &mut Ui, w: f32, material: bool) -> bool {
                     ws.decal_drag = Some(img.id);
                 }
                 if material && resp.clicked() {
-                    let ids: Vec<u64> = super::visual::targets(ws).iter().map(|i| i.0).collect();
-                    let _ = ws.run("set_appearance", json!({ "items": ids, "custom": img.id.0 }));
+                    let request = super::visual::look_request(ws, "custom", img.id.0);
+                    let _ = ws.run("set_appearance", request);
                     ws.vis_changing = false;
                 }
                 resp.context_menu(|ui| {

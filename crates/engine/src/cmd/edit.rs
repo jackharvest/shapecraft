@@ -546,8 +546,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                         }
                     }
                     for (id, f) in &faces {
-                        let look = appearance.clone().map(shapecraft_doc::Appearance::for_face);
-                        if s.doc.body_mut(*id).is_some_and(|b| !b.set_face_look(*f, look)) {
+                        if s.doc.body_mut(*id).is_some_and(|b| !b.set_face_look(*f, appearance.clone())) {
                             return Err(EngineError::BadParams("too many faces with a material of their own".into()));
                         }
                     }
