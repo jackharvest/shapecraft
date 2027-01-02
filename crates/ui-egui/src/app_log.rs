@@ -74,6 +74,34 @@ impl Inner {
     }
 }
 
+impl Logger {
+    fn new(file: Option<PathBuf>, echo: bool) -> Self {
+        let at = file.clone();
+        let file = file.and_then(|p| {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            // Each run starts its own file; the run before stays in shapecraft.old.log.
+            if p.exists() {
+                let _ = std::fs::rename(&p, p.with_file_name("shapecraft.old.log"));
+            }
+            std::fs::File::create(&p).ok()
+        });
+        let file_ok = file.is_some();
+        let inner = Inner { lines: VecDeque::new(), file, written: 0, last: String::new(), repeats: 0 };
+        Self { inner: Mutex::new(inner), echo, file: at.filter(|_| file_ok) }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let Ok(mut inner) = self.inner.lock() else { return Vec::new() };
+        inner.flush_repeats();
+        if let Some(f) = inner.file.as_mut() {
+            let _ = f.flush();
+        }
+        inner.lines.iter().cloned().collect()
+    }
+}
+
 impl log::Log for Logger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         wanted(metadata.target(), metadata.level())
@@ -134,23 +162,7 @@ pub fn install_in_memory() {
 }
 
 fn install_at(file: Option<PathBuf>, echo: bool) {
-    let at = file.clone();
-    let file = file.and_then(|p| {
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        // Each run starts its own file; the run before stays in shapecraft.old.log.
-        if p.exists() {
-            let _ = std::fs::rename(&p, p.with_file_name("shapecraft.old.log"));
-        }
-        std::fs::File::create(&p).ok()
-    });
-    let file_ok = file.is_some();
-    let logger = LOGGER.get_or_init(|| Logger {
-        inner: Mutex::new(Inner { lines: VecDeque::new(), file, written: 0, last: String::new(), repeats: 0 }),
-        echo,
-        file: at.filter(|_| file_ok),
-    });
+    let logger = LOGGER.get_or_init(|| Logger::new(file, echo));
     if log::set_logger(logger).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
         log::info!("ShapeCraft {} on {} {}, started", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
@@ -164,13 +176,7 @@ pub fn file() -> Option<PathBuf> {
 
 /// This run's lines, oldest first (empty where another logger took over, as on Android).
 pub fn lines() -> Vec<String> {
-    let Some(logger) = LOGGER.get() else { return Vec::new() };
-    let Ok(mut inner) = logger.inner.lock() else { return Vec::new() };
-    inner.flush_repeats();
-    if let Some(f) = inner.file.as_mut() {
-        let _ = f.flush();
-    }
-    inner.lines.iter().cloned().collect()
+    LOGGER.get().map(Logger::lines).unwrap_or_default()
 }
 
 /// Help ▸ Show Log: this run's log in a card that scrolls, with Copy and the folder it's kept in. `open` turns false
@@ -273,18 +279,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("shapecraft-log-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("shapecraft.log");
-        install_at(Some(file.clone()), false);
-        log::info!("extrude: done in 12 ms");
+        // A log of its own: the tests beside it write to the app's, and a line of theirs between two warnings splits them.
+        let logger = Logger::new(Some(file.clone()), false);
+        let say = |level, message: &str| {
+            let args = format_args!("{message}");
+            log::Log::log(&logger, &log::Record::builder().level(level).target(module_path!()).args(args).build());
+        };
+        say(log::Level::Info, "extrude: done in 12 ms");
         for _ in 0..3 {
-            log::warn!("the same warning");
+            say(log::Level::Warn, "the same warning");
         }
-        log::info!("after the warnings");
-        log::debug!("too fine to keep");
-        let got = lines();
+        say(log::Level::Info, "after the warnings");
+        say(log::Level::Debug, "too fine to keep");
+        let got = logger.lines();
         let text = std::fs::read_to_string(&file).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         for l in [&got.join("\n"), &text] {
-            assert!(l.contains("ShapeCraft ") && l.contains("started"), "{l}");
             assert!(l.contains("ui: extrude: done in 12 ms"), "{l}");
             assert_eq!(l.matches("the same warning").count(), 1, "{l}");
             assert!(l.contains("came 2 more times"), "{l}");
