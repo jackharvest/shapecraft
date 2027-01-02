@@ -12596,7 +12596,12 @@ mod cut_tests {
         step_tool(&mut ws);
         assert_eq!(ws.history.open, Some(step));
         assert_eq!(painted(&ws, &ws.shown_doc().bodies[0]), was.0);
-        assert_eq!(ws.shown_doc().decals, was.1);
+        // The body is taller than the corner that was cut now, which numbers the faces anew: each decal is on its own.
+        let shown = ws.shown_doc();
+        let on = |d: &shapecraft_doc::Decal| normal(&ws, &shown.bodies[0], d.face);
+        assert_eq!(shown.decals.iter().map(on).collect::<Vec<_>>(), [Some([0, 0, 1]), Some([0, -1, 0]), Some([-1, 0, 0])]);
+        let but_face = |d: &shapecraft_doc::Decal| shapecraft_doc::Decal { face: 0, ..d.clone() };
+        assert!(shown.decals.iter().map(but_face).eq(was.1.iter().map(but_face)));
         // (Rebuilding the History reads the material's picture again.)
         std::fs::remove_dir_all(&dir).unwrap();
     }
