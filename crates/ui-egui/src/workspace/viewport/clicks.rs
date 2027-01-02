@@ -800,14 +800,18 @@ impl Workspace {
         if t.op != "subtract" {
             return None;
         }
-        t.targets.iter().chain(&t.tools).copied().find(|id| {
-            self.session
-                .doc
-                .body(*id)
-                .and_then(|b| shapecraft_engine::cmd::body_box(&self.session, b).ok())
-                .and_then(|bb| self.to_screen((bb.min + bb.max) / 2.0))
-                .is_some_and(|m| (m.x - c.x).abs() < 16.0 && (m.y - c.y).abs() < 12.0)
-        })
+        t.targets
+            .iter()
+            .chain(&t.tools)
+            .copied()
+            .find(|id| self.subtract_badge_spot(*id).is_some_and(|m| (m.x - c.x).abs() < 16.0 && (m.y - c.y).abs() < 12.0))
+    }
+
+    /// Where a body's Subtract role badge is on screen: the middle of its triangles' box. Asked every frame, and the
+    /// exact shape's box can take longer than one.
+    pub(super) fn subtract_badge_spot(&self, body: shapecraft_doc::ItemId) -> Option<Pos2> {
+        let (lo, hi) = self.session.doc.body(body)?.mesh.bounds()?;
+        self.to_screen((DVec3::from(lo.map(f64::from)) + DVec3::from(hi.map(f64::from))) / 2.0)
     }
 
     /// A click on empty canvas ends the running tool: as Done does when Done would make something, else as Cancel does.
@@ -4330,6 +4334,19 @@ mod world_axis_tests {
         ws.click_at(p, false);
         assert!(matches!(ws.tool, Tool::Idle), "{:?}", ws.tool);
         assert_eq!(ws.session.doc.bodies.len(), 1);
+    }
+
+    /// The role badge sits at the middle of the body's triangles, which are at hand: the exact shape's box can take
+    /// longer than a frame to work out.
+    #[test]
+    fn a_subtract_badge_is_placed_from_the_triangles() {
+        let mut ws = two_blocks(ToolKind::Subtract, 2);
+        let a = ws.session.doc.bodies[0].id;
+        let (lo, hi) = ws.session.doc.bodies[0].mesh.bounds().unwrap();
+        let middle = (DVec3::from(lo.map(f64::from)) + DVec3::from(hi.map(f64::from))) / 2.0;
+        ws.session.doc.bodies[0].shape = ws.session.kernel.make_box(DVec3::splat(500.0), DVec3::splat(10.0)).unwrap();
+        let spot = ws.to_screen(middle).unwrap();
+        assert_eq!(ws.subtract_badge_at(spot), Some(a));
     }
 
     /// Started with nothing picked, Subtract takes the first body clicked to cut from and the next to cut with.
