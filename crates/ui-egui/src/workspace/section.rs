@@ -39,7 +39,7 @@ impl Caps {
 }
 
 /// Where a plane cuts a mesh: a segment for each triangle it runs through.
-fn slice(m: &shapecraft_kernel::Mesh, o: DVec3, n: DVec3) -> Vec<(DVec3, DVec3)> {
+pub(super) fn slice(m: &shapecraft_kernel::Mesh, o: DVec3, n: DVec3) -> Vec<(DVec3, DVec3)> {
     let at = |i: u32| m.positions.get(i as usize).map_or(DVec3::ZERO, |q| DVec3::from(q.map(f64::from)));
     let side: Vec<f64> = m.positions.iter().map(|q| (DVec3::from(q.map(f64::from)) - o).dot(n)).collect();
     let mut out = Vec::new();
@@ -69,7 +69,7 @@ const FILL_LIMIT: usize = 20_000;
 
 /// The area inside closed outlines on the plane (inside an odd number of them), as triangles: a strip between every two
 /// heights at which an outline turns.
-fn fill(lines: &[(DVec3, DVec3)], o: DVec3, n: DVec3) -> Vec<[DVec3; 3]> {
+pub(super) fn fill(lines: &[(DVec3, DVec3)], o: DVec3, n: DVec3) -> Vec<[DVec3; 3]> {
     if lines.is_empty() || lines.len() > FILL_LIMIT {
         return Vec::new();
     }

@@ -8,6 +8,7 @@ use serde_json::json;
 use shapecraft_doc::Pick;
 
 use super::Workspace;
+use super::section::{fill, slice};
 use super::tools::Tool;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Tokens, radius};
@@ -466,14 +467,16 @@ impl Workspace {
 }
 
 /// Whether the segment a–b crosses the rectangle's outline or lies inside it.
-/// The triangles of `m` a Section View leaves, those it cuts through cut off at the plane. None when it shows cut faces
-/// only and doesn't cut this body.
+/// What a Section View shows of `m`, as triangles: what the plane leaves, cut off there, or the cut face alone.
 fn section_leaves(m: &shapecraft_kernel::Mesh, s: &super::Section) -> Vec<[DVec3; 3]> {
+    if s.caps_only() {
+        let lines = slice(m, s.origin(), s.normal);
+        let face = fill(&lines, s.origin(), s.normal);
+        // A cut too fine to fill goes by its outline.
+        return if face.is_empty() { lines.iter().map(|&(a, b)| [a, b, b]).collect() } else { face };
+    }
     let past = |p: DVec3| (p - s.origin()).dot(s.normal);
     let points: Vec<DVec3> = m.positions.iter().map(|p| DVec3::from(p.map(f64::from))).collect();
-    if s.caps_only() && !points.iter().any(|p| past(*p) > 0.0) {
-        return Vec::new();
-    }
     let mut out = Vec::new();
     for t in m.indices.as_chunks::<3>().0 {
         let [Some(&a), Some(&b), Some(&c)] = t.map(|i| points.get(i as usize)) else { continue };
@@ -999,6 +1002,15 @@ mod tests {
         (section.editing, section.only) = (false, true);
         ws.section = Some(section);
         let r = over_all(&ws);
+        // By the cut face that's drawn, not by the half behind it: beside the face there's nothing, and a box dragged
+        // right around it has it whole.
+        let at = |p: DVec3| ws.to_screen(p).unwrap();
+        let picks = |a: AreaSel| ws.area_picks(&a).iter().filter_map(Pick::body).collect::<Vec<_>>();
+        let beside = Rect::from_center_size(at(DVec3::new(30.0, 50.0, 20.0)), vec2(4.0, 4.0));
+        assert!(picks(AreaSel { start: beside.right_bottom(), end: beside.left_top() }).is_empty());
+        let corners = [(30.0, 0.0), (50.0, 0.0), (30.0, 20.0), (50.0, 20.0)].map(|(y, z)| at(DVec3::new(40.0, y, z)));
+        let face = Rect::from_points(&corners).expand(2.0);
+        assert_eq!(picks(AreaSel { start: face.left_top(), end: face.right_bottom() }), [b]);
         boxed(&ctx, &mut ws, r.right_bottom(), r.left_top(), None);
         assert_eq!(sides(&ws), (vec![b], vec![]));
     }
@@ -1006,19 +1018,29 @@ mod tests {
     /// One body of several can't be cut: none is, and the tool stays on with everything it had.
     #[test]
     fn a_subtract_that_fails_on_one_body_changes_none() {
-        for swallowed_first in [true, false] {
-            let (_, mut ws, [a, b, _]) = boolean(ToolKind::Subtract, false);
+        // Also with as many steps to undo as are kept.
+        for (swallowed_first, steps_before) in [(true, 0), (false, 0), (false, 210)] {
+            let (_, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, false);
             // Takes in all of the first block, and a corner of the second.
             ws.session.execute("primitive", &json!({"kind": "box", "at": [15, 15, -5], "length": 40, "width": 40, "height": 50})).unwrap();
             let cutter = ws.session.doc.bodies[3].id;
+            for i in 0..steps_before {
+                ws.session.execute("show_hide", &json!({"items": [c.0], "visible": i % 2 == 1})).unwrap();
+            }
+            // Something undone, for Redo to bring back.
+            ws.session.execute("show_hide", &json!({"items": [c.0], "visible": false})).unwrap();
+            ws.session.execute("undo", &json!({})).unwrap();
             let targets = if swallowed_first { [a, b] } else { [b, a] };
             let t = crate::workspace::tools::BooleanTool { op: "subtract", targets: targets.to_vec(), tools: vec![cutter], keep: 0 };
             ws.tool = Tool::Boolean(t);
             let meshes = |ws: &Workspace| ws.session.doc.bodies.iter().map(|b| (b.id, Arc::as_ptr(&b.mesh))).collect::<Vec<_>>();
-            let (before, steps) = (meshes(&ws), ws.session.undo_depth());
+            let before = (meshes(&ws), ws.session.undo_depth());
             ws.commit_tool();
-            assert_eq!((meshes(&ws), ws.session.undo_depth()), (before, steps), "swallowed first: {swallowed_first}");
+            assert_eq!((meshes(&ws), ws.session.undo_depth()), before, "swallowed first: {swallowed_first}");
             assert_eq!(sides(&ws), (targets.to_vec(), vec![cutter]));
+            ws.session.execute("redo", &json!({})).unwrap();
+            assert!(!ws.session.doc.body(c).unwrap().visible, "Redo brings back what was undone before");
+            assert_eq!(meshes(&ws), before.0);
         }
     }
 }
