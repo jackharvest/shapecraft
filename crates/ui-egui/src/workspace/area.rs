@@ -146,9 +146,12 @@ impl Workspace {
         let r = a.rect();
         let crossing = a.crossing();
         let filter = if self.area_bodies_only() { 1 } else { self.area_filter };
-        // What Union, Subtract or Intersect already has isn't taken again.
-        let taken = |body| matches!(&self.tool, Tool::Boolean(t) if t.has(body));
         let doc = &self.session.doc;
+        // Union, Subtract and Intersect use up what they take: only what is on screen, and not what they already have.
+        let can_take = |b: &shapecraft_doc::Body| match &self.tool {
+            Tool::Boolean(t) => self.shows_in(doc, b.id) && !t.has(b.id),
+            _ => b.visible,
+        };
         let screen = |p: DVec3| self.to_screen(p);
         // A polyline (screen points; a point that can't be shown counts as outside) against the box.
         let takes = |pts: &[Option<Pos2>]| -> bool {
@@ -168,7 +171,7 @@ impl Workspace {
         let seen = if filter == 2 { self.faces_seen() } else { None };
         let (min, max) = (self.local(r.min), self.local(r.max));
         let mut out = Vec::new();
-        for body in doc.bodies.iter().filter(|b| b.visible && !taken(b.id)) {
+        for body in doc.bodies.iter().filter(|b| can_take(b)) {
             let m = &body.mesh;
             let edges: Vec<Vec<Option<Pos2>>> = m.edges.iter().map(|l| l.iter().map(|p| screen(v3(p))).collect()).collect();
             let tris: Vec<[Option<Pos2>; 3]> = m
@@ -777,5 +780,25 @@ mod tests {
         let r = over_all(&ws);
         ws.area = Some(AreaSel { start: r.right_bottom(), end: r.left_top() });
         assert_eq!(ws.scene_selection(), [a, b, c].map(|body| Pick::Body { body }));
+    }
+
+    /// A body left out by Isolate, or in a hidden folder, isn't on screen, so a box can't subtract it.
+    #[test]
+    fn a_box_in_subtract_leaves_isolated_out_and_hidden_folder_bodies() {
+        for isolate in [true, false] {
+            let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+            if isolate {
+                ws.isolate(vec![a, c]);
+            } else {
+                ws.session.execute("new_folder", &json!({"items": [b.0]})).unwrap();
+                let folder = ws.session.doc.folders[0].id;
+                ws.session.execute("show_hide", &json!({"items": [folder.0], "visible": false})).unwrap();
+                assert!(ws.session.doc.body(b).unwrap().visible, "its own flag stays on");
+            }
+            assert!(!ws.shows_in(&ws.session.doc, b));
+            let r = over_all(&ws);
+            boxed(&ctx, &mut ws, r.right_bottom(), r.left_top(), None);
+            assert_eq!(sides(&ws), (vec![a], vec![c]), "isolate: {isolate}");
+        }
     }
 }
