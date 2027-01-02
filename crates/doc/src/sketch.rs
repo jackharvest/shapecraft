@@ -839,14 +839,22 @@ impl Sketch {
     }
 
     pub fn region_entities(&self, region: u32) -> Vec<u32> {
+        (0..).zip(self.along_region(region, &self.entities)).filter_map(|(i, along)| along.then_some(i)).collect()
+    }
+
+    /// Whether the region reaches an edge of the face that the sketch is on.
+    pub fn region_at_bounds(&self, region: u32) -> bool {
+        self.along_region(region, &self.bounds).contains(&true)
+    }
+
+    /// Which of `curves` the region's outline runs along.
+    fn along_region(&self, region: u32, curves: &[SketchEntity]) -> Vec<bool> {
         let Some(r) = self.region(region) else { return Vec::new() };
         let boundary = self.region_boundary(r);
         let size = boundary.iter().flatten().fold(0.0f64, |m, p| m.max(p.length())).max(1.0);
         let tol = size * 1e-4;
         let mids = |o: &[DVec2]| -> Vec<DVec2> { o.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect() };
-        (0..self.entities.len() as u32)
-            .filter(|&i| self.entities[i as usize].outlines().iter().any(|o| runs_along(&mids(o), &boundary, tol)))
-            .collect()
+        curves.iter().map(|e| e.outlines().iter().any(|o| runs_along(&mids(o), &boundary, tol))).collect()
     }
 
     /// The region whose outline runs along curve `entity` at `p` (a point on it): what Offset Edge's Chain takes from

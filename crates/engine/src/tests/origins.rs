@@ -2536,13 +2536,15 @@ fn an_area_without_a_lost_line_isnt_taken_for_another_one() {
     };
     let own = cut_at(&s);
     assert_eq!(own.len(), 1);
+    // (A hole in its floor moves the middle a little.)
+    let near_own = |s: &Session| matches!(cut_at(s)[..], [x] if (x - own[0]).abs() < 5.0);
     // (With both squares whole they have other numbers, and it finds its own.)
     run(&mut s, &out(2));
-    assert_eq!((state(&s, 4), cut_at(&s)), (FINE, own.clone()), "both squares are whole");
+    assert!(state(&s, 4) == FINE && near_own(&s), "both squares are whole");
     run(&mut s, &back(1));
     assert!(state(&s, 4).0.is_some(), "only the other square is whole");
     run(&mut s, &back(2));
     assert!(state(&s, 4).0.is_some(), "no square is whole");
     run(&mut s, &out(1));
-    assert_eq!((state(&s, 4), cut_at(&s)), (FINE, own));
+    assert!(state(&s, 4) == FINE && near_own(&s));
 }

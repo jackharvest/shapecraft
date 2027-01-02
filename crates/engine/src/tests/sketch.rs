@@ -3776,3 +3776,33 @@ fn a_picked_area_is_followed_too() {
     change_first_sketch(&mut s, &[("circle", json!({"center": [120, 0], "radius": 7}))]);
     assert!((volume(&mut s) - was).abs() < 1e-3, "{}", volume(&mut s));
 }
+
+/// On a face, what is around a square has the same four lines as the square: a step on one isn't moved to the other.
+#[test]
+fn an_area_on_a_face_isnt_taken_for_what_is_around_it() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 40, "width": 40, "height": 5})).unwrap();
+    let top = crate::tests::face_facing(&s, glam::DVec3::Z);
+    s.execute("sketch", &json!({"body": 1, "face": top})).unwrap();
+    s.execute("rectangle", &json!({"corner": [-15, -15], "opposite": [-9, -9]})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    let inside = s.doc.sketches[0].regions().iter().find(|r| (r.area - 36.0).abs() < 1e-6).unwrap().index;
+    s.execute("extrude", &json!({"sketch": 2, "region": inside, "distance": 10, "result": "new"})).unwrap();
+    // Moved all the way across, and another shape drawn.
+    let entity =
+        |i: u32, a: [f64; 2], b: [f64; 2]| ("set_entity", json!({"sketch": 2, "entity": i, "value": {"type": "line", "a": a, "b": b}}));
+    s.execute("edit_sketch_step", &json!({"step": 1})).unwrap();
+    for (id, p) in [
+        entity(0, [5.0, 5.0], [12.0, 5.0]),
+        entity(1, [12.0, 5.0], [12.0, 12.0]),
+        entity(2, [12.0, 12.0], [5.0, 12.0]),
+        entity(3, [5.0, 12.0], [5.0, 5.0]),
+        ("circle", json!({"center": [-10, 10], "radius": 6})),
+    ] {
+        s.execute(id, &p).unwrap();
+    }
+    s.execute("exit_sketching", &json!({})).unwrap();
+    let made = s.doc.bodies.last().unwrap().shape.clone();
+    let volume = s.kernel.mass_props(&made).unwrap().volume;
+    assert!((volume - 490.0).abs() < 1e-3, "{volume}");
+}

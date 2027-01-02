@@ -840,7 +840,7 @@ pub struct AreaRef {
     pub centroid: [f64; 2],
     /// A point well inside it.
     pub inside: [f64; 2],
-    /// The curves around it.
+    /// The curves around it, and the highest number there is when it reaches an edge of the face that the sketch is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<u32>,
 }

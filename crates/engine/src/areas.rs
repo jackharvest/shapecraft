@@ -52,8 +52,17 @@ pub(crate) fn named(params: &Value, selection: &[Pick], open: Option<ItemId>) ->
     if out.len() > 64 { BTreeSet::new() } else { out }
 }
 
+/// Among an area's curves: it reaches an edge of the face that the sketch is on. What lies around a shape on a face has the
+/// same curves as the shape but for that.
+const FACE_EDGE: u32 = u32::MAX;
+
 fn curves(sk: &Sketch, region: u32) -> Vec<u32> {
-    if sk.regions().len() > MOST_AREAS || sk.entities.len() > MOST_CURVES { Vec::new() } else { sk.region_entities(region) }
+    if sk.regions().len() > MOST_AREAS || sk.entities.len() > MOST_CURVES {
+        return Vec::new();
+    }
+    let mut curves = sk.region_entities(region);
+    curves.extend(sk.region_at_bounds(region).then_some(FACE_EDGE));
+    curves
 }
 
 /// What an area looks like now.
