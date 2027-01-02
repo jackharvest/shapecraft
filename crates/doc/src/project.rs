@@ -1735,6 +1735,7 @@ mod file_ops_tests {
                     selection: Vec::new(),
                     active_sketch: None,
                     refs: Vec::new(),
+                    areas: Vec::new(),
                 }],
                 ..Default::default()
             }];
@@ -1762,6 +1763,7 @@ mod file_ops_tests {
                     selection: Vec::new(),
                     active_sketch: None,
                     refs: Vec::new(),
+                    areas: Vec::new(),
                 }],
                 ..Default::default()
             }];
@@ -1806,6 +1808,7 @@ mod file_ops_tests {
                     selection: Vec::new(),
                     active_sketch: None,
                     refs: Vec::new(),
+                    areas: Vec::new(),
                 }],
                 ..Default::default()
             }];
@@ -1847,6 +1850,7 @@ mod file_ops_tests {
                 selection: Vec::new(),
                 active_sketch: None,
                 refs: Vec::new(),
+                areas: Vec::new(),
             };
             doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
             assert_eq!(file_of(&doc).version, version, "recorded: {b:?}");
@@ -1860,7 +1864,14 @@ mod file_ops_tests {
         let link = serde_json::json!({"kind": "coincident", "a": {"kind": "point", "entity": 0, "index": 0},
             "b": {"kind": "body_corner", "body": 1, "edges": [2, 3], "u": 0, "v": 0}});
         let with = |command: &str, params: serde_json::Value| {
-            let entry = crate::LogEntry { command: command.into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new() };
+            let entry = crate::LogEntry {
+                command: command.into(),
+                params,
+                selection: Vec::new(),
+                active_sketch: None,
+                refs: Vec::new(),
+                areas: Vec::new(),
+            };
             let mut doc = Document::new("Part");
             doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
             let version = file_of(&doc).version;
@@ -1886,8 +1897,14 @@ mod file_ops_tests {
         let circle = serde_json::json!({"type": "circle", "center": [0, 0], "radius": 5});
         let with = |hold: serde_json::Value, holds: serde_json::Value| {
             let params = serde_json::json!({"sketch": 1, "entities": [[3, circle], [4, line], [5, arc]], "hold": hold, "holds": holds});
-            let entry =
-                crate::LogEntry { command: "set_entity".into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new() };
+            let entry = crate::LogEntry {
+                command: "set_entity".into(),
+                params,
+                selection: Vec::new(),
+                active_sketch: None,
+                refs: Vec::new(),
+                areas: Vec::new(),
+            };
             let mut doc = Document::new("Part");
             doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
             let version = file_of(&doc).version;
@@ -1913,8 +1930,14 @@ mod file_ops_tests {
         for (params, version) in
             [(serde_json::json!({"sketch": 1, "centers": [[0, 1, 2, 3]]}), 9), (serde_json::json!({"sketch": 1, "points": [[0, 0]]}), 2)]
         {
-            let entry =
-                crate::LogEntry { command: "disconnect".into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new() };
+            let entry = crate::LogEntry {
+                command: "disconnect".into(),
+                params,
+                selection: Vec::new(),
+                active_sketch: None,
+                refs: Vec::new(),
+                areas: Vec::new(),
+            };
             let mut doc = Document::new("Part");
             doc.history = vec![HistoryStep { entries: vec![entry], ..Default::default() }];
             assert_eq!(file_of(&doc).version, version);
@@ -1948,6 +1971,7 @@ mod file_ops_tests {
                 selection: Vec::new(),
                 active_sketch: None,
                 refs: Vec::new(),
+                areas: Vec::new(),
             }],
             ..Default::default()
         };

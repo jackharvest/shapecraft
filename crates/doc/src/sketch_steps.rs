@@ -44,7 +44,7 @@ mod tests {
     const NAMES: [u32; 4] = [2, 2, 0, 0];
 
     fn entry(command: &str, params: serde_json::Value) -> LogEntry {
-        LogEntry { command: command.into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new() }
+        LogEntry { command: command.into(), params, selection: Vec::new(), active_sketch: None, refs: Vec::new(), areas: Vec::new() }
     }
 
     fn sketch_step(ids: u64) -> HistoryStep {

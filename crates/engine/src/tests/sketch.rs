@@ -3658,3 +3658,121 @@ fn tangent_leaves_a_locked_arc_or_line_where_it_is() {
         );
     }
 }
+
+/// Changes the first sketch (step 0) with these commands and leaves it, which rebuilds the steps after it.
+fn change_first_sketch(s: &mut Session, commands: &[(&str, serde_json::Value)]) {
+    s.execute("edit_sketch_step", &json!({"step": 0})).unwrap();
+    for (id, p) in commands {
+        s.execute(id, p).unwrap();
+    }
+    s.execute("exit_sketching", &json!({})).unwrap();
+}
+
+/// A 30 × 30 square (area 0) and circles of radius 5 and 4 (areas 1 and 2), each by itself.
+fn three_shapes() -> Session {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("rectangle", &json!({"corner": [0, 0], "opposite": [30, 30]})).unwrap();
+    s.execute("circle", &json!({"center": [60, 0], "radius": 5})).unwrap();
+    s.execute("circle", &json!({"center": [90, 0], "radius": 4})).unwrap();
+    s
+}
+
+/// Steps stay with the area they were made from when another is drawn, or theirs is resized, and the numbers change.
+#[test]
+fn a_step_keeps_its_area_when_the_numbers_change() {
+    use std::f64::consts::PI;
+    let circle = |r: f64| json!({"sketch": 1, "entity": 5, "value": {"type": "circle", "center": [90.0, 0.0], "radius": r}});
+    let mut s = three_shapes();
+    let last = s.active_sketch().unwrap().entities.len() - 1;
+    assert_eq!(last, 5);
+    s.execute("extrude", &json!({"sketch": 1, "region": 2, "distance": 2})).unwrap();
+    let is = |s: &mut Session, want: f64, how: &str| {
+        let v = volume(s);
+        assert!((v - want).abs() < 1e-3 * want, "{how}: {v}, not {want}");
+    };
+    is(&mut s, 32.0 * PI, "made");
+    // Another, larger, is drawn.
+    change_first_sketch(&mut s, &[("circle", json!({"center": [120, 0], "radius": 7}))]);
+    is(&mut s, 32.0 * PI, "another drawn");
+    assert_eq!(s.all_steps()[1].entries[0].params["region"], 3);
+    // Its own grows past the others, then shrinks again.
+    change_first_sketch(&mut s, &[("set_entity", circle(20.0))]);
+    is(&mut s, 800.0 * PI, "grown");
+    assert_eq!(s.all_steps()[1].entries[0].params["region"], 0);
+    change_first_sketch(&mut s, &[("set_entity", circle(1.0))]);
+    is(&mut s, 2.0 * PI, "shrunk");
+    // Its values change as before, and picking another area for it is what counts from then on.
+    s.execute("edit_step", &json!({"step": 1, "params": {"distance": 4}})).unwrap();
+    is(&mut s, 4.0 * PI, "distance");
+    s.execute("edit_step", &json!({"step": 1, "params": {"region": 0}})).unwrap();
+    is(&mut s, 3600.0, "another picked");
+    change_first_sketch(&mut s, &[("circle", json!({"center": [200, 0], "radius": 40}))]);
+    is(&mut s, 3600.0, "a larger one drawn after that");
+    s.execute("undo", &json!({})).unwrap();
+    is(&mut s, 3600.0, "undone");
+}
+
+/// A spline pulled up tall used to give its area the last number, and one drawn from it took another's.
+#[test]
+fn a_step_on_a_splines_area_stays_when_it_gets_tall() {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("spline", &json!({"points": [[1, 1], [13, 11], [31, 1]]})).unwrap();
+    s.execute("line", &json!({"a": [31, 1], "b": [1, 1]})).unwrap();
+    s.execute("rectangle", &json!({"corner": [50, 0], "opposite": [60, 10]})).unwrap();
+    s.execute("extrude", &json!({"sketch": 1, "region": 0, "distance": 2})).unwrap();
+    let short = volume(&mut s);
+    assert!((short - 200.0).abs() > 50.0);
+    let tall = json!({"sketch": 1, "entity": 0, "value": {"type": "spline", "points": [[1, 1], [13, 41], [31, 1]]}});
+    change_first_sketch(&mut s, &[("set_entity", tall)]);
+    let area = s.doc.sketches[0].regions().iter().map(|r| r.area).fold(0.0, f64::max);
+    assert!(area > 700.0 && (volume(&mut s) - 2.0 * area).abs() < 1e-2, "{} from {area}", volume(&mut s));
+    let short_again = json!({"sketch": 1, "entity": 0, "value": {"type": "spline", "points": [[1, 1], [13, 11], [31, 1]]}});
+    change_first_sketch(&mut s, &[("set_entity", short_again)]);
+    assert!((volume(&mut s) - short).abs() < 1e-3);
+}
+
+/// The same for a project whose steps were saved without their areas, for a list of them, and for ones inside a list.
+#[test]
+fn areas_are_followed_in_old_projects_and_in_lists() {
+    use std::f64::consts::PI;
+    let more = ("circle", json!({"center": [150, 0], "radius": 9}));
+    let mut s = three_shapes();
+    s.execute("extrude", &json!({"sketch": 1, "regions": [1, 2], "distance": 1})).unwrap();
+    let was = volume(&mut s);
+    assert!((was - 41.0 * PI).abs() < 1e-2);
+    let mut doc = s.doc.clone();
+    doc.history.iter_mut().flat_map(|h| &mut h.entries).for_each(|e| e.areas.clear());
+    let mut old = Session::with_document(s.kernel.clone(), doc, None);
+    for s in [&mut s, &mut old] {
+        change_first_sketch(s, &[more.clone()]);
+        assert_eq!(s.all_steps()[1].entries[0].params["regions"], json!([2, 3]));
+        assert!((volume(s) - was).abs() < 1e-3);
+    }
+    // One of them goes: the step keeps the other.
+    let mut s = three_shapes();
+    s.execute("sketch", &json!({"origin": [0, 0, 20], "normal": [0, 0, 1]})).unwrap();
+    let top = s.active_sketch.unwrap().0;
+    s.execute("circle", &json!({"center": [90, 0], "radius": 4})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("loft", &json!({"profiles": [{"sketch": 1, "region": 2}, {"sketch": top, "region": 0}]})).unwrap();
+    let was = volume(&mut s);
+    change_first_sketch(&mut s, &[more]);
+    let step = s.all_steps().last().unwrap().entries[0].params.clone();
+    assert_eq!((&step["profiles"][0]["region"], &step["profiles"][1]["region"]), (&json!(3), &json!(0)));
+    assert!((volume(&mut s) - was).abs() < 1e-3);
+}
+
+/// And for a step made from picked areas, not ones its parameters name.
+#[test]
+fn a_picked_area_is_followed_too() {
+    let mut s = three_shapes();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("select", &json!({"picks": [{"kind": "region", "sketch": 1, "region": 2}]})).unwrap();
+    s.execute("extrude", &json!({"distance": 2})).unwrap();
+    let was = volume(&mut s);
+    assert!((was - 32.0 * std::f64::consts::PI).abs() < 1e-2, "{was}");
+    change_first_sketch(&mut s, &[("circle", json!({"center": [120, 0], "radius": 7}))]);
+    assert!((volume(&mut s) - was).abs() < 1e-3, "{}", volume(&mut s));
+}

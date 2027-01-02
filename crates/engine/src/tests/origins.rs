@@ -1271,7 +1271,14 @@ fn a_step_without_what_is_gone() {
     let gone = [Gone::Face(body, 90), Gone::Edge(body, 91)].into();
     let (face, edge) = (|face| Pick::Face { body, face }, |edge| Pick::Edge { body, edge });
     let left = |command: &str, params: Value, selection: Vec<Pick>| {
-        let e = shapecraft_doc::LogEntry { command: command.into(), params, selection, active_sketch: None, refs: Vec::new() };
+        let e = shapecraft_doc::LogEntry {
+            command: command.into(),
+            params,
+            selection,
+            active_sketch: None,
+            refs: Vec::new(),
+            areas: Vec::new(),
+        };
         crate::refs::without(&e, &gone).map(|e| e.params)
     };
     let cases = [

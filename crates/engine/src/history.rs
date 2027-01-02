@@ -246,7 +246,7 @@ impl Session {
         params: &Value,
         selection: Vec<Pick>,
         active_sketch: Option<ItemId>,
-        refs: Vec<shapecraft_doc::TopoRef>,
+        (refs, areas): (Vec<shapecraft_doc::TopoRef>, Vec<shapecraft_doc::AreaRef>),
     ) {
         let mut logged = params.clone();
         // A sketch on a face keeps the plane it got (#112): if an edit upstream takes the face away, the sketch stays
@@ -270,7 +270,7 @@ impl Session {
         }
         // How see-through a picture is isn't a step; its size is.
         let only_opacity = id == "image_settings" && params.get("width").is_none();
-        let entry = LogEntry { command: id.to_string(), params: logged, selection, active_sketch, refs };
+        let entry = LogEntry { command: id.to_string(), params: logged, selection, active_sketch, refs, areas };
         let quiet = QUIET.contains(&id) || only_opacity;
         let feat = feature(id);
         let open = self.active_sketch.or(active_sketch);
@@ -390,7 +390,14 @@ impl Session {
         };
         let entries = runs
             .into_iter()
-            .map(|params| LogEntry { command: id.into(), params, selection: selection.clone(), active_sketch, refs: Vec::new() })
+            .map(|params| LogEntry {
+                command: id.into(),
+                params,
+                selection: selection.clone(),
+                active_sketch,
+                refs: Vec::new(),
+                areas: Vec::new(),
+            })
             .collect();
         let step = HistoryStep { label: label.into(), kind: id.into(), quiet: true, entries, ..Default::default() };
         let future = &mut self.doc.future;
@@ -669,10 +676,16 @@ impl Session {
         if entry.command == "offset_face" && params.get("distance_type").and_then(Value::as_str) != Some("total") {
             params.remove("opposite");
         }
-        if before.is_some() || crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection) {
+        let areas = |params: &Value| crate::areas::named(params, &entry.selection, entry.active_sketch);
+        let areas_changed = areas(&was) != areas(&entry.params);
+        if before.is_some()
+            || areas_changed
+            || crate::refs::named(&was, &entry.selection) != crate::refs::named(&entry.params, &entry.selection)
+        {
             let before = before.map_or_else(|| model_before(self, &steps), Ok)?;
             if let Some(entry) = steps[index].entries.first_mut() {
                 crate::refs::follow_edit(&before, entry);
+                crate::areas::follow_edit(&before.doc, entry);
             }
             // (Kept, so the rebuild doesn't make them again.)
             self.replayed = before.replayed;
@@ -762,6 +775,8 @@ impl Session {
         if self.editing_past() {
             return Err(EngineError::NotAvailable("finish editing the other sketch first".into()));
         }
+        // The last moment the areas of steps that came without theirs (an import's) are as those steps used them.
+        crate::areas::fill(&mut self.doc);
         let steps = self.doc.history.clone();
         let step = steps.get(index).ok_or_else(|| {
             if index < self.all_steps().len() {
@@ -908,6 +923,7 @@ impl Session {
             selection: Vec::new(),
             active_sketch: None,
             refs: Vec::new(),
+            areas: Vec::new(),
         };
         self.doc.history =
             vec![HistoryStep { label: "Merged Steps".into(), kind: "merged".into(), entries: vec![entry], ..Default::default() }];
@@ -1053,7 +1069,14 @@ impl Session {
                 self.doc.set_item_visible(*id, visible);
             }
             let ids: Vec<u64> = items.iter().map(|id| id.0).collect();
-            self.record("show_hide", "Show/Hide", &serde_json::json!({"items": ids, "visible": visible}), Vec::new(), None, Vec::new());
+            self.record(
+                "show_hide",
+                "Show/Hide",
+                &serde_json::json!({"items": ids, "visible": visible}),
+                Vec::new(),
+                None,
+                Default::default(),
+            );
         }
         Ok(())
     }
@@ -1646,6 +1669,8 @@ impl Session {
     /// Points a command about to be replayed at its faces and edges as they are now, selects what it runs with and takes
     /// note of its sketch links. Returns those it used that are gone.
     fn aim(&mut self, e: &mut LogEntry) -> BTreeSet<Gone> {
+        // (First: what it runs with is picked by these numbers.)
+        crate::areas::remap(&self.doc, e);
         let (gone, selection) = crate::refs::remap_picks(self, e);
         self.selection = selection;
         (self.lost_links, self.lost_faces) = crate::refs::remap(self, e);
