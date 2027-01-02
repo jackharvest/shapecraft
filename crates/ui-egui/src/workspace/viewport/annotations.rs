@@ -516,9 +516,7 @@ impl Workspace {
             // A "+" badge on what's cut from and a "−" on what's cut away, at their middles (383–384).
             for (ids, plus) in [(&t.targets, true), (&t.tools, false)] {
                 for id in ids.iter() {
-                    let Some(b) = self.session.doc.body(*id) else { continue };
-                    let Ok(bb) = shapecraft_engine::cmd::body_box(&self.session, b) else { continue };
-                    let Some(c) = self.to_screen((bb.min + bb.max) / 2.0) else { continue };
+                    let Some(c) = self.subtract_badge_spot(*id) else { continue };
                     let r = Rect::from_center_size(c, vec2(30.0, 22.0));
                     painter.rect_filled(r, radius(11), Color32::WHITE);
                     let ring = if plus { theme::c(0x8b5cf6) } else { theme::c(0x1f9bff) };

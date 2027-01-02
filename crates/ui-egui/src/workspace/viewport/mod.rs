@@ -136,8 +136,9 @@ impl Workspace {
         // Highlights refer to the real document's faces; drop them while showing a preview. Moving keeps whole
         // bodies (same ids), so they stay selected as they move.
         let mut picks = if let Some(a) = &self.area {
-            // A box being dragged shows what it would take.
-            self.area_picks(a)
+            // A box being dragged shows what it would take, besides what Union, Subtract or Intersect already has.
+            let kept = if self.area_bodies_only() { self.session.selection.as_slice() } else { &[] };
+            kept.iter().copied().chain(self.area_picks(a)).collect()
         } else if matches!(self.tool, Tool::OffsetFace(_)) && self.growing().is_some() {
             // The faces it moved are drawn teal instead (overlays).
             Vec::new()

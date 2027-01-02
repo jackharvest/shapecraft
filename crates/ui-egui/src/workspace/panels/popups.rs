@@ -113,7 +113,7 @@ pub(in crate::workspace) fn popups(ws: &mut Workspace, ui: &mut Ui) {
     ws.paint_area_banner(ui);
     // Under the Area Selection banner, not over it.
     if ws.area.is_some() && !crate::tablet::touch_ui() {
-        banner_bottom = vp.top() + 8.0 + 102.0;
+        banner_bottom = vp.top() + 8.0 + ws.area_banner_height();
     }
     // A cycled option's bubble takes the banner's place for a moment.
     let bubble = crate::workspace::badges::cycle_bubble(ws, ui);
