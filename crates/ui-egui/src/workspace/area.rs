@@ -200,7 +200,9 @@ impl Workspace {
                     // A mesh body has no edge lines: its triangles' corners stand in for them.
                     let all: Vec<Option<Pos2>> =
                         if body.is_mesh() { tris.iter().flatten().copied().collect() } else { edges.iter().flatten().copied().collect() };
-                    let hit = if crossing { edges.iter().any(|e| takes(e)) || tris.iter().any(under_center) } else { takes(&all) };
+                    // The triangles too: a round body's side has no edge line to touch, a mesh body has none at all.
+                    let touched = |t: &[Option<Pos2>; 3]| takes(&[t[0], t[1], t[2], t[0]]) || under_center(t);
+                    let hit = if crossing { edges.iter().any(|e| takes(e)) || tris.iter().any(touched) } else { takes(&all) };
                     if hit {
                         out.push(Pick::Body { body: body.id });
                     }
@@ -863,5 +865,71 @@ mod tests {
         // With no box, Escape ends the tool as ever.
         frame(&ctx, &mut ws, vec![escape(true)]);
         assert!(!matches!(ws.tool, Tool::Boolean(_)));
+    }
+
+    /// Two bodies boxed to remove from, and one that goes through both: Done cuts both of them.
+    #[test]
+    fn subtract_cuts_every_body_it_removes_from() {
+        let (ctx, mut ws, _) = boolean(ToolKind::Subtract, false);
+        let r = over_all(&ws);
+        boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), None);
+        let (kept, _) = sides(&ws);
+        ws.session.execute("primitive", &json!({"kind": "box", "at": [25, 25, 5], "length": 40, "width": 40, "height": 5})).unwrap();
+        let bar = ws.session.doc.bodies[3].id;
+        let Tool::Boolean(t) = &mut ws.tool else { panic!() };
+        t.add(&[bar]);
+        let volumes = |ws: &Workspace| -> Vec<f64> {
+            let volume = |b| ws.session.kernel.mass_props(&ws.session.doc.body(b).unwrap().shape).unwrap().volume;
+            kept.iter().map(|b| volume(*b)).collect()
+        };
+        let before = volumes(&ws);
+        ws.commit_tool();
+        assert!(matches!(ws.tool, Tool::Idle), "done: {:?}", ws.tool);
+        assert!(ws.session.doc.body(bar).is_none(), "the bar is used up");
+        assert!(volumes(&ws).iter().zip(&before).all(|(now, was)| *now < was - 1.0), "every one is cut");
+    }
+
+    /// The bodies that cut stay until the last body is cut; Keep Originals holds for all of them.
+    #[test]
+    fn subtract_from_two_bodies_uses_the_tools_up_last() {
+        let (a, b, c) = (shapecraft_doc::ItemId(1), shapecraft_doc::ItemId(2), shapecraft_doc::ItemId(3));
+        for (keep, want) in [(0, ["tools", "none"]), (1, ["all", "target"]), (2, ["tools", "tools"]), (3, ["all", "all"])] {
+            let t = crate::workspace::tools::BooleanTool { op: "subtract", targets: vec![a, b], tools: vec![c], keep };
+            let keeps: Vec<_> = t.requests().iter().map(|(_, p)| p["keep"].as_str().unwrap().to_string()).collect();
+            assert_eq!(keeps, want, "Keep Originals {keep}");
+        }
+    }
+
+    /// Dragged left, the box takes what it touches: also a round body's side, away from its edges and its middle,
+    /// and a mesh body, which has no edges.
+    #[test]
+    fn a_crossing_box_takes_round_and_mesh_bodies() {
+        for mesh in [false, true] {
+            let session = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Pins");
+            let mut ws = Workspace::new(session, crate::settings::Settings::default());
+            for x in [0, 20, 40] {
+                ws.session.execute("primitive", &json!({"kind": "cylinder", "at": [x, 0, 0], "diameter": 8, "height": 40})).unwrap();
+            }
+            if mesh {
+                for b in &mut ws.session.doc.bodies {
+                    let points = b.mesh.positions.iter().map(|p| DVec3::from(p.map(f64::from))).collect();
+                    b.facets = shapecraft_doc::Facets::new(points, &b.mesh.indices).map(Arc::new);
+                    let m = Arc::make_mut(&mut b.mesh);
+                    m.edges.clear();
+                    m.edge_ids.clear();
+                }
+                assert!(ws.session.doc.bodies.iter().all(|b| b.is_mesh()));
+            }
+            ws.view_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+            ws.camera.fit(DVec3::new(-10.0, -10.0, 0.0), DVec3::new(50.0, 10.0, 40.0));
+            let at = |x: f64, z: f64| ws.to_screen(DVec3::new(x, 0.0, z)).unwrap();
+            // Across the first two, halfway up.
+            let (from, to) = (at(28.0, 21.0), at(-8.0, 19.0));
+            let a = if from.x > to.x { AreaSel { start: from, end: to } } else { AreaSel { start: to, end: from } };
+            assert!(a.crossing());
+            let got: Vec<_> = ws.area_picks(&a).iter().filter_map(Pick::body).collect();
+            let want: Vec<_> = ws.session.doc.bodies[..2].iter().map(|b| b.id).collect();
+            assert_eq!(got, want, "mesh: {mesh}");
+        }
     }
 }

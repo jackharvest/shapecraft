@@ -424,7 +424,12 @@ impl BooleanTool {
         };
         let ids = |v: &[ItemId]| v.iter().map(|i| i.0).collect::<Vec<_>>();
         if self.op == "subtract" {
-            self.targets.iter().map(|t| ("subtract", json!({ "target": t.0, "tools": ids(&self.tools), "keep": keep }))).collect()
+            // The next target needs the tools too: only the last command may use them up.
+            let keep_tools = if matches!(self.keep, 1 | 3) { "all" } else { "tools" };
+            let last = self.targets.len().saturating_sub(1);
+            let keep = |i: usize| if i < last { keep_tools } else { keep };
+            let tools = ids(&self.tools);
+            self.targets.iter().enumerate().map(|(i, t)| ("subtract", json!({ "target": t.0, "tools": tools, "keep": keep(i) }))).collect()
         } else {
             match self.targets.split_first() {
                 Some((t, rest)) => vec![(self.op, json!({ "target": t.0, "tools": ids(rest), "keep": keep }))],
