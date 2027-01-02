@@ -466,7 +466,6 @@ impl Workspace {
     }
 }
 
-/// Whether the segment a–b crosses the rectangle's outline or lies inside it.
 /// What a Section View shows of `m`, as triangles: what the plane leaves, cut off there, or the cut face alone.
 fn section_leaves(m: &shapecraft_kernel::Mesh, s: &super::Section) -> Vec<[DVec3; 3]> {
     if s.caps_only() {
@@ -495,6 +494,7 @@ fn section_leaves(m: &shapecraft_kernel::Mesh, s: &super::Section) -> Vec<[DVec3
     out
 }
 
+/// Whether the segment a–b crosses the rectangle's outline or lies inside it.
 fn segment_hits_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
     if r.contains(a) || r.contains(b) {
         return true;
