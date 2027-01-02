@@ -194,6 +194,8 @@ impl Workspace {
         // While a box is dragged, Tab cycles its filter and B / F / E pick one, as the banner shows.
         if self.area.is_some() {
             match key {
+                // Nothing to filter where only bodies are taken.
+                _ if self.area_bodies_only() => {}
                 Key::Tab => self.area_filter = (self.area_filter + 1) % area::FILTERS.len(),
                 Key::B => self.area_filter_key("B"),
                 Key::F => self.area_filter_key("F"),

@@ -375,6 +375,11 @@ impl Workspace {
         }
     }
 
+    /// How tall that banner is: shorter without the filter row.
+    pub(super) fn area_banner_height(&self) -> f32 {
+        if self.area_bodies_only() { 50.0 } else { 102.0 }
+    }
+
     /// The banner while a box is being dragged, in place of the tool's.
     pub(super) fn paint_area_banner(&self, ui: &Ui) {
         if crate::tablet::touch_ui() {
@@ -386,8 +391,10 @@ impl Workspace {
         }
         let vp = self.viewport_rect;
         let p = ui.painter();
-        let r =
-            Rect::from_min_size(pos2(vp.center().x - 250.0, vp.top() + 8.0f32.max(crate::tablet::status_row() + 4.0)), vec2(500.0, 102.0));
+        let r = Rect::from_min_size(
+            pos2(vp.center().x - 250.0, vp.top() + 8.0f32.max(crate::tablet::status_row() + 4.0)),
+            vec2(500.0, self.area_banner_height()),
+        );
         p.rect_filled(r, radius(8), Tokens::banner());
         p.rect_stroke(r, radius(8), Stroke::new(1.0, Tokens::chip_border()), StrokeKind::Inside);
         p.text(
@@ -404,11 +411,19 @@ impl Workspace {
         job.append(crate::i18n::tr("fully included"), 0.0, fmt(theme::strong(12.5), cyan()));
         job.append(crate::i18n::tr(" items, or drag left to select "), 0.0, fmt(body.clone(), Tokens::text()));
         job.append(crate::i18n::tr("crossing"), 0.0, fmt(theme::strong(12.5), purple()));
-        job.append(crate::i18n::tr(".\nPress "), 0.0, fmt(body.clone(), Tokens::text()));
-        job.append(crate::i18n::tr("⇥ (Tab)"), 0.0, fmt(theme::strong(12.5), Tokens::text_strong()));
-        job.append(crate::i18n::tr(" to filter the selection."), 0.0, fmt(body, Tokens::text()));
+        let filtered = !self.area_bodies_only();
+        if filtered {
+            job.append(crate::i18n::tr(".\nPress "), 0.0, fmt(body.clone(), Tokens::text()));
+            job.append(crate::i18n::tr("⇥ (Tab)"), 0.0, fmt(theme::strong(12.5), Tokens::text_strong()));
+            job.append(crate::i18n::tr(" to filter the selection."), 0.0, fmt(body, Tokens::text()));
+        } else {
+            job.append(".", 0.0, fmt(body, Tokens::text()));
+        }
         let g = ui.fonts_mut(|f| f.layout_job(job));
         p.galley(r.left_top() + vec2(12.0, 26.0), g, Tokens::text());
+        if !filtered {
+            return;
+        }
         // The filter row: a dark strip with the chosen filter raised.
         let row = Rect::from_min_size(r.left_bottom() + vec2(8.0, -30.0), vec2(r.width() - 16.0, 24.0));
         p.rect_filled(row, radius(6), theme::c(0x1f1f21));
@@ -738,5 +753,29 @@ mod tests {
         assert!(ws.area.is_none() && ws.camera.yaw != yaw);
         frame(&ctx, &mut ws, vec![button(from - vec2(80.0, 0.0), false)]);
         assert_eq!(sides(&ws), (vec![a], vec![]));
+    }
+
+    /// Only bodies can be taken there, so the banner has no filter row and its keys do nothing.
+    #[test]
+    fn a_box_in_subtract_has_no_filter() {
+        let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+        assert_eq!(ws.area_banner_height(), 50.0);
+        let r = over_all(&ws);
+        for key in [egui::Key::Tab, egui::Key::B, egui::Key::F, egui::Key::E] {
+            boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), Some(key));
+            assert_eq!(ws.area_filter, 0, "{key:?}");
+        }
+        assert_eq!(sides(&ws), (vec![a], vec![b, c]));
+        ws.tool = Tool::Idle;
+        assert_eq!(ws.area_banner_height(), 102.0);
+    }
+
+    /// While the box is dragged, what it would add lights up and what the tool has keeps its look.
+    #[test]
+    fn a_dragged_box_leaves_the_picked_bodies_lit_in_subtract() {
+        let (_, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+        let r = over_all(&ws);
+        ws.area = Some(AreaSel { start: r.right_bottom(), end: r.left_top() });
+        assert_eq!(ws.scene_selection(), [a, b, c].map(|body| Pick::Body { body }));
     }
 }
