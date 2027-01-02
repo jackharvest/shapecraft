@@ -2524,12 +2524,25 @@ fn an_area_without_a_lost_line_isnt_taken_for_another_one() {
     let sketch = sketch_id(&s);
     run(&mut s, &("extrude", json!({"sketch": sketch, "region": region, "distance": -2, "result": "subtract"})));
     assert_eq!(state(&s, 4), FINE);
+    let cut_at = |s: &Session| {
+        let floor =
+            |f: &u32| s.kernel.face_plane(&s.doc.bodies[0].shape, *f).ok().flatten().is_some_and(|p| (p.origin.z - 18.0).abs() < 1e-6);
+        let n = s.kernel.face_count(&s.doc.bodies[0].shape).unwrap();
+        let floors: Vec<f64> = (0..n)
+            .filter(floor)
+            .map(|f| s.kernel.measure(&s.doc.bodies[0].shape, shapecraft_kernel::SubShape::Face(f)).unwrap().1.x.round())
+            .collect();
+        floors
+    };
+    let own = cut_at(&s);
+    assert_eq!(own.len(), 1);
+    // (With both squares whole they have other numbers, and it finds its own.)
     run(&mut s, &out(2));
-    assert!(state(&s, 4).0.is_some(), "both squares are whole");
+    assert_eq!((state(&s, 4), cut_at(&s)), (FINE, own.clone()), "both squares are whole");
     run(&mut s, &back(1));
     assert!(state(&s, 4).0.is_some(), "only the other square is whole");
     run(&mut s, &back(2));
     assert!(state(&s, 4).0.is_some(), "no square is whole");
     run(&mut s, &out(1));
-    assert_eq!(state(&s, 4), FINE);
+    assert_eq!((state(&s, 4), cut_at(&s)), (FINE, own));
 }

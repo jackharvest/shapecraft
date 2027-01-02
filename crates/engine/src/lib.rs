@@ -1013,11 +1013,14 @@ fn compute_regions(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch) -> Vec<shap
         // Those that close only without the lost lines get numbers of their own, others for other lost lines: what names
         // one finds nothing once a line is back, instead of another area.
         let lines = sk.lost.iter().fold(own.len() as u32, |n, l| n.wrapping_mul(31).wrapping_add(l.wrapping_add(1)));
-        let first = (1 << 31) + (lines % (1 << 20)) * (1 << 10);
+        let first = WITHOUT_LOST + (lines % (1 << 20)) * (1 << 10);
         regions.extend(own.into_iter().zip(first..).map(|(r, index)| shapecraft_doc::Region { index, ..r }));
     }
     regions
 }
+
+/// Where the numbers start of areas that close only without a sketch's lost lines.
+const WITHOUT_LOST: u32 = 1 << 31;
 
 /// The areas of a sketch as if its lost lines were still there.
 pub(crate) fn areas_with_lost(kernel: &dyn Kernel, sk: &shapecraft_doc::Sketch) -> Vec<shapecraft_doc::Region> {

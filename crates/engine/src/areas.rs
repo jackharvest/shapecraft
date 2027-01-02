@@ -89,8 +89,10 @@ fn find(sk: &Sketch, r: &AreaRef) -> Option<u32> {
             return Some(one.index);
         }
     }
-    // (With a line it needs gone, what covers the place is another area: the step is marked instead.)
-    sk.regions().iter().find(|c| sk.lost.is_empty() && c.contains(inside)).map(|c| c.index)
+    // (With a line it needs gone, or a lost line back that now parts it, what covers the place is another area: the step is
+    // marked instead.)
+    let whole = sk.lost.is_empty() && r.index < crate::WITHOUT_LOST;
+    sk.regions().iter().find(|c| whole && c.contains(inside)).map(|c| c.index)
 }
 
 /// Points a logged command at its areas in the model as it is now (a replay, just before the command runs again), and
