@@ -406,8 +406,8 @@ impl Session {
                     }
                     self.record(spec.id, spec.label, &logged, selection_before.clone(), before.active_sketch, refs);
                     self.clear_line_mark();
-                    if traced {
-                        self.trace_step();
+                    if let (true, Some(before_doc)) = (traced, &before.doc) {
+                        self.trace_step(before_doc);
                     }
                     if self.active_sketch.is_some() {
                         self.show_present();

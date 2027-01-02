@@ -1181,6 +1181,9 @@ impl Session {
         doc.history = steps;
         doc.name = self.doc.name.clone();
         carry_visual(&mut doc, &mut self.doc);
+        if let (Some(before), Some(after)) = (self.live.of(&self.doc), &origins) {
+            crate::paint::follow_decals(&mut doc.decals, before, after);
+        }
         self.doc = doc;
         self.live = Live::new(origins, &self.doc);
         // (Stopped halfway, a pick can have none that has one otherwise.)
@@ -1517,8 +1520,13 @@ impl Session {
     /// traced), which are then those after it.
     fn run_traced(&mut self, step: &mut HistoryStep, origins: &mut Option<Origins>) -> Result<()> {
         self.live.origins = origins.clone().unwrap_or_default();
+        let painted = crate::paint::painted(&self.doc);
         let ran = self.run_step(step);
-        *origins = origins::after_step(self.kernel.as_ref(), origins.as_ref(), step, &self.doc.bodies);
+        let after = origins::after_step(self.kernel.as_ref(), origins.as_ref(), step, &self.doc.bodies);
+        if let (Some(before), Some(after)) = (&*origins, &after) {
+            crate::paint::follow(&mut self.doc, &painted, before, after);
+        }
+        *origins = after;
         ran
     }
 

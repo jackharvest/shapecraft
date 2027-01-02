@@ -2,12 +2,91 @@
 //! where an earlier model shows, it is there too, on the faces that are the same.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use shapecraft_doc::{Body, Document, ItemId, Pick};
+use glam::DVec3;
+use shapecraft_doc::{Appearance, Body, Decal, Document, ItemId, Origin, Pick};
 
 use crate::Session;
+use crate::origins::Origins;
+
+/// What a face is painted with.
+type Paint = (Option<[f32; 3]>, Option<Appearance>);
+
+/// The painted faces of the bodies that have any.
+pub(crate) fn painted(doc: &Document) -> BTreeMap<ItemId, BTreeMap<u32, Paint>> {
+    let mut out: BTreeMap<ItemId, BTreeMap<u32, Paint>> = BTreeMap::new();
+    for b in doc.bodies.iter().filter(|b| !b.face_colors.is_empty() || !b.face_appearances.is_empty()) {
+        let faces = out.entry(b.id).or_default();
+        for (f, c) in &b.face_colors {
+            faces.entry(*f).or_default().0 = Some(*c);
+        }
+        for (f, a) in &b.face_appearances {
+            faces.entry(*f).or_default().1 = Some(a.clone());
+        }
+    }
+    out
+}
+
+/// The traced faces by where they come from. Pieces of a face that was cut up come from the same.
+fn by_origin(origins: &Origins) -> HashMap<*const Origin, Vec<(ItemId, u32, DVec3)>> {
+    let mut out: HashMap<_, Vec<_>> = HashMap::new();
+    for (body, face, origin, center) in origins.faces() {
+        out.entry(Arc::as_ptr(origin)).or_default().push((body, face, center));
+    }
+    out
+}
+
+/// After a step: the faces of the bodies it changed are numbered afresh, so what was `painted` goes to the numbers its
+/// faces have now. All the pieces of a face that the step cut up have its paint, and so do the faces of a body that became
+/// part of another.
+pub(crate) fn follow(doc: &mut Document, painted: &BTreeMap<ItemId, BTreeMap<u32, Paint>>, before: &Origins, after: &Origins) {
+    if painted.is_empty() {
+        return;
+    }
+    let was = by_origin(before);
+    let mut now: BTreeMap<ItemId, Vec<(u32, Option<&Paint>)>> = BTreeMap::new();
+    for (body, face, origin, center) in after.faces().filter(|(body, ..)| !before.stands(after, *body)) {
+        let Some(from) = was.get(&Arc::as_ptr(origin)) else { continue };
+        // (Pieces of one face can have been painted apart since: the nearest is meant.)
+        let near = from.iter().min_by(|a, b| {
+            (a.0 != body, a.2.distance(center)).partial_cmp(&(b.0 != body, b.2.distance(center))).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let paint = near.and_then(|(of, f, _)| painted.get(of)?.get(f));
+        now.entry(body).or_default().push((face, paint));
+    }
+    for b in &mut doc.bodies {
+        if before.stands(after, b.id) || !after.has(b.id) {
+            continue;
+        }
+        // A copy, whose faces come from nowhere, has the numbers of the body it was made of, and its paint.
+        let faces = now.remove(&b.id);
+        if faces.is_none() && !before.has(b.id) {
+            continue;
+        }
+        let faces: Vec<(u32, &Paint)> = faces.unwrap_or_default().into_iter().filter_map(|(f, p)| Some((f, p?))).collect();
+        b.face_colors = faces.iter().filter_map(|(f, p)| Some((*f, p.0?))).collect();
+        b.face_appearances = faces.iter().filter_map(|(f, p)| Some((*f, p.1.clone()?))).collect();
+    }
+}
+
+/// As [`follow`], for decals: each stays on its face, or on the nearest piece of it.
+pub(crate) fn follow_decals(decals: &mut [Decal], before: &Origins, after: &Origins) {
+    if decals.iter().all(|d| before.stands(after, d.body)) {
+        return;
+    }
+    let same = |a: &Arc<Origin>, b: &Arc<Origin>| Arc::ptr_eq(a, b) || a == b;
+    for d in decals.iter_mut().filter(|d| !before.stands(after, d.body)) {
+        let Some((.., origin, _)) = before.faces().find(|(body, face, ..)| (*body, *face) == (d.body, d.face)) else { continue };
+        let pieces = after.faces().filter(|(_, _, o, _)| same(o, origin));
+        let far = |body: ItemId, center: DVec3| (body != d.body, center.distance(d.center));
+        let near = pieces.map(|(body, face, _, center)| (far(body, center), body, face));
+        if let Some((_, body, face)) = near.min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)) {
+            (d.body, d.face) = (body, face);
+        }
+    }
+}
 
 impl Session {
     /// Gives `earlier`, the model as it was at a step before `now`, the looks, face colors, decals and Visualization

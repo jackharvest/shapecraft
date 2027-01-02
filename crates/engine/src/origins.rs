@@ -15,6 +15,7 @@ use shapecraft_kernel::{EdgeCurve, Kernel, Mesh, SubShape};
 
 use crate::Session;
 use crate::history::{Replayed, replay_root};
+use crate::paint;
 use crate::refs::{look_in, record_origins, rel_in};
 
 /// The most faces, and the most edges, of a body that is traced.
@@ -193,6 +194,21 @@ impl Origins {
         let others = births.iter().enumerate().filter(|(i, _)| *i != own);
         let gap = others.map(|(_, b)| b.center.distance(center)).min_by(f64::total_cmp).unwrap_or(0.0);
         Some(Twins { count: u32::try_from(births.len()).ok()?, gap })
+    }
+
+    /// Whether `body` has the same triangles here as in `other`; false when either doesn't have it.
+    pub fn stands(&self, other: &Origins, body: ItemId) -> bool {
+        self.bodies.get(&body).zip(other.bodies.get(&body)).is_some_and(|(a, b)| Arc::ptr_eq(&a.mesh, &b.mesh))
+    }
+
+    /// Whether the body was traced.
+    pub fn has(&self, body: ItemId) -> bool {
+        self.bodies.contains_key(&body)
+    }
+
+    /// Every traced face: its body and number, its origin and its middle.
+    pub fn faces(&self) -> impl Iterator<Item = (ItemId, u32, &Arc<Origin>, DVec3)> {
+        self.bodies.iter().flat_map(|(id, t)| t.faces.iter().map(|s| (*id, s.form.look.index, &s.origin, DVec3::from(s.form.look.center))))
     }
 
     fn traced(&self, body: &Body) -> Option<&Traced> {
@@ -827,8 +843,8 @@ impl Session {
     }
 
     /// After a command was recorded, when the origins before it were known: its step gets its number and its picks their
-    /// origins, and its bodies are traced.
-    pub(crate) fn trace_step(&mut self) {
+    /// origins, its bodies are traced, and what was painted `before` it stays on its faces.
+    pub(crate) fn trace_step(&mut self, before: &Document) {
         number_steps(&mut self.doc);
         let Some(step) = self.doc.history.last_mut() else { return };
         fill_step(step, &self.live.origins);
@@ -836,6 +852,11 @@ impl Session {
             self.live.steps = numbers(&self.doc);
         } else if let Some(step) = self.doc.history.last() {
             let after = after_step(self.kernel.as_ref(), Some(&self.live.origins), step, &self.doc.bodies);
+            if let Some(after) = &after {
+                let painted = paint::painted(before);
+                paint::follow(&mut self.doc, &painted, &self.live.origins, after);
+                paint::follow_decals(&mut self.doc.decals, &self.live.origins, after);
+            }
             self.live = Live::new(after, &self.doc);
         }
     }

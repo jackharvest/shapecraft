@@ -113,8 +113,60 @@ fn paint_stays_on_its_faces_when_the_body_changes() {
     s.execute("primitive", &json!({"kind": "box", "at": [10, 10, 0], "length": 8, "width": 8, "height": 60, "result": "subtract"}))
         .unwrap();
     s.execute("fillet", &json!({"body": body.0, "edges": [0], "radius": 2})).unwrap();
-    let painted: Vec<u32> = s.doc.bodies[0].face_appearances.iter().map(|(f, _)| *f).collect();
-    assert_eq!(painted, facing(&s, glam::DVec3::Z));
+    let painted = |s: &Session| -> (Vec<u32>, Vec<u32>) {
+        let b = &s.doc.bodies[0];
+        (b.face_appearances.iter().map(|(f, _)| *f).collect(), b.face_colors.iter().map(|(f, _)| *f).collect())
+    };
+    let top = facing(&s, glam::DVec3::Z);
+    assert_eq!(painted(&s), (top.clone(), top));
+    // Taken back, and with an earlier step changed, which rebuilds the model.
+    s.execute("undo", &json!({})).unwrap();
+    let top = facing(&s, glam::DVec3::Z);
+    assert_eq!(painted(&s), (top.clone(), top));
+    s.execute("redo", &json!({})).unwrap();
+    let rebuilt = s.doc.history.len();
+    s.execute("rebuild_bodies", &json!({})).unwrap();
+    let top = facing(&s, glam::DVec3::Z);
+    assert_eq!((painted(&s), s.doc.history.len()), ((top.clone(), top), rebuilt));
+}
+
+/// Each of a cut face's pieces has its paint, and a body joined to another brings its own along.
+#[test]
+fn paint_goes_along_into_pieces_and_joined_bodies() {
+    let mut s = session();
+    for (x, look) in [(0, "Polished Gold"), (19, "Polished Copper")] {
+        s.execute("primitive", &json!({"kind": "box", "at": [x, 0, 0], "length": 20, "width": 20, "height": 20 + x})).unwrap();
+        let body = s.doc.bodies.last().unwrap().id;
+        let shape = s.doc.bodies.last().unwrap().shape.clone();
+        let top = (0..6).find(|f| s.kernel.face_plane(&shape, *f).unwrap().unwrap().normal.z > 0.9).unwrap();
+        s.execute("set_appearance", &json!({"faces": [{"body": body.0, "face": top}], "appearance": look})).unwrap();
+    }
+    let (a, b) = (s.doc.bodies[0].id, s.doc.bodies[1].id);
+    s.execute("union", &json!({"target": a.0, "tools": [b.0]})).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [19, 0, 30], "length": 4, "width": 90, "height": 40, "result": "subtract"}))
+        .unwrap();
+    let body = &s.doc.bodies[0];
+    let z = |f: u32| s.kernel.face_plane(&body.shape, f).unwrap().unwrap().origin.z.round();
+    let mut got: Vec<(f64, &str)> = body.face_appearances.iter().map(|(f, a)| (z(*f), a.name.as_str())).collect();
+    got.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(got, [(20.0, "Gold"), (39.0, "Copper"), (39.0, "Copper")]);
+}
+
+/// A decal stays on its face too.
+#[test]
+fn a_decal_stays_on_its_face_when_the_body_changes() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 20})).unwrap();
+    let body = s.doc.bodies[0].id;
+    let mut on_top = decal(body, facing(&s, glam::DVec3::Z)[0]);
+    on_top.center = glam::DVec3::new(0.0, 0.0, 20.0);
+    s.doc.decals.push(on_top);
+    s.execute("primitive", &json!({"kind": "box", "at": [10, 10, 0], "length": 8, "width": 8, "height": 60, "result": "subtract"}))
+        .unwrap();
+    s.execute("fillet", &json!({"body": body.0, "edges": [0], "radius": 2})).unwrap();
+    assert_eq!([s.doc.decals[0].face], facing(&s, glam::DVec3::Z)[..]);
+    s.execute("rebuild_bodies", &json!({})).unwrap();
+    assert_eq!([s.doc.decals[0].face], facing(&s, glam::DVec3::Z)[..]);
 }
 
 #[test]
