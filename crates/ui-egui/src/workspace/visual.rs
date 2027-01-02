@@ -473,7 +473,7 @@ fn materials(ws: &mut Workspace, ui: &mut Ui) {
                 ws.vis_used_menu = resp.interact_pointer_pos().map(|q| (q, look.clone()));
                 ws.popup_opened_at = ws.now;
             }
-            // A click picks every body wearing it (s13-016), which shows its Properties, or else the faces that do.
+            // A click picks every body wearing it, which shows its Properties, or else the faces that do.
             if resp.clicked() {
                 let bodies = &ws.session.doc.bodies;
                 let mut picks: Vec<Pick> = bodies.iter().filter(|b| b.appearance == *look).map(|b| Pick::Body { body: b.id }).collect();
