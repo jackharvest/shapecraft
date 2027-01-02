@@ -90,6 +90,10 @@ impl Workspace {
         }
         if resp.drag_stopped() {
             self.area = None;
+            // Escape ends the drag too. It drops the box there, and isn't also the Escape that ends the tool.
+            if self.area_bodies_only() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                return;
+            }
             let picks = self.area_picks(&a);
             let shift = ui.input(|i| i.modifiers.shift);
             if a.rect().width() > 3.0 || a.rect().height() > 3.0 {
@@ -835,5 +839,29 @@ mod tests {
         let r = over_all(&ws);
         boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), None);
         assert_eq!(sides(&ws), (vec![a], vec![b, c]));
+    }
+
+    /// Escape drops the box alone: nothing is added, and the tool stays on with what it had.
+    #[test]
+    fn escape_drops_the_box_in_subtract_and_keeps_the_tool() {
+        use egui::{Event, Key, Modifiers, PointerButton};
+        let (ctx, mut ws, [a, ..]) = boolean(ToolKind::Subtract, true);
+        let r = over_all(&ws);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let escape = |pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        frame(&ctx, &mut ws, vec![Event::PointerMoved(r.left_top())]);
+        frame(&ctx, &mut ws, vec![button(r.left_top(), true)]);
+        for to in [r.center(), r.right_bottom()] {
+            frame(&ctx, &mut ws, vec![Event::PointerMoved(to)]);
+        }
+        assert!(ws.area.is_some());
+        frame(&ctx, &mut ws, vec![escape(true)]);
+        assert!(ws.area.is_none());
+        frame(&ctx, &mut ws, vec![escape(false), button(r.right_bottom(), false)]);
+        frame(&ctx, &mut ws, Vec::new());
+        assert_eq!(sides(&ws), (vec![a], vec![]));
+        // With no box, Escape ends the tool as ever.
+        frame(&ctx, &mut ws, vec![escape(true)]);
+        assert!(!matches!(ws.tool, Tool::Boolean(_)));
     }
 }
