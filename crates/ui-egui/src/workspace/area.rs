@@ -142,14 +142,6 @@ impl Workspace {
         }
     }
 
-    /// Whether the Section View removes all of the body.
-    fn cut_away(&self, body: &shapecraft_doc::Body) -> bool {
-        self.section.is_some_and(|s| {
-            let removed = |p: &[f32; 3]| (DVec3::from(p.map(f64::from)) - s.origin()).dot(s.normal) > 0.0;
-            body.mesh.positions.iter().all(removed)
-        })
-    }
-
     /// What the box takes, with the current filter.
     pub(super) fn area_picks(&self, a: &AreaSel) -> Vec<Pick> {
         if !self.area_bodies_only()
@@ -163,7 +155,7 @@ impl Workspace {
         let doc = &self.session.doc;
         // Union, Subtract and Intersect use up what they take: only what is on screen, and not what they already have.
         let can_take = |b: &shapecraft_doc::Body| match &self.tool {
-            Tool::Boolean(t) => self.shows_in(doc, b.id) && !self.cut_away(b) && !t.has(b.id),
+            Tool::Boolean(t) => self.shows_in(doc, b.id) && !t.has(b.id),
             _ => b.visible,
         };
         let screen = |p: DVec3| self.to_screen(p);
@@ -197,12 +189,17 @@ impl Workspace {
                 .collect();
             match filter {
                 0 | 1 => {
-                    // A mesh body has no edge lines: its triangles' corners stand in for them.
-                    let all: Vec<Option<Pos2>> =
-                        if body.is_mesh() { tris.iter().flatten().copied().collect() } else { edges.iter().flatten().copied().collect() };
-                    // The triangles too: a round body's side has no edge line to touch, a mesh body has none at all.
+                    // By its triangles: a round body's side has no edge line, a sphere or a mesh body has none at all.
                     let touched = |t: &[Option<Pos2>; 3]| takes(&[t[0], t[1], t[2], t[0]]) || under_center(t);
-                    let hit = if crossing { edges.iter().any(|e| takes(e)) || tris.iter().any(touched) } else { takes(&all) };
+                    let hit = if tris.is_empty() {
+                        if crossing { edges.iter().any(|e| takes(e)) } else { takes(&edges.concat()) }
+                    } else {
+                        let shown = match &self.section {
+                            Some(s) => section_leaves(m, s).iter().map(|t| t.map(screen)).collect(),
+                            None => tris,
+                        };
+                        if crossing { shown.iter().any(touched) } else { !shown.is_empty() && shown.iter().all(|t| takes(t)) }
+                    };
                     if hit {
                         out.push(Pick::Body { body: body.id });
                     }
@@ -469,6 +466,32 @@ impl Workspace {
 }
 
 /// Whether the segment a–b crosses the rectangle's outline or lies inside it.
+/// The triangles of `m` a Section View leaves, those it cuts through cut off at the plane. None when it shows cut faces
+/// only and doesn't cut this body.
+fn section_leaves(m: &shapecraft_kernel::Mesh, s: &super::Section) -> Vec<[DVec3; 3]> {
+    let past = |p: DVec3| (p - s.origin()).dot(s.normal);
+    let points: Vec<DVec3> = m.positions.iter().map(|p| DVec3::from(p.map(f64::from))).collect();
+    if s.caps_only() && !points.iter().any(|p| past(*p) > 0.0) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for t in m.indices.as_chunks::<3>().0 {
+        let [Some(&a), Some(&b), Some(&c)] = t.map(|i| points.get(i as usize)) else { continue };
+        let mut left = Vec::with_capacity(4);
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            let (dp, dq) = (past(p), past(q));
+            if dp <= 0.0 {
+                left.push(p);
+            }
+            if (dp <= 0.0) != (dq <= 0.0) {
+                left.push(p.lerp(q, dp / (dp - dq)));
+            }
+        }
+        out.extend((2..left.len()).map(|i| [left[0], left[i - 1], left[i]]));
+    }
+    out
+}
+
 fn segment_hits_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
     if r.contains(a) || r.contains(b) {
         return true;
@@ -930,6 +953,72 @@ mod tests {
             let got: Vec<_> = ws.area_picks(&a).iter().filter_map(Pick::body).collect();
             let want: Vec<_> = ws.session.doc.bodies[..2].iter().map(|b| b.id).collect();
             assert_eq!(got, want, "mesh: {mesh}");
+        }
+    }
+
+    /// Dragged right, the box takes a sphere it holds whole, though a sphere has no edges, and not one sticking out.
+    #[test]
+    fn a_box_dragged_right_takes_a_sphere_fully_inside() {
+        let session = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "Balls");
+        let mut ws = Workspace::new(session, crate::settings::Settings::default());
+        for x in [0, 40] {
+            ws.session.execute("primitive", &json!({"kind": "sphere", "at": [x, 0, 0], "diameter": 20})).unwrap();
+        }
+        ws.view_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        ws.camera.fit(DVec3::new(-10.0, -10.0, -10.0), DVec3::new(50.0, 10.0, 10.0));
+        let first = &ws.session.doc.bodies[0];
+        let on_screen = first.mesh.positions.iter().filter_map(|p| ws.to_screen(DVec3::from(p.map(f64::from))));
+        let r = on_screen.fold(Rect::NOTHING, |r, p| r.union(Rect::from_min_max(p, p)));
+        let picks = |r: Rect| ws.area_picks(&AreaSel { start: r.left_top(), end: r.right_bottom() });
+        assert_eq!(picks(r.expand(2.0)).iter().filter_map(Pick::body).collect::<Vec<_>>(), [first.id]);
+        assert!(picks(r.shrink(4.0)).iter().filter_map(Pick::body).next().is_none());
+    }
+
+    /// Only what the Section View leaves of a body counts: a box over the half that's cut away touches nothing.
+    #[test]
+    fn a_box_over_the_cut_away_part_of_a_body_leaves_it() {
+        let (_, mut ws, [_, b, _]) = boolean(ToolKind::Subtract, false);
+        let over = |ws: &Workspace, p: DVec3| {
+            let r = Rect::from_center_size(ws.to_screen(p).unwrap(), vec2(6.0, 6.0));
+            ws.area_picks(&AreaSel { start: r.right_bottom(), end: r.left_top() }).iter().filter_map(Pick::body).collect::<Vec<_>>()
+        };
+        let gone = DVec3::new(50.0, 40.0, 10.0);
+        assert_eq!(over(&ws, gone), [b]);
+        let mut section = crate::workspace::Section::new(DVec3::new(32.0, 0.0, 0.0), DVec3::X);
+        section.editing = false;
+        ws.section = Some(section);
+        assert!(over(&ws, gone).is_empty());
+        assert_eq!(over(&ws, DVec3::new(31.0, 40.0, 10.0)), [b]);
+    }
+
+    /// Section Only shows nothing but the cut faces: bodies the plane doesn't pass through aren't there to take.
+    #[test]
+    fn a_box_in_section_only_takes_the_bodies_that_are_cut() {
+        let (ctx, mut ws, [_, b, _]) = boolean(ToolKind::Subtract, false);
+        let mut section = crate::workspace::Section::new(DVec3::new(40.0, 0.0, 0.0), DVec3::X);
+        (section.editing, section.only) = (false, true);
+        ws.section = Some(section);
+        let r = over_all(&ws);
+        boxed(&ctx, &mut ws, r.right_bottom(), r.left_top(), None);
+        assert_eq!(sides(&ws), (vec![b], vec![]));
+    }
+
+    /// One body of several can't be cut: none is, and the tool stays on with everything it had.
+    #[test]
+    fn a_subtract_that_fails_on_one_body_changes_none() {
+        for swallowed_first in [true, false] {
+            let (_, mut ws, [a, b, _]) = boolean(ToolKind::Subtract, false);
+            // Takes in all of the first block, and a corner of the second.
+            ws.session.execute("primitive", &json!({"kind": "box", "at": [15, 15, -5], "length": 40, "width": 40, "height": 50})).unwrap();
+            let cutter = ws.session.doc.bodies[3].id;
+            let targets = if swallowed_first { [a, b] } else { [b, a] };
+            let t = crate::workspace::tools::BooleanTool { op: "subtract", targets: targets.to_vec(), tools: vec![cutter], keep: 0 };
+            ws.tool = Tool::Boolean(t);
+            let meshes = |ws: &Workspace| ws.session.doc.bodies.iter().map(|b| (b.id, Arc::as_ptr(&b.mesh))).collect::<Vec<_>>();
+            let (before, steps) = (meshes(&ws), ws.session.undo_depth());
+            ws.commit_tool();
+            assert_eq!((meshes(&ws), ws.session.undo_depth()), (before, steps), "swallowed first: {swallowed_first}");
+            assert_eq!(sides(&ws), (targets.to_vec(), vec![cutter]));
         }
     }
 }

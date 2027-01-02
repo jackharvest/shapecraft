@@ -310,10 +310,16 @@ impl Workspace {
                 if t.ready() {
                     let requests = t.requests();
                     // One command (Union, Intersect, a Subtract from one body) works off the window's thread when it
-                    // takes a while (#59); a Subtract from several bodies runs its commands one after another.
+                    // takes a while (#59); a Subtract from several bodies runs its commands one after another, and takes
+                    // back the earlier ones if one fails.
                     let ok = match requests.as_slice() {
                         [(id, params)] => self.run_off_thread(id, params.clone()).is_some() || self.working.is_some(),
-                        _ => requests.into_iter().fold(true, |ok, (id, params)| self.run(id, params).is_some() && ok),
+                        _ => {
+                            let depth = self.session.undo_depth();
+                            let ok = requests.into_iter().all(|(id, params)| self.run(id, params).is_some());
+                            while !ok && self.session.undo_depth() > depth && self.run("undo", json!({})).is_some() {}
+                            ok
+                        }
                     };
                     if ok {
                         self.tool = Tool::Idle;
