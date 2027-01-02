@@ -125,7 +125,7 @@ fn paint_stays_on_its_faces_when_the_body_changes() {
     assert_eq!(painted(&s), (top.clone(), top));
     s.execute("redo", &json!({})).unwrap();
     let rebuilt = s.doc.history.len();
-    s.execute("rebuild_bodies", &json!({})).unwrap();
+    s.rebuild_bodies().unwrap();
     let top = facing(&s, glam::DVec3::Z);
     assert_eq!((painted(&s), s.doc.history.len()), ((top.clone(), top), rebuilt));
 }
@@ -165,7 +165,7 @@ fn a_decal_stays_on_its_face_when_the_body_changes() {
         .unwrap();
     s.execute("fillet", &json!({"body": body.0, "edges": [0], "radius": 2})).unwrap();
     assert_eq!([s.doc.decals[0].face], facing(&s, glam::DVec3::Z)[..]);
-    s.execute("rebuild_bodies", &json!({})).unwrap();
+    s.rebuild_bodies().unwrap();
     assert_eq!([s.doc.decals[0].face], facing(&s, glam::DVec3::Z)[..]);
 }
 
