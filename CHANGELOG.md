@@ -18,6 +18,8 @@ How versions are numbered: [`docs/versioning.md`](docs/versioning.md). Newest fi
 - **A step keeps the sketch area it was made from.** Areas are numbered by size, so drawing or resizing another one could
   make an extrude jump to it. Thanks [@phttkhai01](https://github.com/phttkhai01) (#249).
 - **A tall spline closed by a line is an area** you can extrude. Thanks [@phttkhai01](https://github.com/phttkhai01) (#249).
+- **A two-distance chamfer on a rounded corner keeps its sides.** With ShapeCraft Extras on, the two distances could come out
+  swapped.
 
 ## 0.15.1
 **Sketches stay linked to the body under them, fillets that fit get made, History steps open as their tool without freezing the window, and fingers turn the view on a Surface.**
