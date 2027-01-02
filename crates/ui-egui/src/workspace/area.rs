@@ -138,9 +138,19 @@ impl Workspace {
         }
     }
 
+    /// Whether the Section View removes all of the body.
+    fn cut_away(&self, body: &shapecraft_doc::Body) -> bool {
+        self.section.is_some_and(|s| {
+            let removed = |p: &[f32; 3]| (DVec3::from(p.map(f64::from)) - s.origin()).dot(s.normal) > 0.0;
+            body.mesh.positions.iter().all(removed)
+        })
+    }
+
     /// What the box takes, with the current filter.
     pub(super) fn area_picks(&self, a: &AreaSel) -> Vec<Pick> {
-        if let Some(sk) = self.session.active_sketch() {
+        if !self.area_bodies_only()
+            && let Some(sk) = self.session.active_sketch()
+        {
             return self.area_sketch_picks(a, sk);
         }
         let r = a.rect();
@@ -149,7 +159,7 @@ impl Workspace {
         let doc = &self.session.doc;
         // Union, Subtract and Intersect use up what they take: only what is on screen, and not what they already have.
         let can_take = |b: &shapecraft_doc::Body| match &self.tool {
-            Tool::Boolean(t) => self.shows_in(doc, b.id) && !t.has(b.id),
+            Tool::Boolean(t) => self.shows_in(doc, b.id) && !self.cut_away(b) && !t.has(b.id),
             _ => b.visible,
         };
         let screen = |p: DVec3| self.to_screen(p);
@@ -800,5 +810,30 @@ mod tests {
             boxed(&ctx, &mut ws, r.right_bottom(), r.left_top(), None);
             assert_eq!(sides(&ws), (vec![a], vec![c]), "isolate: {isolate}");
         }
+    }
+
+    /// A body a Section View cuts away whole isn't on screen either; one it cuts through is.
+    #[test]
+    fn a_box_in_subtract_leaves_bodies_cut_away_by_the_section() {
+        for (x, taken) in [(25.0, 1), (40.0, 2)] {
+            let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+            let mut section = crate::workspace::Section::new(DVec3::new(x, 0.0, 0.0), DVec3::X);
+            section.editing = false;
+            ws.section = Some(section);
+            let r = over_all(&ws);
+            boxed(&ctx, &mut ws, r.right_bottom(), r.left_top(), None);
+            assert_eq!(sides(&ws), (vec![a], if taken == 1 { vec![c] } else { vec![b, c] }), "cut at {x}");
+        }
+    }
+
+    #[test]
+    fn a_box_in_subtract_takes_bodies_with_a_sketch_open() {
+        let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+        ws.session.execute("sketch", &json!({"plane": "xy"})).unwrap();
+        ws.session.execute("rectangle", &json!({"corner": [22, 5], "opposite": [28, 10]})).unwrap();
+        assert!(ws.session.active_sketch.is_some());
+        let r = over_all(&ws);
+        boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), None);
+        assert_eq!(sides(&ws), (vec![a], vec![b, c]));
     }
 }
