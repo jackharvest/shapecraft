@@ -1413,6 +1413,29 @@ fn a_two_distance_chamfer_measured_from_the_round_runs_along_the_face_beside_it(
     }
 }
 
+/// The round comes off on the way, which numbers the faces afresh: the picked face is followed, whichever it is.
+#[test]
+fn a_two_distance_chamfer_on_a_rounded_corner_follows_either_face() {
+    let facing = |s: &Session, n: [f64; 3]| {
+        let shape = &s.doc.bodies[0].shape;
+        let looks = |f: &u32| s.kernel.face_plane(shape, *f).unwrap().is_some_and(|p| p.normal.dot(glam::DVec3::from(n)) > 0.999);
+        (0..s.kernel.face_count(shape).unwrap()).find(looks).unwrap()
+    };
+    // The edge where the round meets the front (facing -y), and where it meets the side (facing -x).
+    for (edge, normal) in [((0.9, 0.0), [0.0, -1.0, 0.0]), ((0.0, 0.9), [-1.0, 0.0, 0.0])] {
+        for (d1, d2) in [(1.0_f32, 3.0_f32), (3.0, 1.0)] {
+            let mut s = session();
+            let body = rounded_box(&mut s, &[(0.0, 0.0)]);
+            let (picked, face) = (vertical_at(&s, edge.0, edge.1), facing(&s, normal));
+            let chamfer = json!({"replace_rounds": true, "body": body, "edges": [picked], "distance": d1, "distance2": d2, "face": face});
+            s.execute("chamfer", &chamfer).unwrap();
+            let (x, y) = if normal[1] != 0.0 { (d1, d2) } else { (d2, d1) };
+            vertical_at(&s, x, 0.0);
+            vertical_at(&s, 0.0, y);
+        }
+    }
+}
+
 #[test]
 fn a_g2_fillet_with_a_rounded_edge_picked_leaves_the_body_as_it_was() {
     let mut s = session();

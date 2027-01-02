@@ -8,21 +8,28 @@ use shapecraft_kernel::{EdgeCurve, KernelError, Shape};
 use super::faces::{edge_like, length_and_center, not_rims};
 use crate::{EngineError, Result, Session};
 
-/// Runs a fillet or chamfer (`run`, on a shape and its edges) on the picked `edges` of `body`, replacing the rounds
+/// A fillet or chamfer of a shape's edges, with the face on that shape that its first distance runs along.
+type Run<'a> = dyn Fn(&Shape, &[u32], Option<u32>) -> Result<Shape> + 'a;
+
+/// Runs a fillet or chamfer (`run`) on the picked `edges` of `body`, replacing the rounds
 /// that border them: one round at a time (it comes off, then `run` on the corner it leaves), then `run` once on the
 /// sharp edges. Rounds replaced together in one pass come out broken more often than one by one. Edges that won't
 /// go in one `run` go one at a time (`together_or_apart`). A failure reads as `op`'s own ("This radius doesn't fit…").
+///
+/// `face` is the face of `body` that `run`'s first distance runs along; every step numbers the faces afresh, so it is
+/// followed through them. On a round that comes off it is the face beside the picked edge instead.
 pub(super) fn rework(
     s: &Session,
     body: &Body,
     edges: &[u32],
     op: &'static str,
     replace: bool,
-    run: &dyn Fn(&Shape, &[u32]) -> Result<Shape>,
+    face: Option<u32>,
+    run: &Run,
 ) -> Result<Shape> {
     // Replacing a round is a ShapeCraft Extra (`replace_rounds`), off by default since a round's side edge is normally refused.
     if !replace {
-        return together_or_apart(s, &body.shape, edges, run);
+        return together_or_apart(s, &body.shape, edges, face, run);
     }
     let k = &s.kernel;
     // The faces either side of each picked edge, from the body's mesh (the kernel would walk every face).
@@ -52,7 +59,7 @@ pub(super) fn rework(
         }
     }
     if rounds.is_empty() {
-        return together_or_apart(s, &body.shape, edges, run);
+        return together_or_apart(s, &body.shape, edges, face, run);
     }
     let failed = |_| KernelError::Operation { op, message: format!("{op} failed: the old round couldn't be taken off") };
     // Where each picked edge lies, to find it again once the shape around it has changed.
@@ -62,7 +69,7 @@ pub(super) fn rework(
     }
     let middles_of =
         |list: &[u32]| -> Vec<DVec3> { list.iter().filter_map(|e| middles.iter().find(|(x, _)| x == e).map(|(_, p)| *p)).collect() };
-    let mut shape = body.shape.clone();
+    let (mut shape, mut face) = (body.shape.clone(), face);
     for (i, (round, picked)) in rounds.iter().enumerate() {
         // The first pass works on the body as it is; later ones find the round's edges again on what the earlier made.
         let (round, faces) = if i == 0 {
@@ -96,11 +103,16 @@ pub(super) fn rework(
         }
         corners.sort_unstable();
         corners.dedup();
-        shape = together_or_apart(s, &healed, &corners, run)?;
+        let beside = faces.iter().flat_map(|(_, fs)| fs).copied().find(|f| *f != round);
+        let kept = face.filter(|f| *f != round);
+        let now = |f: Option<u32>| (0u32..).zip(&images).find(|(_, was)| f.is_some() && **was == f).map(|(n, _)| n);
+        let next = together_or_apart(s, &healed, &corners, now(if kept.is_some() { kept } else { face.and(beside) }), run)?;
+        face = follow(s, &healed, &next, now(kept))?;
+        shape = next;
     }
     if !sharp.is_empty() {
         let found = find_edges(s, &shape, &middles_of(&sharp), op)?;
-        shape = together_or_apart(s, &shape, &found, run)?;
+        shape = together_or_apart(s, &shape, &found, face, run)?;
     }
     Ok(shape)
 }
@@ -109,8 +121,8 @@ pub(super) fn rework(
 /// done by hand. The kernel can't always round several edges in one go where each works alone (the corners either side
 /// of a narrow tab). An edge an earlier one took along (its tangent run) is left to it. Any failure on the way gives
 /// the first one's error.
-fn together_or_apart(s: &Session, shape: &Shape, edges: &[u32], run: &dyn Fn(&Shape, &[u32]) -> Result<Shape>) -> Result<Shape> {
-    let first = match run(shape, edges) {
+fn together_or_apart(s: &Session, shape: &Shape, edges: &[u32], face: Option<u32>, run: &Run) -> Result<Shape> {
+    let first = match run(shape, edges, face) {
         Ok(done) => return Ok(done),
         Err(e) if edges.len() < 2 => return Err(e),
         Err(e) => e,
@@ -121,7 +133,7 @@ fn together_or_apart(s: &Session, shape: &Shape, edges: &[u32], run: &dyn Fn(&Sh
         let curve = s.kernel.edge_curve(shape, e)?;
         spots.push((reach(&curve), middle(curve)));
     }
-    let mut out = shape.clone();
+    let (mut out, mut face) = (shape.clone(), face);
     for (i, (reach, at)) in spots.into_iter().enumerate() {
         let edge = if i == 0 {
             edges[0]
@@ -131,12 +143,22 @@ fn together_or_apart(s: &Session, shape: &Shape, edges: &[u32], run: &dyn Fn(&Sh
                 _ => continue,
             }
         };
-        match run(&out, &[edge]) {
-            Ok(done) => out = done,
+        match run(&out, &[edge], face) {
+            Ok(done) => {
+                face = follow(s, &out, &done, face)?;
+                out = done;
+            }
             Err(_) => return Err(first),
         }
     }
     Ok(out)
+}
+
+/// The number on `after` of `face` of `before`, if it is still there.
+fn follow(s: &Session, before: &Shape, after: &Shape, face: Option<u32>) -> Result<Option<u32>> {
+    let Some(face) = face else { return Ok(None) };
+    let came_from = s.kernel.match_faces(before, after)?;
+    Ok((0u32..).zip(came_from).find(|(_, was)| *was == Some(face)).map(|(now, _)| now))
 }
 
 /// How far an edge's middle may move and still be that edge: a quarter of its length (a full circle's, its radius).
