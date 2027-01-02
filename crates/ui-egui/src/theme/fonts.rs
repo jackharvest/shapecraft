@@ -138,8 +138,6 @@ fn install_fonts_for(ctx: &egui::Context, language: &str) {
         data.index = ttc_face_index((*data.font).as_ref(), faces).unwrap_or(0);
         // Fonts are centered on each other, not set on one line: each is moved by what its baseline is off then.
         data.tweak.y_offset_factor = match (ui_baseline, baseline((*data.font).as_ref(), data.index)) {
-            // Yu Gothic sits high beside Segoe UI (measured: 0.2 em).
-            _ if path.ends_with("YuGothR.ttc") => 0.2,
             (Some(ui), Some(own)) => ui - own,
             _ => 0.0,
         };
