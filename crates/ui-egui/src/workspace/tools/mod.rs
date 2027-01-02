@@ -367,6 +367,19 @@ impl BooleanTool {
         }
     }
 
+    /// The bodies a selection box caught join the operation, all on the side a click would fill now; the ones it
+    /// already has stay as they are.
+    pub fn add(&mut self, bodies: &[ItemId]) {
+        let new: Vec<ItemId> = bodies.iter().copied().filter(|b| !self.has(*b)).collect();
+        let list = if self.op == "subtract" && !self.targets.is_empty() { &mut self.tools } else { &mut self.targets };
+        list.extend(new);
+    }
+
+    /// Whether the body is in the operation, on either side.
+    pub fn has(&self, body: ItemId) -> bool {
+        self.targets.contains(&body) || self.tools.contains(&body)
+    }
+
     /// Subtract: a role badge clicked swaps that body between what's cut from (+) and what cuts (−), as the manual
     /// describes; the last body left on a side stays (nothing to swap with).
     pub fn swap_role(&mut self, body: ItemId) {

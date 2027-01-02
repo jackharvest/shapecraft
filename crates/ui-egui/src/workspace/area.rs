@@ -51,9 +51,17 @@ impl Workspace {
         // (While an opened Offset Face step's picks are edited only clicks pick.)
         let boxes = match &self.tool {
             Tool::OffsetFace(t) => t.editing.is_none(),
-            tool => matches!(tool, Tool::Idle | Tool::Move(_) | Tool::Extrude(_) | Tool::Fillet(_) | Tool::Shell(_) | Tool::Scale(_)),
+            tool => matches!(
+                tool,
+                Tool::Idle | Tool::Boolean(_) | Tool::Move(_) | Tool::Extrude(_) | Tool::Fillet(_) | Tool::Shell(_) | Tool::Scale(_)
+            ),
         };
         boxes && self.settings.preset().action(crate::settings::Button::Left, false, false, false).is_none()
+    }
+
+    /// Whether a box takes whole bodies only, for the running tool (Union, Subtract and Intersect).
+    pub(super) fn area_bodies_only(&self) -> bool {
+        matches!(self.tool, Tool::Boolean(_))
     }
 
     pub(super) fn area_drags(&mut self, ui: &Ui, resp: &egui::Response) {
@@ -85,6 +93,12 @@ impl Workspace {
             let picks = self.area_picks(&a);
             let shift = ui.input(|i| i.modifiers.shift);
             if a.rect().width() > 3.0 || a.rect().height() > 3.0 {
+                // Union, Subtract and Intersect stay on and take the bodies.
+                if let Tool::Boolean(t) = &mut self.tool {
+                    t.add(&picks.iter().filter_map(Pick::body).collect::<Vec<_>>());
+                    self.session.selection = t.targets.iter().chain(&t.tools).map(|&body| Pick::Body { body }).collect();
+                    return;
+                }
                 if picks.is_empty() && self.area_missed_faces(&a) {
                     self.toast("No whole item in the box. To take faces, press F while dragging it");
                 }
@@ -131,7 +145,9 @@ impl Workspace {
         }
         let r = a.rect();
         let crossing = a.crossing();
-        let filter = self.area_filter;
+        let filter = if self.area_bodies_only() { 1 } else { self.area_filter };
+        // What Union, Subtract or Intersect already has isn't taken again.
+        let taken = |body| matches!(&self.tool, Tool::Boolean(t) if t.has(body));
         let doc = &self.session.doc;
         let screen = |p: DVec3| self.to_screen(p);
         // A polyline (screen points; a point that can't be shown counts as outside) against the box.
@@ -152,7 +168,7 @@ impl Workspace {
         let seen = if filter == 2 { self.faces_seen() } else { None };
         let (min, max) = (self.local(r.min), self.local(r.max));
         let mut out = Vec::new();
-        for body in doc.bodies.iter().filter(|b| b.visible) {
+        for body in doc.bodies.iter().filter(|b| b.visible && !taken(b.id)) {
             let m = &body.mesh;
             let edges: Vec<Vec<Option<Pos2>>> = m.edges.iter().map(|l| l.iter().map(|p| screen(v3(p))).collect()).collect();
             let tris: Vec<[Option<Pos2>; 3]> = m
@@ -443,6 +459,7 @@ fn in_triangle(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::workspace::toolbar::ToolKind;
     use glam::DVec2;
     use std::sync::Arc;
 
@@ -609,5 +626,117 @@ mod tests {
         let (front, behind) = if from_left { (left, right) } else { (right, left) };
         assert!(front >= 1, "{front} of the one in front");
         assert_eq!(behind, 0, "none of the one behind the block");
+    }
+
+    /// Two blocks and a small box, `tool` started with the first block picked (or nothing).
+    fn boolean(tool: ToolKind, picked: bool) -> (egui::Context, Workspace, [shapecraft_doc::ItemId; 3]) {
+        let (ctx, mut ws) = blocks();
+        ws.session.execute("primitive", &json!({"kind": "box", "at": [10, 40, 0], "length": 10, "width": 10, "height": 10})).unwrap();
+        let ids = [0, 1, 2].map(|i| ws.session.doc.bodies[i].id);
+        ws.session.selection = if picked { vec![Pick::Body { body: ids[0] }] } else { Vec::new() };
+        ws.start_tool(tool);
+        frame(&ctx, &mut ws, Vec::new());
+        (ctx, ws, ids)
+    }
+
+    /// What the running Boolean tool has: bodies to remove from (or to join), bodies to subtract.
+    fn sides(ws: &Workspace) -> (Vec<shapecraft_doc::ItemId>, Vec<shapecraft_doc::ItemId>) {
+        let Tool::Boolean(t) = &ws.tool else { panic!("the tool stays on: {:?}", ws.tool) };
+        (t.targets.clone(), t.tools.clone())
+    }
+
+    /// A box over every body of `boolean`.
+    fn over_all(ws: &Workspace) -> Rect {
+        around(ws, DVec3::ZERO, DVec3::new(50.0, 50.0, 20.0))
+    }
+
+    #[test]
+    fn a_box_dragged_left_adds_the_bodies_to_subtract() {
+        let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+        let (r, view) = (over_all(&ws), (ws.camera.yaw, ws.camera.pitch));
+        boxed(&ctx, &mut ws, r.right_bottom(), r.left_top(), None);
+        assert_eq!(sides(&ws), (vec![a], vec![b, c]));
+        assert_eq!(ws.session.selection, [a, b, c].map(|body| Pick::Body { body }));
+        assert_eq!((ws.camera.yaw, ws.camera.pitch), view, "the view stays");
+    }
+
+    #[test]
+    fn a_box_dragged_right_adds_only_bodies_fully_inside() {
+        let (ctx, mut ws, [a, _, c]) = boolean(ToolKind::Subtract, true);
+        let r = around(&ws, DVec3::new(5.0, 35.0, 0.0), DVec3::new(15.0, 45.0, 10.0));
+        boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), None);
+        assert_eq!(sides(&ws), (vec![a], vec![c]));
+    }
+
+    #[test]
+    fn a_first_box_in_subtract_takes_the_bodies_to_remove_from() {
+        let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, false);
+        let r = over_all(&ws);
+        boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), None);
+        assert_eq!(sides(&ws), (vec![a, b, c], vec![]));
+    }
+
+    #[test]
+    fn a_box_adds_bodies_to_union_and_intersect() {
+        for tool in [ToolKind::Union, ToolKind::Intersect] {
+            let (ctx, mut ws, [a, b, c]) = boolean(tool, true);
+            let r = over_all(&ws);
+            boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), None);
+            assert_eq!(sides(&ws), (vec![a, b, c], vec![]), "{tool:?}");
+        }
+    }
+
+    /// Another box, an empty one, and one begun on a body leave what is picked as it is.
+    #[test]
+    fn more_boxes_never_take_bodies_out_of_subtract() {
+        let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+        let r = over_all(&ws);
+        let on_body = ws.to_screen(DVec3::new(10.0, 10.0, 20.0)).unwrap();
+        let empty = (r.left_bottom(), r.left_bottom() + vec2(12.0, -12.0));
+        boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), None);
+        for (from, to) in [(r.right_bottom(), r.left_top()), empty, (on_body, r.right_bottom())] {
+            boxed(&ctx, &mut ws, from, to, None);
+            assert_eq!(sides(&ws), (vec![a], vec![b, c]));
+        }
+    }
+
+    #[test]
+    fn a_box_fills_an_emptied_remove_from_side() {
+        let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+        let Tool::Boolean(t) = &mut ws.tool else { panic!() };
+        t.swap_role(a);
+        let r = over_all(&ws);
+        boxed(&ctx, &mut ws, r.left_top(), r.right_bottom(), None);
+        assert_eq!(sides(&ws), (vec![b, c], vec![a]));
+    }
+
+    /// Only shown, whole bodies: no sketches or planes, whatever filter an earlier box was left on.
+    #[test]
+    fn a_box_in_subtract_takes_shown_bodies_only() {
+        let (ctx, mut ws, [a, b, c]) = boolean(ToolKind::Subtract, true);
+        ws.session.doc.bodies[1].visible = false;
+        ws.area_filter = 2;
+        let r = over_all(&ws);
+        let crossing = AreaSel { start: r.right_bottom(), end: r.left_top() };
+        assert_eq!(ws.area_picks(&crossing), [Pick::Body { body: c }], "lit while dragging: not {a:?} or {b:?}");
+        boxed(&ctx, &mut ws, r.right_bottom(), r.left_top(), None);
+        assert_eq!(sides(&ws), (vec![a], vec![c]));
+        assert_eq!(ws.area_filter, 2, "kept for boxes outside the tool");
+    }
+
+    #[test]
+    fn a_right_drag_still_turns_the_view_in_subtract() {
+        use egui::{Event, Modifiers, PointerButton};
+        let (ctx, mut ws, [a, ..]) = boolean(ToolKind::Subtract, true);
+        let (from, yaw) = (over_all(&ws).right_bottom(), ws.camera.yaw);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+        frame(&ctx, &mut ws, vec![Event::PointerMoved(from)]);
+        frame(&ctx, &mut ws, vec![button(from, true)]);
+        for k in 1..=4 {
+            frame(&ctx, &mut ws, vec![Event::PointerMoved(from - vec2(20.0 * k as f32, 0.0))]);
+        }
+        assert!(ws.area.is_none() && ws.camera.yaw != yaw);
+        frame(&ctx, &mut ws, vec![button(from - vec2(80.0, 0.0), false)]);
+        assert_eq!(sides(&ws), (vec![a], vec![]));
     }
 }
